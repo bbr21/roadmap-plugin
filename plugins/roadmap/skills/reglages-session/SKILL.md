@@ -58,6 +58,15 @@ written in a lasting file only once the person has seen the simple model. Origin
 2026-11-25 (a Black Friday tab copied from Holiday kept 92 lines of campaign 2690; the right answer
 was « non, reste de copie, je retire »). It is not a setting: it cannot be turned off.
 
+The plugin also states, in every session, the rule **« Lire la source, jamais la mémoire »** (#680),
+repeated with every message the person types (`sourceFirstReminder`): what was sent, said, set or
+spent is read at its source (Slack, the sent email, the platform, the file on disk) before it is
+asserted, never from a draft, a note, memory, a summary or a brief; a source read in part does not
+prove an absence; what was not read is written « pas vérifié ». At the end of a turn whose message
+asserts a send or a state (« envoyé », « est parti », « en pause », « actif », « dépensé ») with no
+tool reading a source during the turn, the plugin reminds it once (`sourceClaimReminder`). Origin:
+Sharp Cowork #608, on 2026-11-30. It is not a setting: it cannot be turned off.
+
 The plugin also states, in every session, the rule of **gestures outside the code** (#82): a
 gesture a task requires outside the repo (scheduled task, setting of a service, form) is done by
 the session, first through an MCP connector or an API, otherwise in the browser pane, never as a

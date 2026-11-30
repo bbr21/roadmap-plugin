@@ -672,6 +672,15 @@ remplaçant le précédent (#119) :
   départ ; au deuxième « je ne comprends pas », retour au tableau ; une décision n'entre dans une
   fiche durable qu'une fois le modèle simple montré. Cas d'origine : AAFES #794, le 2026-11-25
   ([la fiche](../../docs/plans/inbox/fiches/modele-simple-d-abord.md)) ;
+- lire la source, jamais la mémoire (#680, dit à toute session, pas un réglage, redit à chaque
+  message de Bertrand) : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source (Slack, email
+  envoyé, plateforme, fichier sur le disque) avant d'être affirmé, jamais d'après un brouillon, une
+  note, la mémoire, un résumé ou un brief ; une source lue en partie ne prouve pas une absence ; ce
+  qui n'a pas été lu s'écrit « pas vérifié ». À la fin d'un tour dont le message affirme un envoi ou
+  un état (« envoyé », « est parti », « en pause », « actif », « dépensé ») sans qu'un outil ait lu
+  une source pendant le tour, le plugin le rappelle une fois ; dans un projet sans code, lire un
+  fichier ne compte pas (le brouillon et le brief sont des fichiers). Cas d'origine : Sharp Cowork
+  #608, le 2026-11-30 ([la spec](../../docs/plans/feat-lire-la-source-jamais-la-memoire/spec.md)) ;
 - `autonome` (#77, #105, avec ou sans code, éteint par défaut) : après le cadrage de départ
   (#303, ci-dessous), Claude suit sa recommandation au lieu de poser la question, jusqu'à la
   fusion, sauf un fait nouveau qui change la direction, comme une question d'architecture que le
@@ -886,6 +895,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.324.0 (2026-11-30)** : hooks : la règle « Lire la source, jamais la mémoire » dite à chaque message, et rappel de fin de tour quand un envoi ou un état est affirmé sans source lue (#680)
 - **0.323.0 (2026-11-28)** : onboarding, doctor : un jeu de connecteurs claude.ai par projet, coupés par permissions.deny ; Roadmap ne garde que Claude Docs (#672)
 - **0.322.1 (2026-11-27)** : roadmap : un bloc du contexte ajouté à chaque message (heure, réveil, alerte) ne revient entier qu'à son changement ou après un compactage (#676)
 - **0.322.0 (2026-11-27)** : maestro : un message à une session en pause qui se perd se suit, se renvoie une fois et se dit à l'envoyeur (#675)

@@ -6871,6 +6871,76 @@ export function simpleModelReminder(): string {
 }
 
 /**
+ * Lire la source, jamais la mémoire (#680, BBR, 2026-11-30) : Sharp Cowork #608, trois affirmations faites sans
+ * lire la source (un « 95 % » pris d'un brouillon réécrit avant l'envoi, une campagne Google dite active d'après
+ * un brief, un message Slack dit introuvable sur une page chargée en partie). Règle fixe, dite à toute session,
+ * avec ou sans code. Spec : `docs/plans/feat-lire-la-source-jamais-la-memoire/spec.md`.
+ */
+export function sourceFirstText(): string {
+  return (
+    "- **Lire la source, jamais la mémoire** (règle fixe, avec ou sans code, #680) : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source (Slack, email envoyé, plateforme, fichier sur le disque) avant d'être affirmé, " +
+    "jamais d'après un brouillon, une note, la mémoire, un résumé ou un brief. Une source lue en partie ne prouve pas une absence : une page chargée à moitié ne dit pas qu'un message n'existe pas, relis jusqu'au bout ou cherche autrement. " +
+    `Ce que tu n'as pas lu s'écrit « pas vérifié », à côté de l'affirmation, jamais présenté comme un fait pour ${person()}. ` +
+    "Exemple (Sharp Cowork #608, 2026-11-30) : un « 95 % » pris d'un brouillon réécrit avant l'envoi, alors que l'email envoyé disait autre chose ; une campagne Google dite active d'après un brief, alors qu'elle était en pause ; un message Slack dit introuvable sur une page chargée en partie, alors qu'il existait plus bas."
+  )
+}
+
+/** La règle « Lire la source, jamais la mémoire », en une ligne, jointe à chaque message que tape la personne (#680). */
+export function sourceFirstReminder(): string {
+  return "Lire la source, jamais la mémoire (#680) : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source (Slack, email envoyé, plateforme, fichier sur le disque) avant d'être affirmé ; jamais d'après un brouillon, une note, la mémoire, un résumé ou un brief ; une source lue en partie ne prouve pas une absence ; ce qui n'a pas été lu s'écrit « pas vérifié »."
+}
+
+const SOURCE_CLAIM = /(?<![\p{L}])(?:est\s+parti|est\s+partie|sont\s+partis|sont\s+parties|en\s+pause|envoy[ée]e?s?|actifs?|actives?|d[ée]pens[ée]e?s?|sent|paused|spent)(?![\p{L}])/giu
+
+/**
+ * Les mots d'affirmation d'un envoi ou d'un état (« envoyé », « est parti », « en pause », « actif », « dépensé »,
+ * « sent », « paused », « spent ») du message, hors blocs de code et lignes de citation, en minuscules, sans
+ * doublon, dans l'ordre. Rien si le message dit déjà « pas vérifié » (#680).
+ */
+export function sourceClaims(text: string | undefined): string[] {
+  if (text === undefined || /pas v[ée]rifi[ée]|not verified/i.test(text)) return []
+  const body = text
+    .replace(/```[\s\S]*?(?:```|$)/g, '')
+    .split('\n')
+    .filter(l => !l.trimStart().startsWith('>'))
+    .join('\n')
+  const found: string[] = []
+  for (const m of body.matchAll(SOURCE_CLAIM)) {
+    const word = m[0].toLowerCase().replace(/\s+/g, ' ')
+    if (!found.includes(word)) found.push(word)
+  }
+  return found
+}
+
+const SOURCE_READ_WORDS = ['read', 'get', 'search', 'list', 'stats', 'query', 'fetch', 'insight', 'history', 'breakdown', 'performance', 'kpis', 'send', 'reply', 'forward', 'schedule']
+
+/**
+ * Un outil qui lit une source (#680) : `WebFetch` ; un outil de connecteur (`mcp__<serveur>__<outil>`, hors outils
+ * de l'app `mcp__ccd…`) dont le nom dit une lecture ou un envoi (la réponse est celle de la plateforme), sauf un brouillon ; et, si
+ * `files` (projet de code), `Read`, `Grep`, `Glob` et `Bash` : le fichier sur le disque est la source.
+ */
+export function readsSource(tool: string, files: boolean): boolean {
+  if (tool === 'WebFetch') return true
+  if (files && (tool === 'Read' || tool === 'Grep' || tool === 'Glob' || tool === 'Bash')) return true
+  const parts = tool.split('__')
+  if (parts[0] !== 'mcp' || parts.length < 3 || parts[1]!.startsWith('ccd')) return false
+  const segs = parts.slice(2).join('__').toLowerCase().split(/[_-]/)
+  // Un brouillon n'est pas la source (#608) : l'écrire ou le relire ne prouve aucun envoi.
+  if (segs.some(seg => seg.startsWith('draft'))) return false
+  return segs.some(seg => SOURCE_READ_WORDS.some(w => seg.startsWith(w)))
+}
+
+/**
+ * Le rappel de fin de tour (#680) : le message affirme un envoi ou un état et aucun outil n'a lu la source dans
+ * le tour. Rien sans affirmation, ni si une source a été lue.
+ */
+export function sourceClaimReminder(claims: readonly string[], read: boolean): string | undefined {
+  if (claims.length === 0 || read) return undefined
+  const words = claims.map(c => `« ${c} »`).join(', ')
+  return `Plugin roadmap (#680) : ton message affirme ${words}, et aucun outil n'a lu la source dans ce tour (Slack, email envoyé, plateforme, fichier). Lis la source et corrige ton message s'il le faut, ou écris « pas vérifié » à côté de ce que tu n'as pas lu, sans réécrire tout le message.`
+}
+
+/**
  * Ce que fait chaque étape quand le réglage `autonome` est éteint (#304, BBR à Maestro, 2026-11-04 : « si le
  * mode auto n'est pas activé, sur la partie code, je pense que ça bloque le merge ou peut-être d'autres
  * étapes »). Éteint, le texte des réglages ne disait rien : une session seule suivait la règle du projet
@@ -6926,6 +6996,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   if (prefs.francais) lines.push('- **Langue** : réponds en français, comptes rendus, récaps et boîte de fin compris.')
   lines.push(cadrageText(prefs.questions))
   lines.push(simpleModelText(prefs.questions))
+  lines.push(sourceFirstText())
   if (prefs.autonome) {
     lines.push(
       "- **Autonome** (avec ou sans code) : " + person() + " veut que le travail avance sans attendre ses réponses, quitte à corriger après. Après le cadrage de départ (ci-dessus), quand ta recommandation est claire, suis-la au lieu de poser la question, jusqu'à la fusion, et dis en une ligne ce que tu as choisi. Plus de question, sauf un fait nouveau qui change la direction ; un choix d'architecture que le cadrage n'a pas vu en est un : un choix qui s'écrirait dans `docs/decisions.md` (un contrat entre composants, comme le format d'un fichier, d'une donnée ou d'une API ; une nouvelle dépendance ou un service ; la vision ou un non-objectif touché). Ce réglage est son autorisation durable de fusionner et de publier : la fusion d'une branche prête, la publication (release d'un plugin, déploiement, push de `main`). Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Lancer une session et archiver gardent le clic de " + person() + " : pose la carte ou le bouton, ne lance ni n'archive toi-même. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
@@ -6967,6 +7038,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions.`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
+  lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
   const always = `Allumé ou non, attendent toujours ${p} : le cadrage de départ, un choix sur maquettes, lancer une session et archiver, un message en son nom ou un paiement.`
   lines.push(
     prefs.autonome
@@ -7151,7 +7223,7 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 
 /** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
 export function fixedRulesLine(roadmap: boolean): string {
-  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie']
+  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)']
   if (roadmap) {
     rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le plan en entier au-dessus du formulaire (#587, #626)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
   }

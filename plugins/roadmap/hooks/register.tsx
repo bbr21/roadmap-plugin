@@ -101,6 +101,9 @@ import {
   sessionPrefsText,
   sessionPrefsReminder,
   simpleModelReminder,
+  sourceFirstReminder,
+  taskWork,
+  readsSource,
   maestroPrefsReminder,
   rulesPlan,
   shortRules,
@@ -370,6 +373,8 @@ import {
   setLastListRows,
   setLaunchPending,
   setLaunchTurn,
+  setSourceTurn,
+  sourceTurn,
   setListCall,
   setListDenied,
   setListDeniedTick,
@@ -834,7 +839,7 @@ export const register: Register = (on, options) => {
         if (plan.full) {
           const reminder = maestro ? maestroPrefsReminder(current.prefs) : sessionPrefsReminder(current.prefs)
           if (reminder !== undefined) texts.push(reminder)
-          texts.push(simpleModelReminder())
+          texts.push(simpleModelReminder(), sourceFirstReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
         } else texts.push(...shortRules(maestro, current.prefs, current.roadmap))
       }
@@ -1194,7 +1199,12 @@ export const register: Register = (on, options) => {
     const byEngine = next.origin.plugin === 'engine'
     if (byEngine) forgetGit()
     try {
-      return await next(e)
+      const result = await next(e)
+      // Une source lue dans le tour (#680) : celle d'un sous-agent compte, un appel refusé ou en échec non.
+      if (byEngine && typeof tool === 'string' && result.deny === undefined && result.isError !== true) {
+        if (readsSource(tool, !(capture && taskWork(capture.source) === 'projet'))) setSourceTurn({ reads: sourceTurn.reads + 1 })
+      }
+      return result
     } finally {
       if (byEngine) forgetGit()
       if (typeof tool === 'string' && tool.startsWith('mcp__ccd_session_mgmt__') && tool !== GET_SESSION_TOOL && tool !== LIST_SESSIONS_TOOL) forgetSessionReads()
@@ -1269,6 +1279,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return next(e)
     if (e.agentId === undefined) {
       setTurnText('')
+      setSourceTurn({ reads: 0 })
       setPlanRefused(new Set())
     }
     if (e.agentId === undefined) {

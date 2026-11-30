@@ -529,6 +529,8 @@ import {
   FINDING_LINE_MAX,
   findingLines,
   findingReminder,
+  sourceClaimReminder,
+  sourceClaims,
   findingsDelta,
   unreadableFindings,
   ledgerFindings,
@@ -2073,6 +2075,12 @@ function rangementNote(c: Capture | undefined, last: string | undefined, active:
  * `update_plan` des nouvelles des enfants, #84), et les outils du tour en cours, ceux de la session seule.
  */
 export let stepList = { planned: false, tools: 0 }
+/** Les lectures de source du tour (#680) : les outils qui ont lu Slack, un email, une plateforme ou un fichier. */
+export let sourceTurn = { reads: 0 }
+/** Écrit `sourceTurn` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setSourceTurn(v: typeof sourceTurn): typeof sourceTurn {
+  return (sourceTurn = v)
+}
 /** Les gestes d'exécution d'un tour de la personne chez Maestro (#250) : redits une fois en fin de tour. */
 export let maestroExec: string[] = []
 /** Écrit `maestroExec` depuis un autre module : un import ne s'écrit pas (#646). */
@@ -2394,6 +2402,8 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   }
   // Une ligne « finding · » illisible (#641) : la session la réécrit ; pur, dans tout projet.
   notes.push(findingReminder(unreadableFindings(last)))
+  // Un envoi ou un état affirmé sans qu'une source ait été lue dans le tour (#680) ; pur, dans tout projet.
+  notes.push(sourceClaimReminder(sourceClaims(last), sourceTurn.reads > 0))
   // La clôture partielle (#245) : finie, sa ligne attend encore un tiers.
   if (settings.capture && c) {
     try {
