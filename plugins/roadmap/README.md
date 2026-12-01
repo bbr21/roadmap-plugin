@@ -895,6 +895,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.324.1 (2026-12-01)** : hooks : un formulaire qui demande de valider ou d'envoyer un brouillon le porte en entier dans l'aperçu, refusé à chaque envoi, en cloud aussi, présenté « À : … », un trait, le texte exact (#681)
 - **0.324.0 (2026-11-30)** : hooks : la règle « Lire la source, jamais la mémoire » dite à chaque message, et rappel de fin de tour quand un envoi ou un état est affirmé sans source lue (#680)
 - **0.323.0 (2026-11-28)** : onboarding, doctor : un jeu de connecteurs claude.ai par projet, coupés par permissions.deny ; Roadmap ne garde que Claude Docs (#672)
 - **0.322.1 (2026-11-27)** : roadmap : un bloc du contexte ajouté à chaque message (heure, réveil, alerte) ne revient entier qu'à son changement ou après un compactage (#676)

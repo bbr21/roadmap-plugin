@@ -1630,16 +1630,11 @@ export function setReportTurn(v: typeof reportTurn): typeof reportTurn {
   return (reportTurn = v)
 }
 
-// #626 : le texte que le modèle principal a écrit depuis le début du tour, et les formulaires de plan déjà refusés une fois (clé : leurs questions).
+// #671 : le texte que le modèle principal a écrit depuis le début du tour (le lien de la planche de maquettes).
 export let turnText = ''
 /** Écrit `turnText` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setTurnText(v: typeof turnText): typeof turnText {
   return (turnText = v)
-}
-export let planRefused = new Set<string>()
-/** Écrit `planRefused` depuis un autre module : un import ne s'écrit pas (#646). */
-export function setPlanRefused(v: typeof planRefused): typeof planRefused {
-  return (planRefused = v)
 }
 
 export const questionsPath = (source: Source) => files(source).open.replace(/[^/]*$/, 'ROADMAP-questions.json')

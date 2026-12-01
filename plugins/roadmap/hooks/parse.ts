@@ -53,7 +53,6 @@ import {
   isAbandoned,
   isDocumentPath,
   isMine,
-  isMockupCall,
   isOverdue,
   isPriority,
   isThirdParty,
@@ -6480,7 +6479,7 @@ function reviewWhere(kind: ProposeKind): string {
 /** La règle fixe du document à lire ou à valider (#587), variante selon la session, en une ligne. */
 export function reviewLinkText(kind: ProposeKind): string {
   return [
-    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider s'écrit aussi en entier dans ton message, juste au-dessus du formulaire, sous un titre « Le plan » ; long, un résumé là et le document entier ouvert à côté du chat (#626).`,
+    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider ou d'envoyer va en entier dans le formulaire même, l'aperçu (\`preview\`) de l'option qui l'envoie ou le valide, visible tant que le formulaire est ouvert, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; sans lui, le plugin refuse le formulaire ; au-dessus, ton message en garde un résumé sous un titre « Le plan » et, long, le document entier ouvert à côté du chat (#626, #681).`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
     reviewWhere(kind),
     "Le volet Fichiers ouvre le Markdown, le xlsx, le PDF et le HTML (matrice #587) ; un format qu'il n'affiche pas (docx, à vérifier) se double d'une version lisible à côté (page HTML, PDF ou Artifact privé) ; une maquette se donne par l'url de `serve.py`. En cloud, le document se publie en Artifact privé (outil `Artifact`) et son lien `https://claude.ai/artifact/…` se donne : un lien GitHub d'un dépôt privé s'ouvre en 404 dans le navigateur de l'app.",
@@ -6595,60 +6594,63 @@ export function plancheReminder(gap: PlancheGap): string {
   return `Plugin roadmap (#671) : tu demandes un choix sur \`${name}\` et il lui manque ${missing.join(' ; ')}. Corrige la page${gap.link ? '' : ' et donne le lien dans ton prochain message'}, sans réécrire celui-ci (règle « Maquettes avant un choix visuel »).`
 }
 
-// #626 (BBR, 2026-11-17, constat #73 : « Le plan de tri Gmail… : je l'applique ? » sans le plan au-dessus) : un
-// formulaire qui demande de valider un plan, un brouillon ou un document que le tour n'a pas montré est refusé une fois.
+// #626 (BBR, 2026-11-17, constat #73 : « Le plan de tri Gmail… : je l'applique ? » sans le plan au-dessus), renforcé par
+// #681 (Life Cowork #96 : « j'envoie ce brouillon ? » passé au renvoi) : un formulaire qui demande de valider ou d'envoyer
+// un plan, un brouillon ou un document porte le texte entier dans l'aperçu (`preview`) de l'option qui l'envoie, sinon il est refusé à chaque envoi.
 const PLAN_OBJECT = /(?<![a-z])(?:plans?|brouillons?|drafts?|documents?|docs?|notes?|e-?mails?|mails?|courriels?|messages?|textes?|specs?|propositions?|programmes?|listes?)(?![a-z])/
 const PLAN_GESTURE =
   /(?<![a-z])(?:valid(?:e|es|er|ez|ation)|appliqu(?:e|es|er|ez)|envoi(?:e|es)|envoyer|envoyez|pos(?:e|es|er|ez)|publi(?:e|es|er|ez)|execut(?:e|es|er|ez)|approuv(?:e|es|er|ez)|go|ok|(?:te|vous) va|feu vert|je lance|on y va)(?![a-z])/
+const APPROVAL_START = /^(?:oui|ok|go|yes|valid\w*|envoi\w*|envoy\w*|appliqu\w*|pos(?:e|es|er|ez)|publi\w*|approuv\w*|je valide|j envoie|je lance|on y va)(?![a-z])/
 
-/** Le formulaire demande-t-il de valider un plan, un brouillon ou un document (#626) ? Un formulaire à aperçus n'en est pas un (#322). */
-export function planAsked(input: unknown): boolean {
-  if (isMockupCall('AskUserQuestion', input)) return false
+/** Le texte, sans accents ni apostrophes courbes, en minuscules (apostrophes en espace). */
+function said(text: unknown): string {
+  return normalizeTitle(typeof text === 'string' ? text : '')
+    .toLowerCase()
+    .replace(/[’']/g, ' ')
+    .trim()
+}
+
+type AskedQuestion = { question?: unknown; header?: unknown; options?: unknown }
+
+/** Les questions du formulaire qui demandent de valider ou d'envoyer un plan, un brouillon ou un document (#626). */
+function planQuestions(input: unknown): AskedQuestion[] {
   const questions = (input as { questions?: unknown } | null | undefined)?.questions
-  if (!Array.isArray(questions)) return false
-  return questions.some(q => {
-    const { question, header } = (q ?? {}) as { question?: unknown; header?: unknown }
-    const said = normalizeTitle(`${typeof question === 'string' ? question : ''} ${typeof header === 'string' ? header : ''}`)
-      .toLowerCase()
-      .replace(/[’']/g, ' ')
-    return PLAN_OBJECT.test(said) && PLAN_GESTURE.test(said)
+  if (!Array.isArray(questions)) return []
+  return questions.filter((q): q is AskedQuestion => {
+    const { question, header } = (q ?? {}) as AskedQuestion
+    const text = said(`${typeof question === 'string' ? question : ''} ${typeof header === 'string' ? header : ''}`)
+    return PLAN_OBJECT.test(text) && PLAN_GESTURE.test(text)
   })
 }
 
-const PLAN_TITLE = /^(?:le plan|le brouillon|le document|la note|l'email|l'e-mail|le message|le texte|la proposition|le programme|the plan)(?![a-z])/
-
-/** Le texte du tour montre-t-il un plan (#626) : un titre « Le plan » (ou brouillon, document…) suivi d'au moins 40 signes. */
-export function planShown(text: string | undefined): boolean {
-  if (typeof text !== 'string' || text.trim() === '') return false
-  let inFence = false
-  let open = false
-  let signs = 0
-  for (const raw of text.split('\n')) {
-    const line = raw.trim()
-    if (/^```/.test(line)) {
-      inFence = !inFence
-      if (open) signs += line.replace(/\s/g, '').length
-      continue
-    }
-    const title = inFence ? undefined : (/^#{1,6}\s+(.+)$/.exec(line)?.[1] ?? /^\*\*([^*]+)\*\*$/.exec(line)?.[1])
-    if (title !== undefined) {
-      if (open && signs >= 40) return true
-      const said = normalizeTitle(title.replace(/\*+/g, ''))
-        .toLowerCase()
-        .replace(/[’]/g, "'")
-        .replace(/[\s:.!?…]+$/, '')
-      open = PLAN_TITLE.test(said)
-      signs = 0
-      continue
-    }
-    if (open) signs += line.replace(/\s/g, '').length
-  }
-  return open && signs >= 40
+/** Le formulaire demande-t-il de valider ou d'envoyer un plan, un brouillon ou un document (#626) ? Les aperçus n'y changent rien (#681). */
+export function planAsked(input: unknown): boolean {
+  return planQuestions(input).length > 0
 }
 
-/** Le refus d'un formulaire qui demande de valider un plan que le tour n'a pas montré (#626), en une ligne. */
-export function planUnshownRefusal(): string {
-  return "Plugin roadmap (#626) : ce formulaire demande de valider un plan, un brouillon ou un document que ton message n'a pas montré. Écris-le d'abord en entier dans ton message, juste au-dessus du formulaire, sous un titre « Le plan » (ou « Le brouillon », « Le document ») ; long, un résumé là et le document entier ouvert à côté du chat (#587 : fichier du projet en local, Artifact privé en cloud). Puis renvoie le formulaire. S'il ne demande de valider ni un plan, ni un brouillon, ni un document, renvoie-le tel quel : il passera."
+/** Le libellé d'une option dit-il oui, envoie, valide, applique… (#681) ? */
+export function approvalOption(label: string): boolean {
+  const text = said(label)
+  return APPROVAL_START.test(text) || PLAN_GESTURE.test(text)
+}
+
+/** Chaque question de plan porte-t-elle son brouillon (#681) : un aperçu d'au moins 40 signes hors espaces, sur l'option qui envoie (sinon n'importe laquelle). */
+export function draftInForm(input: unknown): boolean {
+  return planQuestions(input).every(q => {
+    const options = (Array.isArray(q.options) ? q.options : []).map(o => (o ?? {}) as { label?: unknown; preview?: unknown })
+    const approving = options.filter(o => typeof o.label === 'string' && approvalOption(o.label))
+    return (approving.length > 0 ? approving : options).some(o => typeof o.preview === 'string' && o.preview.replace(/\s/g, '').length >= 40)
+  })
+}
+
+/** Le refus d'un formulaire de plan sans son brouillon dans l'aperçu (#681), en une ligne. */
+export function draftMissingRefusal(): string {
+  return "Plugin roadmap (#626, #681) : ce formulaire demande de valider ou d'envoyer un plan, un brouillon ou un document qu'il ne montre pas. Mets le texte ENTIER du brouillon (plan, document) dans l'aperçu (`preview`) de l'option qui l'envoie ou le valide, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; il reste visible tant que le formulaire est ouvert, et ton message au-dessus peut garder un résumé sous « Le plan ». Puis renvoie le formulaire. Si le formulaire ne demande de valider ni d'envoyer un plan, un brouillon ou un document, reformule-le sans ces mots : sans le brouillon dans l'aperçu, il sera refusé à chaque envoi."
+}
+
+/** Le refus d'un formulaire de plan sans brouillon, ou rien (#681) : une fonction pure, qui vaut aussi en cloud. */
+export function draftGate(input: unknown): { deny: string } | undefined {
+  return planAsked(input) && !draftInForm(input) ? { deny: draftMissingRefusal() } : undefined
 }
 
 /** Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. */
@@ -7225,7 +7227,7 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 export function fixedRulesLine(roadmap: boolean): string {
   const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)']
   if (roadmap) {
-    rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le plan en entier au-dessus du formulaire (#587, #626)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
+    rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le brouillon entier dans l’aperçu (preview) de l’option qui l’envoie (#587, #626, #681)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
   }
   return `Règles fixes du plugin roadmap (données en entier plus haut dans la conversation, valent toujours) : ${rules.join(' ; ')}.`
 }

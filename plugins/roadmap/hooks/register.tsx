@@ -46,9 +46,7 @@ import {
   openingBrand,
   axisOrder,
   proposeTaskText,
-  planAsked,
-  planShown,
-  planUnshownRefusal,
+  draftGate,
   reviewLinkText,
   crossProjectText,
   PANEL_SKILL,
@@ -298,7 +296,6 @@ import {
   perfFlush,
   perfFlushNow,
   perfLoaded,
-  planRefused,
   pollGen,
   pollStartedTick,
   pollTick,
@@ -398,7 +395,6 @@ import {
   setPerfFlush,
   setPerfFlushNow,
   setPerfLoaded,
-  setPlanRefused,
   setPollGen,
   setPollStartedTick,
   setPollTick,
@@ -1105,14 +1101,11 @@ export const register: Register = (on, options) => {
     return next(e)
   })
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return draftGate(e) ?? next(e)
+    // #626, #681 : un plan, un brouillon ou un document à valider se montre dans l'aperçu du formulaire, refusé à chaque envoi sinon.
+    const gate = draftGate(e)
+    if (gate) return gate
     if (fromAgent(e)) return next(e)
-    // #626 : un plan à valider que le tour n'a pas montré ; refusé une fois, renvoyé tel quel il passe.
-    const planKey = JSON.stringify(((e as { questions?: { question?: unknown }[] }).questions ?? []).map(q => q?.question))
-    if (planAsked(e) && !planShown(turnText) && !planRefused.has(planKey)) {
-      planRefused.add(planKey)
-      return { deny: planUnshownRefusal() }
-    }
     // « T'attendent » passe par ce formulaire (#244).
     reportTurn.asked = true
     if (capture && isMockupCall(ASK_TOOL, e)) {
@@ -1263,13 +1256,13 @@ export const register: Register = (on, options) => {
     }
   })
 
-  // #626 : le texte des réponses du modèle principal, gardé pour le tour (les sous-agents n'y comptent pas).
+  // #671 : le texte des réponses du modèle principal, gardé pour le tour (les sous-agents n'y comptent pas).
   on('session.append', { door: 'response' }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     if (e.agentId === undefined) {
       const content = (e as { message?: { content?: unknown } }).message?.content
       const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
-      // Les 60 000 derniers signes suffisent : le plan se montre juste au-dessus du formulaire.
+      // Les 60 000 derniers signes suffisent : le lien de la planche se donne juste avant le formulaire.
       if (texts.length > 0) setTurnText([turnText, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000))
     }
     return next(e)
@@ -1280,7 +1273,6 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       setTurnText('')
       setSourceTurn({ reads: 0 })
-      setPlanRefused(new Set())
     }
     if (e.agentId === undefined) {
       // La fenêtre de tour (#523) : ouverte par le message, ou ici quand aucun message ne l'a précédée ; git se relit.
