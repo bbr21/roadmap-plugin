@@ -681,6 +681,13 @@ remplaçant le précédent (#119) :
   une source pendant le tour, le plugin le rappelle une fois ; dans un projet sans code, lire un
   fichier ne compte pas (le brouillon et le brief sont des fichiers). Cas d'origine : Sharp Cowork
   #608, le 2026-11-30 ([la spec](../../docs/plans/feat-lire-la-source-jamais-la-memoire/spec.md)) ;
+- le tableau avant/après des optimisations (#682, dit à toute session, pas un réglage, redit à
+  chaque message de Bertrand) : toute proposition d'optimisation (media surtout) se montre en un
+  tableau, une ligne par plateforme et une ligne Total ; à gauche l'actuel (budget global, dépense
+  par jour, livraison en % des impressions ou du budget, KPI de l'objectif : CPM, CPC, CPL, ROAS…),
+  à droite les mêmes colonnes en reco (budget, dépense par jour, livraison et KPI estimés) ; sous le
+  tableau, une ligne « Hypothèse » dit d'où vient l'estimation ; les chiffres actuels se lisent sur
+  la plateforme (#680). Exemple : Meta 10 000 $ et 90 % des impressions avant, 13 000 $ et 101 % après ;
 - `autonome` (#77, #105, avec ou sans code, éteint par défaut) : après le cadrage de départ
   (#303, ci-dessous), Claude suit sa recommandation au lieu de poser la question, jusqu'à la
   fusion, sauf un fait nouveau qui change la direction, comme une question d'architecture que le
@@ -895,6 +902,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.324.2 (2026-12-02)** : hooks, tasks : le tableau avant/après des optimisations dit à chaque session (#682), et un commit de roadmap ne porte que sa ligne, par tasks.py commit et son garde-fou (#684)
 - **0.324.1 (2026-12-01)** : hooks : un formulaire qui demande de valider ou d'envoyer un brouillon le porte en entier dans l'aperçu, refusé à chaque envoi, en cloud aussi, présenté « À : … », un trait, le texte exact (#681)
 - **0.324.0 (2026-11-30)** : hooks : la règle « Lire la source, jamais la mémoire » dite à chaque message, et rappel de fin de tour quand un envoi ou un état est affirmé sans source lue (#680)
 - **0.323.0 (2026-11-28)** : onboarding, doctor : un jeu de connecteurs claude.ai par projet, coupés par permissions.deny ; Roadmap ne garde que Claude Docs (#672)

@@ -6892,7 +6892,28 @@ export function sourceFirstReminder(): string {
   return "Lire la source, jamais la mémoire (#680) : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source (Slack, email envoyé, plateforme, fichier sur le disque) avant d'être affirmé ; jamais d'après un brouillon, une note, la mémoire, un résumé ou un brief ; une source lue en partie ne prouve pas une absence ; ce qui n'a pas été lu s'écrit « pas vérifié »."
 }
 
-const SOURCE_CLAIM = /(?<![\p{L}])(?:est\s+parti|est\s+partie|sont\s+partis|sont\s+parties|en\s+pause|envoy[ée]e?s?|actifs?|actives?|d[ée]pens[ée]e?s?|sent|paused|spent)(?![\p{L}])/giu
+/**
+ * Le tableau avant/après des optimisations (#682, BBR, 2026-11-30) : toute proposition d'optimisation, media
+ * surtout, se montre en un tableau, une ligne par plateforme et une ligne Total, l'actuel à gauche, la reco à
+ * droite, et une ligne « Hypothèse » sous le tableau. Les chiffres actuels se lisent sur la plateforme (#680).
+ * Règle fixe, dite à toute session, avec ou sans code, comme #647 et #680.
+ */
+export function optimizationTableText(): string {
+  return (
+    "- **Le tableau avant/après** (règle fixe, avec ou sans code, #682) : toute proposition d'optimisation (media surtout : budget, enchère, répartition, ciblage) se montre en un tableau, une ligne par plateforme et une ligne Total. " +
+    "À gauche, l'actuel : budget global, dépense par jour, livraison (en % des impressions ou du budget prévus) et le KPI de l'objectif (CPM, CPC, CPL, ROAS…) ; à droite, les mêmes colonnes en reco : budget reco, dépense par jour reco, livraison et KPI estimés. " +
+    "Sous le tableau, une ligne « Hypothèse » dit d'où vient l'estimation (rythme des derniers jours, historique de la campagne…). " +
+    "Les chiffres actuels se lisent sur la plateforme (#680) ; ce qui n'a pas été lu s'écrit « pas vérifié » dans sa case. " +
+    "Exemple : `| Plateforme | Budget | Par jour | Livraison | CPM | Budget reco | Par jour reco | Livraison est. | CPM est. |`, la ligne `| Meta | 10 000 $ | … | 90 % des impressions | … | 13 000 $ | … | 101 % | … |`, puis `| Total | … |`, et dessous « Hypothèse : rythme des 7 derniers jours »."
+  )
+}
+
+/** La règle du tableau avant/après, en une ligne, jointe à chaque message que tape la personne (#682). */
+export function optimizationTableReminder(): string {
+  return "Le tableau avant/après (#682) : toute proposition d'optimisation (media surtout) montre un tableau, une ligne par plateforme et une ligne Total ; à gauche l'actuel (budget global, dépense par jour, livraison en % des impressions ou du budget, KPI de l'objectif : CPM, CPC, CPL, ROAS…), à droite les mêmes colonnes en reco (budget reco, dépense par jour reco, livraison et KPI estimés) ; sous le tableau, une ligne « Hypothèse » qui dit d'où vient l'estimation ; les chiffres actuels se lisent sur la plateforme (#680)."
+}
+
+const SOURCE_CLAIM =/(?<![\p{L}])(?:est\s+parti|est\s+partie|sont\s+partis|sont\s+parties|en\s+pause|envoy[ée]e?s?|actifs?|actives?|d[ée]pens[ée]e?s?|sent|paused|spent)(?![\p{L}])/giu
 
 /**
  * Les mots d'affirmation d'un envoi ou d'un état (« envoyé », « est parti », « en pause », « actif », « dépensé »,
@@ -6999,6 +7020,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(cadrageText(prefs.questions))
   lines.push(simpleModelText(prefs.questions))
   lines.push(sourceFirstText())
+  lines.push(optimizationTableText())
   if (prefs.autonome) {
     lines.push(
       "- **Autonome** (avec ou sans code) : " + person() + " veut que le travail avance sans attendre ses réponses, quitte à corriger après. Après le cadrage de départ (ci-dessus), quand ta recommandation est claire, suis-la au lieu de poser la question, jusqu'à la fusion, et dis en une ligne ce que tu as choisi. Plus de question, sauf un fait nouveau qui change la direction ; un choix d'architecture que le cadrage n'a pas vu en est un : un choix qui s'écrirait dans `docs/decisions.md` (un contrat entre composants, comme le format d'un fichier, d'une donnée ou d'une API ; une nouvelle dépendance ou un service ; la vision ou un non-objectif touché). Ce réglage est son autorisation durable de fusionner et de publier : la fusion d'une branche prête, la publication (release d'un plugin, déploiement, push de `main`). Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Lancer une session et archiver gardent le clic de " + person() + " : pose la carte ou le bouton, ne lance ni n'archive toi-même. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
@@ -7041,7 +7063,8 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions.`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
   lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
-  const always = `Allumé ou non, attendent toujours ${p} : le cadrage de départ, un choix sur maquettes, lancer une session et archiver, un message en son nom ou un paiement.`
+  lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
+  const always =`Allumé ou non, attendent toujours ${p} : le cadrage de départ, un choix sur maquettes, lancer une session et archiver, un message en son nom ou un paiement.`
   lines.push(
     prefs.autonome
       ? `- **Autonome** : suis ta recommandation claire sans demander, jusqu'à la fusion et la publication, et dis-le en une ligne ; ne demande ni de fusionner ni de publier ; une question seulement sur un fait nouveau ou un choix d'architecture. ${always}`
@@ -7225,7 +7248,7 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 
 /** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
 export function fixedRulesLine(roadmap: boolean): string {
-  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)']
+  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)']
   if (roadmap) {
     rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le brouillon entier dans l’aperçu (preview) de l’option qui l’envoie (#587, #626, #681)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
   }
@@ -10692,6 +10715,67 @@ export function forbiddenGit(command: string, cwd: string, home: string): GitHit
     if (dest !== undefined) clones.push(dest)
   }
   return line.read ? hits : [...hits, ...looseHits(looseText(command, home), cwd, home)]
+}
+
+/**
+ * Les `git commit` d'une ligne, avec leur dossier et leurs chemins (#684) : un argument qui n'est ni
+ * une option ni la valeur de `-m`, `-F`… est un chemin, tout ce qui suit `--` aussi. Sans chemin, le
+ * commit prend l'index (`staged`). Une ligne lue en partie rend ce qui s'en lit.
+ */
+export function roadmapCommits(command: string, cwd: string, home: string): { dir: string; paths: string[]; staged: boolean }[] {
+  const out: { dir: string; paths: string[]; staged: boolean }[] = []
+  for (const step of shellSteps(command, cwd, home)) {
+    const call = gitCall(step)
+    if (!call || call.sub !== 'commit') continue
+    const paths: string[] = []
+    let rest = false
+    for (let i = 0; i < call.args.length; i++) {
+      const a = call.args[i]!
+      if (rest) paths.push(a)
+      else if (a === '--') rest = true
+      else if (COMMIT_VALUED.has(a)) i++
+      else if (!a.startsWith('-')) paths.push(a)
+    }
+    out.push({ dir: call.dir, paths, staged: paths.length === 0 })
+  }
+  return out
+}
+
+/** Les fichiers de la roadmap, ceux dont un commit entier peut emporter la ligne d'une autre session (#684). */
+const ROADMAP_FILES = /(^|\/)(ROADMAP\.md|ROADMAP-fait\.md|ROADMAP-bilans\.csv)$/
+
+/**
+ * Les numéros de tâche que touche un `git diff --unified=0` (#684), dans les seuls fichiers de la
+ * roadmap : `id:N` des lignes ajoutées ou retirées d'un `.md`, la colonne `id` du CSV. Uniques, triés.
+ */
+export function roadmapDiffIds(diff: string): string[] {
+  const ids = new Set<string>()
+  let file: 'md' | 'csv' | undefined
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      const m = /^diff --git a\/(.*?) b\/(.*)$/.exec(line)
+      const name = m ? [m[2]!, m[1]!].find(n => ROADMAP_FILES.test(n)) : undefined
+      file = name === undefined ? undefined : name.endsWith('.csv') ? 'csv' : 'md'
+      continue
+    }
+    if (file === undefined || line.startsWith('+++') || line.startsWith('---')) continue
+    if (!line.startsWith('+') && !line.startsWith('-')) continue
+    const body = line.slice(1)
+    if (file === 'md') for (const m of body.matchAll(/(?<![\w:-])id:(\d+)\b/g)) ids.add(m[1]!)
+    else {
+      const id = body.split(',')[1]?.trim()
+      if (id !== undefined && /^\d+$/.test(id)) ids.add(id)
+    }
+  }
+  return [...ids].sort((a, b) => Number(a) - Number(b))
+}
+
+/** Le refus d'un commit de roadmap qui emporterait les lignes de plusieurs tâches (#684). */
+export function roadmapCommitText(ids: string[], dir: string): string {
+  return [
+    `Plugin roadmap, garde-fou de la roadmap : ce commit emporterait les changements de plusieurs tâches (${ids.map(i => `#${i}`).join(', ')}) dans ${dir}. \`git commit\` prend le fichier entier : une prise ou une clôture d'une autre session, pas encore commitée, partirait sous ton nom (#684).`,
+    'Committe seulement tes lignes : `python3 <skill tasks>/scripts/tasks.py commit ' + dir + ' --ids <tes numéros> -m "…"` ; il laisse les autres sur le disque, pas commitées. Si toutes ces tâches sont les tiennes, donne-les toutes à `--ids`.',
+  ].join(' ')
 }
 
 /** Le blanc d'une chaîne gardée d'un seul mot par `looseText`, rendu en espace dans les mots de `looseSegments` (#309). */

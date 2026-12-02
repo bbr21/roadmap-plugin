@@ -559,6 +559,9 @@ import {
   wantsBypass,
   isModeRefusal,
   forbiddenGit,
+  roadmapCommits,
+  roadmapDiffIds,
+  roadmapCommitText,
   queuedCommand,
   guardText,
   todaySections,
@@ -2676,6 +2679,28 @@ export async function guardBash($: EngineInterface, command: unknown): Promise<s
     // est partagé, plutôt que laissé passer (relecture de sécurité du 2026-10-29).
     const own = await repoOf($, cwd)
     if (own?.shared) return guardText(hit, own.main, true)
+  }
+  return roadmapCommitGuard($, command, cwd)
+}
+
+/**
+ * #684 : un `git commit` du dossier principal qui emporterait les lignes de plusieurs tâches de la
+ * roadmap est refusé. Un git qui échoue ou tarde laisse passer : il ne bloque pas un commit.
+ */
+async function roadmapCommitGuard($: EngineInterface, command: string, cwd: string): Promise<string | undefined> {
+  try {
+    for (const c of roadmapCommits(command, cwd, (await $.env.get('HOME')) ?? '')) {
+      if (/[$`]/.test(c.dir)) continue
+      const repo = await repoOf($, c.dir)
+      if (!repo || repo.top !== repo.main) continue
+      const args = c.staged ? ['--cached'] : ['HEAD', '--', ...c.paths]
+      const ran = await $.process.run(['git', '--no-optional-locks', '-C', c.dir, 'diff', '--unified=0', '--no-color', '--no-ext-diff', ...args], { timeoutMs: GIT_TIMEOUT_MS })
+      if (ran.exitCode !== 0) continue
+      const ids = roadmapDiffIds(ran.stdout)
+      if (ids.length >= 2) return roadmapCommitText(ids, c.dir)
+    }
+  } catch {
+    // Un git qui bronche ne bloque pas le commit.
   }
   return undefined
 }

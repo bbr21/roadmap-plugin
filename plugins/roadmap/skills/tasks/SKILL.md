@@ -502,9 +502,14 @@ Then:
 
 1. `python3 "<onboarding skill folder>/scripts/onboarding.py" verifier <folder>`
    (« Conforme au format. »).
-2. In a repository: a commit of the roadmap files only (`ROADMAP.md`, `ROADMAP-fait.md`,
-   `ROADMAP-bilans.csv`), on `main` in the main checkout with code, then push. The backup is
-   not committed.
+2. In a repository: a commit of the lines this write changed only, on `main` in the main checkout
+   with code, then push: `python3 <this skill folder>/scripts/tasks.py commit <folder> --ids <the
+   numbers of the report> -m "roadmap: …"` (#684). It commits, in `ROADMAP.md`, `ROADMAP-fait.md` and
+   `ROADMAP-bilans.csv`, only the added or removed lines that carry those numbers, and leaves on disk,
+   uncommitted, what another session changed and has not committed yet (it names them); with none of
+   its lines changed, or another file already staged, it stops and says so. Never `git commit` the
+   whole file: it carries the other sessions' changes, and the plugin's guard refuses it as soon as it
+   touches two task numbers. The backup is not committed.
 3. **The report, under the verdict** (#232, #275). The last block `write` prints, after the
    changed lines, is the report: one bullet per task, `- Roadmap :` first, no glyph, and it goes
    into the answer (ADHD mode, after the verdict) **without rewriting, reordering or summing it

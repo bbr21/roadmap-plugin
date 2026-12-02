@@ -8,6 +8,7 @@ python3 tasks.py match FOLDER --text "…" [--text "…"]
 python3 tasks.py lots FOLDER       (#320 : les tâches ouvertes à verser l'une dans l'autre)
 python3 tasks.py groupes FOLDER    (#438 : les tâches ouvertes d'un même thème à ranger sous une mère)
 python3 tasks.py write FOLDER --operations operations.json [--apply] [--json]
+python3 tasks.py commit FOLDER --ids 448[,450] -m "…"   (#684 : committe les seules lignes de ces numéros)
 
 `write` finit par le compte rendu (#232), en lignes de journal depuis #261 : une puce par tâche, son glyphe devant.
 Une clôture (`done`, `handoff`) d'une ligne cloud ou à PR poste, après l'écriture, « ligne close par Maestro le …, version X.Y.Z »
@@ -2774,6 +2775,135 @@ def migration_prio(ctx):
     return {"operations": operations, "skipped": laissees}
 
 
+FICHIERS_ROADMAP = ("ROADMAP.md", "ROADMAP-fait.md", "ROADMAP-bilans.csv")
+_ID_LIGNE = re.compile(r"(?<![\w:-])id:(\d+)\b")
+
+
+def _git(racine, *args, entree=None, ok=(0,)):
+    """Un appel git dans `racine`, sortie texte brute ; refuse si le code de retour n'est pas dans `ok`."""
+    r = subprocess.run(["git", "-C", racine] + list(args), input=None if entree is None else entree.encode("utf-8"),
+                       capture_output=True)
+    r.stdout, r.stderr = r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+    if r.returncode not in ok:
+        raise Erreur("git %s a échoué : %s" % (" ".join(args[:2]), (r.stderr or r.stdout).strip()))
+    return r
+
+
+def _numero_de_ligne(chemin, ligne):
+    """Le ou les numéros de tâche qu'une ligne porte : `id:N` d'une ligne .md, colonne `id` du CSV (#684)."""
+    if chemin.endswith(".csv"):
+        try:
+            champs = next(csv.reader([ligne.strip("\r\n")]))
+        except (csv.Error, StopIteration):
+            return set()
+        return {champs[1].strip()} if len(champs) > 1 and champs[1].strip().isdigit() else set()
+    return set(_ID_LIGNE.findall(ligne))
+
+
+def _fusion_lignes(chemin, tete, travail, ids):
+    """(contenu fusionné, changements des autres, nombre des nôtres) : de `tete` à `travail`, seuls les changements
+    des lignes de `ids` passent ; `autres` : {numéro ou « sans numéro » : nombre de lignes changées laissées}."""
+    import difflib
+    a, b = tete.splitlines(keepends=True), travail.splitlines(keepends=True)
+    out, autres, nous = [], {}, 0
+
+    def a_nous(ligne, bloc_nous=False):
+        # une ligne vide d'un bloc changé qui porte nos lignes les suit : sinon elle ne serait jamais committée
+        return bool(_numero_de_ligne(chemin, ligne) & ids) or (bloc_nous and not ligne.strip())
+
+    def laisse(ligne):
+        for n in sorted(_numero_de_ligne(chemin, ligne)) or ["sans numéro"]:
+            autres[n] = autres.get(n, 0) + 1
+
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.extend(a[i1:i2])
+            continue
+        bloc = any(_numero_de_ligne(chemin, x) & ids for x in a[i1:i2] + b[j1:j2])
+        for ligne in a[i1:i2]:
+            if a_nous(ligne, bloc):
+                nous += 1
+            else:
+                out.append(ligne)
+                laisse(ligne)
+        for ligne in b[j1:j2]:
+            if a_nous(ligne, bloc):
+                out.append(ligne)
+                nous += 1
+            else:
+                laisse(ligne)
+    return "".join(out), autres, nous
+
+
+def _lignes(n):
+    return "%d ligne%s" % (n, "s" if n > 1 else "")
+
+
+def _liste_autres(autres):
+    def cle(n):
+        return (n == "sans numéro", int(n) if n.isdigit() else 0)
+    return ", ".join(("#%s" % n if n.isdigit() else n) + " (%s)" % _lignes(autres[n]) for n in sorted(autres, key=cle))
+
+
+def commit_lignes(dossier, ids, message):
+    """Committe, dans les fichiers de roadmap du dossier, les seules lignes changées qui portent `ids` (#684) :
+    le reste part tel qu'il est dans HEAD, les changements des autres lignes restent sur le disque, nommés au compte rendu.
+    Écrit l'index sans toucher au dossier de travail ; ne pousse pas."""
+    ids = {str(i) for i in ids}
+    if not ids or not all(i.isdigit() for i in ids):
+        raise Erreur("commit : --ids attend des numéros de tâche (448 ou 448,450)")
+    if not message or not message.strip():
+        raise Erreur("commit : -m attend un message")
+    racine = _git(dossier, "rev-parse", "--show-toplevel").stdout.strip()
+    pas_de_tete = _git(racine, "rev-parse", "--verify", "-q", "HEAD", ok=(0, 1)).returncode != 0
+    if pas_de_tete:
+        noms = _git(racine, "ls-files", "-z").stdout
+    else:
+        noms = _git(racine, "diff", "HEAD", "--name-only", "-z").stdout
+    noms += _git(racine, "ls-files", "--others", "--exclude-standard", "-z").stdout
+    fichiers = sorted({n for n in noms.split("\0") if n and os.path.basename(n) in FICHIERS_ROADMAP})
+    indexes = [n for n in _git(racine, "diff", "--cached", "--name-only", "-z").stdout.split("\0")
+               if n and os.path.basename(n) not in FICHIERS_ROADMAP]
+    if indexes:
+        raise Erreur("l'index contient déjà d'autres fichiers (%s) : rien n'a été committé" % ", ".join(indexes))
+    plans, autres_tot, nous_tot = [], {}, 0
+    for chemin in fichiers:
+        tete = "" if pas_de_tete else _git(racine, "show", "HEAD:" + chemin, ok=(0, 128)).stdout
+        try:
+            with open(os.path.join(racine, chemin), encoding="utf-8", newline="") as f:
+                travail = f.read()
+        except FileNotFoundError:
+            travail = ""
+        contenu, autres, nous = _fusion_lignes(chemin, tete, travail, ids)
+        for n, k in autres.items():
+            autres_tot[n] = autres_tot.get(n, 0) + k
+        if nous:
+            nous_tot += nous
+            plans.append((chemin, contenu))
+    etiquette = ", ".join("#" + i for i in sorted(ids, key=int))
+    if not plans:
+        reste = " ; autres changements : " + _liste_autres(autres_tot) if autres_tot else ""
+        raise Erreur("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s" % (etiquette, reste))
+    for chemin, contenu in plans:
+        sha = _git(racine, "hash-object", "-w", "--stdin", entree=contenu).stdout.strip()
+        ls = _git(racine, "ls-files", "-s", "--", chemin).stdout.split()
+        mode = ls[0] if ls else "100644"
+        _git(racine, "update-index", "--add", "--cacheinfo", "%s,%s,%s" % (mode, sha, chemin))
+    # Un fichier de roadmap indexé par une autre session, sans ligne à nous, revient à HEAD dans l'index : il ne part pas.
+    deja = {n for n in _git(racine, "diff", "--cached", "--name-only", "-z").stdout.split("\0") if n}
+    for chemin in sorted(deja - {c for c, _ in plans}):
+        if pas_de_tete:
+            _git(racine, "rm", "-q", "--cached", "--", chemin)
+        else:
+            _git(racine, "reset", "-q", "HEAD", "--", chemin)
+    _git(racine, "commit", "-q", "-m", message)
+    court = _git(racine, "rev-parse", "--short", "HEAD").stdout.strip()
+    rapport = "Commit %s : %s (%s)." % (court, etiquette, _lignes(nous_tot))
+    if autres_tot:
+        rapport += " Laissé hors du commit, pas commité : %s." % _liste_autres(autres_tot)
+    return rapport
+
+
 def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(prog="tasks.py", description="Tenir la roadmap au quotidien (#158).")
@@ -2798,6 +2928,10 @@ def main(argv=None):
     e.add_argument("--operations", required=True)
     e.add_argument("--apply", dest="appliquer", action="store_true")
     e.add_argument("--json", dest="en_json", action="store_true", help="the bilan and its report as JSON")
+    k = sous.add_parser("commit", help="commit only the roadmap lines that carry the given task ids (#684)")
+    k.add_argument("dossier")
+    k.add_argument("--ids", action="append", required=True, help="task numbers, 448 or 448,450; repeat it")
+    k.add_argument("-m", dest="message", required=True)
     for s in (c, r, lo, gr, m, e):
         s.add_argument("--day", dest="jour", help="YYYY-MM-DD (today by default)")
         s.add_argument("--perso", default="~/.claude/roadmap-perso.json", help=argparse.SUPPRESS)
@@ -2805,6 +2939,8 @@ def main(argv=None):
     try:
         if args.commande == "context":
             print(json.dumps(contexte(args.dossier, args.jour, args.perso), ensure_ascii=False, indent=2))
+        elif args.commande == "commit":
+            print(commit_lignes(args.dossier, [x.strip() for v in args.ids for x in v.split(",") if x.strip()], args.message))
         elif args.commande == "lots":
             print(json.dumps({"questions": lots(contexte(args.dossier, args.jour, args.perso))}, ensure_ascii=False, indent=2))
         elif args.commande == "groupes":
