@@ -654,6 +654,21 @@ otherwise they see an empty worktree.
     `list_events`), then remind them in one line, with the link, without asking the question
     again, on a turn they start, or on wake-up if it is not already asked and unanswered (#133,
     #151);
+  - **to put to sleep** (#678): waiting for the person's answer for 1 h (`SLEEP_AFTER_MS`), its question or its last
+    message, with a resume point its session wrote when asking (the `**Point de reprise**` block the Maestro clause
+    asks for, kept by the plugin under `resume-point:<project>#<id>`, or the question alone). Its cache is gone: an
+    answer given there would reread its whole conversation at full price (150 to 300 k tokens). Archive it
+    (`archive_session`, its id in parentheses; reversible by `unarchive_session`), write nothing to it (a message
+    would wake it), and tell the person in one line that it sleeps and that its answer is given to you. At their
+    answer, relaunch the line with a card « #N · <nom> », the person's answer in the brief under « Réponse de
+    <la personne> : … »: the plugin adds « Point de reprise de ta session d'avant (#678) » after its `---`. The
+    archived sleeper is not a lost child (#124): its line stays open, without a word. On the Mac this frees its memory
+    and one of the 6 live session slots. The alert comes at your next turn: nothing wakes you at the hour.
+    **In the cloud**, `suivi_cloud.py` marks an « attend une réponse » older than 1 h « en sommeil possible (point de
+    reprise : oui | non) »: tell the person to answer you, then relaunch a cloud card on the same branch (#629), the
+    resume point reread in the PR comment and copied by you into the brief with the answer (a PR's text never goes
+    into a card on its own, #496); the new session archives the old one itself (`docs/session-cloud.md`, « Le point
+    de reprise »). Without a resume point (« non »), relaunch from the PR and its last report.
   - **silent** for 15 min (its step, or « état inconnu »): write to it **once** (`SendMessage` to
     its id) « où en es-tu, qu'est-ce qui te bloque, de quoi as-tu besoin ? », without telling the
     person (its answer arrives at the end of its turn, #133); still at the same point afterwards,

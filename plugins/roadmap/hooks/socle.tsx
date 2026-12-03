@@ -103,6 +103,8 @@ import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThres
 import type { CompactRole } from './compactage'
 import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, withoutGardien } from './gardien'
 import { openControl } from './controle'
+import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
+import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
 import { openSettings, prefsFile, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
@@ -4539,8 +4541,10 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
       // roadmap illisible : les nouvelles d'avant, sans la clôture partielle
     }
   }
+  // #678 : le point de reprise de chaque enfant au repos ou qui a posé une question, pour le mettre en sommeil à 1 h d'attente.
+  const points = await restingPoints($, children, statuses)
   // #366 (reste) : une session « Tester #N » qui traîne ne fait pas de nouvelle « prête » ni « silencieuse ».
-  const alerts = withoutTests(childAlerts({ children: withoutGardien(children), statuses, finished, alerted, now: await $.clock.now(), lines: openLines, me }), testsUnder(rows, publishedTests))
+  const alerts = withoutTests(childAlerts({ children: withoutGardien(children), statuses, finished, alerted, now: await $.clock.now(), lines: openLines, me, points: points.alive }), testsUnder(rows, publishedTests))
   // Les relances de cette fois s'ajoutent, avec l'étape de l'enfant ; un enfant qui n'est plus listé sort.
   const next: Record<string, ChildRelaunch> = {}
   for (const child of children) if (alerted[child.id] !== undefined) next[child.id] = alerted[child.id] as ChildRelaunch
@@ -4550,9 +4554,41 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   } else if (JSON.stringify(next) !== JSON.stringify(alerted)) {
     await storeSet($, alertedKey, next)
   }
-  const lost = await archivedOpen($, archived, lines).catch(() => [])
+  const lost = await archivedOpen($, archived, lines, points.of).catch(() => [])
   const text = [childAlertText(alerts), archivedOpenText(lost)].filter((t): t is string => t !== undefined).join('\n\n')
   return text === '' ? undefined : text
+}
+
+/**
+ * #678 : le point de reprise de chaque enfant à titre « #N · … » qui attend la personne (au repos, ou avec une question
+ * notée), lu au store par projet et tâche ; seul celui que cette session a écrit (`session` = l'enfant) compte. Le projet
+ * ne se lit que s'il y a un enfant à regarder. Un store illisible : aucun point, l'alerte d'avant. `alive` : ce que juge
+ * `childAlerts` ; `of` : le point de n'importe quel enfant, archivé compris, pour le filet de #124.
+ */
+async function restingPoints($: EngineInterface, children: readonly ChildRow[], statuses: Readonly<Record<string, ChildStatus | undefined>>): Promise<{ alive: Record<string, { at: number; question: string }>; of: (child: ChildRow) => Promise<ResumePoint | undefined> }> {
+  const alive: Record<string, { at: number; question: string }> = {}
+  let project: Promise<string | undefined> | undefined
+  const of = async (child: ChildRow): Promise<ResumePoint | undefined> => {
+    try {
+      const n = sessionTitleId(child.title)
+      if (n === undefined) return undefined
+      project ??= sourceNow($).then(source => source?.name)
+      const name = await project
+      if (name === undefined) return undefined
+      const point = readResumePoint(await storeGet($, resumePointKey(name, n)))
+      return point && point.session === child.id ? point : undefined
+    } catch {
+      return undefined
+    }
+  }
+  await Promise.all(
+    children.map(async child => {
+      if (child.running && statuses[child.id]?.question === undefined) return
+      const point = await of(child)
+      if (point) alive[child.id] = { at: point.at, question: point.question }
+    }),
+  )
+  return { alive, of }
 }
 
 /**
@@ -4561,7 +4597,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
  * de l'enfant a pu partir avec l'archivage, sa branche reste). Hors du projet de Maestro : rien. Une
  * récurrente garde sa ligne ouverte (#602) : une occurrence close depuis le lancement de la session l'écarte.
  */
-async function archivedOpen($: EngineInterface, archived: readonly ChildRow[], lines: () => Promise<ParentLines | undefined>): Promise<ArchivedOpen[]> {
+async function archivedOpen($: EngineInterface, archived: readonly ChildRow[], lines: () => Promise<ParentLines | undefined>, pointOf: (child: ChildRow) => Promise<ResumePoint | undefined>): Promise<ArchivedOpen[]> {
   if (archived.length === 0) return []
   const known = await lines()
   if (!known) return []
@@ -4571,6 +4607,8 @@ async function archivedOpen($: EngineInterface, archived: readonly ChildRow[], l
     const n = sessionTitleId(child.title)
     const cwd = child.cwd
     if (!n || !known.open.has(n) || known.done.has(n) || !cwd || !known.match.some(prefix => cwd.startsWith(prefix))) continue
+    // #678 : une session mise en sommeil (archivée avec son point de reprise) n'est pas perdue : sa tâche reprend à la réponse.
+    if ((await pointOf(child)) !== undefined) continue
     // #602 : une récurrente garde sa ligne ouverte ; l'occurrence cochée depuis le lancement de la session la clôt.
     const faits = known.occurrences?.get(n)
     if (faits !== undefined) {
@@ -7976,17 +8014,22 @@ async function treeFor($: EngineInterface, source: Source, task: Task): Promise<
 export async function withTree($: EngineInterface, e: unknown): Promise<unknown> {
   const card = e as { title?: unknown; prompt?: unknown }
   const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
-  if (id === undefined || typeof card.prompt !== 'string' || (card.prompt.includes(TREE_MARK) && card.prompt.includes(FOLDER_MARK))) return e
+  if (id === undefined || typeof card.prompt !== 'string') return e
+  const done = card.prompt.includes(TREE_MARK) && card.prompt.includes(FOLDER_MARK)
+  if (done && card.prompt.includes(RESUME_MARK)) return e
   try {
     const source = await sourceNow($)
     if (!source) return e
-    const { open, done } = files(source)
-    const tasks = [open, done].map(async (p, i) => load($, p, i === 0 ? 'ROADMAP.md' : 'ROADMAP-fait.md'))
+    const { open, done: doneFile } = files(source)
+    const tasks = [open, doneFile].map(async (p, i) => load($, p, i === 0 ? 'ROADMAP.md' : 'ROADMAP-fait.md'))
     const task = (await Promise.all(tasks)).flatMap(t => (typeof t === 'string' ? [] : t)).find(t => t.id === id)
     if (!task) return e
     // #301 : le dossier, puis l'arbre ; chacun seulement s'il manque à la carte.
     const withFolder = card.prompt.includes(FOLDER_MARK) ? card.prompt : withFolderContext(card.prompt, await folderFor($, source))
-    const prompt = card.prompt.includes(TREE_MARK) ? withFolder : withTreeContext(withFolder, await treeFor($, source, task))
+    const withBranches = card.prompt.includes(TREE_MARK) ? withFolder : withTreeContext(withFolder, await treeFor($, source, task))
+    // #678 : la tâche dont la session dort reprend d'un point de reprise court, joint après le `---` du brief.
+    const point = card.prompt.includes(RESUME_MARK) ? undefined : readResumePoint(await storeGet($, resumePointKey(source.name, id)).catch(() => undefined))
+    const prompt = point ? withResumeBlock(withBranches, resumeBriefBlock(point, await $.clock.now())) : withBranches
     return prompt === card.prompt ? e : { ...(e as object), prompt }
   } catch {
     return e
@@ -8712,6 +8755,38 @@ export async function noteAwaitsPerson($: EngineInterface, answer: string | unde
     await storeSet($, key, { why, at: await $.clock.now() })
   } catch {
     // stockage indisponible : le repère reste tel quel, l'archivage d'office se décidera sans lui
+  }
+}
+
+/**
+ * #678 : la session d'une tâche (titre « #N · … ») garde au store le point de reprise de son message qui attend la personne :
+ * quand une heure passe sans réponse, Maestro la met en sommeil (l'archive) et une session neuve repart de ce point au lieu
+ * de relire toute la conversation. `awaits` (décidé par l'appelant : `awaitsPerson`, ou l'appel du formulaire) l'écrit, la
+ * clé par projet et tâche ; sinon un tour qui n'attend rien la retire. Une écriture identique ne se refait pas (`at` garde
+ * l'heure de la première question). Une session sans titre de tâche ou sans projet n'écrit rien. Ne lève jamais.
+ */
+export async function noteResumePoint($: EngineInterface, text: string | undefined, awaits: boolean, fallback?: string): Promise<void> {
+  try {
+    const own = await readOwnSession($)
+    const taskId = sessionTitleId(own.title)
+    if (own.id === undefined || taskId === undefined) return
+    const source = await sourceNow($)
+    if (!source) return
+    const key = resumePointKey(source.name, taskId)
+    const held = await storeGet($, key).catch(() => undefined)
+    if (!awaits) {
+      if (held !== undefined && held !== null && (typeof held !== 'object' || Object.keys(held).length > 0)) await storeDelete($, key)
+      return
+    }
+    const parsed = resumePointOf(text, fallback)
+    if (!parsed) return
+    const where = parsed.where ?? (await $.session.cwd())
+    const point = { question: parsed.question, ...(where ? { where } : {}), ...(parsed.next ? { next: parsed.next } : {}) }
+    const old = readResumePoint(held)
+    if (old && old.session === own.id && old.question === point.question && old.where === point.where && old.next === point.next) return
+    await storeSet($, key, { ...point, at: await $.clock.now(), session: own.id })
+  } catch {
+    // stockage ou horloge indisponibles : le point reste tel quel, Maestro jugera sans lui
   }
 }
 

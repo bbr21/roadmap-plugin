@@ -32,6 +32,7 @@ import {
   startPrefsKind,
   startSessionId,
 } from './reprise'
+import { awaitedQuestion } from './sommeil'
 import { gardienBandRow, gardienDeliveryNote, isGardienSession } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
@@ -347,6 +348,7 @@ import {
   saveChanges,
   saveEndFiche,
   noteAwaitsPerson,
+  noteResumePoint,
   savePitches,
   saveWhys,
   sendLaunch,
@@ -1129,6 +1131,8 @@ export const register: Register = (on, options) => {
     const first = (e as { questions?: { question?: unknown }[] }).questions?.[0]?.question
     const text = clip(typeof first === 'string' ? first : '', 160)
     await noteChild($, (s, now) => ({ ...s, question: { text, since: now } }))
+    // #678 : le formulaire attend la personne au milieu du tour : son point de reprise s'écrit maintenant.
+    await noteResumePoint($, turnText, true, typeof first === 'string' ? first : undefined)
     // La question attend dans un transcript que Bertrand ne regarde pas : Maestro l'apprend tout de suite (#131).
     await tellMaestro($, childWake({ question: text }))
     const asked = await timingNow($)
@@ -1371,6 +1375,11 @@ export const register: Register = (on, options) => {
     if (!e.isAborted) await saveEndFiche($, e.answer)
     // #674 : son dernier message attend-il la personne ? Le repère garde la session ouverte à une clôture (le Stop relancé, #307, compris).
     if (!e.isAborted) await noteAwaitsPerson($, e.answer, wakeBox.ask, stopTurn.id === e.turnId ? stopTurn.awaits : undefined)
+    // #678 : et, pour une session de tâche, le point de reprise de ce message, que Maestro lira si la réponse tarde plus d'une heure.
+    if (!e.isAborted) {
+      const why = awaitsPerson(e.answer, wakeBox.ask) ?? (stopTurn.id === e.turnId ? stopTurn.awaits : undefined)
+      await noteResumePoint($, e.answer, why !== undefined, awaitedQuestion(e.answer, wakeBox.ask) ?? why)
+    }
     // Et ce qu'elle va lancer, pour la fiche d'une tâche à lancer (#341).
     if (!e.isAborted) await savePitches($, e.answer)
     // Et la fiche de « why N », pour la carte « Pourquoi » de la fiche de sa tâche (#535).

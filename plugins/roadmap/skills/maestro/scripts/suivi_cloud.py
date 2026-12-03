@@ -26,6 +26,10 @@ la PR ou mot du compte rendu, contrôles rouges ou en cours exceptés) dont le d
 porte `pret_depuis` (la date ISO de ce commentaire, None sinon) et le texte dit « prête depuis 3 h » (heures sous
 48 h, puis « depuis 2 j ») ; le « maintenant » s'injecte (`suivre(maintenant=)`, `ligne_texte(t, maintenant)`).
 
+#678 (sommeil d'une session qui attend) : une PR « attend une réponse » depuis plus d'une heure se dit « en sommeil
+possible (point de reprise : oui) » ou « … : non) » ; le JSON porte `sommeil: True` et `reprise` (le bloc
+`**Point de reprise**` du compte rendu, lu par `point_de_reprise`, s'y trouve ou non).
+
   python3 suivi_cloud.py DEPOT [--json]
 
 Lit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) et lance `gh pr list --head <branche> --state all --json …`
@@ -90,6 +94,12 @@ PRETE_APRES_S = 2 * 3600  # une prête plus vieille que ça dit son âge (#621)
 CHAMPS_TITRES = "headRefName,title,state,createdAt,isCrossRepository"
 CHAMPS_OUVERTES = "number,url,title,headRefName,state,isDraft,createdAt,comments,author,isCrossRepository"
 ADOPTION_S = 7 * 24 * 3600
+SOMMEIL_APRES = 3600  # une PR « attend une réponse » depuis plus d'une heure peut s'endormir (#678)
+# #678 : le bloc « Point de reprise » d'un compte rendu, jumeau de `resumePointOf` (hooks/sommeil.ts).
+TETE_REPRISE = re.compile(r"^[\s>*_#-]*point de reprise[\s*_:]*$", re.I)
+PUCE_REPRISE = re.compile(r"^[\s>]*[-*•]\s*[*_]*\s*([^:]+?)\s*[*_]*\s*:\s*[*_]*\s*(.*?)\s*$")
+CLES_REPRISE = {"question": "question", "où": "ou", "ou": "ou", "branche": "ou", "dossier": "ou",
+                "ensuite": "ensuite", "étape suivante": "ensuite", "etape suivante": "ensuite"}
 # #573 : le store du plugin, un fichier par copie (`roadmap_<source>.json`), et la clé de son index des sessions du Mac.
 STORE = os.path.expanduser("~/.claude/plugins/store")
 INDEX_SESSIONS = "task-session-ids"
@@ -273,6 +283,30 @@ def mot_du_compte_rendu(corps):
     return trouve
 
 
+def point_de_reprise(corps):
+    """Le bloc `**Point de reprise**` d'un commentaire de PR (#678) : une ligne « Point de reprise » (Markdown, `>` et
+    deux-points tolérés), puis des puces « Question : », « Où : » / « Branche : » / « Dossier : », « Ensuite : » /
+    « Étape suivante : » (casse libre). Le bloc s'arrête à la première ligne ni puce ni vide après les puces. Rend
+    `{"question", "ou", "ensuite"}` des seules clés trouvées, ou None sans bloc ou sans question."""
+    trouve, dans_bloc, puces = {}, False, False
+    for ligne in (corps or "").splitlines():
+        if not dans_bloc:
+            dans_bloc = bool(TETE_REPRISE.match(ligne))
+            continue
+        if not ligne.strip(" >"):
+            continue
+        m = PUCE_REPRISE.match(ligne)
+        if not m:
+            if puces:
+                break
+            continue
+        puces = True
+        cle = CLES_REPRISE.get(m.group(1).strip().lower())
+        if cle and m.group(2) and cle not in trouve:
+            trouve[cle] = m.group(2)
+    return trouve if trouve.get("question") else None
+
+
 def _comptes_rendus(pr):
     """Les commentaires de l'auteur de la PR (le compte par lequel la session pousse), hors Maestro, dans l'ordre. Seul
     l'auteur parle pour la session : le commentaire d'un tiers ne passe pas pour son compte rendu."""
@@ -332,8 +366,13 @@ def etat_pr(prs):
     if statut == "OPEN" and etat not in ("rouges", "en cours") and (
             etat == "prête" or (commentaires and mot_du_compte_rendu(commentaires[-1].get("body")) == "prête")):
         pret = _pret_depuis(commentaires)
+    # #678 : la date du compte rendu « attend une réponse » et son point de reprise ; `suivre` en tire le sommeil.
+    attend = None
+    if statut == "OPEN" and etat == "attend une réponse":
+        attend = {"depuis": commentaires[-1].get("createdAt"),
+                  "reprise": point_de_reprise(commentaires[-1].get("body")) is not None}
     return {"etat": etat, "url": pr.get("url"), "numero": pr.get("number"), "depuis": pr.get("createdAt"), "dit": dit,
-            "findings": findings, "pret_depuis": pret}
+            "findings": findings, "pret_depuis": pret, "attend": attend}
 
 
 # Le cloud a calé (#416) : la session se dit bloquée par sa VM (environnement, quota, outil absent, réseau), pas
@@ -487,6 +526,15 @@ def _age_prete(pret_depuis, maintenant):
     return pret_depuis if quand is not None and maintenant - quand >= PRETE_APRES_S else None
 
 
+def _sommeil(t, maintenant):
+    """#678 : retire `attend` de l'entrée et, si le compte rendu « attend une réponse » a plus d'une heure, pose
+    `sommeil: True` et `reprise` (le point de reprise s'y trouve-t-il)."""
+    attend = t.pop("attend", None)
+    quand = _date(attend["depuis"]) if attend else None
+    if quand is not None and maintenant - quand > SOMMEIL_APRES:
+        t["sommeil"], t["reprise"] = True, attend["reprise"]
+
+
 def _orpheline(p, maintenant):
     """L'entrée d'une PR ouverte sans ligne : son dernier compte rendu dit un état, sinon None (#621). `id` est None."""
     commentaires = _comptes_rendus(p)
@@ -497,7 +545,10 @@ def _orpheline(p, maintenant):
          "etat": mot, "url": p.get("url"), "numero": p.get("number"), "depuis": p.get("createdAt"),
          "dit": premiere_phrase(commentaires[-1].get("body")),
          "findings": len({f["brut"] for c in commentaires for f in lire_findings(c.get("body"))}),
-         "pret_depuis": _pret_depuis(commentaires) if mot == "prête" else None}
+         "pret_depuis": _pret_depuis(commentaires) if mot == "prête" else None, "attend": None}
+    if mot == "attend une réponse":
+        t["attend"] = {"depuis": commentaires[-1].get("createdAt"),
+                       "reprise": point_de_reprise(commentaires[-1].get("body")) is not None}
     t["mot"], t["detail"] = mot_pr(mot)
     return t
 
@@ -546,6 +597,7 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
         t["releve"] = t["numero"] in relevees
         t["mot"], t["detail"] = mot_pr(t["etat"])
         t["pret_depuis"] = _age_prete(t.get("pret_depuis"), quand)
+        _sommeil(t, quand)
         rendu.append(t)
     if ouvertes:
         suivies = {t["branche"] for t in rendu} | branches_prises(texte)
@@ -561,6 +613,7 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
                 if titre_id(p.get("title")) in tenues or titre_id(p.get("title")) in vues:
                     continue  # la tâche d'une session du Mac (#573) ou d'une ligne cloud suivie : pas « sans ligne »
                 t["pret_depuis"] = _age_prete(t["pret_depuis"], quand)
+                _sommeil(t, quand)
                 rendu.append(t)
     return rendu
 
@@ -574,11 +627,18 @@ def _depuis(pret_depuis, maintenant):
     return " depuis %d h" % (s // 3600) if s < 48 * 3600 else " depuis %d j" % (s // 86400)
 
 
+def _texte_sommeil(t):
+    """« en sommeil possible (point de reprise : oui) » (#678)."""
+    return "en sommeil possible (point de reprise : %s)" % ("oui" if t.get("reprise") else "non")
+
+
 def ligne_texte(t, maintenant=None):
     """La ligne texte d'une entrée ; `maintenant` (secondes) sert à l'âge d'une prête (#621), l'heure courante sinon."""
     age = _depuis(t.get("pret_depuis"), maintenant)
     if t.get("orpheline"):
         parts = ["PR %s sans ligne" % t["numero"], (t["mot"] + age) if t["mot"] == "prête" else t["mot"], t["detail"]]
+        if t.get("sommeil"):
+            parts.append(_texte_sommeil(t))
         if t["dit"]:
             parts.append("« %s »" % t["dit"])
         if t.get("findings"):
@@ -593,6 +653,8 @@ def ligne_texte(t, maintenant=None):
     parts += [mot, detail]
     if age and t["etat"] != "fusionnée":
         parts.append("prête" + age)
+    if t.get("sommeil"):
+        parts.append(_texte_sommeil(t))
     if t["etat"] not in ("aucune", "inconnu"):
         if t["dit"]:
             parts.append("« %s »" % t["dit"])

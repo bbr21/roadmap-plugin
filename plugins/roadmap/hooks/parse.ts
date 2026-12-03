@@ -84,6 +84,7 @@ import {
   unlocksOf,
   waitDays,
 } from './lecture'
+import { SLEEP_AFTER_MS } from './sommeil'
 import type {
   BackgroundWork,
   Bilan,
@@ -2342,6 +2343,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
       `- ${maestroAutonome()}`,
       `- ${MAESTRO_CADRAGE}`,
       '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à clore », « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
+      '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : …`, `- Où : <dossier ou document>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
       `- ${maestroMockups('à côté du document')}`,
       `- ${reviewLinkChild()}`,
       '- Ne coche pas ta ligne : Maestro la coche, avec son bilan. Ton dernier compte rendu dit ce qui a été fait et le souci rencontré.',
@@ -2360,6 +2362,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
     `- ${maestroAutonome()}`,
     `- ${MAESTRO_CADRAGE}`,
     '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à fusionner (tests : …) », « attend le simulateur », « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
+    '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : …`, `- Où : <branche ou dossier>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
     '- Maestro peut te demander de mettre ta branche à jour après une autre fusion : merge de main dans ta branche, jamais de rebase d\'une branche poussée.',
     `- ${maestroMockups('dans le dossier du chantier, `docs/plans/<type>-<slug>/maquettes.html`')}`,
     `- ${reviewLinkChild()}`,
@@ -3389,7 +3392,7 @@ export function archivedOpenText(list: readonly ArchivedOpen[]): string | undefi
 
 /** Un enfant que le parent doit voir : à archiver, sa question qui attend Bertrand, prêt, ou silencieux. */
 export type ChildAlert = {
-  kind: 'archive' | 'question' | 'partial' | 'ready' | 'silent'
+  kind: 'archive' | 'sleep' | 'question' | 'partial' | 'ready' | 'silent'
   child: ChildRow
   /** Sa ligne `#N` encore ouverte (#245), et le tiers qu'elle attend. */
   line?: { id: string; tiers?: string }
@@ -3407,7 +3410,7 @@ export type ChildAlert = {
 /** Une relance faite par le parent : l'attente relancée (`lastActivityAt`) et l'étape de l'enfant à ce moment. */
 export type ChildRelaunch = { at: number; step?: string }
 
-const ALERT_ORDER: readonly ChildAlert['kind'][] = ['archive', 'question', 'partial', 'ready', 'silent']
+const ALERT_ORDER: readonly ChildAlert['kind'][] = ['archive', 'sleep', 'question', 'partial', 'ready', 'silent']
 
 /**
  * Les enfants qui coincent ou sont finis, rien pour ceux qui avancent : fini vérifié, à archiver tout
@@ -3424,6 +3427,8 @@ export function childAlerts(o: {
   /** La ligne `#N` de chaque enfant quand elle est encore ouverte (#245), avec son `attend:`. */
   lines?: Readonly<Record<string, { id: string; attend?: string } | undefined>>
   me?: readonly string[]
+  /** #678 : le point de reprise de chaque enfant qui en a un (`session` = lui), pour le mettre en sommeil à 1 h d'attente. */
+  points?: Readonly<Record<string, { at: number; question: string } | undefined>>
 }): ChildAlert[] {
   const out: ChildAlert[] = []
   for (const child of o.children) {
@@ -3438,9 +3443,13 @@ export function childAlerts(o: {
     const base = { child, relaunched, answered: relaunched && last?.at !== child.lastActivityAt, ...(step ? { step } : {}) }
     const finished = o.finished[child.id]
     const question = liveQuestion(status, child)
+    const point = o.points?.[child.id]
     if (finished?.ok) {
       // Épinglé, archive_session le refuse : le reproposer à chaque message ne sert à rien (#90).
       if (!child.pinned) out.push({ ...base, kind: 'archive', since: idle })
+    } else if (point !== undefined && !child.pinned && ((question !== undefined && o.now - question.since >= SLEEP_AFTER_MS) || (question === undefined && !child.running && o.now - Math.max(child.lastActivityAt, point.at) >= SLEEP_AFTER_MS))) {
+      // #678 : il attend la personne depuis 1 h avec son point de reprise : son cache est froid, il dort (Maestro l'archive).
+      out.push({ ...base, kind: 'sleep', since: o.now - (question?.since ?? Math.max(child.lastActivityAt, point.at)), question: point.question })
     } else if (question) {
       const waited = o.now - question.since
       if (waited >= STUCK_MS) out.push({ ...base, kind: 'question', since: waited, question: question.text })
@@ -3489,6 +3498,7 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
     ...rest.map(a => {
       const name = `- ${childName(a.child)} — `
       const step = a.step ? `, ${a.step}` : ''
+      if (a.kind === 'sleep') return `${name}attend la réponse de ${person()} depuis ${durationLabel(a.since)}, point de reprise gardé (« ${a.question ?? ''} ») : à mettre en sommeil`
       if (a.kind === 'question') return `${name}attend la réponse de ${person()} depuis ${durationLabel(a.since)}${step} : « ${a.question ?? ''} »${a.child.link ? ` — ${a.child.link}` : ''}`
       if (a.kind === 'partial') return `${name}finie${step}, sa ligne #${a.line?.id ?? '?'} attend encore ${a.line?.tiers ?? 'un tiers'} : clôture partielle`
       if (a.kind === 'ready') return `${name}prête${step}, depuis ${durationLabel(a.since)}${a.why ? ` : ${a.why}` : ''}${a.line && !a.why ? ` ; ligne #${a.line.id} encore ouverte` : ''}`
@@ -3502,6 +3512,13 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
   if (archive.length > 0) {
     lines.push(
       `- Les finies : ${person()} les archive d'un clic sur leur icône d'archive, dans la bande au-dessus de la saisie (#267). Dis-le en une ligne, « ${childShortList(archive.map(a => a.child))} ${archive.length > 1 ? "finies : leur icône d'archive est" : "finie : son icône d'archive est"} dans la bande », et ne pose aucune question d'archivage dans ta boîte de fin : elle cacherait la bande. Si ${person()} te demande d'archiver, archive_session pour chacune (son identifiant entre parenthèses), puis dis en une ligne ce qui est archivé ou refusé. Sans sa demande, n'archive rien.`,
+    )
+  }
+  // #678 : son cache est froid ; l'archiver au lieu de lui laisser relire toute sa conversation à la réponse.
+  const sleeping = rest.filter(a => a.kind === 'sleep')
+  if (sleeping.length > 0) {
+    lines.push(
+      `- À mettre en sommeil : archive-la avec archive_session (son identifiant entre parenthèses ; unarchive_session le défait) et ne lui écris rien : un message la réveillerait et lui ferait relire toute sa conversation sans cache. Dis en une ligne à ${person()} qu'elle dort et que sa réponse se donne à toi, Maestro. À sa réponse, relance la ligne par une carte « #N · nom » : le plugin y joint son point de reprise ; mets la réponse de ${person()} dans le brief, sous « Réponse de ${person()} : ».`,
     )
   }
   // #151 : la réponse a pu arriver dans la session depuis la note ; un rappel, jamais la question reposée.
