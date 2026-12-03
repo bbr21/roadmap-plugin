@@ -2196,6 +2196,22 @@ class _Tenue(audit._Preparation):
         texte = "%s le %s, %s" % (SIGNAL_PHRASE, str(date)[:10], "version %s" % version if version else "sans version")
         self.signaux.append({"id": t.id, "pr": pr, "branche": branche, "texte": texte, "cloud": cloud})
 
+    def poser_livre(self, t, op, date, preuve, quoi):
+        """#692 : `done` avec `version` sur une ligne tenue (`qui:` et `branche:`, qu'update ne touche pas) ajoute
+        `X.Y.Z@AAAA-MM-JJ[#PR]` à son `livré:`, comme `add_delivery` de release.py ; une version déjà notée reste seule.
+        Une ligne libre garde son `livré:` tel quel (update le pose)."""
+        if not (t.get("qui") and t.get("branche")) or op.get("version") is None:
+            return
+        version = audit._propre(op.get("version"))
+        if not re.fullmatch(r"\d+\.\d+\.\d+", version or ""):
+            raise Erreur("%s : version « %s » : X.Y.Z attendu (#692)" % (quoi, op.get("version")))
+        livre = t.get("livré") or ""
+        if version in [e.split("@")[0] for e in livre.split(",") if e]:
+            return
+        dite = re.search(r"\bPR\s*(?:n°\s*)?#?(\d+)", preuve or "")
+        entree = "%s@%s%s" % (version, str(date)[:10], "#" + dite.group(1) if dite else "")
+        t.set("livré", "%s,%s" % (livre, entree) if livre else entree)
+
     def etiquette_verifiee(self, t, op, quoi):
         """#634 : une tâche publiée (son `livré:` porte une version) se clôt `vérifié:non | essai:<check>` ; sans
         version, aucune étiquette, et un `check` est refusé."""
@@ -2273,6 +2289,7 @@ class _Tenue(audit._Preparation):
         if t.get("tous"):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
+        self.poser_livre(t, op, date, preuve, quoi)
         self.fermer_tache(t, date, "", "Faite : %s" % preuve, bilan=bilan, extra=self.etiquette_verifiee(t, op, quoi))
         self.noter_signal(t, op, date, preuve)
         self.tenue["cochees"].append(t.id)

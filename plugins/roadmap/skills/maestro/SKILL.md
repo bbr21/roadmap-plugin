@@ -1014,9 +1014,10 @@ The merge itself:
      X.Y.Z : #N <ce qui change> ».
   2. Close #N right away with the `tasks` skill: `done` with `version` (`X.Y.Z`) and `check`, the session's
      « À vérifier : <où regarder> → <quoi voir> » line of its « prête » report (write it from what changed when the
-     report has none). The closed line carries `vérifié:non | essai:<check>`: the label « non vérifiée ». A line
-     whose `livré:` has no version (a project without code, a merge without publication) gets no label: `check`
-     is refused there.
+     report has none). The closed line carries `vérifié:non | essai:<check>`: the label « non vérifiée ». On a line
+     held by its session (`qui:` and `branche:`), `version` also writes its `livré:` (#692), so no hand
+     `add_delivery`. A line whose `livré:` has no version (a project without code, a merge without publication)
+     closes without `version` and gets no label: `check` is refused there.
   3. Tell its session « #N close » (one line): it concludes and offers its archiving. It is the last message it
      gets (#657): no news, no `après:` notice, no wake-up of any kind after it, but the capture instruction of a
      render (#455); its archiving stays the person's click, by its icon in the band.
