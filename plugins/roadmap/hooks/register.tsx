@@ -47,6 +47,8 @@ import {
   axisOrder,
   proposeTaskText,
   draftGate,
+  DOC_BESIDE_TOOLS,
+  docOpenedCall,
   reviewLinkText,
   crossProjectText,
   PANEL_SKILL,
@@ -418,6 +420,7 @@ import {
   setTitlesMemo,
   setToldMaestro,
   setTurnText,
+  setDocBeside,
   setView,
   setWakeBox,
   setWakeRefused,
@@ -456,6 +459,7 @@ import {
   trackedSession,
   turnReport,
   turnText,
+  docBeside,
   typedRelease,
   unsentAsk,
   updateBandContextAtom,
@@ -1101,10 +1105,19 @@ export const register: Register = (on, options) => {
     if (capture && !fromAgent(e)) capture.mockupModule = Array.isArray(modules) && modules.includes('mockup')
     return next(e)
   })
+  // #687 : un document long s'ouvre à côté du chat par le modèle principal ; le garde du formulaire de plan le sait pour le tour.
+  for (const tool of DOC_BESIDE_TOOLS) {
+    on('tool.call', { tool }, async ($, e, next) => {
+      if (await inCloud($)) return next(e)
+      const ran = await next(e)
+      if (next.origin.plugin === 'engine' && !fromAgent(e) && ran.deny === undefined && ran.isError !== true && docOpenedCall(tool, e)) setDocBeside(true)
+      return ran
+    })
+  }
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return draftGate(e) ?? next(e)
     // #626, #681 : un plan, un brouillon ou un document à valider se montre dans l'aperçu du formulaire, refusé à chaque envoi sinon.
-    const gate = draftGate(e)
+    const gate = draftGate(e, { opened: docBeside, text: turnText })
     if (gate) return gate
     if (fromAgent(e)) return next(e)
     // « T'attendent » passe par ce formulaire (#244).
@@ -1273,6 +1286,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return next(e)
     if (e.agentId === undefined) {
       setTurnText('')
+      setDocBeside(false)
       setSourceTurn({ reads: 0 })
     }
     if (e.agentId === undefined) {

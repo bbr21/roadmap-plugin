@@ -902,6 +902,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.324.3 (2026-12-02)** : hooks : un document long à valider s'ouvre à côté du chat, le formulaire garde seulement le choix (#687)
 - **0.324.2 (2026-12-02)** : hooks, tasks : le tableau avant/après des optimisations dit à chaque session (#682), et un commit de roadmap ne porte que sa ligne, par tasks.py commit et son garde-fou (#684)
 - **0.324.1 (2026-12-01)** : hooks : un formulaire qui demande de valider ou d'envoyer un brouillon le porte en entier dans l'aperçu, refusé à chaque envoi, en cloud aussi, présenté « À : … », un trait, le texte exact (#681)
 - **0.324.0 (2026-11-30)** : hooks : la règle « Lire la source, jamais la mémoire » dite à chaque message, et rappel de fin de tour quand un envoi ou un état est affirmé sans source lue (#680)

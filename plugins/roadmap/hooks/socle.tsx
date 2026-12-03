@@ -1640,6 +1640,13 @@ export function setTurnText(v: typeof turnText): typeof turnText {
   return (turnText = v)
 }
 
+// #687 : le tour a ouvert un document à côté du chat (show_pane en volet file, SendUserFile en render, Artifact).
+export let docBeside = false
+/** Écrit `docBeside` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setDocBeside(v: boolean): boolean {
+  return (docBeside = v)
+}
+
 export const questionsPath = (source: Source) => files(source).open.replace(/[^/]*$/, 'ROADMAP-questions.json')
 
 /** Le dernier avant gardé (#371) : le même tour relu ne réécrit pas le store. */

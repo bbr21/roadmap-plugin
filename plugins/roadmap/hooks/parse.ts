@@ -6479,7 +6479,7 @@ function reviewWhere(kind: ProposeKind): string {
 /** La règle fixe du document à lire ou à valider (#587), variante selon la session, en une ligne. */
 export function reviewLinkText(kind: ProposeKind): string {
   return [
-    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider ou d'envoyer va en entier dans le formulaire même, l'aperçu (\`preview\`) de l'option qui l'envoie ou le valide, visible tant que le formulaire est ouvert, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; sans lui, le plugin refuse le formulaire ; au-dessus, ton message en garde un résumé sous un titre « Le plan » et, long, le document entier ouvert à côté du chat (#626, #681).`,
+    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider ou d'envoyer va en entier dans le formulaire même, l'aperçu (\`preview\`) de l'option qui l'envoie ou le valide, visible tant que le formulaire est ouvert, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; sans lui, le plugin refuse le formulaire ; au-dessus, ton message en garde un résumé sous un titre « Le plan » et, long, le document entier ouvert à côté du chat (#626, #681). Ce brouillon dans l'aperçu vaut pour un texte court (un email de quelques lignes) ; un document long (plan, arbre, tableau) s'ouvre plutôt dans un fichier à côté du chat, ouvert par toi, son lien cliquable dans ton message, puis un formulaire court qui ne porte que le choix (#687).`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
     reviewWhere(kind),
     "Le volet Fichiers ouvre le Markdown, le xlsx, le PDF et le HTML (matrice #587) ; un format qu'il n'affiche pas (docx, à vérifier) se double d'une version lisible à côté (page HTML, PDF ou Artifact privé) ; une maquette se donne par l'url de `serve.py`. En cloud, le document se publie en Artifact privé (outil `Artifact`) et son lien `https://claude.ai/artifact/…` se donne : un lien GitHub d'un dépôt privé s'ouvre en 404 dans le navigateur de l'app.",
@@ -6643,14 +6643,63 @@ export function draftInForm(input: unknown): boolean {
   })
 }
 
-/** Le refus d'un formulaire de plan sans son brouillon dans l'aperçu (#681), en une ligne. */
+/** Le refus d'un formulaire de plan sans son brouillon dans l'aperçu (#681), en une ligne, avec la seconde voie (#687). */
 export function draftMissingRefusal(): string {
-  return "Plugin roadmap (#626, #681) : ce formulaire demande de valider ou d'envoyer un plan, un brouillon ou un document qu'il ne montre pas. Mets le texte ENTIER du brouillon (plan, document) dans l'aperçu (`preview`) de l'option qui l'envoie ou le valide, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; il reste visible tant que le formulaire est ouvert, et ton message au-dessus peut garder un résumé sous « Le plan ». Puis renvoie le formulaire. Si le formulaire ne demande de valider ni d'envoyer un plan, un brouillon ou un document, reformule-le sans ces mots : sans le brouillon dans l'aperçu, il sera refusé à chaque envoi."
+  return "Plugin roadmap (#626, #681, #687) : ce formulaire demande de valider ou d'envoyer un plan, un brouillon ou un document qu'il ne montre pas. Deux voies. Un texte court : mets le texte ENTIER du brouillon dans l'aperçu (`preview`) de l'option qui l'envoie ou le valide, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; il reste visible tant que le formulaire est ouvert, et ton message au-dessus peut garder un résumé sous « Le plan ». Un document long (un plan, un arbre, un tableau) : écris-le plutôt dans un fichier du projet (Artifact privé en cloud), ouvre-le toi-même à côté du chat (`show_pane` en volet `file`, `SendUserFile` en `display: render`, ou l'outil `Artifact`) et donne son lien cliquable dans ton message ou dans le formulaire ; le formulaire, court, ne porte alors que le choix. Puis renvoie le formulaire. Si le formulaire ne demande de valider ni d'envoyer un plan, un brouillon ou un document, reformule-le sans ces mots : sans le brouillon dans l'aperçu ni le document ouvert à côté du chat, il sera refusé à chaque envoi."
 }
 
-/** Le refus d'un formulaire de plan sans brouillon, ou rien (#681) : une fonction pure, qui vaut aussi en cloud. */
-export function draftGate(input: unknown): { deny: string } | undefined {
-  return planAsked(input) && !draftInForm(input) ? { deny: draftMissingRefusal() } : undefined
+/** Les outils qui ouvrent un document à côté du chat (#687). */
+export const DOC_BESIDE_TOOLS = ['mcp__ccd_view__show_pane', 'SendUserFile', 'Artifact'] as const
+
+/** L'appel ouvre-t-il un document à côté du chat (#687) : un volet `file`, un fichier rendu, un Artifact publié ou ouvert. */
+export function docOpenedCall(tool: string, input: unknown): boolean {
+  const i = (input ?? {}) as { pane?: unknown; display?: unknown; action?: unknown; asset?: unknown }
+  if (tool === 'mcp__ccd_view__show_pane') return i.pane === 'file'
+  if (tool === 'SendUserFile') return i.display === 'render'
+  if (tool === 'Artifact') return (i.action === undefined || i.action === 'publish' || i.action === 'open') && i.asset !== true
+  return false
+}
+
+/** Toutes les chaînes d'un formulaire : questions, en-têtes, libellés, descriptions et aperçus (#687). */
+function formText(input: unknown): string {
+  const questions = (input as { questions?: unknown } | null | undefined)?.questions
+  if (!Array.isArray(questions)) return ''
+  const out: string[] = []
+  const add = (v: unknown) => {
+    if (typeof v === 'string') out.push(v)
+  }
+  for (const q of questions) {
+    const { question, header, options } = (q ?? {}) as AskedQuestion
+    add(question)
+    add(header)
+    for (const o of Array.isArray(options) ? options : []) {
+      const { label, description, preview } = (o ?? {}) as { label?: unknown; description?: unknown; preview?: unknown }
+      add(label)
+      add(description)
+      add(preview)
+    }
+  }
+  return out.join('\n')
+}
+
+const ARTIFACT_URL = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[\w-]+/i
+
+/**
+ * Le document à valider est-il montré à côté du chat (#687) ? Oui quand le formulaire porte lui-même un lien d'Artifact
+ * (valable partout, cloud compris) ; sinon quand le tour a ouvert un document (`opened`) et que son texte ou celui du
+ * formulaire, hors blocs de code, donne un lien ouvrable (Markdown vers un fichier du projet, ou url d'Artifact).
+ */
+export function docShownBeside(input: unknown, o?: { opened?: boolean; text?: string }): boolean {
+  const form = formText(input)
+  if (ARTIFACT_URL.test(form)) return true
+  if (o?.opened !== true) return false
+  const prose = `${o.text ?? ''}\n${form}`.replace(/```[\s\S]*?```/g, ' ')
+  return ARTIFACT_URL.test(prose) || markdownTargets(prose).some(t => reviewTarget(t, { roots: [], relative: true }) === 'ok')
+}
+
+/** Le refus d'un formulaire de plan sans brouillon dans l'aperçu ni document ouvert à côté du chat, ou rien (#681, #687) : une fonction pure, qui vaut aussi en cloud. */
+export function draftGate(input: unknown, o?: { opened?: boolean; text?: string }): { deny: string } | undefined {
+  return planAsked(input) && !draftInForm(input) && !docShownBeside(input, o) ? { deny: draftMissingRefusal() } : undefined
 }
 
 /** Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. */
