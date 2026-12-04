@@ -4,6 +4,7 @@ marchent, ligne par ligne, OK, KO ou À voir, avec la commande qui corrige.
 
   python3 doctor.py [DOSSIER]          le dossier du projet (défaut : le dossier courant)
   python3 doctor.py [DOSSIER] --json   le même diagnostic en JSON
+  python3 doctor.py [DOSSIER] --grammaire   contrôle aussi la grammaire de chaque ligne de la roadmap (#694)
   python3 doctor.py [DOSSIER] --jours 30 --seuil 10   la fenêtre et le seuil des hooks en échec (défaut 7 et 10, #660)
 
 Lecture seule : il ne change rien, ni au projet ni à la machine. Il lit sur le réseau les empreintes
@@ -20,6 +21,7 @@ import glob
 import hashlib
 import json
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -630,6 +632,96 @@ def roadmap(main):
             out.append(ligne(KO, "Contrôle du projet", "node scripts/check.mjs : %d erreur(s), dont %s" % (
                 len(erreurs), erreurs[0] if erreurs else r.stdout.strip()[-200:]), "corriger les lignes citées, puis relancer"))
     return out
+
+
+# ---------------------------------------------------------------- grammaire des lignes (#694)
+
+LECTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "hooks", "lecture.ts")
+
+# Le programme que node exécute : il lit sur l'entrée standard {lecture, ouvertes, faites, regles} et répond
+# par {ouvertes: [...], faites: [...]}, les problèmes de `lintRoadmap` du panneau, sans règle réécrite ici.
+_PROGRAMME_GRAMMAIRE = """
+import { readFileSync } from 'node:fs'
+const e = JSON.parse(readFileSync(0, 'utf8'))
+const m = await import(e.lecture)
+const axes = m.declaredAxes(e.ouvertes)
+const closed = new Set(m.parseRoadmap(e.faites, 'ROADMAP-fait.md').map(t => t.id).filter(Boolean))
+const base = { axes, requis: e.regles.requis, requiredOn: e.regles.requiredOn, cles: e.regles.cles, today: e.regles.today }
+const sortie = { ouvertes: m.lintRoadmap(e.ouvertes, false, { ...base, closed }), faites: [] }
+if (e.faites !== '') sortie.faites = m.lintRoadmap(e.faites, true, base)
+process.stdout.write(JSON.stringify(sortie))
+"""
+
+
+def _lire_texte(chemin):
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def grammaire_des_lignes(main, node="auto", lecture=LECTURE, aujourdhui=None):
+    """La grammaire de chaque ligne de ROADMAP.md et de ROADMAP-fait.md, par la règle du panneau (`lintRoadmap`
+    de hooks/lecture.ts, lue par node : le doctor n'en écrit pas une seconde, #694). Une ligne, avec `refus` :
+    fichier, ligne, texte, raison, doux. None : pas de roadmap (une autre ligne le dit)."""
+    rdir = ob.trouver_roadmap(main)
+    if rdir is None:
+        return None
+    ouvertes = _lire_texte(os.path.join(rdir, "ROADMAP.md"))
+    if ouvertes is None:
+        return None
+    faites = _lire_texte(os.path.join(rdir, "ROADMAP-fait.md"))
+    if node == "auto":
+        node = shutil.which("node")
+
+    def voir(detail, correction):
+        l = ligne(VOIR, "Grammaire", detail, correction)
+        l["refus"] = []
+        return l
+    installer = "installer node 22.6 ou plus (nodejs.org), puis relancer doctor.py --grammaire"
+    if not node:
+        return voir("node est absent : la règle du panneau (hooks/lecture.ts) ne peut pas être lue", installer)
+    if not os.path.isfile(lecture):
+        return voir("la règle du panneau (hooks/lecture.ts) est introuvable : %s" % lecture,
+                    "réinstaller le plugin roadmap, puis relancer doctor.py --grammaire")
+    requis, sur = ob.requis_du_dossier(main)
+    cfg = _json(os.path.join(main, ".claude", "roadmap.json"))
+    cles = {k: v for k, v in (cfg.get("cles") if isinstance(cfg, dict) and isinstance(cfg.get("cles"), dict) else {}).items()
+            if isinstance(v, list) and all(isinstance(x, str) for x in v)}
+    donnees = {"lecture": pathlib.Path(os.path.abspath(lecture)).as_uri(), "ouvertes": ouvertes, "faites": faites or "",
+               "regles": {"requis": requis, "requiredOn": "launched" if sur == "lancees" else "open", "cles": cles,
+                          "today": aujourdhui or time.strftime("%Y-%m-%d")}}
+    try:
+        r = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", _PROGRAMME_GRAMMAIRE],
+                           input=json.dumps(donnees), capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return voir("node n'a pas pu lire la règle du panneau (%s)" % (e.__class__.__name__,), installer)
+    try:
+        if r.returncode != 0:
+            raise ValueError
+        lues = json.loads(r.stdout)
+        refus = [{"fichier": f, "ligne": p["line"], "texte": p["text"], "raison": p["why"], "doux": bool(p.get("soft"))}
+                 for f, cle in (("ROADMAP.md", "ouvertes"), ("ROADMAP-fait.md", "faites")) for p in lues[cle]]
+    except (ValueError, KeyError, TypeError):
+        fin = (r.stderr.strip().splitlines() or ["sans message"])[-1]
+        return voir("node n'a pas pu lire la règle du panneau (%s)" % fin, installer)
+    total = len(ob.lignes_de_taches(ouvertes)) + (len(ob.lignes_de_taches(faites)) if faites else 0)
+    if not refus:
+        out = ligne(OK, "Grammaire", "%d ligne(s) lue(s), aucune refusée (la règle du panneau, hooks/lecture.ts)" % total)
+    else:
+        # Un avertissement (`soft` du panneau : l'échéance d'une fille après celle de sa mère) n'est pas un refus.
+        franc = [x for x in refus if not x["doux"]]
+        doux = len(refus) - len(franc)
+        premier = (franc or refus)[0]
+        compte = ("%d ligne(s) refusée(s)" % len(franc) if franc else "") + (" et " if franc and doux else "") + (
+            "%d avertissement(s)" % doux if doux else "")
+        out = ligne(KO if franc else VOIR, "Grammaire", "%s sur %d ligne(s), dont %s:%d : %s" % (
+            compte, total, premier["fichier"], premier["ligne"], premier["raison"]),
+            "corriger chaque ligne citée (skill tasks, ou à la main), puis relancer doctor.py --grammaire")
+    out["refus"] = refus
+    return out
+
 
 
 # ---------------------------------------------------------------- dossier sans code (#76, #176)
@@ -1401,9 +1493,9 @@ def reglages_masques(main, home):
 
 
 def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=None, empreintes_de=None,
-                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None):
+                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False):
     """`plugins_effectifs` : la liste de `claude plugin list --json` depuis le projet (#659) ; lue si absente et
-    si les outils sont jugés. `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
+    si les outils sont jugés. `grammaire` : ajoute la ligne « Grammaire » (#694). `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
     doctor juge les outils de la machine."""
     dossier = os.path.abspath(os.path.expanduser(dossier))
     home = home or os.path.expanduser("~")
@@ -1424,6 +1516,7 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
             lignes += outils(requis, "projet", est_git)
         lignes.append(travail(principal, home))
         lignes += roadmap_projet(principal)
+        lignes += [l for l in [grammaire_des_lignes(principal) if grammaire else None] if l]
         lignes += [l for l in [regles_du_projet(principal), regles_de_l_outil(principal), axes_du_projet(principal, home),
                                cloud_du_projet(principal, home), reglages_masques(principal, home)] if l]
         lignes.append(design_system(principal))
@@ -1447,6 +1540,7 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
     lignes += faits
     if git(dossier, "rev-parse", "--git-dir").returncode == 0:
         lignes += roadmap(main)
+    lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),
                            cloud_du_projet(main, home), reglages_masques(main, home)] if l]
     lignes.append(design_system(main))
@@ -1470,6 +1564,10 @@ def texte(d):
         out.append("%s %-7s %s : %s" % (MARQUE[l["statut"]], l["statut"], l["sujet"], l["detail"]))
         if l["correction"] and l["statut"] != OK:
             out.append("           → %s" % l["correction"])
+        if l["statut"] != OK:
+            for r in l.get("refus") or []:
+                out.append("           %s:%d · %s%s" % (r["fichier"], r["ligne"], r["raison"],
+                                                       " (avertissement)" if r["doux"] else ""))
     if d["ko"] == 0 and d["a_voir"] == 0:
         out.append("Verdict : tout est branché, Maestro peut tourner.")
     else:
@@ -1485,8 +1583,10 @@ def main(argv=None):
                    help="hooks en échec : la fenêtre des journaux lus, en jours (défaut %d)" % JOURS_HOOKS)
     p.add_argument("--seuil", type=int, default=SEUIL_HOOKS,
                    help="hooks en échec : le nombre d'échecs à partir duquel un hook se signale (défaut %d)" % SEUIL_HOOKS)
+    p.add_argument("--grammaire", action="store_true",
+                   help="contrôle aussi la grammaire de chaque ligne de la roadmap, par la règle du panneau (#694)")
     a = p.parse_args(argv)
-    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil)
+    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil, grammaire=a.grammaire)
     print(json.dumps(d, ensure_ascii=False, indent=2) if a.json else texte(d))
     return 1 if d["ko"] else 0
 

@@ -1,8 +1,8 @@
-# roadmap 0.324.5 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.324.5) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-5842af3d3f0f20881afae522394baae47f4c99ec75e67defe872f9b674e8c7a5  .claude-plugin/plugin.json
-bb4168539c5e4117a302fcd61bf793eae190ad9bfe368960f09c410a28a9ef83  README.md
-a63071acd122810b823fbb24da90571e79330468f75dd7443b897bfc6e5a65a7  SECURITE.md
+# roadmap 0.325.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.325.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+86fbcb685b35cfa75ac66056aa443440ed44ce19b25d6b3d139f7f8ff4faae4b  .claude-plugin/plugin.json
+e4f5f52726cf58744eb377a84060832d624e6e11bfa85e3ec6b73738a581c7ed  README.md
+7bd55e7b08536baff53a8b348c376aa074d1f720d54680e53cbf559c35942cc1  SECURITE.md
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 3c92c2682663d95cd34c2a1aa6f4a8b868579b1e78367750a81a5618fca0962f  hooks/cartes.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
@@ -31,9 +31,9 @@ be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at
 b14567eacda639d54c407b7435348850484cb0e1c8fececb2806fcaa42fafd87  skills/audit/SKILL.md
 fbfd60b79a4b9ae19893f5c88d47503616a6abe2e3d13de44c8f432f61b8c057  skills/audit/scripts/audit.py
 8597d909a0c1281bc461cdf9dcbe74525db1634e71e26f100a3eee7ceefb3019  skills/audit/scripts/frictions.py
-7429084ff69ea6f0682b9b6655261bb7bc3c4491ce8c0df2bbe4ba6c03b7addd  skills/doctor/SKILL.md
+7ac9b1d4d1171f25d66634599596abedfbff458a382f49e2667855a8c6c3c985  skills/doctor/SKILL.md
 44d591f8999b245c9b184ee332336a58415f5c04c37d87411149f3ee6fb816a9  skills/doctor/references/requis.json
-6ce2bd11de136a5f644b08f982291e4d26d7c9df8566b508152b42f6cfc62788  skills/doctor/scripts/doctor.py
+395a512a32e7ab37da243ad818ebc1c626a44ef1aa37067ac699c6b9357e4e6b  skills/doctor/scripts/doctor.py
 6e80d5202351ec18b5590ac70bb51872289b2d5843226d3cc688fea6290193b0  skills/impact/SKILL.md
 e1a956cec45116d5fe0f6cd2a033b84bd2052f674fc29f0cc0755452dfa83973  skills/impact/scripts/impact.py
 831c291378f76bc1e5d7351284e3bd59e3ad09686af9370373e536b76350da97  skills/maestro/SKILL.md
