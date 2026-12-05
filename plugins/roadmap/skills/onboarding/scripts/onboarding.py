@@ -59,7 +59,9 @@ REQUIS_CODE = ["ouvert", "due", "qui", "après"]
 CLES_GRAMMAIRE = {"id", "nom", "qui", "attend", "resp", "branche", "verrou", "ouvert", "due", "parent", "après", "prio",
                   "feedback", "pj", "livrable", "livré", "fait", "annulée", "spec", "fiche", "src"}
 CLE_DECLAREE = re.compile(r"^[a-zà-ÿ][a-zà-ÿ0-9-]*$")
-SECTIONS_CLAUDE_PROJET = ["Démarrer une session", "Une tâche complète", "Finir une tâche", "Règles", "Carte"]
+SECTIONS_CLAUDE_PROJET = ["Où vit quoi", "Selon ce qui arrive", "Règles"]
+# #699 : les projets posés avant l'entrée qui route ont ces cinq sections, et restent conformes.
+SECTIONS_CLAUDE_PROJET_AVANT = ["Démarrer une session", "Une tâche complète", "Finir une tâche", "Règles", "Carte"]
 
 AXE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 VERROU = re.compile(r"^[a-z0-9-]+$")
@@ -410,30 +412,82 @@ def fichiers_travail(r, v):
     return out
 
 
-def carte_travail(r):
-    """Les lignes de la carte de CLAUDE.md pour l'arbre posé ou annoncé, chacune précédée d'un retour à la ligne ;
-    vide sans arbre."""
+def ou_vit_quoi(r):
+    """Les lignes du tableau « Où vit quoi » de CLAUDE.md : un dossier ou un fichier à la racine, ce qu'on y trouve,
+    puis une ligne par dossier de l'arbre posé ou annoncé (#699). Sans retour à la ligne en tête."""
     a = _arbre(r)
-    if not a:
-        return ""
     lignes = []
-    fixe = _fixe_posees(a)
-    entrees = [("%s.md" % n) for n in fixe if n != "modeles"]
-    if "modeles" in fixe or a["forme"] in ("fiches", "les-deux"):
-        entrees.append("modeles/")
-    if entrees:
-        lignes.append(("_fixe/", "lu, jamais produit : %s" % ", ".join(entrees)))
-    if a["forme"] in ("fiches", "les-deux"):
-        noms = ["CONTRAT.md"] + ["%s/" % f["slug"] for f in a["fiches"]]
-        lignes.append((a["etagere"] + "/", "les fiches, une par sujet : %s" % ", ".join(noms)))
-        if a["sorties"] and a["forme"] == "fiches":
-            lignes.append(("livrables/", "naît au premier envoi : %s" % ", ".join("%s/" % s for s in a["sorties"])))
-    if a["etapes"]:
-        lignes.append(("etapes/", "les étapes, dans l'ordre : %s" % ", ".join(
-            "%02d-%s/" % (i, e["slug"]) for i, e in enumerate(a["etapes"], 1))))
-    lignes.append(("passes/", "naît à la première passe : <AAAA-MM-JJ>-%s/, une par tâche de la roadmap" % (
-        "<fiche>" if a["forme"] == "les-deux" else "<sujet>")))
-    return "".join("\n" + "%-19s%s" % (d if len(d) < 19 else d + " ", t) for d, t in lignes)
+    if r.get("roadmap") == ".":
+        lignes.append(("ROADMAP.md", "les tâches : ouvertes ici, closes dans `ROADMAP-fait.md` (récentes en tête), "
+                                     "un bilan par tâche close dans `ROADMAP-bilans.csv`"))
+        lignes.append(("ROADMAP-REGLES.md", "quoi relever comme tâche, quoi jamais"))
+    else:
+        lignes.append(("roadmap/", "les tâches : `ROADMAP.md` (ouvertes), `ROADMAP-fait.md` (closes, récentes en tête), "
+                                   "`ROADMAP-bilans.csv` (un bilan par tâche close), `ROADMAP-REGLES.md` "
+                                   "(quoi relever comme tâche, quoi jamais)"))
+    lignes.append((".claude/", "`roadmap.json` : les champs exigés, les clés déclarées, la vue du panneau"))
+    if a:
+        fixe = _fixe_posees(a)
+        entrees = [("`%s.md`" % n) for n in fixe if n != "modeles"]
+        if "modeles" in fixe or a["forme"] in ("fiches", "les-deux"):
+            entrees.append("`modeles/`")
+        if entrees:
+            lignes.append(("_fixe/", "lu, jamais produit : %s" % ", ".join(entrees)))
+        if a["forme"] in ("fiches", "les-deux"):
+            noms = ["`CONTRAT.md`"] + ["`%s/`" % f["slug"] for f in a["fiches"]]
+            lignes.append((a["etagere"] + "/", "les fiches, une par sujet : %s" % ", ".join(noms)))
+            if a["sorties"] and a["forme"] == "fiches":
+                lignes.append(("livrables/", "naît au premier envoi : %s" % ", ".join("`%s/`" % s for s in a["sorties"])))
+        if a["etapes"]:
+            lignes.append(("etapes/", "les étapes, dans l'ordre : %s ; chacune son `CONTRAT.md`" % ", ".join(
+                "`%02d-%s/`" % (i, e["slug"]) for i, e in enumerate(a["etapes"], 1))))
+        lignes.append(("passes/", "naît à la première passe : `<AAAA-MM-JJ>-%s/`, une par tâche de la roadmap" % (
+            "<fiche>" if a["forme"] == "les-deux" else "<sujet>")))
+    return "\n".join("| `%s` | %s |" % c for c in lignes)
+
+
+def selon_ce_qui_arrive(r):
+    """Les lignes du tableau « Selon ce qui arrive » de CLAUDE.md : si, va à, arrête-toi à (#699). Les lignes de
+    l'arbre ne viennent que s'il est posé."""
+    a = _arbre(r)
+    qui = r["qui"].strip()
+    rm = "" if r.get("roadmap") == "." else DOSSIER_ROADMAP + "/"
+    fixe = _fixe_posees(a) if a else []
+    forme = a["forme"] if a else None
+    lignes = [("Une session commence",
+               "`%sROADMAP.md`, « En cours » : prends ta ligne avec `qui:<titre de la session>`, ou ouvre-la avec le "
+               "prochain `id:` (le plus grand des deux fichiers plus un)" % rm,
+               "une ligne qu'une autre session tient déjà")]
+    if forme in ("fiches", "les-deux"):
+        lignes.append(("Un nouveau sujet à suivre",
+                       "`%s/CONTRAT.md`, puis une copie de `_fixe/modeles/fiche.md` en `%s/<nom>/fiche.md`" % (
+                           a["etagere"], a["etagere"]),
+                       "son « Vérifié par » : %s relit la fiche avant qu'elle serve" % qui))
+    if a and a["etapes"]:
+        sujet = "<fiche>" if forme == "les-deux" else "<sujet>"
+        lignes.append(("Une passe commence pour une fiche" if forme == "les-deux"
+                       else "Une passe commence (une tâche de la roadmap)",
+                       "`etapes/01-%s/CONTRAT.md`, puis chaque étape dans l'ordre ; chaque sortie dans "
+                       "`passes/<AAAA-MM-JJ>-%s/`" % (a["etapes"][0]["slug"], sujet),
+                       "le « Vérifié par » de chaque étape, avant la suivante"))
+    lieux = []
+    if forme == "fiches" and a["sorties"]:
+        lieux.append("`livrables/`")
+    lieux += ["`_fixe/%s.md`" % n for n in ("communication", "voix") if n in fixe]
+    lignes.append(("Un envoi part chez un tiers", ", ".join(lieux) or "la tâche, dans la conversation",
+                   "l'accord de %s, avant l'envoi (règle 1)" % qui))
+    lignes.append(("Un choix visuel (document, tableau, présentation)",
+                   "2 ou 3 maquettes sur `_fixe/modeles/`" if "modeles" in fixe
+                   else "2 ou 3 maquettes sur les modèles que déclare `design` de `.claude/roadmap.json`",
+                   "le oui de %s à une version exacte (règle 4)" % qui))
+    lignes.append(("Une tâche finit",
+                   "cocher sa ligne avec `fait:AAAA-MM-JJ HH:MM` et ce qui a été fait, la descendre en tête de "
+                   "`%sROADMAP-fait.md`, son bilan dans `%sROADMAP-bilans.csv` "
+                   "(`date,id,fait,souci,ressenti,cause,corrections,note`)" % (rm, rm),
+                   "dire à %s ce qui a été fait et ce qui reste" % qui))
+    lignes.append(("Rien ne colle à ce tableau", "`%sROADMAP-REGLES.md`" % rm,
+                   "une question à %s, avant de créer un dossier" % qui))
+    return "\n".join("| %s | %s | %s |" % c for c in lignes)
 
 
 DECLARATIONS = ("regles", "ecriture", "preuves")
@@ -739,12 +793,9 @@ def variables_projet(r, aujourdhui=None):
             "\n- **%s** : %s ; plusieurs valeurs séparées par des virgules." % (
                 k, ("valeurs admises : " + ", ".join("`%s`" % x for x in v)) if v else "valeur libre")
             for k, v in cles.items()),
-        "CARTE_ROADMAP": ("roadmap/           ROADMAP.md (tâches ouvertes), ROADMAP-fait.md (closes), ROADMAP-bilans.csv (bilans),\n"
-                          "                   ROADMAP-REGLES.md (quoi relever comme tâche, quoi jamais)"
-                          if rm else "ROADMAP.md         tâches ouvertes ; ROADMAP-fait.md : closes ; ROADMAP-bilans.csv : bilans\n"
-                          "ROADMAP-REGLES.md  quoi relever comme tâche, quoi jamais"),
         "GITIGNORE_EN_PLUS": "\n".join(r.get("gitignore") or []),
-        "CARTE_TRAVAIL": carte_travail(r),
+        "OU_VIT_QUOI": ou_vit_quoi(r),
+        "SELON": selon_ce_qui_arrive(r),
     }
 
 
@@ -1020,8 +1071,12 @@ def verifier_projet(dossier):
         ecarts.append("absent : CLAUDE.md")
     else:
         presentes = titres(claude, 2)
-        for sec in SECTIONS_CLAUDE_PROJET:
-            if not any(t.startswith(sec) for t in presentes):
+
+        def manque(sections):
+            return [sec for sec in sections if not any(t.startswith(sec) for t in presentes)]
+
+        if manque(SECTIONS_CLAUDE_PROJET_AVANT):
+            for sec in manque(SECTIONS_CLAUDE_PROJET):
                 ecarts.append("CLAUDE.md : section « ## %s » absente" % sec)
     roadmap = lire(os.path.join(rdir, "ROADMAP.md")) or ""
     presentes = titres(roadmap, 2)

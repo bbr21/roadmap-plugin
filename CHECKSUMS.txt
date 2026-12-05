@@ -1,8 +1,8 @@
-# roadmap 0.326.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.326.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-f5c5f9bc6e0dfaf4bd6ccf780829e9dc14641f400dcbf3ecb3d6b1ab709e179f  .claude-plugin/plugin.json
-572577bef7aeb7b503f72d28fd5b620426685a0f69540d3127089b407e7479a1  README.md
-d2f7cb3aa763c91957df6961e063d12f39b4271458c8f3dbf775ee2ab8596062  SECURITE.md
+# roadmap 0.327.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.327.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+93cf42865257641c64053fa10526b82f098bcb9f01c80234b1fa97086a35d14b  .claude-plugin/plugin.json
+8f10454461306df3b6b6c2b7e323836514dccadb563a32a6c568c9d874167d74  README.md
+6cd112ebbb5fa1cfdf7b553ca644e74d8ade3c2d0e621696406995881ec5ce84  SECURITE.md
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 3c92c2682663d95cd34c2a1aa6f4a8b868579b1e78367750a81a5618fca0962f  hooks/cartes.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
@@ -56,7 +56,7 @@ c50b02720e08fe3d5919a16f399aae15b44d93bad60b49967df57a7878eb86b8  skills/mockups
 338d1ce778bbcbb4977be4892f7ece0641568179f30be2ddd4d4a3bb355bb289  skills/mockups/scripts/serve.py
 5f984a223c347ba970984189b9ab309ef2e3b0c38c90284a4640552d2d26d30f  skills/onboarding/SKILL.md
 e48b004a3623b26510b0812a9a58e7b5d32d6440f75bea52b5c5597117735da7  skills/onboarding/references/connecteurs-par-projet.json
-3e670b447fcc1eec8993236ccecb8c8dbc6724c326e49a47b9d71a6e4f258e6f  skills/onboarding/references/modeles-projet/CLAUDE.md
+9666e30db9dc50b5b1fcff9cd243d759be816d15c5b4f739e6d3d6ce90602ee9  skills/onboarding/references/modeles-projet/CLAUDE.md
 6cad23d0b86a406a7f6be88b594043e1aab715ad5cc5cd4bc51a3b4475d7f5bc  skills/onboarding/references/modeles-projet/dot-gitignore
 96f70cee6f3dcca0d09e87de1555d6479584db5aaea4c60cecadc6de70d70472  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-REGLES.md
 0ee6fbed65d1245b9688e60f4fb08651b132816251d1cc73093aaecbc3bf2216  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-bilans.csv
@@ -92,9 +92,9 @@ a817ac2159b67d3c04b4f9214c1c4e87925ed1180c9a76d7d0321a17760a1884  skills/onboard
 c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboarding/references/modeles/scripts/new-session.sh
 9f1a1e0f4cce062285a8559697a429db6365b64a2caefc7d1c731d037e887068  skills/onboarding/references/modeles/scripts/session-start.sh
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json
-1efe0bf2a95a1c1749084c36bc93938b2fdce0ce880b8eddf9cd4a67ac06dc29  skills/onboarding/references/questions.md
+e1c876b06daf6cb92bcc708de296990c6e9f3b66d20e7901af06246c4a3e878b  skills/onboarding/references/questions.md
 de0044615e712a364d6ec2121784290d76d871c20a89b66e71e918ae8bd90f82  skills/onboarding/scripts/importer.py
-abae5d882a3f7fe8543c52662d9451e24a40164285c5bd3a56feac2eda1d11fa  skills/onboarding/scripts/onboarding.py
+8b66abcd6e9cdc2b97d9f9f6521336008931c4675b4d406587d604b81b1cf71e  skills/onboarding/scripts/onboarding.py
 388227aa824d20b97590f76b3cc93aaab99173d0ffe0690eb95eadcedfaac817  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
 8d7e88140424f6ff56e13e0bac2ee98ef6e4e89c2e7aa356f338479ebd13865d  skills/tasks/SKILL.md

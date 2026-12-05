@@ -177,7 +177,7 @@ When the shelf form is chosen, ask the names of the clients already known (free 
 « au cas où ».
 
 No empty folder is created: a folder is born only if it holds a file. `passes/` and `livrables/` are never
-posed: they are born at the first passe and the first send, and the `CLAUDE.md` map announces them
+posed: they are born at the first passe and the first send, and the « Où vit quoi » table of `CLAUDE.md` announces them
 (« naît à la première passe », « naît au premier envoi »).
 
 ## The answers, as JSON
