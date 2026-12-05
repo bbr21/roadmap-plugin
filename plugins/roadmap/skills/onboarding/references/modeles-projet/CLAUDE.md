@@ -32,5 +32,5 @@ Chaque tâche ouverte porte {{REQUIS}}. `parent:-` et `après:-` disent qu'elle 
 ```
 CLAUDE.md          ces règles
 {{CARTE_ROADMAP}}
-.claude/           roadmap.json : les champs exigés, les clés déclarées, la vue du panneau
+.claude/           roadmap.json : les champs exigés, les clés déclarées, la vue du panneau{{CARTE_TRAVAIL}}
 ```

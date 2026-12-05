@@ -1,6 +1,6 @@
 ---
 name: onboarding
-description: "Onboards a project into the roadmap system, with or without code (one mode since #176: the folder says which). With code, a repository: CLAUDE.md of rules, numbered roadmap with its bilans, docs, check.mjs, start hook, a worktree per session; optionally rebuilds the roadmap from history (PRs, merges or commits); creates the private GitHub repository once approved. Without code, project management: plain folder, git optional, complete tasks, no worktree, lock or merge. Checks, runs the doctor; brings an existing project to the format, overwriting nothing. Imports an existing roadmap (Markdown, CSV, Notion), losing no line. Triggers on « onboarding », « onboarde ce projet », « importe ma roadmap », « nouveau projet de code », « initialise ce repo », « mets ce projet au format », « reconstitue la roadmap depuis les PR », « onboarde ce dossier sans code », « Maestro dit qu'il n'y a pas de roadmap ». Not for the panel alone (roadmap-panel), nor day-to-day roadmap upkeep, nor a roadmap kept in Cowork itself."
+description: "Onboards a project into the roadmap system, with or without code. With code, a repository: CLAUDE.md of rules, numbered roadmap with its bilans, docs, check.mjs, start hook, a worktree per session; optionally rebuilds the roadmap from history; creates the private GitHub repository once approved. Without code, project management: plain folder, git optional, complete tasks, no worktree, lock or merge; also its work tree (fixed files, per-folder contracts). Checks, runs the doctor; brings an existing project to the format, overwriting nothing. Imports an existing roadmap (Markdown, CSV, Notion) losing no line. Triggers on « onboarding », « onboarde ce projet », « importe ma roadmap », « nouveau projet de code », « initialise ce repo », « mets ce projet au format », « reconstitue la roadmap depuis les PR », « onboarde ce dossier sans code », « crée un projet », « nouveau projet », « projet de zéro », « Maestro dit qu'il n'y a pas de roadmap ». Not for the panel alone (roadmap-panel) nor day-to-day upkeep."
 ---
 
 # Onboard a project
@@ -187,10 +187,13 @@ date, each task carries its required fields, and a session launched by ▶ works
 itself.
 
 1. **Scope**: the « Projet » round of `references/questions.md` (round 0 only for an empty folder). The
-   folder may contain spaces; `qui` is the name of the person who leads.
+   folder may contain spaces; `qui` is the name of the person who leads. Then the « Travail » round
+   (same file): its answers go in `travail_arbre`. It needs no other plugin and poses no cowork file.
 2. **Show the plan**, once: the folder, the files set up (`CLAUDE.md`, the roadmap and its bilans,
    `.claude/roadmap.json`, `.gitignore` with git), the axes, the required fields, the declared
-   keys, git or not.
+   keys, git or not, and the work tree folders and files that will be posed (`_fixe/…`, the shelf
+   with its `CONTRAT.md` and fiches, `etapes/0N-<slug>/CONTRAT.md`; `passes/` and `livrables/` are
+   only announced: no empty folder).
 3. **Write**: the answers (template: `python3 scripts/onboarding.py exemple --sans-code`), then
    `init <dossier> --reponses <fichier>`, or `--manquants` for an existing folder (it sets up only
    what is missing, `.claude/roadmap.json` included, and keeps a roadmap kept at the root). A
@@ -198,7 +201,7 @@ itself.
 4. **No history**: `historique` refuses a folder without code.
 5. **Check**: `verifier <dossier>` (« Conforme au format. »). With git, a first commit of only the
    files set up. No `check.mjs`: the panel checks each line written.
-6. **Templates** (#129): the « Modèles » answer declares the document or deck templates, one per
+6. **Templates** (#129): « Modèles » is asked only without a tree (with one, « Ce qui reste fixe » absorbs it); the answer declares the document or deck templates, one per
    task type, in `design`; then `onboarding.py design <dossier> [--poser …]` as with code
    (step 7.3).
 7. **Plugins** (#659) **and connectors** (#672): as step 7.4 above: `plugins <dossier> --couts`, one question, then `--appliquer` on yes (code analysis and SwiftUI plugins are the first to cut here); `connecteurs` likewise, nothing cut by default without code: every connector is « à choisir ».

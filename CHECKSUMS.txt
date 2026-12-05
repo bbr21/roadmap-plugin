@@ -1,8 +1,8 @@
-# roadmap 0.325.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.325.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-86fbcb685b35cfa75ac66056aa443440ed44ce19b25d6b3d139f7f8ff4faae4b  .claude-plugin/plugin.json
-e4f5f52726cf58744eb377a84060832d624e6e11bfa85e3ec6b73738a581c7ed  README.md
-7bd55e7b08536baff53a8b348c376aa074d1f720d54680e53cbf559c35942cc1  SECURITE.md
+# roadmap 0.326.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.326.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+f5c5f9bc6e0dfaf4bd6ccf780829e9dc14641f400dcbf3ecb3d6b1ab709e179f  .claude-plugin/plugin.json
+572577bef7aeb7b503f72d28fd5b620426685a0f69540d3127089b407e7479a1  README.md
+d2f7cb3aa763c91957df6961e063d12f39b4271458c8f3dbf775ee2ab8596062  SECURITE.md
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 3c92c2682663d95cd34c2a1aa6f4a8b868579b1e78367750a81a5618fca0962f  hooks/cartes.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
@@ -54,14 +54,24 @@ faabf813d305790e9801e8439782bc70c7d41d02e9147397c46c0977d8c11700  skills/maestro
 0bb6adc4678cb58ea2ec0c1d9ffcde70a560da4f760a18985c222385087c7d54  skills/maestro/scripts/suivi_cloud.py
 c50b02720e08fe3d5919a16f399aae15b44d93bad60b49967df57a7878eb86b8  skills/mockups/SKILL.md
 338d1ce778bbcbb4977be4892f7ece0641568179f30be2ddd4d4a3bb355bb289  skills/mockups/scripts/serve.py
-5bede6db9b2b7323a5385de694a448ba35878858ed2e5135a9f9e47cbdec6417  skills/onboarding/SKILL.md
+5f984a223c347ba970984189b9ab309ef2e3b0c38c90284a4640552d2d26d30f  skills/onboarding/SKILL.md
 e48b004a3623b26510b0812a9a58e7b5d32d6440f75bea52b5c5597117735da7  skills/onboarding/references/connecteurs-par-projet.json
-e7aea4e791808439ae56498398f8a113aaf5bb10da3ec4066e091d74b28b9128  skills/onboarding/references/modeles-projet/CLAUDE.md
+3e670b447fcc1eec8993236ccecb8c8dbc6724c326e49a47b9d71a6e4f258e6f  skills/onboarding/references/modeles-projet/CLAUDE.md
 6cad23d0b86a406a7f6be88b594043e1aab715ad5cc5cd4bc51a3b4475d7f5bc  skills/onboarding/references/modeles-projet/dot-gitignore
 96f70cee6f3dcca0d09e87de1555d6479584db5aaea4c60cecadc6de70d70472  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-REGLES.md
 0ee6fbed65d1245b9688e60f4fb08651b132816251d1cc73093aaecbc3bf2216  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-bilans.csv
 4710280c9429dece175dd9d65373c51c1f3f0f4139bc7cc30a8703f41a65a0a7  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-fait.md
 9b5fbf7fab9a08d6ad15d30d815570ab36ffd27aa3b4c86d1f4153df7329f9a9  skills/onboarding/references/modeles-projet/roadmap/ROADMAP.md
+8998d756faabb37910736de060971ac4cb5f17eda96e24c5abe2332d6f58d7e4  skills/onboarding/references/modeles-projet/travail/_fixe/communication.md
+2ba23d9ad2ffb66fb104472b7bbb7c46b62198a5393b8d985b158485acfc24f2  skills/onboarding/references/modeles-projet/travail/_fixe/interlocuteurs.md
+349563e94b75f4fcad672c42e0e5f3b9eb190c495fd4f1aca4edefea61abe374  skills/onboarding/references/modeles-projet/travail/_fixe/modeles/fiche.md
+7d6be6bcfda5b80538cc6d70da5082ec4ea29c1ae2e78cc3874a6755d8ac3afc  skills/onboarding/references/modeles-projet/travail/_fixe/modeles/livrable.md
+4738d89ca9303f73ee7fc3d3c6eb991221c343bdce64143ba0c73485a261eb0e  skills/onboarding/references/modeles-projet/travail/_fixe/nomenclature.md
+41a40f649257cd0da7ab2eca6aa95740f0aef75a675dfd5f10920a051efec4f0  skills/onboarding/references/modeles-projet/travail/_fixe/produit.md
+3a4eb8b2abd7bbbcd40ee86153f42c825a602d387ec82e259507550ce2d93e67  skills/onboarding/references/modeles-projet/travail/_fixe/regles.md
+3c60128de0ede8efba3f5674ce39c222771febdeef80b0426f6ac4aca3a0b10a  skills/onboarding/references/modeles-projet/travail/_fixe/voix.md
+a9eb8af5966475a27679798ab914938e98d1b9b8ee8ac3eeae239309c4eca226  skills/onboarding/references/modeles-projet/travail/etagere/CONTRAT.md
+a9eb8af5966475a27679798ab914938e98d1b9b8ee8ac3eeae239309c4eca226  skills/onboarding/references/modeles-projet/travail/etape/CONTRAT.md
 5edabe5018c9caafc52b085ebebb74279707215680547acd21386dd1f24e3cd0  skills/onboarding/references/modeles/CLAUDE.md
 9f3ad3b1f84d6ceae3febafb6e62a86acc5ed545ae230a2166d561748cacb897  skills/onboarding/references/modeles/docs/README.md
 499c59e7378eb6f4a57619534fd296c6a37be34b5ec15f80280711e831f9030b  skills/onboarding/references/modeles/docs/architecture.md
@@ -82,9 +92,9 @@ a817ac2159b67d3c04b4f9214c1c4e87925ed1180c9a76d7d0321a17760a1884  skills/onboard
 c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboarding/references/modeles/scripts/new-session.sh
 9f1a1e0f4cce062285a8559697a429db6365b64a2caefc7d1c731d037e887068  skills/onboarding/references/modeles/scripts/session-start.sh
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json
-5f6a998c06f4d569b435a9be39a10ed07e48c45a1c14aff6f8d4e53070e36004  skills/onboarding/references/questions.md
+1efe0bf2a95a1c1749084c36bc93938b2fdce0ce880b8eddf9cd4a67ac06dc29  skills/onboarding/references/questions.md
 de0044615e712a364d6ec2121784290d76d871c20a89b66e71e918ae8bd90f82  skills/onboarding/scripts/importer.py
-4ee1def11e4b9502f1a2208f474576794b771f6bbf224f4e629e82ca1d236936  skills/onboarding/scripts/onboarding.py
+abae5d882a3f7fe8543c52662d9451e24a40164285c5bd3a56feac2eda1d11fa  skills/onboarding/scripts/onboarding.py
 388227aa824d20b97590f76b3cc93aaab99173d0ffe0690eb95eadcedfaac817  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
 8d7e88140424f6ff56e13e0bac2ee98ef6e4e89c2e7aa356f338479ebd13865d  skills/tasks/SKILL.md

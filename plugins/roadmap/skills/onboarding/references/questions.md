@@ -126,7 +126,9 @@ are taken from the request as above; `qui` is the name of the person who leads (
      python3
    - « Avec git »: the roadmap's history, and a possible GitHub repository; the panel commits
      closures on `main`
-5. **Templates** (« Modèles »): the design system of a folder without code, what every mockup of a document,
+5. **Templates** (« Modèles »): asked only when there is no work tree (« Rien ne se répète encore » in the
+   « Travail » round below); with a tree it is absorbed by « Ce qui reste fixe ». The design system of a
+   folder without code, what every mockup of a document,
    a table or a deck relies on (#129). `onboarding.py design <dossier>` gives the templates already
    there (`.potx`, `.dotx`, a deck stored in `modeles/` or `templates/`).
    - « Déclarer ces modèles » (recommended when there are some): `design = [{"chemin": "modeles/deck-qbr.pptx", "pour": "les decks de QBR"}]`,
@@ -144,6 +146,39 @@ are taken from the request as above; `qui` is the name of the person who leads (
      (`{"outil": "<script>", "consigne": "<comment l'appeler>"}` when the project writes its
      roadmap through its own tool) and `preuves` (the places to look for proof that a task is
      done, or `"#Preuves"`, a section of the rules file); the values are asked next in free text
+
+## « Travail » round (without code only)
+
+Asked after the « Projet » round, in one send: four questions, the fifth only when answer 1 talks about clients
+or a product. It is also the round that #701 will reuse for `hybride` (not yet: `travail_arbre` is refused
+there). The answers go in `travail_arbre` (see below); nothing here reads or poses a cowork file.
+
+1. **What repeats** (« Ce qui se répète »)
+   - « Un client, une personne, un compte »: a shelf of fiches that accumulate (`forme: fiches`)
+   - « Un livrable daté (rapport, campagne, épisode) »: steps that are replayed (`etapes`)
+   - « Les deux »: fiches, and steps replayed for each fiche (`les-deux`)
+   - « Rien ne se répète encore » (recommended when the person hesitates): no tree, the roadmap alone
+     (`aucune`); questions 2 to 5 are skipped, and the « Modèles » question of the « Projet » round is asked
+2. **A pass** (« Une passe »), free text, asked as:
+   « Raconte une passe du début à la fin : où t'arrêtes-tu pour vérifier ? »
+   Each stop becomes a step, each check its « Vérifié par ». Three steps at most at creation:
+   three real steps beat seven imagined ones. Skipped for `fiches`.
+3. **What stays fixed** (« Fixe », multiple choice): « règles », « voix et ton », « nomenclature »,
+   « modèles de documents ». Each choice becomes a `_fixe/` file filled with what the person says, never
+   empty: ask what they say about it, in free text. « Modèles de documents » declares `design` at
+   `_fixe/modeles/` unless a `design` answer is given.
+4. **What comes out** (« Ce qui sort », multiple choice): « un email », « un document », « une présentation »,
+   « un fichier de données », « rien ». It says whether `livrables/` will exist and its subfolders.
+5. **The profile** (« Le profil »), only when answer 1 talks about clients or a product:
+   - « Ta propre activité »: `business`; poses `_fixe/produit.md` and `_fixe/communication.md`, shelf `clients`
+   - « Un client »: `client`; poses `_fixe/interlocuteurs.md` and `_fixe/communication.md`
+
+When the shelf form is chosen, ask the names of the clients already known (free text): one fiche each, none
+« au cas où ».
+
+No empty folder is created: a folder is born only if it holds a file. `passes/` and `livrables/` are never
+posed: they are born at the first passe and the first send, and the `CLAUDE.md` map announces them
+(« naît à la première passe », « naît au premier envoi »).
 
 ## The answers, as JSON
 
@@ -179,3 +214,27 @@ Without code (`python3 scripts/onboarding.py exemple --sans-code`): `code: false
 | `cles` | `{"type": ["Réunion", "Email"], "client": []}`: declared keys and their allowed values (empty list: free) |
 | `git` | `true` for a git repository (and `.gitignore`); `false` by default |
 | `github` | `<compte>/<nom>`, only with `git` |
+| `travail_arbre` | the « Travail » round's answers, below; absent or `forme: aucune`: no tree. Refused for `code` and `hybride` |
+
+Keys of `travail_arbre`:
+
+| Key | Value |
+|---|---|
+| `forme` | `fiches`, `etapes`, `les-deux` or `aucune` (required): « Un client, une personne, un compte » → `fiches`, « Un livrable daté » → `etapes`, « Les deux » → `les-deux`, « Rien ne se répète encore » → `aucune` |
+| `profil` | `business` (« Ta propre activité »), `client` (« Un client ») or `""` (default) |
+| `etagere` | the fiches folder; default `clients` for `business`, `fiches` otherwise |
+| `fiches` | the names already known (« Acme »): one fiche each |
+| `etapes` | 1 to 3 `{"nom", "fait"?, "verifie_par"?}`; required for `etapes` and `les-deux`, refused otherwise |
+| `fixe` | object name → text (or list of names); names: `regles`, `voix`, `nomenclature`, `modeles`, `produit`, `communication`, `interlocuteurs` |
+| `sorties` | subset of `emails`, `documents`, `presentations`, `donnees` |
+
+« Étapes, trois arrêts »:
+
+```json
+{"travail_arbre": {"forme": "etapes",
+  "etapes": [{"nom": "Collecte", "verifie_par": "BBR relit les sources"},
+             {"nom": "Analyse", "verifie_par": "BBR relit les trois plus gros écarts"},
+             {"nom": "Rédaction"}],
+  "fixe": {"regles": "…", "voix": "…", "modeles": "Un rapport de deux pages"},
+  "sorties": ["documents"]}}
+```

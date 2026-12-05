@@ -42,6 +42,7 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importer  # noqa: E402
@@ -215,7 +216,224 @@ def valider_projet(r):
         raise Erreur("roadmap : « roadmap » (dossier roadmap/) ou « . » (racine)")
     r["roadmap"] = roadmap
     r["gitignore"] = [x.strip() for x in r.get("gitignore") or [] if isinstance(x, str) and x.strip()]
+    if r.get("travail_arbre") is not None:
+        valider_travail_arbre(r)
     return r
+
+
+# ---------------------------------------------------------------- l'arbre de travail d'un projet sans code (#698)
+
+FORMES_ARBRE = ("fiches", "etapes", "les-deux", "aucune")
+PROFILS_ARBRE = ("business", "client", "")
+SORTIES_ARBRE = ("emails", "documents", "presentations", "donnees")
+# Les fichiers de `_fixe/`, dans l'ordre où l'arbre les cite.
+ORDRE_FIXE = ("produit", "communication", "interlocuteurs", "regles", "voix", "nomenclature", "modeles")
+ETAPES_MAX = 3
+# Des noms de dossier que l'étagère ne peut pas prendre : ils ont déjà leur rôle à la racine.
+DOSSIERS_RESERVES = ("_fixe", "etapes", "passes", "livrables", "roadmap", "docs")
+ENTREE_MANQUANTE = "Si une entrée manque ou est vide, s'arrêter et dire laquelle."
+
+
+def slug(texte):
+    """Le nom d'un dossier tiré d'un libellé : sans accent, minuscules, tirets ; vide si rien n'en reste."""
+    ascii_ = unicodedata.normalize("NFKD", str(texte)).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", ascii_.lower()).strip("-")
+
+
+def _texte_non_vide(v, quoi):
+    if not isinstance(v, str) or not v.strip():
+        raise Erreur("%s : un texte non vide" % quoi)
+    return v.strip()
+
+
+def valider_travail_arbre(r):
+    """Normalise `travail_arbre` (#698) : la forme, le profil, l'étagère, les fiches connues, les étapes (trois
+    au plus), le fixe et les sorties. Un nom qui ne donne aucun slug, ou deux au même slug, se refuse."""
+    a = r["travail_arbre"]
+    if not isinstance(a, dict):
+        raise Erreur("travail_arbre : un objet {forme, profil, etagere, fiches, etapes, fixe, sorties}")
+    forme = a.get("forme")
+    if forme not in FORMES_ARBRE:
+        raise Erreur("travail_arbre.forme : %s" % ", ".join(FORMES_ARBRE))
+    profil = a.get("profil") or ""
+    if profil not in PROFILS_ARBRE:
+        raise Erreur("travail_arbre.profil : business, client ou vide")
+    etapes_brutes = a.get("etapes") or []
+    if not isinstance(etapes_brutes, list):
+        raise Erreur("travail_arbre.etapes : une liste de {nom, fait?, verifie_par?}")
+    if forme in ("etapes", "les-deux"):
+        if not etapes_brutes:
+            raise Erreur("travail_arbre.etapes : au moins une étape pour la forme « %s »" % forme)
+    elif etapes_brutes:
+        raise Erreur("travail_arbre.etapes : refusées avec la forme « %s » (elle ne les pose pas)" % forme)
+    if len(etapes_brutes) > ETAPES_MAX:
+        raise Erreur("travail_arbre.etapes : trois étapes au plus à la création (%d données)" % len(etapes_brutes))
+    etapes, vus = [], set()
+    for e in etapes_brutes:
+        if not isinstance(e, dict):
+            raise Erreur("travail_arbre.etapes : chaque étape est un objet {nom, fait?, verifie_par?}")
+        nom = _texte_non_vide(e.get("nom"), "travail_arbre.etapes : nom")
+        s = slug(nom)
+        if not s:
+            raise Erreur("travail_arbre.etapes : le nom « %s » ne donne aucun nom de dossier" % nom)
+        if s in vus:
+            raise Erreur("travail_arbre.etapes : deux étapes donnent le même dossier « %s »" % s)
+        vus.add(s)
+        fait = e.get("fait")
+        if isinstance(fait, str):
+            fait = [fait]
+        if fait is not None and not (isinstance(fait, list) and all(isinstance(x, str) and x.strip() for x in fait)):
+            raise Erreur("travail_arbre.etapes : « fait » d'une étape est un texte ou une liste de textes")
+        verifie = e.get("verifie_par")
+        if verifie is not None:
+            verifie = _texte_non_vide(verifie, "travail_arbre.etapes : verifie_par")
+        etapes.append({"nom": nom, "slug": s, "fait": [x.strip() for x in fait or []], "verifie_par": verifie or ""})
+    fiches_brutes = a.get("fiches") or []
+    if not isinstance(fiches_brutes, list) or not all(isinstance(x, str) and x.strip() for x in fiches_brutes):
+        raise Erreur("travail_arbre.fiches : une liste de noms")
+    sorties = a.get("sorties") or []
+    if not isinstance(sorties, list) or any(x not in SORTIES_ARBRE for x in sorties):
+        raise Erreur("travail_arbre.sorties : parmi %s" % ", ".join(SORTIES_ARBRE))
+    if forme not in ("fiches", "les-deux") and (fiches_brutes or sorties):
+        raise Erreur("travail_arbre.fiches et sorties : seulement avec la forme fiches ou les-deux")
+    etagere = slug(a.get("etagere") or ("clients" if profil == "business" else "fiches"))
+    if not etagere or etagere in DOSSIERS_RESERVES:
+        raise Erreur("travail_arbre.etagere : un nom de dossier qui n'est pas un de %s" % ", ".join(DOSSIERS_RESERVES))
+    fiches, vus = [], set()
+    for nom in fiches_brutes:
+        s = slug(nom)
+        if not s:
+            raise Erreur("travail_arbre.fiches : le nom « %s » ne donne aucun nom de dossier" % nom)
+        if s in vus:
+            raise Erreur("travail_arbre.fiches : deux fiches donnent le même dossier « %s »" % s)
+        vus.add(s)
+        fiches.append({"nom": nom.strip(), "slug": s})
+    fixe = a.get("fixe") or {}
+    if isinstance(fixe, list):
+        fixe = {n: "" for n in fixe}
+    if not isinstance(fixe, dict):
+        raise Erreur("travail_arbre.fixe : un objet nom → texte, ou une liste de noms")
+    for nom, texte in fixe.items():
+        if nom not in ORDRE_FIXE:
+            raise Erreur("travail_arbre.fixe : « %s » inconnu (%s)" % (nom, ", ".join(sorted(ORDRE_FIXE))))
+        if not isinstance(texte, str):
+            raise Erreur("travail_arbre.fixe.%s : un texte" % nom)
+    r["travail_arbre"] = {
+        "forme": forme, "profil": profil, "etagere": etagere, "fiches": fiches, "etapes": etapes,
+        "fixe": {n: t.strip() for n, t in fixe.items()}, "sorties": list(dict.fromkeys(sorties)),
+    }
+
+
+def _arbre(r):
+    """L'arbre normalisé, ou None quand il ne pose rien (absent, ou « rien ne se répète encore »)."""
+    a = r.get("travail_arbre")
+    return a if a and a["forme"] != "aucune" else None
+
+
+def _fixe_posees(a):
+    """Les noms de `_fixe/` posés, dans l'ordre : le profil, puis ce que la personne a demandé. Avec un profil,
+    la voix va dans la communication (une information, un fichier)."""
+    noms = set(a["fixe"])
+    noms |= {"business": {"produit", "communication"}, "client": {"interlocuteurs", "communication"}}.get(a["profil"], set())
+    if a["profil"]:
+        noms.discard("voix")
+    return [n for n in ORDRE_FIXE if n in noms]
+
+
+def _chemin_fixe(nom):
+    return "_fixe/modeles/livrable.md" if nom == "modeles" else "_fixe/%s.md" % nom
+
+
+def _a_ecrire(qui):
+    return "_À écrire avec %s._" % qui
+
+
+def fichiers_travail(r, v):
+    """{chemin: contenu} de l'arbre de travail : `_fixe/`, le gabarit et l'étagère des fiches, les étapes.
+    Aucun dossier vide : `passes/` et `livrables/` ne naissent qu'à la première passe, au premier envoi."""
+    a = _arbre(r)
+    if not a:
+        return {}
+    qui, rm = v["QUI"], v["RM"]
+    out = {}
+
+    def poser(chemin, modele, variables):
+        with open(os.path.join(MODELES_PROJET, "travail", modele), encoding="utf-8") as f:
+            out[chemin] = rendre(f.read(), variables)
+
+    fixe = _fixe_posees(a)
+    for nom in fixe:
+        texte = a["fixe"].get(nom, "")
+        if nom == "communication" and a["profil"] and a["fixe"].get("voix"):
+            texte = "\n\n".join(t for t in (texte, a["fixe"]["voix"]) if t)
+        poser(_chemin_fixe(nom), _chemin_fixe(nom), {"TEXTE": texte or _a_ecrire(qui)})
+    lit_fixe = ["- `%s`" % _chemin_fixe(n) for n in fixe]
+    ranger = a["forme"] in ("fiches", "les-deux")
+    if ranger:
+        etagere = a["etagere"]
+        poser("_fixe/modeles/fiche.md", "_fixe/modeles/fiche.md", {"FICHE": "<nom>"})
+        produit = ["- `%s/<nom>/fiche.md`, une fiche par sujet, à son premier passage." % etagere]
+        produit += ["- `%s/%s/fiche.md` : %s." % (etagere, f["slug"], f["nom"]) for f in a["fiches"]]
+        if a["forme"] == "fiches":  # en « les deux », le livrable est la sortie de la dernière étape, dans la passe
+            produit += ["- `livrables/%s/` : naît au premier envoi." % s for s in a["sorties"]]
+        poser(etagere + "/CONTRAT.md", "etagere/CONTRAT.md", {
+            "TITRE": "L'étagère « %s »" % etagere,
+            "LIT": "\n".join(["- `_fixe/modeles/fiche.md`, le gabarit d'une fiche."] + lit_fixe),
+            "FAIT": "\n".join(["- %s" % ENTREE_MANQUANTE,
+                               "- Ouvrir la fiche à partir du gabarit ; ce qu'on ignore reste « %s »." % _a_ecrire(qui).strip("_")]),
+            "PRODUIT": "\n".join(produit),
+            "VERIFIE_PAR": "- %s relit une fiche avant qu'elle serve." % qui,
+        })
+        for f in a["fiches"]:
+            poser("%s/%s/fiche.md" % (etagere, f["slug"]), "_fixe/modeles/fiche.md", {"FICHE": f["nom"]})
+    passe = "passes/<AAAA-MM-JJ>-%s/" % ("<fiche>" if a["forme"] == "les-deux" else "<sujet>")
+    for i, e in enumerate(a["etapes"], 1):
+        sortie = "%s%02d-%s.md" % (passe, i, e["slug"])
+        if i == 1:
+            lit = ["- La tâche de la roadmap qui ouvre la passe (`%sROADMAP.md`)." % rm]
+            if a["forme"] == "les-deux":
+                lit.append("- `%s/<fiche>/fiche.md`, la fiche de la passe." % a["etagere"])
+        else:
+            lit = ["- La sortie de l'étape précédente : `%s%02d-%s.md`." % (passe, i - 1, a["etapes"][i - 2]["slug"])]
+        derniere = i == len(a["etapes"])
+        produit = "- `%s`" % sortie
+        produit += (" : le livrable, que la ligne close nomme par `livrable:`." if derniere else ".")
+        poser("etapes/%02d-%s/CONTRAT.md" % (i, e["slug"]), "etape/CONTRAT.md", {
+            "TITRE": "Étape %d : %s" % (i, e["nom"]),
+            "LIT": "\n".join(lit + lit_fixe),
+            "FAIT": "\n".join(["- %s" % ENTREE_MANQUANTE] + (
+                ["- %s" % x for x in e["fait"]] or ["- _À écrire avec %s : ce que fait cette étape._" % qui])),
+            "PRODUIT": produit,
+            "VERIFIE_PAR": "- %s" % (e["verifie_par"] or "%s relit la sortie avant %s." % (
+                qui, "l'envoi" if derniere else "l'étape suivante")),
+        })
+    return out
+
+
+def carte_travail(r):
+    """Les lignes de la carte de CLAUDE.md pour l'arbre posé ou annoncé, chacune précédée d'un retour à la ligne ;
+    vide sans arbre."""
+    a = _arbre(r)
+    if not a:
+        return ""
+    lignes = []
+    fixe = _fixe_posees(a)
+    entrees = [("%s.md" % n) for n in fixe if n != "modeles"]
+    if "modeles" in fixe or a["forme"] in ("fiches", "les-deux"):
+        entrees.append("modeles/")
+    if entrees:
+        lignes.append(("_fixe/", "lu, jamais produit : %s" % ", ".join(entrees)))
+    if a["forme"] in ("fiches", "les-deux"):
+        noms = ["CONTRAT.md"] + ["%s/" % f["slug"] for f in a["fiches"]]
+        lignes.append((a["etagere"] + "/", "les fiches, une par sujet : %s" % ", ".join(noms)))
+        if a["sorties"] and a["forme"] == "fiches":
+            lignes.append(("livrables/", "naît au premier envoi : %s" % ", ".join("%s/" % s for s in a["sorties"])))
+    if a["etapes"]:
+        lignes.append(("etapes/", "les étapes, dans l'ordre : %s" % ", ".join(
+            "%02d-%s/" % (i, e["slug"]) for i, e in enumerate(a["etapes"], 1))))
+    lignes.append(("passes/", "naît à la première passe : <AAAA-MM-JJ>-%s/, une par tâche de la roadmap" % (
+        "<fiche>" if a["forme"] == "les-deux" else "<sujet>")))
+    return "".join("\n" + "%-19s%s" % (d if len(d) < 19 else d + " ", t) for d, t in lignes)
 
 
 DECLARATIONS = ("regles", "ecriture", "preuves")
@@ -279,6 +497,9 @@ def valider(r):
     valider_declarations(r)
     if not r["code"]:
         return valider_projet(r)
+    if r.get("travail_arbre") is not None:
+        raise Erreur("travail_arbre : seulement pour un projet sans code (travail : projet) ; "
+                     "l'hybride vient avec #701")
     for cle in ("nom", "dossier", "resume", "qui"):
         if not str(r.get(cle, "")).strip():
             raise Erreur("réponse manquante : %s" % cle)
@@ -523,6 +744,7 @@ def variables_projet(r, aujourdhui=None):
                           if rm else "ROADMAP.md         tâches ouvertes ; ROADMAP-fait.md : closes ; ROADMAP-bilans.csv : bilans\n"
                           "ROADMAP-REGLES.md  quoi relever comme tâche, quoi jamais"),
         "GITIGNORE_EN_PLUS": "\n".join(r.get("gitignore") or []),
+        "CARTE_TRAVAIL": carte_travail(r),
     }
 
 
@@ -533,8 +755,11 @@ def fichiers_projet(r, aujourdhui=None):
     for src, dest in modeles(r.get("roadmap", DOSSIER_ROADMAP), MODELES_PROJET):
         if dest == ".gitignore" and not r.get("git"):
             continue
+        if dest.startswith("travail/"):  # les modèles de l'arbre de travail se posent par `fichiers_travail`
+            continue
         with open(src, encoding="utf-8") as f:
             out[dest] = rendre(f.read(), v)
+    out.update(fichiers_travail(r, v))
     cfg = {"name": v["NOM"], "me": [v["QUI"]], "travail": "projet"}
     if r.get("roadmap", DOSSIER_ROADMAP) != ".":
         cfg["dir"] = DOSSIER_ROADMAP
@@ -544,6 +769,8 @@ def fichiers_projet(r, aujourdhui=None):
         cfg["cles"] = r["cles"]
     if r.get("design"):
         cfg["design"] = r["design"]
+    elif _arbre(r) and "modeles" in _fixe_posees(_arbre(r)):
+        cfg["design"] = [{"chemin": "_fixe/modeles/", "pour": "les modèles de documents"}]
     _poser_declarations(cfg, r)
     _regles_declarees(out, r)
     out[".claude/roadmap.json"] = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"

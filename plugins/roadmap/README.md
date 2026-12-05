@@ -902,6 +902,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.326.0 (2026-12-05)** : onboarding : la manche « Travail » pose l'arbre de travail d'un projet sans code (fiches ou étapes, _fixe/, un CONTRAT.md par dossier), sans cowork
 - **0.325.0 (2026-12-04)** : doctor : --grammaire contrôle chaque ligne de la roadmap par la règle du panneau, chaque ligne refusée avec sa raison
 - **0.324.5 (2026-12-02)** : sommeil : une session qui attend la personne depuis plus d'une heure dort avec son point de reprise, en local comme en cloud (#678)
 - **0.324.4 (2026-12-02)** : tasks : done avec version pose le livré: d'une ligne tenue par une session (#692)
