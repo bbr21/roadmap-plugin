@@ -79,7 +79,15 @@ rule at the end of a turn that executed (below).
   execution, and the sub-session is the one that executes. The brief carries the framing's answers
   in its detailed part (a « Cadrage : » paragraph, one line per answer), so the sub-session does
   not frame a second time: its own starting framing (#303, the « Cadrage de départ » rule injected
-  in every session) asks only what is still missing, and says in one line when nothing is. Case of 2026-11-02 (Adbricks Cowork):
+  in every session) asks only what is still missing, and says in one line when nothing is. Without
+  that paragraph (every brief of the panel's ▶, which Maestro did not frame), the Maestro clause
+  says so, and the sub-session frames the task itself (#710). The plugin holds every task session
+  to it: its first writing gesture (`Edit`, `Write`, `NotebookEdit`, `Agent`) is refused, twice at
+  most, until a « Cadrage : » line or a form is said, and a form is required when the line leaves
+  a point open (« à affiner avec … », « à trancher »); in a cloud VM too when the plugin is
+  installed there. For cloud tasks, the panel reading their PRs posts once « Maestro → session de
+  #N : cadrage de départ manquant … » on a PR whose reports carry no « Cadrage : » line and no
+  « attend une réponse » (`cadrageMissing`, `cadrageReminder`). Case of 2026-11-02 (Adbricks Cowork):
   Maestro searched « najeu » only, asked one question mixed with the launch menu, then connected
   the client itself in the browser and through the MCP, with no sub-session.
 

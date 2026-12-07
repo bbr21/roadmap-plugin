@@ -89,6 +89,8 @@ import {
   CLOUD_WAKE_EVERY_MS,
   CLOUD_WAKE_KEY,
   CLOUD_WAKE_PR_FIELDS,
+  cadrageMissing,
+  cadrageReminder,
   cloudReminders,
   cloudWakeAdopts,
   cloudWakeDue,
@@ -624,6 +626,10 @@ import {
   knownProjects,
   plancheGap,
   plancheReminder,
+  CADRAGE_MAX_REFUSALS,
+  cadrageBriefOf,
+  cadrageRefusal,
+  cadrageSaid,
 } from './parse'
 import type {
   Account,
@@ -1669,6 +1675,38 @@ export let docBeside = false
 /** Écrit `docBeside` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setDocBeside(v: boolean): boolean {
   return (docBeside = v)
+}
+
+// #710 : le cadrage de départ d'une session de tâche : le brief du premier message, le cadrage dit ou non, les refus faits.
+export let cadrage: { task?: { id: string; open: boolean }; said: boolean; refusals: number } = { said: false, refusals: 0 }
+/** Écrit `cadrage` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setCadrage(v: typeof cadrage): typeof cadrage {
+  return (cadrage = v)
+}
+
+/** Note le brief de tâche du premier message (#710) ; seul le premier brief de la session compte. Rend `e` tel quel. */
+export function noteCadrageBrief<E>(e: E): E {
+  if (cadrage.task) return e
+  const task = cadrageBriefOf((e as { text?: unknown } | undefined)?.text)
+  if (task) setCadrage({ task, said: false, refusals: 0 })
+  return e
+}
+
+/** Note le cadrage dit par le modèle principal dans une réponse (#710). Rend `e` tel quel. */
+export function noteCadrageReply<E>(e: E): E {
+  const r = e as { agentId?: unknown; message?: { content?: unknown } } | undefined
+  if (cadrage.task && !cadrage.said && r?.agentId === undefined && cadrageSaid(r?.message?.content, cadrage.task.open)) {
+    setCadrage({ ...cadrage, said: true })
+  }
+  return e
+}
+
+/** Le garde du premier geste qui écrit (#710) : refus avec le rappel, au plus `CADRAGE_MAX_REFUSALS` fois, jamais pour un sous-agent. */
+export function cadrageGate(e: unknown): { deny: string } | undefined {
+  if (fromAgent(e) || !cadrage.task || cadrage.said || cadrage.refusals >= CADRAGE_MAX_REFUSALS) return undefined
+  const tries = cadrage.refusals
+  setCadrage({ ...cadrage, refusals: tries + 1 })
+  return { deny: cadrageRefusal(cadrage.task.open, tries) }
 }
 
 export const questionsPath = (source: Source) => files(source).open.replace(/[^/]*$/, 'ROADMAP-questions.json')
@@ -8080,6 +8118,14 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     if (due) {
       const woke = cloudWakes(tasks, prs, state.seen, now, held)
       events = woke.events
+      // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
+      for (const m of cadrageMissing(tasks, prs, now, held)) {
+        try {
+          await runGh($, ['api', '-X', 'POST', `repos/${repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id)}`])
+        } catch {
+          // un rappel raté : la minute suivante réessaie
+        }
+      }
       const again = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
       await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role } } as unknown as StoreValue)
     }

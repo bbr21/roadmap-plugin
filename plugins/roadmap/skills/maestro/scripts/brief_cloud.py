@@ -184,6 +184,20 @@ def regle_bloc_de_fin(ident):
     return REGLE_BLOC_DE_FIN % ident
 
 
+# #303, #710 : le cadrage de départ de la session cloud, dit avant son premier geste qui écrit. Même texte que
+# `CLOUD_CADRAGE_RULE` du panneau.
+REGLE_CADRAGE = (
+    "Ton cadrage de départ (#303, #710), avant ton premier geste qui écrit (le commit vide du départ mis à part) : "
+    "relis ta ligne, sa spec et ce brief. Rien d'ambigu : dis-le en une ligne, « Cadrage : rien à trancher, je pars "
+    "sur … » ; sinon un seul formulaire (AskUserQuestion) d'une à quatre questions, ta recommandation en premier, "
+    "puis l'accord en une ligne « Cadrage : … ». Quand ta ligne laisse un point ouvert (« à affiner avec … », « à "
+    "trancher »), le formulaire est obligatoire : la ligne seule ne suffit pas. Écris aussi ta ligne « Cadrage : … » "
+    "(ou « attend une réponse : cadrage … ») dans ton premier commentaire de PR : le Mac relance par un commentaire "
+    "une PR qui a travaillé sans elle, et le plugin, s'il est installé dans ta VM, refuse ton premier geste qui écrit "
+    "tant qu'elle n'est pas dite."
+)
+
+
 # #709 : à la fusion, l'app dit à la session qu'elle est désabonnée et que c'est l'issue finale ; elle prenait cela pour
 # la fin et ratait le commentaire de clôture, posté après. Même texte que `cloudCloseRule` du panneau.
 REGLE_CLOTURE = (
@@ -469,6 +483,9 @@ def texte_brief(e):
         "",
         "Tes règles : lis `docs/session-cloud.md` à la racine du dépôt avant tout geste ; elles remplacent les "
         "règles du Mac de CLAUDE.md.",
+        "",
+        # #303, #710 : le cadrage de départ.
+        REGLE_CADRAGE,
         "",
         ligne_reglages(e["prefs"], e["prefsError"]),
         "",

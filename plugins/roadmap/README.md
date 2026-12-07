@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.334.0 (2026-12-07)** : maestro, panneau : le cadrage de départ se fait respecter, premier geste qui écrit refusé sans « Cadrage : » ni formulaire, filet par les PR cloud (#710)
 - **0.333.0 (2026-12-07)** : impact : la carte ne nomme plus que les tests liés au changement, symboles du module seuls, importeurs sans symbole changé comptés à part (#668)
 - **0.332.0 (2026-12-07)** : maestro : Maestro et le gardien s'épinglent seuls et ne proposent plus leur archivage ; le gardien ne se lie à aucune PR (#617)
 - **0.331.0 (2026-12-07)** : maestro : une session cloud close à la fusion se réabonne et s'archive à la clôture de sa ligne ; la bande dit le gardien « au repos » (#709)

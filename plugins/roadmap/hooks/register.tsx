@@ -435,6 +435,9 @@ import {
   setToldMaestro,
   setTurnText,
   setDocBeside,
+  cadrageGate,
+  noteCadrageBrief,
+  noteCadrageReply,
   setView,
   setWakeBox,
   setWakeRefused,
@@ -764,7 +767,9 @@ export const register: Register = (on, options) => {
   // « Maestro » en tête du message : le panneau s'ouvre et Claude reçoit l'état d'avancement.
   // Par prompt.submit, que sec-default laisse aux plugins installés (#116), le contexte joint à la descente.
   on('prompt.submit', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return next(noteCadrageBrief(e))
+    // #710 : le brief de tâche se note sur l'événement d'origine, avant toute réécriture du texte.
+    noteCadrageBrief(e)
     // #522 : un message est un geste : la minuterie lente reprend son pas de 3 s.
     gesture($)
     // La fenêtre de tour s'ouvre avec le message (#523) ; le turn.start qui suit ne la rouvre pas.
@@ -967,25 +972,37 @@ export const register: Register = (on, options) => {
   // #255 : chez Maestro, une ligne écrite à la main reçoit le rappel de la skill tasks.
   // #292 : une page de maquettes écrite se note pour le rappel de design.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    // #710 : le geste refusé ne compte pour rien.
+    const gate = cadrageGate(e)
+    if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
     return yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => next(e), e.file_path)))
   })
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    // #710 : le geste refusé ne compte pour rien.
+    const gate = cadrageGate(e)
+    if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
     return yesNote(e, await handWriteNote($, e, 'Write', await written($, () => next(e), e.file_path)))
   })
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    // #710 : le geste refusé ne compte pour rien.
+    const gate = cadrageGate(e)
+    if (gate) return gate
     noteCodeEdit(e, e.notebook_path)
     return written($, () => next(e), e.notebook_path)
   })
   // #327 : un appel à un sous-agent dispense du rappel de déléguer.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    // #710 : le geste refusé ne compte pour rien.
+    const gate = cadrageGate(e)
+    if (gate) return gate
     if (!fromAgent(e)) delegation.agentCalls += 1
     return next(e)
   })
@@ -1317,7 +1334,8 @@ export const register: Register = (on, options) => {
 
   // #671 : le texte des réponses du modèle principal, gardé pour le tour (les sous-agents n'y comptent pas).
   on('session.append', { door: 'response' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return next(noteCadrageReply(e))
+    noteCadrageReply(e)
     if (e.agentId === undefined) {
       const content = (e as { message?: { content?: unknown } }).message?.content
       const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []

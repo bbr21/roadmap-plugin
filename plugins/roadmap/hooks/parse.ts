@@ -2090,9 +2090,13 @@ function maestroMockups(where: string): string {
  * La main de Maestro avec le réglage autonome (#105, Bertrand, 2026-10-29) : une sous-session AAFES attendait
  * la main pour publier le plugin aafes, et son Maestro la demandait à Bertrand. Le réglage la donne seul.
  */
-/** Le cadrage d'une session de Maestro (#303) : Maestro a cadré, le brief porte ses réponses. */
+/**
+ * Le cadrage d'une session de Maestro (#303, #710) : le ▶ du panneau lance avec un brief tiré de la ligne seule,
+ * Maestro n'y a rien cadré. Il n'a cadré que si le brief porte un paragraphe « Cadrage : » ; sinon la session
+ * fait le sien, et le plugin refuse son premier geste qui écrit tant qu'elle ne l'a pas dit.
+ */
 const MAESTRO_CADRAGE =
-  "Cadrage de départ : ton brief porte les réponses du cadrage de Maestro ; ne redemande rien de ce qu'il tranche, ne demande que ce qui manque, en un seul formulaire, avant ton premier geste ; rien ne manque, dis-le en une ligne et pars. Ensuite, autonome jusqu'à la fin de ta tâche."
+  "Cadrage de départ : Maestro n'a cadré ta tâche que si ton brief porte un paragraphe « Cadrage : » ; alors ne redemande rien de ce qu'il tranche, ne demande que ce qui manque. Sinon, fais ton cadrage toi-même avant ton premier geste qui écrit : une ligne « Cadrage : rien à trancher, je pars sur … », ou un seul formulaire d'une à quatre questions, obligatoire quand ta ligne ou ton brief laisse un point ouvert (« à affiner avec … », « à trancher »). Sans l'un ni l'autre, le plugin refuse ton premier geste qui écrit. Ensuite, autonome jusqu'à la fin de ta tâche."
 
 const maestroAutonome = (): string =>
   `Avec le réglage autonome, Maestro te donne la main seul, sans attendre ${person()} : une fois la main reçue, fais le geste (la publication comprise) et publie sans redemander, puis dis en une ligne ce que tu as publié.`
@@ -6906,7 +6910,64 @@ export function cadrageText(form = true): string {
   return (
     "- **Cadrage de départ** (avec ou sans code, même en autonome) : au début de chaque tâche (lancée par le ▶, par une carte de Maestro ou demandée dans la conversation), avant le premier geste qui code ou exécute, relis la ligne, sa fiche et son dossier, puis décide. Rien d'ambigu : dis-le en une ligne (« Cadrage : rien à trancher, je pars sur … ») et pars. " +
     "Sinon, " + (form ? 'un seul formulaire (AskUserQuestion)' : 'en un seul message') + ", d'une à quatre questions, seulement celles dont la réponse change ce que tu feras (rendu et style, architecture, périmètre, ce qui est déjà en place) : courtes, des options concrètes, ta recommandation en premier" + (form ? ", un aperçu (`preview`) quand une option se voit" : '') + ". Puis l'accord en une ligne (« Cadrage : … »), et alors seulement l'exécution. " +
-    "Un brief qui porte déjà les réponses d'un cadrage (celui de Maestro) ne se recadre pas : ne demande que ce qui manque. Pas pour une question, une lecture ou une retouche d'une ligne. Sans personne pour répondre, décide seule et dis-le."
+    "Seul un brief qui porte un paragraphe « Cadrage : » de Maestro ne se recadre pas : ne demande que ce qui manque. " +
+    "Quand ta ligne ou ton brief laisse un point ouvert (« à affiner avec … », « à trancher », « rien de tranché », « à décider avec … »), " + (form ? 'le formulaire est obligatoire' : 'la question en un message est obligatoire') + " : la ligne « Cadrage : rien à trancher » ne suffit plus. " +
+    "Le plugin refuse le premier geste qui écrit (Edit, Write, NotebookEdit, Agent) d'une session de tâche tant que ni la ligne « Cadrage : » ni le formulaire n'ont été dits (#710). " +
+    "Pas pour une question, une lecture ou une retouche d'une ligne. Sans personne pour répondre, décide seule et dis-le."
+  )
+}
+
+/** Les gestes qui écrivent, que le garde du cadrage de départ retient (#710) ; lire, chercher et le git du départ passent. */
+export const CADRAGE_GATE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Agent'] as const
+
+/** Le garde refuse au plus deux fois par session, puis le geste passe (#710). */
+export const CADRAGE_MAX_REFUSALS = 2
+
+const stripAccents = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '')
+
+const CADRAGE_OPEN_RE = /a affiner avec|a trancher avec|reste a trancher|rien de tranche|a decider avec|a voir avec bbr|au choix de bbr/i
+
+/**
+ * Le premier message d'une session porte-t-il un brief de tâche (#710) ? Une ligne « Mission : » (en cloud
+ * après « Task: ») et le numéro de la tâche (« tâche #710 », sinon `id:710`). `open` : le texte dit un point
+ * ouvert à décider avec la personne ; les règles fixes du brief (« ne redemande rien de ce qu'il tranche »,
+ * « Cadrage : rien à trancher ») n'en sont pas.
+ */
+export function cadrageBriefOf(text: unknown): { id: string; open: boolean } | undefined {
+  if (typeof text !== 'string') return undefined
+  if (!/^[\s>*_]*Mission\s*:/im.test(text)) return undefined
+  const id = /t[âa]che\s+#(\d+)/i.exec(text)?.[1] ?? /\bid:(\d+)/.exec(text)?.[1]
+  if (!id) return undefined
+  // Seules la ligne « Mission : » et la ligne citée (`> …`) disent la tâche : les règles du brief citent elles-mêmes
+  // « à affiner avec … » (clause de Maestro, règle cloud) et ne sont pas un point ouvert.
+  const taskLines = text.split('\n').filter(l => /^[\s*_]*(?:Mission\s*:|>)/i.test(l)).join('\n')
+  return { id, open: CADRAGE_OPEN_RE.test(stripAccents(taskLines)) }
+}
+
+/**
+ * Le modèle a-t-il dit le cadrage dans cette réponse (#710) ? Un appel `AskUserQuestion` toujours ; la ligne
+ * « Cadrage : » seulement quand le brief ne laisse aucun point ouvert (`open` faux).
+ */
+export function cadrageSaid(content: unknown, open: boolean): boolean {
+  if (!Array.isArray(content)) return false
+  for (const b of content) {
+    if (!b || typeof b !== 'object') continue
+    const block = b as { type?: unknown; name?: unknown; text?: unknown }
+    if (block.type === 'tool_use' && block.name === 'AskUserQuestion') return true
+    if (!open && block.type === 'text' && typeof block.text === 'string' && /^[\s>*_]*Cadrage\s?:/im.test(block.text)) return true
+  }
+  return false
+}
+
+/** Le texte du refus du premier geste qui écrit (#710) ; `tries` : refus déjà faits avant celui-ci (0 ou 1). */
+export function cadrageRefusal(open: boolean, tries: number): string {
+  return (
+    'Plugin roadmap (#303, #710) : cadrage de départ d\'abord. ' +
+    'Avant ce premier geste qui écrit, relis ta ligne, sa spec et ton brief, puis dis en une ligne « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose un seul formulaire (AskUserQuestion) d\'une à quatre questions, ta recommandation en premier ; puis refais ce geste. ' +
+    (open ? 'Ta ligne ou ton brief laisse un point ouvert à trancher avec la personne : la ligne seule ne suffit pas, le formulaire est obligatoire. ' : '') +
+    (tries >= 1
+      ? 'Dernier rappel : le geste suivant passera, ton compte rendu dira alors « Méthode non suivie : cadrage ».'
+      : `Il te reste ${CADRAGE_MAX_REFUSALS - tries} refus avant que le geste passe.`)
   )
 }
 
@@ -7126,7 +7187,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
   if (prefs.adhd) lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; rien de répété ; « prête » : le bloc \`**Compte rendu**\` ; à la ligne close, la conclusion \`### ✅ #<id> · … : c'est livré\` et « Archiver cette session ? ».`)
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
-  lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions.`)
+  lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions, obligatoire si un point reste ouvert (« à trancher »).`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
   lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
   lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
@@ -8621,6 +8682,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     cloudPrTitleRule(o.id, lineNameOf(o.line, o.label)),
     '',
     'Tes règles : lis `docs/session-cloud.md` à la racine du dépôt avant tout geste ; elles remplacent les règles du Mac de CLAUDE.md.',
+    '',
+    // #303, #710 : le cadrage de départ, mot pour mot comme brief_cloud.py.
+    CLOUD_CADRAGE_RULE,
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError)] : []),
     ...(modelLines ? ['', modelLines.para] : []),
     '',
@@ -12058,6 +12122,9 @@ export const CLOUD_ECONOMY ='Économie (#327) : le cadrage, la spec et le plan s
 export function cloudEndBlockRule(id: string): string {
   return `Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui : \`#${id} prête à fusionner, PR <numéro>\` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis \`Findings : <n> à relever (findings.py relever --pr <numéro>)\` ou \`Findings : aucun\` ; puis \`Pour Maestro : <ce qui lui revient>\` ou \`Pour Maestro : rien\`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur seule source.`
 }
+
+/** La règle du cadrage de départ du brief cloud (#303, #710), même texte que `REGLE_CADRAGE` de brief_cloud.py. */
+export const CLOUD_CADRAGE_RULE = 'Ton cadrage de départ (#303, #710), avant ton premier geste qui écrit (le commit vide du départ mis à part) : relis ta ligne, sa spec et ce brief. Rien d\'ambigu : dis-le en une ligne, « Cadrage : rien à trancher, je pars sur … » ; sinon un seul formulaire (AskUserQuestion) d\'une à quatre questions, ta recommandation en premier, puis l\'accord en une ligne « Cadrage : … ». Quand ta ligne laisse un point ouvert (« à affiner avec … », « à trancher »), le formulaire est obligatoire : la ligne seule ne suffit pas. Écris aussi ta ligne « Cadrage : … » (ou « attend une réponse : cadrage … ») dans ton premier commentaire de PR : le Mac relance par un commentaire une PR qui a travaillé sans elle, et le plugin, s\'il est installé dans ta VM, refuse ton premier geste qui écrit tant qu\'elle n\'est pas dite.'
 
 /**
  * La règle de clôture du brief cloud (#709), même texte que `regle_cloture` de brief_cloud.py : l'événement de fusion
