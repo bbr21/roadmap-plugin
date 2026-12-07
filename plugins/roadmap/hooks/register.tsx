@@ -33,6 +33,7 @@ import {
   startSessionId,
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
+import { bindPrRefusal } from './epingle'
 import { gardienBandRow, gardienDeliveryNote, isGardienSession } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
@@ -175,6 +176,14 @@ import {
   capture,
   cardStarts,
   childAlertContext,
+  pinAsk,
+  archiveOrdered,
+  setArchiveOrdered,
+  orderedArchive,
+  unpinForArchive,
+  repinAfterRefusal,
+  noteGardienClosed,
+  stayAsk,
   classicSkips,
   clientCard,
   clockOrDate,
@@ -495,6 +504,9 @@ import {
 } from './socle'
 import type { StoreValue } from './socle'
 import { drawPane } from './panneau'
+
+/** #617 : l'outil qui lie une PR à la session ; le gardien n'en lie aucune. */
+const BIND_PR_TOOL = 'mcp__ccd_pr__bind_pr'
 
 export const register: Register = (on, options) => {
   setCloudRead(undefined)
@@ -875,6 +887,9 @@ export const register: Register = (on, options) => {
     } catch {
       // store illisible : elles attendent le message suivant
     }
+    // #617 : le plugin n'a pas pu épingler cette session (Maestro, gardien) : il le demande à Claude, une fois.
+    const pinText = pinAsk()
+    if (pinText !== undefined) texts.push(pinText)
     // Nouvelles des enfants qui coincent ou sont à archiver (#84).
     try {
       const children = await childAlertContext($)
@@ -1105,11 +1120,19 @@ export const register: Register = (on, options) => {
   // des branches suit, si la session vit encore ; sinon le démarrage suivant s'en charge.
   on('tool.call', { tool: ARCHIVE_SESSION_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
+    // #617 : la personne a demandé l'archivage ; Maestro et son gardien se désépinglent d'abord, jamais une session de tâche.
+    const own = next.origin.plugin === 'engine' && !fromAgent(e)
+    const target = (e as { session_id?: unknown }).session_id
+    const plan = own && archiveOrdered ? await unpinForArchive($, target) : { unpinned: [] }
+    await noteGardienClosed($, plan)
     const result = await next(e)
-    const ran = result as { deny?: string; isError?: boolean }
-    if (next.origin.plugin === 'engine' && !fromAgent(e) && ran.deny === undefined && !ran.isError) {
-      sweepAfterArchive($, await sourceNow($).catch(() => undefined))
+    const ran = result as { deny?: string; isError?: boolean; text?: string; context?: string[] }
+    const refused = ran.deny !== undefined || ran.isError === true
+    if (own && refused && archiveOrdered) {
+      const hint = await repinAfterRefusal($, plan, target, `${ran.deny ?? ''} ${typeof ran.text === 'string' ? ran.text : JSON.stringify(result)}`)
+      if (hint !== undefined) return { ...result, context: [...(ran.context ?? []), hint] }
     }
+    if (own && !refused) sweepAfterArchive($, await sourceNow($).catch(() => undefined))
     return result
   })
   // #292 : le module que charge le visualiseur dit si le widget suivant est une maquette.
@@ -1159,10 +1182,16 @@ export const register: Register = (on, options) => {
       if (asked !== undefined) await noteTiming($, (t, now) => (t ? timingAsk(t, now - asked) : t))
     }
   })
+  // #617 : le gardien ne lie aucune PR : l'app archiverait sa session à la fusion.
+  on('tool.call', { tool: BIND_PR_TOOL }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    if (!fromAgent(e) && (await gardienHere($)) !== undefined) return { deny: bindPrRefusal() }
+    return next(e)
+  })
   on('tool.call', { tool: WRAP_UP_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     const ask = (e as { ask?: unknown }).ask
-    const refusal = fromAgent(e) ? undefined : ((othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
+    const refusal = fromAgent(e) ? undefined : ((othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await stayAsk($, ask)) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
     if (refusal !== undefined) return { deny: refusal }
     // #244 : le compte rendu du tour ; des questions sans formulaire refusent la boîte, une fois par tour.
     const report = fromAgent(e) ? undefined : await turnReport($).catch(() => undefined)
@@ -1318,6 +1347,8 @@ export const register: Register = (on, options) => {
         setNoticeTurn(true)
       }
     }
+    // #617 : la personne parle d'archivage dans ce tour (une note de l'app ou une autre session n'en parle pas pour elle).
+    if (e.agentId === undefined) setArchiveOrdered(orderedArchive(e.text))
     if (e.agentId === undefined) {
       // Le genre du tour (#133) : un réveil de Maestro par une de ses sessions, ou un tour de la personne,
       // qui fait tomber les questions en attente.

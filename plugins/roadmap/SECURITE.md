@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.331.0
+Version décrite : roadmap 0.332.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -73,7 +73,8 @@ réserve (`session.*`, `turn.*`, `skill.prompt`) ; le plugin a alors un secours 
 ## Les outils de l'app
 
 Le module appelle ces outils de l'app de bureau quand tu cliques dans le panneau, pour lire l'état des
-sessions, et, chez Maestro, pour éteindre une fois Remote Control sur les sessions qu'il a lancées :
+sessions, et, chez Maestro, pour éteindre une fois Remote Control sur les sessions qu'il a lancées et
+pour s'épingler, comme son gardien :
 
 | Outil | Pourquoi |
 |---|---|
@@ -86,6 +87,7 @@ sessions, et, chez Maestro, pour éteindre une fois Remote Control sur les sessi
 | `mcp__ccd_session_mgmt__set_session_permission_mode` | passer une session lancée en bypass, si tu as allumé le réglage « Lancer en bypass » |
 | `mcp__ccd_session_mgmt__set_remote_control` | dans le panneau de Maestro en Bypass ou en Auto : éteindre Remote Control une fois sur chaque session qu'il a lancée, pour que l'app puisse la mettre en pause au repos ; jamais de nouveau si tu l'as rallumé (#402) |
 | `mcp__ccd_session_mgmt__archive_session`, `mcp__ccd_session_mgmt__unarchive_session` | archiver ou désarchiver une session, à ton clic ; archiver d'office la session d'une tâche dont la ligne vient d'être close par `tasks.py`, à l'arrêt et non épinglée (#669) |
+| `mcp__ccd_sidebar__set_pinned` | épingler la session Maestro ou gardien, par elle-même, pour que l'app ne l'archive pas seule ; quand tu demandes à Maestro d'archiver, retirer d'abord l'épingle (la sienne, celle de son gardien), et la remettre si l'app refuse (#617) |
 | `mcp__ccd_window__open_session_in` | ouvrir une session à côté, à ton clic |
 | `mcp__ccd_view__show_pane` | ouvrir un fichier dans le volet Fichiers de l'app, ou montrer le volet navigateur |
 | `mcp__Claude_Browser__preview_start` | ouvrir la page de maquettes d'une tâche dans le volet navigateur, à ton clic (#306) : en http par le serveur de `serve.py` quand il tourne pour le projet, sinon le fichier (#401) |

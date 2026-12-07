@@ -119,6 +119,7 @@ import {
   unresolvedReminder,
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
+import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
 import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
@@ -910,6 +911,7 @@ const SET_REMOTE_TOOL = 'mcp__ccd_session_mgmt__set_remote_control'
 const OPEN_SESSION_TOOL = 'mcp__ccd_window__open_session_in'
 export const ARCHIVE_SESSION_TOOL = 'mcp__ccd_session_mgmt__archive_session'
 const UNARCHIVE_SESSION_TOOL = 'mcp__ccd_session_mgmt__unarchive_session'
+export const SET_PINNED_TOOL = 'mcp__ccd_sidebar__set_pinned'
 /** Lignes de tâches faites qui portent les boutons de leur session (2 zones de clic chacune). */
 export const SESSION_ROWS = 4
 // Celui qui liste les autres sessions de l'app.
@@ -1595,6 +1597,8 @@ async function roadmapBlock($: EngineInterface, c: Capture): Promise<string | un
       c.rangementAsked.add(id)
       return rangementReminder(id, r)
     }
+    // #617 : une session épinglée reste ouverte, l'archivage ne lui est pas rappelé.
+    if ((await stayRole($)) !== undefined) return undefined
     c.archiveAsked.add(id)
     return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($))
   }
@@ -1824,7 +1828,9 @@ async function closingNote($: EngineInterface, last: string | undefined, rangeme
   const line = await ownLine($).catch(() => undefined)
   // Maestro finit sur le tableau de ses tâches (#136).
   const maestro = await maestroHere($)
-  const gaps = closingBlockGaps(last, closingTurn.asked, line, maestro).filter(g => !(rangementPending && (g === 'archiver' || g === 'conclusion' || g === 'etat-close' || g === 'taches')))
+  let gaps = closingBlockGaps(last, closingTurn.asked, line, maestro).filter(g => !(rangementPending && (g === 'archiver' || g === 'conclusion' || g === 'etat-close' || g === 'taches')))
+  // #617 : une session qui reste ouverte (Maestro, gardien, épinglée) ne propose pas son archivage : pas de bouton à réclamer.
+  if (gaps.includes('archiver') && (await stayRole($)) !== undefined) gaps = gaps.filter(g => g !== 'archiver')
   return gaps.length === 0 ? undefined : closingBlockReminder(gaps, line, maestro)
 }
 
@@ -4662,12 +4668,21 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   if (!id) return undefined
   const children = childrenOf(rows, id)
   let archived: ChildRow[] = []
+  // #617 : le gardien de ce Maestro est archivé, aucun autre n'est ouvert : le rouvrir, sauf si la personne l'a fermé.
+  let reopen: string | undefined
   try {
-    archived = archivedChildrenOf(rows, id, await $.clock.now())
+    const now = await $.clock.now()
+    archived = archivedChildrenOf(rows, id, now)
+    const lost = archivedGardien(rows, id, now)
+    if (lost !== undefined) {
+      const closed = await storeGet($, `gardien-closed:${id}`)
+      const kept = archivedGardien(rows, id, now, typeof closed === 'string' ? closed : undefined)
+      if (kept !== undefined) reopen = archivedGardienText(kept)
+    }
   } catch {
-    // horloge illisible : pas de filet ce message-ci
+    // horloge ou store illisible : pas de filet ce message-ci
   }
-  if (children.length === 0 && archived.length === 0) return undefined
+  if (children.length === 0 && archived.length === 0) return reopen
   let known: Promise<ParentLines | undefined> | undefined
   const lines = () => {
     known ??= (async () => {
@@ -4745,7 +4760,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
     await storeSet($, alertedKey, next)
   }
   const lost = await archivedOpen($, archived, lines, points.of).catch(() => [])
-  const text = [childAlertText(alerts), archivedOpenText(lost)].filter((t): t is string => t !== undefined).join('\n\n')
+  const text = [reopen, childAlertText(alerts), archivedOpenText(lost)].filter((t): t is string => t !== undefined).join('\n\n')
   return text === '' ? undefined : text
 }
 
@@ -7165,6 +7180,8 @@ async function poll($: EngineInterface): Promise<void> {
     await checkMissionWake($)
     // #675 : les messages de cette session classés « undelivered », renvoyés une fois s'ils n'ont laissé aucune trace (il ne lève jamais).
     await checkLostMail($)
+    // #617 : Maestro et le gardien s'épinglent (il ne lève jamais).
+    await pinCoordinator($)
     if (resting) {
       // Au repos (#348) : la file de lancement de Maestro avance quand même ; le reste attend sa minute.
       await checkZones($)
@@ -7707,6 +7724,173 @@ function queueWake($: EngineInterface, text: string): void {
 
 let lostMail: LostMail[] | undefined
 let lostMailNextAt = 0
+// #617 : Maestro et le gardien s'épinglent seuls, pour que l'app ne les archive pas (PR fermée, deux jours de repos).
+let pinState: PinState = { settled: false, tries: 0, at: 0 }
+let pinRunning = false
+let pinAsked = false
+/** La dernière fois que le rôle a été cherché sans en trouver : la liste des sessions ne se relit pas à chaque pas. */
+let pinRoleAt: number | undefined
+
+/** Le rôle qui garde cette session ouverte : gardien, ou Maestro (titre ou marque, et sa famille). Rien pour une tâche. */
+export async function coordinatorRole($: EngineInterface): Promise<'maestro' | 'gardien' | undefined> {
+  try {
+    if ((await gardienHere($)) !== undefined) return 'gardien'
+    const own = await readOwnSession($)
+    const marks = await loadMaestros($)
+    const named = isMaestroSession(own.title) || (own.id !== undefined && marks[own.id] !== undefined)
+    return named && (await ownIsMaestro($, own)) ? 'maestro' : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Épingle cette session si elle coordonne (#617) : un `get_session` « self » (déjà épinglée : réglé), sinon `set_pinned`.
+ * Trois essais à une minute ; refusé trois fois, `pinAsk` le demande à Claude. Sans titre qui dise un coordinateur,
+ * aucun appel d'outil : le pas de 3 s reste léger.
+ */
+async function pinCoordinator($: EngineInterface): Promise<void> {
+  if (pinRunning || pinState.settled || pinState.tries >= PIN_MAX_TRIES) return
+  // La fiche se lit une fois (gardée ensuite) : un Maestro dont le panneau ne s'est pas encore dessiné est épinglé quand même.
+  const own = ownSession ?? (await readOwnSession($))
+  if (!own.id) return
+  if (!isGardienSession(own.title) && !(await isMaestroHere($))) return
+  pinRunning = true
+  try {
+    const now = await $.clock.now()
+    if (!pinDue(pinState, now)) return
+    if (pinRoleAt !== undefined && now >= pinRoleAt && now - pinRoleAt < 60_000) return
+    if ((await coordinatorRole($)) === undefined) {
+      pinRoleAt = now
+      return
+    }
+    pinRoleAt = undefined
+    let ok = false
+    try {
+      toolCalls++
+      const fiche = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: 'self' } as never)
+      if (fiche.deny === undefined && !fiche.isError && pinnedIn(fiche.text ?? '')) {
+        pinState = { ...pinState, settled: true, at: now }
+        return
+      }
+      toolCalls++
+      const ran = await $.tool.call({ tool: SET_PINNED_TOOL, session_id: 'self', pinned: true } as never)
+      ok = ran.deny === undefined && !ran.isError
+    } catch {
+      // outil absent ou module rechargé : un essai de plus
+    }
+    pinState = pinAfter(pinState, ok, now)
+  } catch {
+    // horloge illisible : le pas suivant reprend
+  } finally {
+    pinRunning = false
+  }
+}
+
+/** La personne a parlé d'archivage dans ce tour (#617) : écrit par `turn.start`, lu par le crochet d'`archive_session`. */
+export let archiveOrdered = false
+/** Écrit `archiveOrdered` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setArchiveOrdered(v: typeof archiveOrdered): typeof archiveOrdered {
+  return (archiveOrdered = v)
+}
+/** Dit si le texte d'un tour est une demande d'archivage de la personne (#617). */
+export function orderedArchive(text: unknown): boolean {
+  return archiveOrder(typeof text === 'string' ? text : undefined)
+}
+
+/** Cette session est-elle épinglée ? Fiche relue sans garde ; refusée ou illisible : non (#617). */
+async function ownPinned($: EngineInterface): Promise<boolean> {
+  try {
+    const ran = await sessionCall($, { tool: GET_SESSION_TOOL, session_id: 'self' })
+    return ran !== LATE_SESSION_CALL && ran.deny === undefined && !ran.isError && pinnedIn(ran.text ?? '')
+  } catch {
+    return false
+  }
+}
+
+/** Ce qui garde cette session ouverte : Maestro, gardien, ou une épingle de la personne (#617). */
+export async function stayRole($: EngineInterface): Promise<StayRole | undefined> {
+  return (await coordinatorRole($)) ?? ((await ownPinned($)) ? 'epinglee' : undefined)
+}
+
+/** La boîte « Archiver cette session ? » d'une session qui reste ouverte : refusée, la question ne se pose plus (#617). */
+export async function stayAsk($: EngineInterface, ask: unknown): Promise<string | undefined> {
+  if (typeof ask !== 'string' || !/archiver cette session/i.test(ask)) return undefined
+  const role = await stayRole($)
+  return role === undefined ? undefined : stayRefusal(role)
+}
+
+/** Ce que `archive_session` change dans les épingles : la cible est ce coordinateur ou son gardien, ceux dont l'épingle est retirée, et le gardien qui se ferme. */
+export type ArchivePlan = { coordinator?: true; unpinned: string[]; gardienClosed?: { maestro: string; gardien: string } }
+
+async function setPinned($: EngineInterface, id: string, pinned: boolean): Promise<boolean> {
+  try {
+    toolCalls++
+    const ran = await $.tool.call({ tool: SET_PINNED_TOOL, session_id: id, pinned } as never)
+    return ran.deny === undefined && !ran.isError
+  } catch {
+    return false
+  }
+}
+
+/**
+ * La personne a demandé l'archivage et le modèle appelle `archive_session` (#617) : retire l'épingle de cette session
+ * quand elle coordonne et que la cible est elle, et celle de son gardien ouvert quand elle est Maestro ; ou celle du
+ * gardien visé par Maestro. Jamais celle d'une session de tâche. Ne lève pas.
+ */
+export async function unpinForArchive($: EngineInterface, target: unknown): Promise<ArchivePlan> {
+  const plan: ArchivePlan = { unpinned: [] }
+  try {
+    if (typeof target !== 'string') return plan
+    const role = await coordinatorRole($)
+    if (role === undefined) return plan
+    const own = await readOwnSession($)
+    if (!own.id) return plan
+    const self = target === 'self' || target === own.id
+    const candidates: string[] = []
+    if (self && (await ownPinned($))) candidates.push(own.id)
+    let gardienId: string | undefined
+    if (role === 'maestro') {
+      const listed = await sessionCall($, { tool: LIST_SESSIONS_TOOL, limit: LIST_LIMIT })
+      const rows: unknown = listed.deny === undefined && !listed.isError ? JSON.parse(listed.text ?? '[]') : []
+      gardienId = Array.isArray(rows) ? gardienOf(rows, own.id) : undefined
+      const row = Array.isArray(rows) ? rows.find(r => (r as { sessionId?: unknown } | null)?.sessionId === gardienId) : undefined
+      if (gardienId !== undefined && (self || target === gardienId) && (row as { pinned?: unknown } | undefined)?.pinned === true) candidates.push(gardienId)
+    }
+    if (self || (gardienId !== undefined && target === gardienId)) plan.coordinator = true
+    for (const id of candidates) if (await setPinned($, id, false)) plan.unpinned.push(id)
+    if (role === 'maestro' && gardienId !== undefined && target === gardienId) plan.gardienClosed = { maestro: own.id, gardien: gardienId }
+    if (role === 'gardien' && self && typeof own.parent === 'string') plan.gardienClosed = { maestro: own.parent, gardien: own.id }
+  } catch {
+    // liste ou fiche illisible : rien n'est retiré, l'app refusera l'archivage d'une épinglée
+  }
+  return plan
+}
+
+/**
+ * L'archivage a été refusé (#617) : les épingles retirées reviennent, la fermeture gardée s'efface. Rien retiré, le refus
+ * parle d'épingle et la cible est le coordinateur ou son gardien : le geste à faire. Jamais pour une session de tâche,
+ * dont l'épingle est celle de la personne.
+ */
+export async function repinAfterRefusal($: EngineInterface, plan: ArchivePlan, target: unknown, refusal: string): Promise<string | undefined> {
+  for (const id of plan.unpinned) await setPinned($, id, true)
+  if (plan.gardienClosed) await storeDelete($, `gardien-closed:${plan.gardienClosed.maestro}`).catch(() => undefined)
+  if (!plan.coordinator || plan.unpinned.length > 0 || !/pinned|épingl/i.test(refusal)) return undefined
+  return unpinHint(typeof target === 'string' && target !== 'self' ? target : ((await readOwnSession($)).id ?? 'self'))
+}
+
+/** Un gardien archivé sur demande : Maestro ne le rouvre pas (#617). Gardé avant l'archivage, qui arrête la session qui se ferme. */
+export async function noteGardienClosed($: EngineInterface, plan: ArchivePlan): Promise<void> {
+  if (plan.gardienClosed) await storeSet($, `gardien-closed:${plan.gardienClosed.maestro}`, plan.gardienClosed.gardien).catch(() => undefined)
+}
+
+/** La demande à Claude d'épingler cette session, une fois, quand les essais du plugin sont épuisés sans succès (#617). */
+export function pinAsk(): string | undefined {
+  if (pinAsked || pinState.settled || pinState.tries < PIN_MAX_TRIES) return undefined
+  pinAsked = true
+  return pinAskText()
+}
+
 let lostMailBusy = false
 /** Les transcripts déjà lus sans trace, par chemin : leur date, pour ne pas relire un fichier qui n'a pas bougé. */
 const lostMailSeen = new Map<string, number>()

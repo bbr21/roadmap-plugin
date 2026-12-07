@@ -1,6 +1,6 @@
 ---
 name: maestro
-description: "Runs a Maestro session: the parent session that launches and follows roadmap tasks run in parallel, one sub-session per task, even a single one. Maestro executes no task, code or not: it frames a new request by a form, opens their lines, splits the work so that two sessions never touch the same files, launches one session per task, reads their reports, unblocks the one that waits, receives their cards, hands the iOS simulator and the other unique resources to only one at a time, chooses the merge order, follows each task in its step list, merges one branch at a time (or has its gardien session do it, #528), ticks the lines and offers archiving. Triggers on « Maestro », « /maestro », « où en sont mes sessions », « qui fusionne en premier », in a session named « Maestro … » (or « Lot … », old title kept as an alias), or one that has launched several sessions still open. Not for a session launched by Maestro, which follows the Maestro clause of its brief, nor for a session that does a single task."
+description: "Runs a Maestro session: the parent session that launches and follows roadmap tasks run in parallel, one sub-session per task, even a single one. Maestro executes no task, code or not: it frames a new request by a form, opens their lines, splits the work so that two sessions never touch the same files, launches one session per task, reads their reports, unblocks the one that waits, receives their cards, hands the iOS simulator and the other unique resources to only one at a time, chooses the merge order, follows each task in its step list, merges one branch at a time (or has its gardien session do it, #528), ticks the lines and stays open. Triggers on « Maestro », « /maestro », « où en sont mes sessions », « qui fusionne en premier », in a session named « Maestro … » (or « Lot … », old title kept as an alias), or one that has launched several sessions still open. Not for a session launched by Maestro, which follows the Maestro clause of its brief, nor for a session that does a single task."
 ---
 
 # Maestro — the parent session
@@ -23,7 +23,7 @@ full on 26/10/2026; a single name, Maestro, since 29/10/2026 (#112).
 | Launches one session per task | Rename itself, or take a task for itself |
 | Reads the reports, unblocks | Merge two branches at the same time |
 | Hands out unique resources | Leave two sessions on a unique resource |
-| Chooses the merge order, merges | Archive a session without the person's click |
+| Chooses the merge order, merges | Archive a session without the person's click, or offer to archive itself (#617) |
 | Ticks the lines with their bilan | Merge a branch it has not reviewed |
 
 **With a gardien open (#528, § 7)**, the last three rows of the left column (choosing the merge order and merging,
@@ -1106,8 +1106,8 @@ The merge itself:
   carries « Plugin roadmap (#669) : … archive-les dans ce tour » with the ids: call `archive_session` for each, in the same turn, one tool call, no
   question; then one line, « #N archivée » (or why not). A cloud session archives itself on the closure signal
   (`docs/session-cloud.md`, « La fin d'une tâche »). Only these: a pinned session, one still running, one whose line
-  was closed on an earlier day, Maestro and the gardien keep the person's click (the « Finies » band, their own end
-  box).
+  was closed on an earlier day, keep the person's click (the « Finies » band); Maestro and the gardien stay open
+  until the person says otherwise (#617, below).
 - **Finished sessions outside the family** (#522): a session of the project titled « #N · … » whose line
   is closed, stopped, neither archived nor pinned, and not in Maestro's « En session » block (launched by an
   earlier Maestro, by the panel's ▶, by hand) shows in the panel's « Finies » band, in every session, with
@@ -1138,19 +1138,21 @@ The merge itself:
   stays open by design (#602): its ticked occurrence goes to ROADMAP-fait under a new number that
   cites the line only by `src:#N`. Its session is not flagged once an occurrence citing `#N` has a
   `fait:` after the session's launch; archived before ticking the day's occurrence, it still is.
-- **Maestro's conclusion** (#136, then #243 mockup A): on the turn where it offers its archiving,
+- **Maestro's conclusion** (#136, then #243 mockup A): on the turn where its last line is ticked,
   in ADHD mode, its answer ends on its conclusion: `---`, then the title
   `### ✅ Maestro · <le lot> : tout est livré`, one sentence (how many tasks, from the first
   version to the last), then the table of its
   tasks, one row per task it launched: `| Tâche | Ce qui change | Version |`
   (`| #130 Sans priorités | plus de pastille P1/P2/P3 | 0.78.0 |`), then `**À essayer :** …`. The
-  panel refuses Maestro's end box that offers archiving without that table. The conclusion is
+  panel asks again for a conclusion written without that table. The conclusion is
   posted only once all its lines are ticked.
-- **Maestro finishes** when all its lines are ticked: end box (`wrap_up`) with the question
-  « Archiver cette session ? » and the reply button « Oui, archiver » first
-  (`actions: [{"label": "Oui, archiver", "message": "Oui, archive cette session."}]`: the app does
-  not offer the `archive` app button). On that click, and on it alone, `archive_session` with
-  `session_id: "self"`.
+- **Maestro stays open** (#617, the person's choice of 2026-12-07): all its lines ticked, it ends on its
+  conclusion and its end box asks nothing about archiving, ever. Its panel pins it, and its gardien, so that the
+  app's own archiving (its PR closed, two days idle) leaves them. The panel refuses the end box « Archiver cette
+  session ? » in a Maestro, a gardien or any pinned session. Only when the person says it themself (« archive-toi »,
+  « archive le gardien ») does it call `archive_session`, with `session_id: "self"` or the gardien's id: the panel
+  removes the pin first, and puts it back if the app refuses. If the result says the pin is still there, remove it
+  by `set_pinned` (`pinned: false`), then call `archive_session` again.
 
 - **Dosing the launches** (#324, #345, #372, #374): one launch queue for the whole Mac, shared by every Maestro
   of every project. Two caps: at most `projectSessions` task sessions working at once in one project
@@ -1311,7 +1313,12 @@ back into Maestro's context). Decision in `docs/decisions.md` of the Roadmap rep
   read the session (`get_session`), then resend or tell the person.
 - **Its ends of turn are not news**: the gardien does not notify you when it ends a turn, and an app note about it
   needs nothing. It does not hold a launch place.
-- **If it stops** (archived, crashed, context full): the panel sends the « prête à fusionner » and the cloud wake-up
+- **It stays open** (#617): its panel pins it. Archived anyway (a click, the app), the panel says so at your next
+  message (« ton gardien est archivé », with its id): in that very turn, without asking, `unarchive_session` on that
+  id, then `set_pinned` (`pinned: true`) on it, or the app archives it again for its two idle days; then one line to
+  it with what is ready. The panel stays silent when the person asked you to archive it. Never post a new gardien
+  card while the old one can be unarchived.
+- **If it stops** (crashed, context full, or the app refuses to unarchive it): the panel sends the « prête à fusionner » and the cloud wake-up
   back to you by itself (no open gardien in the session list; for the cloud wake-up, no reading by it for 3 minutes).
   You merge, publish and close as in § 5 and § 6, and post a new gardien card with your next task card (the panel
   reminds you again in a new session; otherwise run `gardien.py carte` yourself). Never both at once: once the new
@@ -1337,7 +1344,11 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 - **The closed task's session is archived in the closing turn** (#669, § 6 « Archived at the closing »): the panel
   does it after your `tasks.py write --apply`; when the result asks you to, call `archive_session` for the ids it
   gives, in that same turn, and say it in your line to Maestro (« #N livrée X.Y.Z : …, session archivée »). Your own
-  session and Maestro's keep the person's click.
+  session and Maestro's stay open, and you never offer to archive them (#617).
+- **Never tied to a PR** (#617): the app archives a session when a PR tied to it closes, and the gardien closes all of
+  them (Roadmap 2026-11-14, Splitmybill 2026-11-22, adBricks 2026-11-25: archived in the middle of its work). It never
+  calls `bind_pr` (the panel refuses it), nor turns on Auto-fix on a PR. Before each merge, `get_status` (`self`): a PR
+  tied to it all the same (a comment is enough for the app) is dismissed by `unbind_pr` with its url, then it merges.
 - **Send back, do not fix**: a conflict or a red test goes back to the faulty session by message (by PR comment for a
   cloud session), the file and the test named. It writes no code of a task. Sent back twice, it tells Maestro in one line.
 - **Never**: open or take a line, post a task card, launch a session, hand over a unique resource other than the

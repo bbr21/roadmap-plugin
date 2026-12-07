@@ -272,6 +272,12 @@ sessions et le réveil cloud (#496) vont au gardien ; sans gardien ouvert, ou mu
 pour le réveil cloud, ils reviennent à Maestro, qui livre comme avant. En projet sans code, le gardien
 se lance à la demande et tient le suivi (relances, échéances, preuve avant clôture, point du jour).
 
+**Maestro et le gardien restent ouverts** (#617) : leur panneau les épingle dans la barre latérale, ce qui les
+soustrait à l'archivage automatique de l'app (leur PR fermée, deux jours sans activité). Ils ne proposent jamais
+« Archiver cette session ? » ; sur ta demande (« archive-toi »), le plugin retire l'épingle, puis la session
+s'archive. Un gardien archivé quand même est annoncé à Maestro, qui le désarchive. Les sessions de tâche ne
+changent pas.
+
 **Le récap au fil des fusions** (#136) : après chaque `git merge` réussi dans le dossier principal
 et chaque `release.py release`, le panneau rappelle dans le résultat de la commande de renvoyer la
 liste d'étapes entière avant la suivante ; chez Maestro, l'étape de la tâche dit `· livrée <version>`,
@@ -902,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.332.0 (2026-12-07)** : maestro : Maestro et le gardien s'épinglent seuls et ne proposent plus leur archivage ; le gardien ne se lie à aucune PR (#617)
 - **0.331.0 (2026-12-07)** : maestro : une session cloud close à la fusion se réabonne et s'archive à la clôture de sa ligne ; la bande dit le gardien « au repos » (#709)
 - **0.330.0 (2026-12-06)** : maestro, onboarding : une session cloud écrit directement à son Maestro (#693) ; un projet hybride reçoit l'arbre du travail sans code sous travail/ (#701)
 - **0.329.0 (2026-12-06)** : maestro, doctor, onboarding : l'annuaire des projets ; un finding cross-projet part seul dans la boîte d'arrivée du projet cible et prévient son Maestro (#683)

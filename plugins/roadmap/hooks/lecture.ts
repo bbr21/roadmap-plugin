@@ -1929,7 +1929,7 @@ export function closingBlockReminder(gaps: readonly ClosingGap[], line?: OwnLine
     )
   }
   if (maestro && (gaps.includes('conclusion') || gaps.includes('taches'))) {
-    lines.push("Tu proposes ton archivage : c'est la fin de Maestro. Termine ta réponse par ta conclusion, une seule fois, avec le tableau de tes tâches, une ligne par tâche que tu as lancée :", ...MAESTRO_CONCLUSION_FORMAT)
+    lines.push("C'est la fin de ton lot. Termine ta réponse par ta conclusion, une seule fois, avec le tableau de tes tâches, une ligne par tâche que tu as lancée :", ...MAESTRO_CONCLUSION_FORMAT)
   } else if (gaps.includes('bloque')) {
     lines.push('Ta conclusion dit « bloquée », sans sa ligne Bloque. Redonne-la, une seule fois :', ...BLOQUEE_FORMAT)
   } else if (gaps.includes('conclusion')) {

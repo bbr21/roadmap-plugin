@@ -66,6 +66,7 @@ def brief_code(depot, a_maestro):
         "- tu reçois les « prête à fusionner » des sessions (message « Roadmap — nouvelle de ta session … ») et le réveil cloud des PR ; tu les traites dès qu'ils arrivent, dans l'ordre de fusion de la skill ;",
         "- tu relis le diff, tu vérifies les tests nommés par la session, tu fusionnes une branche à la fois par la règle du projet (« Finir un chantier » de son CLAUDE.md), tu fais rejouer la suite de main après une série, tu publies, tu clos la ligne avec son bilan ;",
         "- un conflit ou un test rouge repart à la session fautive, par message (ou par commentaire de PR pour une session cloud), le fichier et le test nommés ; tu ne corriges pas son code ;",
+        "- tu ne te lies jamais à une PR (#617) : jamais `bind_pr` ni Auto-fix ; avant chaque fusion, `get_status` (`self`), et une PR qui te serait liée se détache par `unbind_pr` : l'app archive une session dont la PR se ferme ;",
         "- clore une ligne par `tasks.py write --apply` poste lui-même sur la PR d'une tâche cloud le signal « ligne close par Maestro » (#588) : passe `version` dans l'opération `done`, et lis sa sortie ; un signal « NON posté » se poste à la main par la commande qu'elle donne, car une session cloud ne conclut que sur ce commentaire ;",
         f"- la ligne close, tu écris à {a_maestro} une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
         "",
