@@ -5,6 +5,7 @@ marchent, ligne par ligne, OK, KO ou À voir, avec la commande qui corrige.
   python3 doctor.py [DOSSIER]          le dossier du projet (défaut : le dossier courant)
   python3 doctor.py [DOSSIER] --json   le même diagnostic en JSON
   python3 doctor.py [DOSSIER] --grammaire   contrôle aussi la grammaire de chaque ligne de la roadmap (#694)
+  python3 doctor.py [DOSSIER] --a-froid   contrôle aussi qu'une session sans mémoire trouve son chemin par l'entrée seule (#700)
   python3 doctor.py [DOSSIER] --jours 30 --seuil 10   la fenêtre et le seuil des hooks en échec (défaut 7 et 10, #660)
 
 Lecture seule : il ne change rien, ni au projet ni à la machine. Il lit sur le réseau les empreintes
@@ -27,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIS = os.path.join(os.path.dirname(HERE), "references", "requis.json")
@@ -722,6 +724,338 @@ def grammaire_des_lignes(main, node="auto", lecture=LECTURE, aujourdhui=None):
     out["refus"] = refus
     return out
 
+
+# ---------------------------------------------------------------- test à froid (#700)
+
+PLAFOND_PROJET = 60
+PLAFOND_CODE = 150
+BUDGET_CONTRAT = 32 * 1024
+PARAGRAPHE_MIN = 80
+RUBRIQUES_CONTRAT = ("Lit", "Fait", "Produit", "Vérifié par")
+RESERVES_TRAVAIL = ("_fixe", "etapes", "passes", "livrables", "roadmap", ".claude")
+
+_LIEN_MD = re.compile(r"\[[^\]]*\]\(([^)]*)\)")
+_ACCENTS = re.compile(r"`([^`]+)`")
+_LIGNE_TABLEAU = re.compile(r"^\s*\|\s*`([^`|]+)`\s*\|\s*(.*?)\s*(?:\|\s*)?$")
+_PUCE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_TITRE = re.compile(r"^#{1,6}\s")
+_ADRESSE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]+:")
+
+
+def _lire_md(chemin):
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _relatif(chemin, base):
+    return os.path.relpath(chemin, base).replace(os.sep, "/")
+
+
+def _hors_code(texte):
+    """Les lignes du texte (numéro à partir de 1, ligne), sans les blocs ```."""
+    bloc = False
+    for n, l in enumerate(texte.splitlines(), 1):
+        if l.strip().startswith("```"):
+            bloc = not bloc
+        elif not bloc:
+            yield n, l
+
+
+def _racine_de_travail(main, nature):
+    """Le dossier où vit le travail : le dossier pour `projet` ; `travail/` s'il existe pour `code` et `hybride` ;
+    sinon None (#701 posera `travail/`)."""
+    if nature == "projet":
+        return main
+    racine = os.path.join(main, "travail")
+    return racine if os.path.isdir(racine) else None
+
+
+def _plafond_entree(nature):
+    """Le plafond de lignes de l'entrée (la mesure de #699)."""
+    return PLAFOND_PROJET if nature == "projet" else PLAFOND_CODE
+
+
+def _mentions(texte):
+    """Les chemins que le texte nomme : cibles des liens Markdown et contenus entre accents graves, hors blocs ```."""
+    out = set()
+    for _, l in _hors_code(texte):
+        out.update(c.strip() for c in _ACCENTS.findall(l))
+        for c in _LIEN_MD.findall(_ACCENTS.sub("", l)):
+            c = c.strip().split(" ")[0]
+            if c:
+                out.add(c)
+    return out
+
+
+def _chemin_nomme(mention):
+    """Une mention ramenée à un chemin comparable : sans `./`, sans « / » final, sans ancre."""
+    m = mention.strip().split("#")[0]
+    while m.startswith("./"):
+        m = m[2:]
+    return m.rstrip("/")
+
+
+def _dossiers_nommes(entree):
+    """Les dossiers que la première colonne d'un tableau de l'entrée nomme entre accents graves : [(mention telle
+    qu'écrite, annoncé)] ; annoncé quand la cellule suivante commence par « naît »."""
+    out = []
+    for _, l in _hors_code(entree):
+        m = _LIGNE_TABLEAU.match(l)
+        if m and m.group(1).endswith("/") and "<" not in m.group(1):
+            out.append((m.group(1), m.group(2).startswith("naît")))
+    return out
+
+
+def _dossiers_de_travail(main, racine, entree, defauts):
+    """Chaque sous-dossier de `etapes/` et chaque dossier nommé en première colonne de l'entrée, sauf les
+    réservés et les annoncés ; un dossier nommé et absent est un défaut. Rend les chemins absolus, triés."""
+    trouves = set()
+    etapes = os.path.join(racine, "etapes")
+    if os.path.isdir(etapes):
+        trouves.update(os.path.join(etapes, n) for n in os.listdir(etapes)
+                       if not n.startswith(".") and os.path.isdir(os.path.join(etapes, n)))
+    for mention, annonce in _dossiers_nommes(entree):
+        chemin = os.path.normpath(os.path.join(main, _chemin_nomme(mention)))
+        rel = _relatif(chemin, racine)
+        if rel == "." or rel.startswith("..") or rel.split("/")[0] in RESERVES_TRAVAIL:
+            continue
+        if os.path.isdir(chemin):
+            trouves.add(chemin)
+        elif not annonce:
+            defauts.append({"fichier": mention, "ligne": 0, "raison": "nommé par l'entrée, absent", "doux": False})
+    return sorted(trouves)
+
+
+def _passer(racine, rdir, nom, parent):
+    """Un dossier que la marche du travail ne lit jamais : passes, livrables, caché, ignoré, la roadmap."""
+    chemin = os.path.join(parent, nom)
+    return (nom in ("passes", "livrables") or nom.startswith(".") or nom in IGNORES
+            or (os.path.abspath(chemin) == rdir and rdir != racine))
+
+
+def _contrats(racine, rdir):
+    """Chaque CONTRAT.md sous la racine de travail, hors passes, livrables, la roadmap et les dossiers cachés."""
+    out = []
+    for parent, dossiers, fichiers in os.walk(racine):
+        dossiers[:] = sorted(d for d in dossiers if not _passer(racine, rdir, d, parent))
+        if "CONTRAT.md" in fichiers:
+            out.append(os.path.join(parent, "CONTRAT.md"))
+    return out
+
+
+def _md_sous(dossier, racine, rdir, recursif=True):
+    out = []
+    for parent, dossiers, fichiers in os.walk(dossier):
+        dossiers[:] = sorted(d for d in dossiers if recursif and not _passer(racine, rdir, d, parent))
+        out += [os.path.join(parent, f) for f in sorted(fichiers) if f.endswith(".md")]
+    return out
+
+
+def _fichiers_du_travail(entree_chemin, racine, rdir, dossiers, contrats):
+    """L'entrée, puis les .md de `_fixe/`, de `etapes/`, des dossiers de travail et des dossiers des contrats."""
+    vus, autres = {entree_chemin}, set()
+    if racine:
+        sources = [os.path.join(racine, "_fixe"), os.path.join(racine, "etapes")] + list(dossiers)
+        sources += [os.path.dirname(c) for c in contrats if os.path.dirname(c) != racine]
+        for s in sources:
+            if os.path.isdir(s):
+                autres.update(_md_sous(s, racine, rdir))
+        autres.update(contrats)
+    return [entree_chemin] + sorted(autres - vus)
+
+
+def _liens_morts(chemin, texte):
+    """Les liens Markdown relatifs qui ne se résolvent pas : [(ligne, cible telle qu'écrite)]. Une adresse, une
+    ancre seule, une cible à gabarit (`<`) ne se contrôle pas ; un lien en bloc de code ou entre accents graves non plus."""
+    morts = []
+    for n, l in _hors_code(texte):
+        for cible in _LIEN_MD.findall(_ACCENTS.sub("", l)):
+            cible = (cible.strip().split(" ") or [""])[0]
+            if (not cible or "://" in cible or cible.startswith(("mailto:", "#")) or "<" in cible
+                    or _ADRESSE.match(cible)):
+                continue
+            nu = re.split(r"[#?]", cible)[0]
+            if nu and not os.path.exists(os.path.join(os.path.dirname(chemin), urllib.parse.unquote(nu))):
+                morts.append((n, cible))
+    return morts
+
+
+def _rubrique(texte, nom):
+    """(ligne du titre ou 0, texte dessous) d'une rubrique `## <nom>` ; (0, None) si elle manque."""
+    lignes = texte.splitlines()
+    for i, l in enumerate(lignes):
+        if re.match(r"^##\s+%s\s*$" % re.escape(nom), l):
+            fin = next((j for j in range(i + 1, len(lignes)) if _TITRE.match(lignes[j])), len(lignes))
+            return i + 1, "\n".join(lignes[i + 1:fin])
+    return 0, None
+
+
+def _defauts_de_rubriques(rel, texte):
+    out = []
+    for nom in RUBRIQUES_CONTRAT:
+        n, dessous = _rubrique(texte, nom)
+        if dessous is None:
+            out.append({"fichier": rel, "ligne": 0, "raison": "rubrique « %s » absente" % nom, "doux": False})
+        elif not dessous.strip():
+            out.append({"fichier": rel, "ligne": n, "raison": "rubrique « %s » vide" % nom, "doux": False})
+    return out
+
+
+def _atteint(rel_contrat, mentions):
+    """Deux lectures : l'entrée nomme le contrat, son dossier, ou le dossier qui contient son dossier."""
+    dossier = os.path.dirname(rel_contrat)
+    parent = os.path.dirname(dossier)
+    return any(m and m in mentions for m in (rel_contrat, dossier, parent))
+
+
+def _paragraphes(texte):
+    """Les paragraphes d'un texte : [(ligne de début, texte resserré)], d'au moins PARAGRAPHE_MIN caractères. Un bloc
+    entre lignes vides ou un élément de liste ; ni titre, ni ligne de tableau, ni bloc de code."""
+    blocs, courant = [], None
+    for n, l in _hors_code(texte):
+        s = l.strip()
+        if not s or s.startswith("|") or _TITRE.match(s):
+            courant = None
+            continue
+        puce = _PUCE.match(l)
+        if puce:
+            courant = [n, [l[puce.end():].strip()], True]
+            blocs.append(courant)
+        elif courant is None or (courant[2] and not l[:1].isspace()):
+            # Une ligne non indentée après un élément de liste ouvre un autre bloc (pas de continuation paresseuse).
+            courant = [n, [s], False]
+            blocs.append(courant)
+        else:
+            courant[1].append(s)
+    out = []
+    for n, morceaux, _ in blocs:
+        t = re.sub(r"\s+", " ", " ".join(morceaux)).strip()
+        if len(t) >= PARAGRAPHE_MIN:
+            out.append((n, t))
+    return out
+
+
+def _defauts_recopies(fichiers, textes, main, racine):
+    """Un même paragraphe dans deux fichiers : le défaut (doux) va sur le second, dans l'ordre de lecture. Un
+    paragraphe d'un gabarit (`_fixe/modeles/`) ne compte jamais."""
+    gabarits = set()
+    for f in fichiers:
+        if racine and _relatif(f, racine).startswith("_fixe/modeles/"):
+            gabarits.update(t for _, t in _paragraphes(textes[f]))
+    premier, out = {}, []
+    for f in fichiers:
+        deja = set()
+        for n, t in _paragraphes(textes[f]):
+            if t in gabarits or t in deja:
+                continue
+            deja.add(t)
+            if t in premier:
+                out.append({"fichier": _relatif(f, main), "ligne": n, "doux": True,
+                            "raison": "paragraphe recopié de `%s` : « %s… »" % (_relatif(premier[t], main), t[:40])})
+            else:
+                premier[t] = f
+    return out
+
+
+def _defaut_de_budget(contrat, texte, main, racine=None):
+    """Le contrat et les fichiers que sa rubrique « Lit » nomme et qui existent (depuis la racine de travail, sinon
+    celle du dossier : `travail/_fixe/` d'un hybride, #701) : au-delà de BUDGET_CONTRAT, à voir."""
+    _, lit = _rubrique(texte, "Lit")
+    lus = {contrat}
+    for m in _ACCENTS.findall(lit or ""):
+        for base in dict.fromkeys([racine or main, main]):
+            chemin = os.path.normpath(os.path.join(base, _chemin_nomme(m)))
+            if os.path.isfile(chemin):
+                lus.add(chemin)
+                break
+    total = sum(os.path.getsize(c) for c in lus)
+    if total <= BUDGET_CONTRAT:
+        return None
+    return {"fichier": _relatif(contrat, main), "ligne": 0, "doux": True,
+            "raison": "%d Ko avec ses entrées, au-delà de 32 Ko (~8 000 tokens)" % round(total / 1024)}
+
+
+def a_froid_du_projet(main):
+    """Le test à froid (#700) : une session sans mémoire trouve son chemin par l'entrée seule. Une ligne « À froid »
+    avec `defauts` : fichier (relatif au dossier), ligne (0 : le fichier entier), raison, doux."""
+    main = os.path.abspath(main)
+    entree_chemin = os.path.join(main, "CLAUDE.md")
+    entree = _lire_md(entree_chemin)
+    corriger = "corriger chaque défaut cité, puis relancer doctor.py --a-froid"
+    if entree is None:
+        l = ligne(KO, "À froid", "entrée absente : CLAUDE.md",
+                  "poser CLAUDE.md (skill onboarding), puis relancer doctor.py --a-froid")
+        l["defauts"] = [{"fichier": "CLAUDE.md", "ligne": 0, "raison": "entrée absente", "doux": False}]
+        return l
+    nature = ob.nature_du_projet(main)[0]
+    racine = _racine_de_travail(main, nature)
+    rdir = ob.trouver_roadmap(main)
+    rdir = os.path.abspath(rdir) if rdir else None
+    defauts, ancienne = [], False
+
+    nlignes, plafond = len(entree.splitlines()), _plafond_entree(nature)
+    if nlignes > plafond:
+        defauts.append({"fichier": "CLAUDE.md", "ligne": 0, "doux": False,
+                        "raison": "%d lignes, plafond %d (%s)" % (
+                            nlignes, plafond, "projet sans code" if nature == "projet" else "projet de code")})
+    if nature == "projet" and "Où vit quoi" not in ob.titres(entree, 2):
+        if all(s in ob.titres(entree, 2) for s in ob.SECTIONS_CLAUDE_PROJET_AVANT):
+            ancienne = True
+            defauts.append({"fichier": "CLAUDE.md", "ligne": 0, "doux": True,
+                            "raison": "entrée à l'ancienne forme (avant #699) : elle ne route pas"})
+        else:
+            defauts.append({"fichier": "CLAUDE.md", "ligne": 0, "doux": False,
+                            "raison": "l'entrée ne dit pas où vit quoi"})
+
+    dossiers, contrats = [], []
+    if racine:
+        dossiers = _dossiers_de_travail(main, racine, entree, defauts)
+        contrats = _contrats(racine, rdir)
+        for d in dossiers:
+            if not os.path.isfile(os.path.join(d, "CONTRAT.md")):
+                defauts.append({"fichier": _relatif(d, main), "ligne": 0, "raison": "sans CONTRAT.md", "doux": False})
+    fichiers = _fichiers_du_travail(entree_chemin, racine, rdir, dossiers, contrats)
+    textes = {f: (_lire_md(f) or "") for f in fichiers}
+
+    for c in contrats:
+        defauts += _defauts_de_rubriques(_relatif(c, main), textes.get(c) or _lire_md(c) or "")
+    for f in fichiers:
+        for n, cible in _liens_morts(f, textes[f]):
+            defauts.append({"fichier": _relatif(f, main), "ligne": n, "raison": "lien mort : `%s`" % cible, "doux": False})
+    mentions = {_chemin_nomme(m) for m in _mentions(entree)}
+    atteints = 0
+    for c in contrats:
+        rel = _relatif(c, main)
+        if _atteint(rel, mentions):
+            atteints += 1
+        else:
+            defauts.append({"fichier": rel, "ligne": 0, "doux": False,
+                            "raison": "hors d'atteinte en deux lectures depuis l'entrée"})
+    defauts += _defauts_recopies(fichiers, textes, main, racine)
+    for c in contrats:
+        d = _defaut_de_budget(c, textes.get(c) or "", main, racine)
+        if d:
+            defauts.append(d)
+
+    if ancienne:
+        for d in defauts:
+            d["doux"] = True
+    francs = [d for d in defauts if not d["doux"]]
+    if not defauts:
+        l = ligne(OK, "À froid", "CLAUDE.md, %d lignes sur %d ; %d contrat(s) atteint(s) ; %d fichier(s) lu(s)" % (
+            nlignes, plafond, atteints, len(fichiers)))
+    else:
+        doux = len(defauts) - len(francs)
+        premier = (francs or defauts)[0]
+        l = ligne(KO if francs else VOIR, "À froid", "%d défaut(s)%s ; le premier, %s : %s" % (
+            len(defauts), " dont %d à voir" % doux if doux else "", premier["fichier"], premier["raison"]),
+            "réécrire CLAUDE.md au modèle de l'entrée qui route (Où vit quoi, Selon ce qui arrive, Règles), "
+            "puis relancer doctor.py --a-froid" if ancienne else corriger)
+    l["defauts"] = defauts
+    return l
 
 
 # ---------------------------------------------------------------- dossier sans code (#76, #176)
@@ -1493,9 +1827,9 @@ def reglages_masques(main, home):
 
 
 def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=None, empreintes_de=None,
-                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False):
+                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False, a_froid=False):
     """`plugins_effectifs` : la liste de `claude plugin list --json` depuis le projet (#659) ; lue si absente et
-    si les outils sont jugés. `grammaire` : ajoute la ligne « Grammaire » (#694). `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
+    si les outils sont jugés. `grammaire` : ajoute la ligne « Grammaire » (#694). `a_froid` : ajoute, après elle, la ligne « À froid » (#700). `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
     doctor juge les outils de la machine."""
     dossier = os.path.abspath(os.path.expanduser(dossier))
     home = home or os.path.expanduser("~")
@@ -1517,6 +1851,7 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
         lignes.append(travail(principal, home))
         lignes += roadmap_projet(principal)
         lignes += [l for l in [grammaire_des_lignes(principal) if grammaire else None] if l]
+        lignes += [a_froid_du_projet(principal)] if a_froid else []
         lignes += [l for l in [regles_du_projet(principal), regles_de_l_outil(principal), axes_du_projet(principal, home),
                                cloud_du_projet(principal, home), reglages_masques(principal, home)] if l]
         lignes.append(design_system(principal))
@@ -1541,6 +1876,7 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
     if git(dossier, "rev-parse", "--git-dir").returncode == 0:
         lignes += roadmap(main)
     lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
+    lignes += [a_froid_du_projet(main)] if a_froid else []
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),
                            cloud_du_projet(main, home), reglages_masques(main, home)] if l]
     lignes.append(design_system(main))
@@ -1568,6 +1904,9 @@ def texte(d):
             for r in l.get("refus") or []:
                 out.append("           %s:%d · %s%s" % (r["fichier"], r["ligne"], r["raison"],
                                                        " (avertissement)" if r["doux"] else ""))
+            for x in l.get("defauts") or []:
+                out.append("           %s%s · %s%s" % (x["fichier"], ":%d" % x["ligne"] if x["ligne"] else "",
+                                                       x["raison"], " (à voir)" if x["doux"] else ""))
     if d["ko"] == 0 and d["a_voir"] == 0:
         out.append("Verdict : tout est branché, Maestro peut tourner.")
     else:
@@ -1585,8 +1924,10 @@ def main(argv=None):
                    help="hooks en échec : le nombre d'échecs à partir duquel un hook se signale (défaut %d)" % SEUIL_HOOKS)
     p.add_argument("--grammaire", action="store_true",
                    help="contrôle aussi la grammaire de chaque ligne de la roadmap, par la règle du panneau (#694)")
+    p.add_argument("--a-froid", dest="a_froid", action="store_true",
+                   help="contrôle aussi qu'une session sans mémoire trouve son chemin par l'entrée seule (#700)")
     a = p.parse_args(argv)
-    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil, grammaire=a.grammaire)
+    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil, grammaire=a.grammaire, a_froid=a.a_froid)
     print(json.dumps(d, ensure_ascii=False, indent=2) if a.json else texte(d))
     return 1 if d["ko"] else 0
 

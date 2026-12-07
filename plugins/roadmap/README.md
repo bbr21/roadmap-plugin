@@ -902,6 +902,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.328.0 (2026-12-06)** : doctor : le test à froid (--a-froid) dit si une session sans mémoire trouve son chemin par l'entrée seule (lignes de CLAUDE.md, contrats atteints, liens morts, recopies, budget)
 - **0.327.0 (2026-12-05)** : onboarding : le CLAUDE.md d'un projet sans code devient une entrée qui route (Où vit quoi, Selon ce qui arrive, Règles), sous 60 lignes
 - **0.326.0 (2026-12-05)** : onboarding : la manche « Travail » pose l'arbre de travail d'un projet sans code (fiches ou étapes, _fixe/, un CONTRAT.md par dossier), sans cowork
 - **0.325.0 (2026-12-04)** : doctor : --grammaire contrôle chaque ligne de la roadmap par la règle du panneau, chaque ligne refusée avec sa raison

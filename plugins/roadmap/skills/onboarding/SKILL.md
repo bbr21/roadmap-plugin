@@ -163,7 +163,7 @@ the plan, not the whole scoping.
    per connector in `permissions.deny` of the project's `.claude/settings.json`: commit it; new sessions of the
    project, worktrees and cloud included once merged, no longer get their tools. Their server instructions stay
    (only an account setting cuts those).
-5. Run the doctor (this plugin's `doctor` skill) on the folder. A KO due to the machine
+5. Run the doctor (this plugin's `doctor` skill) on the folder, with `--a-froid --grammaire` (#700): the cold test checks that a fresh session finds its way from `CLAUDE.md` to every contract, and the grammar every line. A KO due to the machine
    (Superpowers missing, `gh` not signed in) is reported with its command; a KO due to the project
    is fixed here. Without code, Superpowers missing is only « À voir »: it is optional there.
 
@@ -205,7 +205,7 @@ itself.
    task type, in `design`; then `onboarding.py design <dossier> [--poser …]` as with code
    (step 7.3).
 7. **Plugins** (#659) **and connectors** (#672): as step 7.4 above: `plugins <dossier> --couts`, one question, then `--appliquer` on yes (code analysis and SwiftUI plugins are the first to cut here); `connecteurs` likewise, nothing cut by default without code: every connector is « à choisir ».
-8. **Doctor** (`doctor` skill): it runs the checklist of the declared nature; its « Travail » line says that nature (KO if `travail` is missing).
+8. **Doctor** (`doctor` skill), with `--a-froid --grammaire` as in step 7.5: it runs the checklist of the declared nature, and the « À froid » line must be OK on a freshly posed tree; its « Travail » line says that nature (KO if `travail` is missing).
 9. **Report**: what was set up, then how to use it: open the folder in the Code tab, the panel by
    due date (the button switches to owner and to tree), ▶ on a task, « Maestro » for what can be
    launched; task `id:1` lists the tasks in progress; day to day, the `tasks` skill adds, updates,
