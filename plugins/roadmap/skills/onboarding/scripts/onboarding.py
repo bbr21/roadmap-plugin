@@ -49,6 +49,7 @@ import importer  # noqa: E402
 from importer import Erreur  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ANNUAIRE_SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "maestro", "scripts")
 MODELES = os.path.join(os.path.dirname(HERE), "references", "modeles")
 # Le mode Projet (#76) : un dossier simple, sans code, git en option.
 MODELES_PROJET = os.path.join(os.path.dirname(HERE), "references", "modeles-projet")
@@ -2072,6 +2073,22 @@ def connecteurs_du_projet(dossier, statut, travail=None, retirer=(), garder=(), 
 # ---------------------------------------------------------------- ligne de commande
 
 
+def inscrire_annuaire(dossier):
+    """#683 : inscrit le projet dans l'annuaire des projets du Mac (maestro/scripts/annuaire.py). Rend la phrase à
+    afficher ; une panne ou une copie du plugin sans annuaire.py se dit, sans faire échouer `init`."""
+    try:
+        if not os.path.isfile(os.path.join(ANNUAIRE_SCRIPTS, "annuaire.py")):
+            raise ImportError("annuaire.py absent de %s" % ANNUAIRE_SCRIPTS)
+        if ANNUAIRE_SCRIPTS not in sys.path:
+            sys.path.insert(0, ANNUAIRE_SCRIPTS)
+        import annuaire
+        if annuaire.inscrire(dossier) is None:
+            return "Pas inscrit dans l'annuaire des projets (dossier temporaire ou sans roadmap)."
+        return "Inscrit dans l'annuaire des projets."
+    except Exception as e:  # noqa: BLE001 : jamais faire échouer l'init
+        return "Annuaire des projets : inscription impossible (%s)." % e
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="Onboarding d'un projet de code.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -2139,6 +2156,7 @@ def main(argv=None):
             print(json.dumps(EXEMPLE_PROJET if a.sans_code or a.mode == "projet" else EXEMPLE, ensure_ascii=False, indent=2))
         elif a.cmd == "init":
             init(a.dossier, charger_reponses(a.reponses), a.manquants)
+            print(inscrire_annuaire(a.dossier))
         elif a.cmd == "historique":
             print(json.dumps(relever(a.dossier, a.mois, not a.sans_gh, par=a.par), ensure_ascii=False, indent=2))
         elif a.cmd == "historique-ecrire":

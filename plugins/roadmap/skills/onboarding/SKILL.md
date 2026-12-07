@@ -97,6 +97,8 @@ the plan, not the whole scoping.
    present are never replaced: a section they lack is added by hand from the rendered template
    (render it into an empty scratchpad folder with `init`, then copy the sections over), keeping
    everything the project had. `CLAUDE.md` stays under 150 lines: the detail goes into `docs/`.
+   `init` also enters the project in the directory of projects of this Mac (#683, so that a finding
+   for it reaches its Maestro) and says so; a failure there does not fail `init`.
 3. An existing roadmap (the project's one without `id:`, or another file: checklist, CSV, Notion
    export, Markdown table) is imported by the script, never by hand: see "Import an existing
    roadmap" below.

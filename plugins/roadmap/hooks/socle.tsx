@@ -101,6 +101,24 @@ import type { WakeEvent, WakeRole } from './reveil-cloud'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
 import type { CompactRole } from './compactage'
+import {
+  BOX_READ_MAX,
+  boxItem,
+  boxNotice,
+  boxText as arrivalText,
+  crossProjectSends,
+  directoryRoot,
+  parseBoxItem,
+  parseEntry,
+  parseMaestroEntry,
+  projectKey,
+  registrable,
+  resolveProject,
+  safeName,
+  sameEntry,
+  unresolvedReminder,
+} from './annuaire'
+import type { BoxItem, ProjectEntry } from './annuaire'
 import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
@@ -2464,6 +2482,19 @@ async function reviewNote($: EngineInterface, last: string | undefined): Promise
  * lecture de fichier tant qu'il n'y en a pas), avec les projets connus des réglages de session.
  */
 async function crossProjectNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  // #683 : un message avec ses blocs de code est envoyé par le plugin ; une cible que l'annuaire ne résout pas se rappelle.
+  const sends = crossProjectSends(last)
+  if (sends.length > 0) {
+    // Le cloud n'a pas l'annuaire : rien n'y part, rien ne s'y rappelle.
+    if (await inCloud($)) return undefined
+    const root = await directoryDir($)
+    const entries = root ? await readDirectory($, root) : []
+    const source = await localSource($)
+    const own = source ? [{ nom: source.name, dossier: (source.root ?? source.dir).replace(/\/+$/, ''), roadmap: source.dir, sujets: [] }] : []
+    // Sans clé courante, le projet de la session se résout comme un autre : rien à envoyer, rien à rappeler.
+    const lost = sends.filter(s => resolveProject(s.target, entries) === undefined && resolveProject(s.target, own) === undefined)
+    return lost.length === 0 ? undefined : lost.map(s => unresolvedReminder(s.target, entries.map(e => e.nom))).join(' ')
+  }
   if (!crossProjectCandidate(last)) return undefined
   let text: string | undefined
   let home = ''
@@ -2477,7 +2508,10 @@ async function crossProjectNote($: EngineInterface, last: string | undefined): P
     return undefined
   }
   const project = await sessionProject($)
-  const gap = crossProjectGap(last, { projects: knownProjects(text, home), ...(project.name === undefined ? {} : { current: project.name }) })
+  const root = await directoryDir($).catch(() => undefined)
+  const names = [...knownProjects(text, home)]
+  for (const e of root ? await readDirectory($, root) : []) if (!names.includes(e.nom)) names.push(e.nom)
+  const gap = crossProjectGap(last, { projects: names, ...(project.name === undefined ? {} : { current: project.name }) })
   return gap === undefined ? undefined : crossProjectReminder(gap)
 }
 
@@ -4088,6 +4122,162 @@ export async function receiveFindings($: EngineInterface, full: boolean): Promis
   const d = findingsDelta(mine, ledger.open, await read($, findingsGivenAtom), full)
   await update($, findingsGivenAtom, () => d.next)
   return d.text
+}
+
+// --- Annuaire des projets (#683) ---------------------------------------------------------------------------------
+// Un finding « Cross-projet : X » arrive seul dans la boîte d'arrivée du projet X et chez son Maestro ouvert. Les
+// fichiers vivent sous `~/.claude/roadmap-annuaire/<clé>/` (voir `annuaire.ts`) ; chaque lecture ou écriture est
+// protégée : une panne de l'annuaire ne casse jamais un hook, et rien ne touche la minuterie de 3 s.
+
+/** Le dossier de l'annuaire ; rien sans `HOME`. */
+async function directoryDir($: EngineInterface): Promise<string | undefined> {
+  const home = (await $.env.get('HOME')) ?? ''
+  return home === '' ? undefined : directoryRoot(home)
+}
+
+/** Les projets inscrits, lisibles seulement ; un `projet.json` illisible s'ignore. */
+async function readDirectory($: EngineInterface, root: string): Promise<ProjectEntry[]> {
+  const out: ProjectEntry[] = []
+  for (const d of await $.fs.list(root).catch(() => [])) {
+    if (d.kind !== 'dir' || d.name.startsWith('.')) continue
+    const entry = parseEntry(await readOr($, `${root}/${d.name}/projet.json`))
+    if (entry) out.push(entry)
+  }
+  return out
+}
+
+/** Le dossier principal du projet de cette session, et son dossier dans l'annuaire. */
+async function ownDirectoryOf($: EngineInterface): Promise<{ root: string; dossier: string; dir: string } | undefined> {
+  const root = await directoryDir($)
+  const source = await localSource($)
+  if (!root || !source) return undefined
+  const dossier = (source.root ?? source.dir).replace(/\/+$/, '')
+  if (dossier === '' || !registrable(dossier)) return undefined
+  return { root, dossier, dir: `${root}/${projectKey(dossier)}` }
+}
+
+/**
+ * Au démarrage d'une session d'un projet à roadmap : son `projet.json`, écrit seulement s'il manque ou diffère. Ni une
+ * copie de travail (`.git` fichier), ni un dossier temporaire, ni le cloud ; aucune panne ne remonte.
+ */
+export async function registerProject($: EngineInterface, source: Source): Promise<void> {
+  try {
+    if (await inCloud($)) return
+    const root = await directoryDir($)
+    const dossier = (source.root ?? source.dir).replace(/\/+$/, '')
+    if (!root || dossier === '' || !registrable(dossier)) return
+    if ((await $.fs.stat(`${dossier}/.git`).catch(() => undefined))?.kind === 'file') return
+    const entry: ProjectEntry = { nom: safeName(source.name) || baseName(dossier), dossier, roadmap: source.dir, sujets: source.subjects.length > 0 ? [...source.subjects] : await knownAxes($) }
+    const path = `${root}/${projectKey(dossier)}/projet.json`
+    if (sameEntry(parseEntry(await readOr($, path)), entry)) return
+    await $.fs.write(path, JSON.stringify(entry, null, 2) + '\n')
+  } catch {
+    // annuaire illisible ou disque refusé : la session démarre sans s'inscrire
+  }
+}
+
+/** « 2026-12-06 14:05 », à l'heure locale (jamais UTC). */
+function localStamp(ms: number): string {
+  const d = new Date(ms)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+/**
+ * La fin d'un tour : chaque « Cross-projet : X » suivi de son bloc de code est déposé dans la boîte de X, puis, si le
+ * Maestro de X est ouvert, il en est prévenu par un message au texte fixe (rien du finding). Sans envoi dans la
+ * réponse, aucun appel ; refus ou panne du message : la boîte suffit.
+ */
+export async function sendCrossProject($: EngineInterface, answer: unknown): Promise<void> {
+  const sends = crossProjectSends(typeof answer === 'string' ? answer : undefined)
+  if (sends.length === 0) return
+  try {
+    if (await inCloud($)) return
+    const root = await directoryDir($)
+    if (!root) return
+    const entries = await readDirectory($, root)
+    const source = await localSource($)
+    const dossier = source ? (source.root ?? source.dir).replace(/\/+$/, '') : ''
+    const currentKey = dossier === '' ? undefined : projectKey(dossier)
+    const current = entries.find(e => projectKey(e.dossier) === currentKey) ?? entries.find(e => e.nom === source?.name)
+    const own = await readOwnSession($)
+    const tache = sessionTitleId(own.title)
+    const de = {
+      projet: current?.nom ?? source?.name ?? 'inconnu',
+      cle: current ? projectKey(current.dossier) : (currentKey ?? 'inconnu'),
+      ...(tache !== undefined ? { tache } : {}),
+      ...(own.id ? { session: own.id } : {}),
+      ...(own.title !== '' ? { titre: own.title } : {}),
+    }
+    const le = localStamp(await clockOrDate($))
+    for (const send of sends) {
+      const target = resolveProject(send.target, entries, currentKey)
+      if (!target) continue
+      const item = boxItem({ target, prompt: send.prompt, de, le })
+      const dir = `${root}/${projectKey(target.dossier)}`
+      if ((await $.fs.exists(`${dir}/boite/${item.id}.json`)) || (await $.fs.exists(`${dir}/lus/${item.id}.json`))) continue
+      await $.fs.write(`${dir}/boite/${item.id}.json`, JSON.stringify(item, null, 2) + '\n')
+      const notified = await noticeMaestro($, dir, own.id, de)
+      sayToast($, `Finding envoyé à ${target.nom} (${notified ? 'Maestro prévenu' : "boîte d'arrivée"})`)
+    }
+  } catch {
+    // annuaire illisible ou disque refusé : le prompt reste dans le message, à coller
+  }
+}
+
+/** Prévient le Maestro ouvert du projet cible ; faux si aucun, archivé, refusé ou en panne. */
+async function noticeMaestro($: EngineInterface, dir: string, ownId: string | undefined, de: BoxItem['de']): Promise<boolean> {
+  try {
+    const maestro = parseMaestroEntry(await readOr($, `${dir}/maestro.json`))
+    if (!maestro || maestro.session === ownId) return false
+    const fiche = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: maestro.session })
+    if (fiche.deny !== undefined || fiche.isError) return false
+    if ((JSON.parse(fiche.text ?? '{}') as { isArchived?: unknown }).isArchived !== false) return false
+    const sent = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: maestro.session, message: boxNotice(de) })
+    return sent.deny === undefined && !sent.isError
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Chez Maestro, à son message : il s'inscrit comme le Maestro de son projet (`maestro.json`, si sa session diffère),
+ * puis la boîte d'arrivée (20 éléments au plus) : les nouveaux entiers, les déjà donnés en une ligne. Les ids donnés
+ * se gardent dans `blocksGivenAtom` (clé `boite`) : une compaction les redonne.
+ */
+export async function receiveBox($: EngineInterface): Promise<string | undefined> {
+  if (await inCloud($)) return undefined
+  const mine = await ownDirectoryOf($)
+  if (!mine) return undefined
+  const own = await readOwnSession($)
+  if (own.id !== undefined && /^local_[0-9a-f-]{36}$/.test(own.id)) {
+    const path = `${mine.dir}/maestro.json`
+    if (parseMaestroEntry(await readOr($, path))?.session !== own.id) await $.fs.write(path, JSON.stringify({ session: own.id, titre: own.title }, null, 2) + '\n')
+  }
+  const names = (await $.fs.list(`${mine.dir}/boite`).catch(() => [])).filter(e => e.kind === 'file' && /^[a-z0-9-]{1,64}\.json$/.test(e.name)).map(e => e.name).sort()
+  const items: BoxItem[] = []
+  for (const name of names) {
+    if (items.length >= BOX_READ_MAX) break
+    const item = parseBoxItem(await readOr($, `${mine.dir}/boite/${name}`))
+    if (item && `${item.id}.json` === name) items.push(item)
+  }
+  if (items.length === 0) return undefined
+  items.sort((a, b) => a.le.localeCompare(b.le) || a.id.localeCompare(b.id))
+  const script = `${$.plugin.root}/skills/maestro/scripts/annuaire.py`
+  let text: string | undefined
+  await onceGiven($, raw => {
+    let given: Record<string, unknown> = {}
+    try {
+      const v: unknown = JSON.parse(raw)
+      if (v && typeof v === 'object' && !Array.isArray(v)) given = v as Record<string, unknown>
+    } catch {
+      // vide ou illisible : tout se redonne
+    }
+    const ids = typeof given.boite === 'string' ? given.boite.split(',').filter(x => x !== '') : []
+    text = arrivalText(items, ids, script, mine.dossier)
+    return { text: '', next: JSON.stringify({ ...given, boite: items.map(i => i.id).join(',') }) }
+  })
+  return text
 }
 
 // --- La note « Pour la personne » du compte rendu (#640) -------------------------------------------------------

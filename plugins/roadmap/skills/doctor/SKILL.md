@@ -11,7 +11,8 @@ script's labels (OK, KO, « À voir ») as they come. Only this skill is in Engl
 ## What it checks
 
 Everything the roadmap, the panel and Maestro need to work in a project, and nothing more. It
-changes nothing: neither the project nor the machine. Its only network read is the plugin's
+changes nothing: neither the project nor the machine, except with `--reparer` (the directory of
+projects, below). Its only network read is the plugin's
 published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin`, by `curl`).
 
 | Item | OK when |
@@ -46,6 +47,7 @@ published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin
 | Cloud | the cloud is open to every project (#508): the Cloud \| Mac switch of the task card, the model's recommendation and Maestro's card work everywhere, with no setting. The line follows the declared nature. `projet`: the gateway repo (`depot`, otherwise the GitHub `origin`) is there, OK (missions start from it, with no branch and no PR, #467, #476); without it, « À voir » (the ▶ Cloud will refuse). `code` or `hybride`: without a GitHub repo, « local seulement », OK; with one, a missing `docs/session-cloud.md` or a missing local clone of the `depot` repo, « À voir »; otherwise OK. The settings are read in the panel's order (`.claude/roadmap.json`, otherwise the longest-prefix entry of `roadmap-perso.json`). `sessions: "cloud"` and `cloud: "missions"` are older forms with no effect when `travail` is declared. Each line gives the gesture, written where the session reads its settings |
 | Masked settings | a key of `.claude/roadmap.json` that the entry of the same project in `roadmap-perso.json` masks: sessions opened in one of that entry's folders outside the project read the entry, not the file (adBricks, 2026-11-11: `sessions` set in the folder, no effect): « À voir », naming the keys and the values to copy into the entry. No line when the entry carries them or covers only the project |
 | Design system | `design` in `.claude/roadmap.json` declares the one every mockup relies on (#129), each local path present, or `"aucun"`; not declared: « À voir », with what is already there (a `design/`, a deck template) or the proposal to set one up, and the `onboarding.py design` command that declares it |
+| Directory | every project wired on this Mac (this one, the sources of `roadmap-perso.json`, the neighbours that have a `.claude/roadmap.json`) is in the directory of projects, `~/.claude/roadmap-annuaire/` (#683): a finding for another project reaches its Maestro through it. OK « N projet(s) inscrit(s) »; a project missing, or an entry whose folder is gone: « À voir », naming them, with the `--reparer` command |
 
 ### Without code
 
@@ -74,6 +76,7 @@ In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git 
 | Cold test (on demand) | as with code, the entry capped at 60 lines; its « Où vit quoi » is required |
 | Design system | as with code: its document or deck templates, one per task type |
 | Cloud, masked settings | the Cloud line above (a mission starts from the gateway repo, not from a project without one); masked settings as with code |
+| Directory | as with code |
 | Method skills | those the Projet brief suggests without requiring them: `brainstorming`, `writing-plans`; a missing one is « À voir » |
 
 The list of what is required is in `references/requis.json` (`projet` for a folder without code). The method
@@ -91,7 +94,7 @@ python3 "<dossier de la skill>/scripts/doctor.py" <dossier du projet>
 Without a folder, it takes the current folder; from a worktree, it goes up to the main checkout.
 `--json` gives the same diagnosis in JSON. `--jours N` and `--seuil N` set the window (7 days) and the
 threshold (10 failures) of the failing hooks line; a wide window reads every log of the project and
-can take ten seconds or more. `--grammaire` adds the Grammar line (#694): run it when the person asks whether the roadmap's lines are valid, after lines were written by hand or by another tool, or when the panel or `tasks` refuses a write because of an older line. `--a-froid` adds the Cold test line (#700): run it at the end of an onboarding (with `--grammaire`), after the work tree or the entry changed by hand, or when the person asks whether a fresh session finds its way. The walk of an agent with no memory is not scripted: after a green line, open the entry yourself and follow it to one contract, as a fresh session would, and say where it got stuck if it did. Exit code 1 if there is a KO. The script is in
+can take ten seconds or more. `--grammaire` adds the Grammar line (#694): run it when the person asks whether the roadmap's lines are valid, after lines were written by hand or by another tool, or when the panel or `tasks` refuses a write because of an older line. `--a-froid` adds the Cold test line (#700): run it at the end of an onboarding (with `--grammaire`), after the work tree or the entry changed by hand, or when the person asks whether a fresh session finds its way. The walk of an agent with no memory is not scripted: after a green line, open the entry yourself and follow it to one contract, as a fresh session would, and say where it got stuck if it did. `--reparer` (#683) writes the directory entries of the projects the Directory line found missing, nothing else: run it when that line is « À voir » for a missing project. Exit code 1 if there is a KO. The script is in
 `scripts/doctor.py`; it runs on the user's machine (terminal, Claude Code, or the
 « Control your Mac » tool), not in a container.
 

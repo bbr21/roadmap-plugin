@@ -24,6 +24,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -34,6 +35,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIS = os.path.join(os.path.dirname(HERE), "references", "requis.json")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "onboarding", "scripts"))
 import onboarding as ob  # noqa: E402
+
+try:  # #683 : une copie du plugin sans annuaire.py ne casse pas le doctor, la ligne « Annuaire » manque
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "maestro", "scripts"))
+    import annuaire  # noqa: E402
+except ImportError:
+    annuaire = None
 
 OK, KO, VOIR = "OK", "KO", "À voir"
 MARQUE = {OK: "✅", KO: "❌", VOIR: "⚠️"}
@@ -1826,8 +1833,43 @@ def reglages_masques(main, home):
     return ligne(VOIR, "Réglages masqués", " ; ".join(soucis), " ; ".join(gestes))
 
 
+def annuaire_du_projet(main, home, reparer=False):
+    """#683 : les projets branchés sont inscrits dans l'annuaire des projets du Mac, et aucune inscription ne
+    pointe un dossier disparu. Lecture seule ; `reparer` inscrit les manquants (seule écriture du doctor)."""
+    if annuaire is None:
+        return None
+    try:
+        manquants = annuaire.manquants(main, home)
+        faits = []
+        if reparer:
+            restes = []
+            for d in manquants:
+                e = annuaire.inscrire(d, home, annuaire._source_de(d, home))
+                if e:
+                    faits.append(e["nom"])
+                else:
+                    restes.append(d)
+            manquants = restes
+        inscrits = annuaire.projets(home)
+    except Exception as e:  # noqa: BLE001 : le doctor ne casse pas sur l'annuaire
+        return ligne(VOIR, "Annuaire", "annuaire des projets illisible (%s)" % e, "")
+    disparus = [p["nom"] for p in inscrits if not os.path.isdir(p["dossier"])]
+    soucis, gestes = [], []
+    if disparus:
+        soucis.append("inscrit(s) dont le dossier n'existe plus : %s" % ", ".join(disparus))
+        gestes.append("retirer leur dossier de %s (un sous-dossier par projet)" % annuaire.racine(home))
+    if manquants:
+        soucis.append("pas inscrit(s) : %s" % ", ".join(os.path.basename(d) or d for d in manquants))
+        gestes.append("python3 %s %s --reparer" % (shlex.quote(os.path.abspath(__file__)), shlex.quote(main)))
+    if soucis:
+        return ligne(VOIR, "Annuaire", " ; ".join(soucis), " ; ".join(gestes))
+    if faits:
+        return ligne(OK, "Annuaire", "%d inscrit(s) à l'instant : %s" % (len(faits), ", ".join(faits)))
+    return ligne(OK, "Annuaire", "%d projet(s) inscrit(s)" % len(inscrits))
+
+
 def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=None, empreintes_de=None,
-                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False, a_froid=False):
+                  jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False, a_froid=False, reparer=False):
     """`plugins_effectifs` : la liste de `claude plugin list --json` depuis le projet (#659) ; lue si absente et
     si les outils sont jugés. `grammaire` : ajoute la ligne « Grammaire » (#694). `a_froid` : ajoute, après elle, la ligne « À froid » (#700). `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
     doctor juge les outils de la machine."""
@@ -1853,7 +1895,8 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
         lignes += [l for l in [grammaire_des_lignes(principal) if grammaire else None] if l]
         lignes += [a_froid_du_projet(principal)] if a_froid else []
         lignes += [l for l in [regles_du_projet(principal), regles_de_l_outil(principal), axes_du_projet(principal, home),
-                               cloud_du_projet(principal, home), reglages_masques(principal, home)] if l]
+                               cloud_du_projet(principal, home), reglages_masques(principal, home),
+                               annuaire_du_projet(principal, home, reparer)] if l]
         lignes.append(design_system(principal))
         lignes += plugins_et_skills(requis, plugins, home, requis["projet"]["skills"], facultatif=True)
         lignes += copies
@@ -1878,7 +1921,8 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
     lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
     lignes += [a_froid_du_projet(main)] if a_froid else []
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),
-                           cloud_du_projet(main, home), reglages_masques(main, home)] if l]
+                           cloud_du_projet(main, home), reglages_masques(main, home),
+                           annuaire_du_projet(main, home, reparer)] if l]
     lignes.append(design_system(main))
     lignes += plugins_et_skills(requis, plugins, home)
     lignes += copies
@@ -1926,8 +1970,11 @@ def main(argv=None):
                    help="contrôle aussi la grammaire de chaque ligne de la roadmap, par la règle du panneau (#694)")
     p.add_argument("--a-froid", dest="a_froid", action="store_true",
                    help="contrôle aussi qu'une session sans mémoire trouve son chemin par l'entrée seule (#700)")
+    p.add_argument("--reparer", action="store_true",
+                   help="inscrit dans l'annuaire des projets les projets branchés qui n'y sont pas (#683) : seule écriture du doctor")
     a = p.parse_args(argv)
-    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil, grammaire=a.grammaire, a_froid=a.a_froid)
+    d = diagnostiquer(a.dossier, jours=a.jours, seuil=a.seuil, grammaire=a.grammaire, a_froid=a.a_froid,
+                      reparer=a.reparer)
     print(json.dumps(d, ensure_ascii=False, indent=2) if a.json else texte(d))
     return 1 if d["ko"] else 0
 

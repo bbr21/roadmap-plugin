@@ -331,7 +331,9 @@ import {
   readVisibility,
   readWelcomeGridAtom,
   readZoneGenAtom,
+  receiveBox,
   receiveFindings,
+  registerProject,
   receivePersonNotes,
   receiveProposals,
   recoCardRefusal,
@@ -351,6 +353,7 @@ import {
   noteResumePoint,
   savePitches,
   saveWhys,
+  sendCrossProject,
   sendLaunch,
   sendWake,
   noteLostMail,
@@ -638,6 +641,8 @@ export const register: Register = (on, options) => {
       // dans le volet Réglages doit se voir) ; déjà là, il reste tel quel, le volet Réglages devant.
       if (settings.autoOpen && !paneOpen) void openPane($, source)
       $.clock.every(TICK_MS, () => onTick($))
+      // #683 : le projet s'inscrit dans l'annuaire, sans retenir le démarrage.
+      void registerProject($, source)
       void summarize($, source)
       void judgeRecos($, source)
       void matchSessions($, source)
@@ -914,6 +919,13 @@ export const register: Register = (on, options) => {
       } catch (err) {
         texts.push(`${Person()} a dit « Maestro », mais l'état de la roadmap n'a pas pu être lu (${err instanceof Error ? err.message : String(err)}) : dis-le en une phrase.`)
       }
+    }
+    // #683 : la boîte d'arrivée du projet, chez Maestro seulement (le premier « Maestro » d'une session neuve compris).
+    try {
+      const box = maestroSeen || (call && (await maestroHere($))) ? await receiveBox($) : undefined
+      if (box !== undefined) texts.push(box)
+    } catch {
+      // annuaire illisible : la boîte attend le message suivant
     }
     // « why 527 », « pourquoi #527 », seul dans le message (#529) : la tâche et ses voisines, à expliquer au gabarit « La fiche ».
     const why = whyCall(e.text)
@@ -1395,6 +1407,8 @@ export const register: Register = (on, options) => {
     // Ses findings sont gardés pour Maestro avant qu'il soit réveillé (#531).
     if (!e.isAborted) await keepFindings($, e.answer)
     if (!e.isAborted) await keepPersonNote($, e.answer)
+    // #683 : un « Cross-projet : X » et son bloc arrivent seuls chez X ; sans envoi dans la réponse, aucun appel.
+    if (!e.isAborted) await sendCrossProject($, e.answer)
     await settlePersonNotes($, e.answer, !!e.isAborted)
     if (!e.isAborted) await tellMaestro($, wakeNow)
     try {
