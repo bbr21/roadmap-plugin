@@ -35,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIS = os.path.join(os.path.dirname(HERE), "references", "requis.json")
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "onboarding", "scripts"))
 import onboarding as ob  # noqa: E402
+import session_app  # noqa: E402
 
 try:  # #683 : une copie du plugin sans annuaire.py ne casse pas le doctor, la ligne « Annuaire » manque
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "maestro", "scripts"))
@@ -504,17 +505,35 @@ def est_ios(dossier, profondeur=4):
     return False
 
 
-def plugins_du_projet(main, travail, ios, effectifs):
+def plugins_du_projet(main, travail, ios, effectifs, session=None):
     """La ligne « Plugins du projet » (#659) : les plugins d'une famille qui ne sert pas le projet, et ceux
     chargés sans choix, d'après la liste effective (`claude plugin list --json` lancé depuis le projet) ;
     None sans `claude`."""
-    if effectifs is None:
-        return None
-    j = ob.jeu_de_plugins(effectifs, travail, ios, ob.reglages_du_projet(main))
     cmd = "python3 %s plugins %s" % (os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "onboarding.py"), main)
+    # Un plugin éteint par le projet dont la dernière session de l'app a pourtant des skills (#328) : l'app passe
+    # les plugins du compte par dossier (`<nom>@inline`), que `claude plugin list` ne voit pas.
+    choix = ob.reglages_du_projet(main).get("enabledPlugins") or {}
+    eteints = {k.split("@")[0] for k, v in choix.items() if v is False} - {k.split("@")[0] for k, v in choix.items() if v}
+    vus = {n: c for n, c in sorted(((session or {}).get("skills") or {}).items()) if n in eteints}
+    charges = ["%s (%d skills)" % (n, c) for n, c in vus.items()]
+    if charges:
+        geste = ("ouvrir une session neuve dans ce projet, puis relancer le doctor"
+                 if all(choix.get(n + "@inline") is False for n in vus)
+                 else "%s --appliquer (complète les @inline), puis une session neuve" % cmd)
+        extra = "éteints par le projet mais chargés dans la dernière session de l'app : %s" % ", ".join(charges)
+    if effectifs is None:
+        if not charges:
+            return None
+        return ligne(VOIR, "Plugins du projet", extra, geste)
+    j = ob.jeu_de_plugins(effectifs, travail, ios, ob.reglages_du_projet(main))
     if not j["couper"] and not j["a_choisir"]:
+        if charges:
+            return ligne(VOIR, "Plugins du projet", extra, geste)
         return ligne(OK, "Plugins du projet", "aucun plugin chargé dont ce projet n'a pas l'usage")
     detail, corr = [], []
+    if charges:
+        detail.append(extra)
+        corr.append(geste)
     if j["couper"]:
         detail.append("chargés sans servir ce projet : %s (leurs listes de skills et d'outils sont relues à chaque appel)"
                       % ", ".join(j["couper"]))
@@ -525,18 +544,60 @@ def plugins_du_projet(main, travail, ios, effectifs):
     return ligne(VOIR, "Plugins du projet", " ; ".join(detail), " ; ".join(corr))
 
 
-def connecteurs_du_projet(main):
-    """La ligne « Connecteurs du projet » (#672) : les connecteurs claude.ai interdits dans `.claude/settings.json`
-    du projet (`permissions.deny`, une règle `mcp__<id>` par connecteur)."""
-    coupes = ob.connecteurs_coupes(main)
-    cmd = "python3 %s connecteurs %s --connecteurs <statut.json>" % (
-        os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "onboarding.py"), main)
-    if coupes:
-        return ligne(OK, "Connecteurs du projet", "%d connecteurs interdits dans ce projet" % len(coupes))
-    return ligne(VOIR, "Connecteurs du projet",
-                 "aucun connecteur coupé : chaque session reçoit les outils de tous ceux du compte claude.ai (leurs "
-                 "noms relus à chaque appel)",
-                 "%s (la réponse de session_connectors_status), puis --appliquer et committer .claude/settings.json" % cmd)
+def _epoch_utc(iso):
+    """Un horodatage ISO en Z du journal de l'app, en secondes epoch (None s'il ne se lit pas)."""
+    try:
+        return calendar.timegm(time.strptime(re.sub(r"\.\d+", "", iso).rstrip("Z"), "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+def connecteurs_du_projet(main, home=None, session="lire", connus="lire"):
+    """La ligne « Connecteurs du projet » (#328) : jugée d'après la dernière vraie session de l'app ouverte dans le
+    projet (ses outils différés), jamais d'après les seules règles. `session` : `session_app.derniere_session` ;
+    `connus` : `session_app.connecteurs_de_l_app`."""
+    sujet = "Connecteurs du projet"
+    onb = os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "onboarding.py")
+    cmd = "python3 %s connecteurs %s" % (onb, main)
+    if session == "lire":
+        session = session_app.derniere_session(main, home)
+    if connus == "lire":
+        connus = session_app.connecteurs_de_l_app(home)
+    try:
+        liste = ob.liste_de_connecteurs(main)
+    except ob.Erreur:
+        return ligne(VOIR, sujet, "`connecteurs` de .claude/roadmap.json n'est pas une liste de noms",
+                     "la remettre en liste de textes, par exemple %s --garder \"Claude Docs\"" % cmd)
+    if session is None:
+        return ligne(VOIR, sujet, "pas vérifié : aucune session de l'app ouverte dans ce projet ne se lit dans ses journaux",
+                     "ouvrir une session dans ce projet, puis relancer le doctor")
+    noms = {c["id"]: c["nom"] for c in connus}
+    nom = lambda i: noms.get(i) or i[:8]
+    coupes = set(ob.connecteurs_coupes(main))
+    gardes = {c["id"] for c in ob.partage_des_connecteurs(connus, liste or [])["gardes"]}
+    charges = session.get("connecteurs") or {}
+    en_trop = sorted(i for i in charges if i not in gardes and i not in coupes)
+    interdits = sorted(i for i in charges if i in coupes)
+    detail, corr = [], []
+    if en_trop:
+        detail.append("chargés sans être gardés ni interdits : %s" % ", ".join("%s (%d outils)" % (nom(i), charges[i]) for i in en_trop))
+        corr.append("%s --appliquer" % cmd if liste is not None else '%s --garder "<noms à garder>"' % cmd)
+    if interdits:
+        debut = _epoch_utc(session.get("debut"))
+        try:
+            regle = os.path.getmtime(os.path.join(main, ".claude", "settings.json"))
+        except OSError:
+            regle = None
+        liste_i = ", ".join("%s (%d outils)" % (nom(i), charges[i]) for i in interdits)
+        if debut is not None and regle is not None and debut < regle:
+            detail.append("interdits mais chargés dans la dernière session, ouverte avant la règle : %s" % liste_i)
+            corr.append("ouvrir une session neuve : la règle n'agit qu'à l'ouverture")
+        else:
+            detail.append("interdits mais chargés dans une session ouverte après la règle, qui reste sans effet : %s" % liste_i)
+            corr.append("%s --appliquer, puis une session neuve ; la règle ne coupe pas ce connecteur : le dire" % cmd)
+    if detail:
+        return ligne(VOIR, sujet, " ; ".join(detail), " ; ".join(corr))
+    return ligne(OK, sujet, "la dernière session de l'app (%s) n'a chargé aucun connecteur en trop" % (session.get("debut") or "?")[:10])
 
 
 def skill_ios(requis, plugins, home):
@@ -1883,6 +1944,7 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
     copies = empreintes([p for p in plugins or [] if _nom(p) == "roadmap"], empreintes_de) if empreintes_de else []
     lignes = []
     principal = ob.principal(dossier)
+    session = session_app.derniere_session(principal, home)
     if plugins_effectifs is None and avec_outils:
         plugins_effectifs = ob.plugins_effectifs(principal)
     if ob.travail_du_dossier(principal) == "projet":
@@ -1904,8 +1966,8 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
         lignes.append(sec_default(home, gere))
         lignes += hooks_en_echec(principal, home, jours, seuil)
         lignes.append(nom_utilisateur(home))
-        lignes += [l for l in [plugins_du_projet(principal, "projet", est_ios(principal), plugins_effectifs),
-                               connecteurs_du_projet(principal)] if l]
+        lignes += [l for l in [plugins_du_projet(principal, "projet", est_ios(principal), plugins_effectifs, session),
+                               connecteurs_du_projet(principal, home, session)] if l]
         return {"dossier": principal, "lignes": lignes,
                 "ko": sum(1 for l in lignes if l["statut"] == KO), "a_voir": sum(1 for l in lignes if l["statut"] == VOIR)}
     if avec_outils:
@@ -1932,8 +1994,8 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
     lignes.append(nom_utilisateur(home))
     if est_ios(main):
         lignes.append(skill_ios(requis, plugins, home))
-    lignes += [l for l in [plugins_du_projet(main, "code", est_ios(main), plugins_effectifs),
-                           connecteurs_du_projet(main)] if l]
+    lignes += [l for l in [plugins_du_projet(main, "code", est_ios(main), plugins_effectifs, session),
+                           connecteurs_du_projet(main, home, session)] if l]
     return {"dossier": main, "lignes": lignes,
             "ko": sum(1 for l in lignes if l["statut"] == KO), "a_voir": sum(1 for l in lignes if l["statut"] == VOIR)}
 

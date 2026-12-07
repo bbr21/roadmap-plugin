@@ -158,14 +158,16 @@ the plan, not the whole scoping.
    `--appliquer` (add `--retirer id,id` for plugins the person also wants off, `--garder id,id` for those they
    keep: the choice is recorded). It writes `enabledPlugins` in the project's `.claude/settings.json`, nothing
    else, and never turns a plugin back on. It takes effect in sessions opened afterwards.
-   **Connectors** (#672): the claude.ai connectors of the account reach every session of the app (tool names
-   re-read at each call). Save the answer of `session_connectors_status` to a file, run
-   `onboarding.py connecteurs <folder> --connecteurs <file>`: it lists the connectors to cut (families outside
-   code, for a code folder), those « à choisir » and those kept, with their tool counts. One question, then
-   `--appliquer` on yes (`--retirer id,id`, `--garder id,id`, `--rallumer id,id`). It writes one `mcp__<id>` rule
-   per connector in `permissions.deny` of the project's `.claude/settings.json`: commit it; new sessions of the
-   project, worktrees and cloud included once merged, no longer get their tools. Their server instructions stay
-   (only an account setting cuts those).
+   **Connectors** (#328): the claude.ai connectors of the account reach every session of the app (tool names
+   re-read at each call). The project declares, by name, the ones it **keeps**. Run
+   `onboarding.py connecteurs <folder>`: it lists the known connectors (every account of this Mac) and, when
+   nothing is declared yet, `propose` (families outside code to cut, for a code folder). One question (« Quels
+   connecteurs ce projet garde-t-il ? »), then `--garder "Claude Docs,Gmail"`. Later, « ajoute Gmail à ce projet »
+   is `--ajouter Gmail`, « enlève Slack » is `--retirer Slack`, and `--appliquer` refreshes the rules (new
+   account, new connector). It writes `connecteurs` in `.claude/roadmap.json` and one `mcp__<id>` rule per other
+   connector in `permissions.deny` of `.claude/settings.json`: commit both; sessions opened afterwards (once
+   merged, for a worktree) no longer get their tools. `--connecteurs <file>` adds the answer of
+   `session_connectors_status` when the app's own records cannot be read.
 5. Run the doctor (this plugin's `doctor` skill) on the folder, with `--a-froid --grammaire` (#700): the cold test checks that a fresh session finds its way from `CLAUDE.md` to every contract, and the grammar every line. A KO due to the machine
    (Superpowers missing, `gh` not signed in) is reported with its command; a KO due to the project
    is fixed here. Without code, Superpowers missing is only « À voir »: it is optional there.
@@ -207,7 +209,7 @@ itself.
 6. **Templates** (#129): « Modèles » is asked only without a tree (with one, « Ce qui reste fixe » absorbs it); the answer declares the document or deck templates, one per
    task type, in `design`; then `onboarding.py design <dossier> [--poser …]` as with code
    (step 7.3).
-7. **Plugins** (#659) **and connectors** (#672): as step 7.4 above: `plugins <dossier> --couts`, one question, then `--appliquer` on yes (code analysis and SwiftUI plugins are the first to cut here); `connecteurs` likewise, nothing cut by default without code: every connector is « à choisir ».
+7. **Plugins** (#659) **and connectors** (#328): as step 7.4 above: `plugins <dossier> --couts`, one question, then `--appliquer` on yes (code analysis and SwiftUI plugins are the first to cut here); `connecteurs` likewise, nothing cut by default without code: every connector is « à choisir ».
 8. **Doctor** (`doctor` skill), with `--a-froid --grammaire` as in step 7.5: it runs the checklist of the declared nature, and the « À froid » line must be OK on a freshly posed tree; its « Travail » line says that nature (KO if `travail` is missing).
 9. **Report**: what was set up, then how to use it: open the folder in the Code tab, the panel by
    due date (the button switches to owner and to tree), ▶ on a task, « Maestro » for what can be

@@ -1,8 +1,8 @@
 {
-  "pourquoi": "Chaque connecteur claude.ai du compte arrive dans chaque session : les noms de ses outils dans la liste des outils différés, relus à chaque appel. Un projet coupe ceux dont son travail n'a pas l'usage (#672) : une règle mcp__<id> par connecteur dans permissions.deny de son .claude/settings.json.",
+  "pourquoi": "Chaque connecteur claude.ai du compte arrive dans chaque session : les noms de ses outils dans la liste des outils différés, relus à chaque appel. Un projet coupe ceux dont son travail n'a pas l'usage (#672) : sa liste de connecteurs gardés (#328) est dans .claude/roadmap.json ; ces familles ne servent qu'à la proposer.",
   "familles": {
-    "pub": ["adBricks", "Funnel"],
-    "bureau": ["Gmail", "Slack", "Notion", "monday.com", "Google Calendar", "Google Sheets"],
+    "pub": ["adBricks", "Funnel", "Funnel.io"],
+    "bureau": ["Gmail", "Slack", "Notion", "monday.com", "Google Calendar", "Google Sheets", "Google Drive"],
     "perso": ["Seats Aero"]
   },
   "hors_code": ["pub", "bureau", "perso"],

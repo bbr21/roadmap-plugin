@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.335.0 (2026-12-07)** : onboarding, doctor : chaque projet garde ses connecteurs claude.ai, les autres coupés par permissions.deny, et le doctor dit ce que la dernière session a chargé (#328)
 - **0.334.0 (2026-12-07)** : maestro, panneau : le cadrage de départ se fait respecter, premier geste qui écrit refusé sans « Cadrage : » ni formulaire, filet par les PR cloud (#710)
 - **0.333.0 (2026-12-07)** : impact : la carte ne nomme plus que les tests liés au changement, symboles du module seuls, importeurs sans symbole changé comptés à part (#668)
 - **0.332.0 (2026-12-07)** : maestro : Maestro et le gardien s'épinglent seuls et ne proposent plus leur archivage ; le gardien ne se lie à aucune PR (#617)

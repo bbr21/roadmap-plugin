@@ -1,8 +1,8 @@
-# roadmap 0.334.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.334.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-6dc390889ad7d5eb23aa28892ee877e0e4012c8d0645818e1f985a31ca46e411  .claude-plugin/plugin.json
-fdc1a2857fbf53e7ce2d757eb62f2434f200cd46a1253868e819352d458d2319  README.md
-9670b000f9c1abaca36b01259fcccf43bb685d83631c5a112b6ebbb9d935c63d  SECURITE.md
+# roadmap 0.335.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.335.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+95cca542ef96d3b39df416bb79437b7a40c02c3d12ac35c5778e8a7fd39f03dd  .claude-plugin/plugin.json
+09766f3e4c53b8254b5f63a93757909ac399916df4889514d1d730d13368dd3e  README.md
+1f44173ebc4de29815deb1031b770a7a167d7597a49f97fa885cf61a4cdfc8e8  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 3c92c2682663d95cd34c2a1aa6f4a8b868579b1e78367750a81a5618fca0962f  hooks/cartes.tsx
@@ -33,9 +33,9 @@ be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at
 b14567eacda639d54c407b7435348850484cb0e1c8fececb2806fcaa42fafd87  skills/audit/SKILL.md
 fbfd60b79a4b9ae19893f5c88d47503616a6abe2e3d13de44c8f432f61b8c057  skills/audit/scripts/audit.py
 8597d909a0c1281bc461cdf9dcbe74525db1634e71e26f100a3eee7ceefb3019  skills/audit/scripts/frictions.py
-0448aa0914ce7e8ee846644b13bc307d6c1ffaae5d51ed589bdd2357ce3206bc  skills/doctor/SKILL.md
+1ea74499578d92e7967b8fc31f6903747a3c713090ddc9ffffae455f8d1d26cc  skills/doctor/SKILL.md
 44d591f8999b245c9b184ee332336a58415f5c04c37d87411149f3ee6fb816a9  skills/doctor/references/requis.json
-670ae66407b6e91dff39d210c9a0cc8f4724df7951636645539d27deccc4eddd  skills/doctor/scripts/doctor.py
+06736c43ca58a90f7582d4d19cdf2ee601d23d142a4bcabb980bd6d4db8c7a3b  skills/doctor/scripts/doctor.py
 5282051adafe811070abd4e88d55a19fcbc995348d8a4f36a84cb4e1e444c90d  skills/impact/SKILL.md
 40b1271d2258be7d310f67314cd8e1214201972bb760e6f5faf653e33355a329  skills/impact/scripts/impact.py
 f7ee4db0930bb92ac66767bd40d7412ca3778fc3eab4c248c123567e94913824  skills/maestro/SKILL.md
@@ -57,8 +57,8 @@ faabf813d305790e9801e8439782bc70c7d41d02e9147397c46c0977d8c11700  skills/maestro
 0bb6adc4678cb58ea2ec0c1d9ffcde70a560da4f760a18985c222385087c7d54  skills/maestro/scripts/suivi_cloud.py
 c50b02720e08fe3d5919a16f399aae15b44d93bad60b49967df57a7878eb86b8  skills/mockups/SKILL.md
 338d1ce778bbcbb4977be4892f7ece0641568179f30be2ddd4d4a3bb355bb289  skills/mockups/scripts/serve.py
-8adebaadaeffebbfddbce2b93367315423408c74164bcdbd9c19bef0649a70e8  skills/onboarding/SKILL.md
-e48b004a3623b26510b0812a9a58e7b5d32d6440f75bea52b5c5597117735da7  skills/onboarding/references/connecteurs-par-projet.json
+9bbf5307da6e07f08293e3d8ed4540667ea20eaf75dde5c2f45e3b884cb77b61  skills/onboarding/SKILL.md
+994d5575195811382dd2db421b30a99ddea67a928c5eaca6540f7611deb0042a  skills/onboarding/references/connecteurs-par-projet.json
 9666e30db9dc50b5b1fcff9cd243d759be816d15c5b4f739e6d3d6ce90602ee9  skills/onboarding/references/modeles-projet/CLAUDE.md
 6cad23d0b86a406a7f6be88b594043e1aab715ad5cc5cd4bc51a3b4475d7f5bc  skills/onboarding/references/modeles-projet/dot-gitignore
 96f70cee6f3dcca0d09e87de1555d6479584db5aaea4c60cecadc6de70d70472  skills/onboarding/references/modeles-projet/roadmap/ROADMAP-REGLES.md
@@ -97,7 +97,8 @@ c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboard
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json
 7e70f250239a1e3b67925958fc3f9e613583534b00f9b5ca49f5b4fe93458a34  skills/onboarding/references/questions.md
 de0044615e712a364d6ec2121784290d76d871c20a89b66e71e918ae8bd90f82  skills/onboarding/scripts/importer.py
-da0a25c3c81ba6fa33e8217e43e53bed7389aa9be0f8559dbd2b9d2e9819b7db  skills/onboarding/scripts/onboarding.py
+e38ed8a3e59bd088c283f43562b784c3921f9e9b888f59be7ece2451ee844703  skills/onboarding/scripts/onboarding.py
+190170db904ff2fe0a498d5ab3e048c8b9cb2dafd68c181d0f3b53d5414e81e0  skills/onboarding/scripts/session_app.py
 a2a8a34826389815492240a5d90092c7bc52063074e514879d37cbd3cd3e3d35  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
 8d7e88140424f6ff56e13e0bac2ee98ef6e4e89c2e7aa356f338479ebd13865d  skills/tasks/SKILL.md

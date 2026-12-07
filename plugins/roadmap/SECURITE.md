@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.334.0
+Version décrite : roadmap 0.335.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -129,7 +129,7 @@ le moteur saute les hooks).
 | la roadmap du projet, après une copie de sauvegarde à côté d'elle | `skills/audit/scripts/audit.py` | quand tu valides un audit, ou une écriture de la skill tasks, qui passe par lui |
 | une roadmap synthétique (`ROADMAP.md`, `ROADMAP-fait.md`, `ROADMAP-bilans.csv`, `.claude/roadmap.json`), aucune donnée réelle, dans un dossier temporaire neuf (ou celui que nomme `--dossier`), effacé à la fin | `skills/tasks/scripts/banc_tasks.py` | quand on chronomètre `tasks.py write` sur une grosse roadmap, à la main ou par son test (#649) |
 | les fichiers que pose l'onboarding dans le projet (`CLAUDE.md`, `docs/`, `roadmap/`, `scripts/`, `.claude/roadmap.json`…) | `skills/onboarding/scripts/onboarding.py` | quand tu lances l'onboarding et valides son plan |
-| `.claude/settings.json` du projet, sa clé `enabledPlugins` seule (les autres clés gardées) | `skills/onboarding/scripts/onboarding.py` | `plugins --appliquer` : quand tu valides le jeu de plugins du projet (#659) |
+| `.claude/settings.json` du projet, ses clés `enabledPlugins` et `permissions.deny` seules (les autres gardées) ; `.claude/roadmap.json`, sa clé `connecteurs` | `skills/onboarding/scripts/onboarding.py` | `plugins --appliquer` : quand tu valides le jeu de plugins du projet (#659) ; `connecteurs --garder`, `--ajouter`, `--retirer` ou `--appliquer` : quand tu choisis les connecteurs du projet (#328) |
 | la roadmap importée, après une copie de sauvegarde | `skills/onboarding/scripts/importer.py` | quand l'onboarding reprend une roadmap existante |
 | `ROADMAP-findings.json`, à côté de la roadmap du projet | `skills/maestro/scripts/findings.py` | quand Maestro relève au registre ce qu'une session a trouvé hors de sa tâche, ou lui donne son sort (#531) |
 | `fidelite.html` et `capture-panneau.png`, dans le dossier du chantier (`docs/plans/<type>-<slug>/`) | `skills/maestro/scripts/fidelite.py` | quand une session pose la preuve de fidélité d'un rendu à sa maquette (#357) |
@@ -153,8 +153,12 @@ sont des fichiers de ton projet, que tu lis avant de les committer. Trois sont d
 
 Les mêmes interdits valent pour eux : le test les vérifie aussi.
 
-## Quatre choses à expliquer
+## Cinq choses à expliquer
 
+- **Le doctor et l'onboarding lisent ce que tes sessions ont chargé** (#328), sur ta machine seulement. Dans les fiches
+  de session de l'app de bureau (`~/Library/Application Support/Claude/claude-code-sessions`), ils ne gardent que le nom,
+  l'adresse et l'identifiant de chaque connecteur ; dans le journal de la dernière session du projet, que les noms des
+  outils et des skills annoncés. Aucun message, aucun jeton ; rien n'est envoyé.
 - **Le doctor demande à `gh` son jeton** (`gh auth token`), pour savoir si GitHub CLI est connecté. Il ne
   lit que le code de retour : le jeton n'est ni affiché, ni gardé, ni envoyé.
 - **Un dossier Cowork peut déclarer son propre outil d'écriture** (`_cowork/cowork.py`). Le panneau le

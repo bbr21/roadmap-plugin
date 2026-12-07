@@ -17,10 +17,10 @@ reconstitue au besoin la roadmap depuis l'historique du dépôt, et vérifie le 
   python3 onboarding.py importer DOSSIER --analyse A.json  l'importe : sauvegarde, numéros, bilan avant/après
   python3 onboarding.py plugins DOSSIER [--couts]          le jeu de plugins du projet (#659) : ceux à couper, ceux à
           [--retirer id,id] [--garder id,id] [--appliquer]   choisir ; --appliquer écrit enabledPlugins du projet
-  python3 onboarding.py connecteurs DOSSIER --connecteurs S.json   les connecteurs claude.ai du dossier (#672), d'après
-          [--travail code|projet] [--retirer id,id] [--garder id,id] [--rallumer id,id] [--appliquer]
-                                                           session_connectors_status ; --appliquer écrit
-                                                           permissions.deny de .claude/settings.json du projet
+  python3 onboarding.py connecteurs DOSSIER                les connecteurs claude.ai du dossier (#328), par nom, d'après les
+          [--garder a,b] [--ajouter a,b] [--retirer a,b]   fiches de l'app ; --garder, --ajouter, --retirer ou --appliquer
+          [--appliquer] [--connecteurs S.json]             écrivent la liste dans .claude/roadmap.json et les règles
+          [--travail code|projet]                          mcp__<id> (tous les comptes) dans .claude/settings.json
 
 La roadmap d'un nouveau projet vit dans `roadmap/` (ROADMAP.md, ROADMAP-fait.md, ROADMAP-bilans.csv et
 ROADMAP-REGLES.md, ses règles),
@@ -46,6 +46,7 @@ import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importer  # noqa: E402
+import session_app  # noqa: E402
 from importer import Erreur  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1988,6 +1989,9 @@ def ecrire_jeu(dossier, couper, garder):
     for i in garder:
         if ep.get(i) is not False:
             ep[i] = True
+    # L'app passe les plugins du compte par dossier (`<nom>@inline`), que `claude plugin list` ne voit pas (#328).
+    for k in [k for k, v in ep.items() if v is False and k.endswith("@synced")]:
+        ep.setdefault(k[:-len("@synced")] + "@inline", False)
     cfg["enabledPlugins"] = ep
     os.makedirs(os.path.dirname(chemin), exist_ok=True)
     with open(chemin, "w", encoding="utf-8") as f:
@@ -2109,18 +2113,122 @@ def ecrire_connecteurs(dossier, couper=(), rallumer=()):
     return chemin
 
 
-def connecteurs_du_projet(dossier, statut, travail=None, retirer=(), garder=(), rallumer=(), appliquer=False):
-    """Le jeu de connecteurs du dossier (#672), en dict JSON ; avec `appliquer`, l'écrit dans son
-    `.claude/settings.json` (à committer)."""
-    travail = travail or travail_du_dossier(dossier)
-    j = jeu_de_connecteurs(statut, travail, connecteurs_coupes(dossier))
-    j["dossier"], j["travail"] = dossier, travail
-    if appliquer:
-        gardes = set(garder)
-        a_couper = [c["id"] for c in j["couper"] if c["id"] not in gardes]
-        a_couper += [i for i in retirer if i not in a_couper]
-        j["coupes"] = a_couper
-        j["ecrit"] = ecrire_connecteurs(dossier, a_couper, rallumer)
+def _norme(nom):
+    return " ".join(str(nom).split()).lower()
+
+
+def liste_de_connecteurs(dossier):
+    """La liste `connecteurs` de `.claude/roadmap.json` (les noms que le projet garde), None si elle manque ou si le
+    fichier ne se lit pas. Une valeur qui n'est pas une liste de textes lève `Erreur`."""
+    try:
+        with open(os.path.join(dossier, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            v = json.load(f).get("connecteurs")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if v is None:
+        return None
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise Erreur("`connecteurs` de .claude/roadmap.json doit être une liste de noms (textes), rien n'est écrit")
+    return v
+
+
+def partage_des_connecteurs(connus, garder):
+    """Pure. Un connecteur de `connus` est gardé si son nom, sans casse ni espaces de bord, est dans `garder`, ou si
+    son `url` (non vide) est celle d'un connecteur ainsi nommé (« Funnel » et « Funnel.io », un compte ou l'autre).
+    {gardes, coupes}."""
+    noms = {_norme(n) for n in garder}
+    urls = {c["url"] for c in connus if c.get("url") and _norme(c["nom"]) in noms}
+    gardes, coupes = [], []
+    for c in connus:
+        (gardes if _norme(c["nom"]) in noms or (c.get("url") and c["url"] in urls) else coupes).append(c)
+    return {"gardes": gardes, "coupes": coupes}
+
+
+def _roadmap_json(dossier):
+    chemin = os.path.join(dossier, ".claude", "roadmap.json")
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            cfg = json.load(f)
+    except OSError:
+        raise Erreur("%s manque : le projet n'a pas de .claude/roadmap.json, rien n'est écrit" % chemin)
+    except ValueError as e:
+        raise Erreur("%s n'est pas du JSON valide, rien n'est écrit (%s)" % (chemin, e))
+    if not isinstance(cfg, dict):
+        raise Erreur("%s n'est pas un objet JSON, rien n'est écrit" % chemin)
+    return chemin, cfg
+
+
+def regler_connecteurs(dossier, connus, garder=None, ajouter=(), retirer=(), appliquer=False):
+    """La liste de connecteurs gardés du projet (#328), en dict JSON : {dossier, liste, gardes, coupes[, ecrit]}.
+    Liste de départ : `garder`, sinon la déclarée, sinon les noms de `connus` pas encore interdits. `ajouter` et `retirer` la
+    modifient ; avec l'un d'eux, `garder` ou `appliquer`, elle s'écrit dans `.claude/roadmap.json` puis les règles
+    `mcp__<id>` dans `.claude/settings.json` (coupés ajoutés, gardés rallumés ; une règle d'un id inconnu reste)."""
+    declaree = liste_de_connecteurs(dossier) if garder is None else None
+    ecrire = bool(garder is not None or ajouter or retirer or appliquer)
+    if appliquer and garder is None and declaree is None:
+        raise Erreur("aucune liste de connecteurs déclarée dans .claude/roadmap.json : poser d'abord --garder a,b")
+    noms = []
+    for c in connus:
+        if _norme(c["nom"]) not in [_norme(n) for n in noms]:
+            noms.append(c["nom"])
+    connus_norm = {_norme(n): n for n in noms}
+    for n in list(garder or []) + list(ajouter):
+        if _norme(n) not in connus_norm:
+            raise Erreur("connecteur inconnu « %s ». Connus : %s" % (n, ", ".join(sorted(noms)) or "aucun"))
+    if garder is not None:
+        liste = list(garder)
+    elif declaree is not None:
+        liste = list(declaree)
+    else:
+        interdits = set(connecteurs_coupes(dossier))
+        liste = [n for n in noms if not any(c["id"] in interdits for c in connus if _norme(c["nom"]) == _norme(n))]
+    liste = [connus_norm.get(_norme(n), n) for n in liste]
+    for n in ajouter:
+        n = connus_norm[_norme(n)]
+        if _norme(n) not in [_norme(x) for x in liste]:
+            liste.append(n)
+    for n in retirer:
+        if _norme(n) not in [_norme(x) for x in liste] and _norme(n) not in connus_norm:
+            raise Erreur("connecteur inconnu « %s ». Connus : %s" % (n, ", ".join(sorted(noms)) or "aucun"))
+    # Un même connecteur porte parfois deux noms, un par compte : le retirer retire tous ceux de son adresse.
+    retires = {_norme(c["nom"]) for c in partage_des_connecteurs(connus, retirer)["gardes"]} | {_norme(n) for n in retirer}
+    liste = [x for x in liste if _norme(x) not in retires]
+    part = partage_des_connecteurs(connus, liste)
+    j = {"dossier": dossier, "liste": liste, "gardes": part["gardes"], "coupes": part["coupes"]}
+    if ecrire:
+        chemin, cfg = _roadmap_json(dossier)
+        reg = ecrire_connecteurs(dossier, [c["id"] for c in part["coupes"]], [c["id"] for c in part["gardes"]])
+        cfg["connecteurs"] = liste
+        with open(chemin, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        j["ecrit"] = [chemin, reg]
+    return j
+
+
+def connecteurs_connus(statut=None, home=None):
+    """Les connecteurs connus du Mac : ceux des fiches de l'app, plus (d'un fichier `session_connectors_status`) ses
+    `servers` de `kind` connector que les fiches n'ont pas."""
+    connus = session_app.connecteurs_de_l_app(home)
+    ids = {c["id"] for c in connus}
+    servers = statut.get("servers", []) if isinstance(statut, dict) else (statut or [])
+    for s in servers:
+        i = s.get("id")
+        if s.get("kind") == "connector" and i and i not in ids:
+            ids.add(i)
+            connus.append({"id": i, "nom": s.get("name", ""), "url": s.get("url") or "",
+                           "outils": s.get("tool_count") or 0, "compte": ""})
+    return sorted(connus, key=lambda c: c["nom"].lower())
+
+
+def connecteurs_du_projet(dossier, connus, travail=None, garder=None, ajouter=(), retirer=(), appliquer=False):
+    """La commande `connecteurs` (#328) : le partage du projet ; sans liste déclarée ni geste, ajoute `propose`, le
+    jeu de familles de #672 pour le type de travail du dossier."""
+    j = regler_connecteurs(dossier, connus, garder, ajouter, retirer, appliquer)
+    j["travail"] = travail or travail_du_dossier(dossier)
+    if liste_de_connecteurs(dossier) is None:
+        statut = [{"id": c["id"], "name": c["nom"], "kind": "connector", "tool_count": c["outils"]} for c in connus]
+        j["propose"] = jeu_de_connecteurs(statut, j["travail"], connecteurs_coupes(dossier))
     return j
 
 # ---------------------------------------------------------------- ligne de commande
@@ -2185,22 +2293,26 @@ def main(argv=None):
     pp.add_argument("--appliquer", action="store_true")
     pc = sub.add_parser("connecteurs")
     pc.add_argument("dossier")
-    pc.add_argument("--connecteurs", required=True, help="la réponse de session_connectors_status, en JSON")
+    pc.add_argument("--connecteurs", help="la réponse de session_connectors_status, en JSON (en plus des fiches de l'app)")
     pc.add_argument("--travail", choices=("code", "projet"))
-    pc.add_argument("--retirer")
     pc.add_argument("--garder")
-    pc.add_argument("--rallumer")
+    pc.add_argument("--ajouter")
+    pc.add_argument("--retirer")
     pc.add_argument("--appliquer", action="store_true")
+    pc.add_argument("--home", help=argparse.SUPPRESS)  # pour les tests
     a = p.parse_args(argv)
     try:
         if a.cmd == "connecteurs":
-            try:
-                with open(a.connecteurs, encoding="utf-8") as f:
-                    statut = json.load(f)
-            except (OSError, ValueError) as e:
-                raise Erreur("%s illisible (%s)" % (a.connecteurs, e))
-            print(json.dumps(connecteurs_du_projet(a.dossier, statut, a.travail, _ids(a.retirer), _ids(a.garder),
-                                                   _ids(a.rallumer), a.appliquer),
+            statut = None
+            if a.connecteurs:
+                try:
+                    with open(a.connecteurs, encoding="utf-8") as f:
+                        statut = json.load(f)
+                except (OSError, ValueError) as e:
+                    raise Erreur("%s illisible (%s)" % (a.connecteurs, e))
+            garder = _ids(a.garder) if a.garder is not None else None
+            print(json.dumps(connecteurs_du_projet(a.dossier, connecteurs_connus(statut, a.home), a.travail, garder,
+                                                   _ids(a.ajouter), _ids(a.retirer), a.appliquer),
                              ensure_ascii=False, indent=2))
         elif a.cmd == "plugins":
             print(json.dumps(plugins_du_projet(a.dossier, a.couts, _ids(a.retirer), _ids(a.garder), a.appliquer),
