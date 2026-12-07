@@ -32,7 +32,7 @@ found none of them; a systematic text scan found all three. Comparison:
 
    Without `--base`, the map covers only what is not committed yet (against `HEAD`).
 
-`<skill folder>` is the base directory the skill announces when it loads. `--json` gives `{"base", "ranked", "files", "symbols"}` for a script. Exit 2 outside a git repository.
+`<skill folder>` is the base directory the skill announces when it loads. `--json` gives `{"base", "cut", "heavy", "ranked", "files", "symbols"}` for a script. Exit 2 outside a git repository.
 
 ## How to read it
 
@@ -45,10 +45,20 @@ found none of them; a systematic text scan found all three. Comparison:
   the changed file by its path. A common word (`points`, `text`) brings noise: skim it, keep what
   really depends on the change.
 - **Docs** are only counted: the project's rule « la doc suit le code » says which to update.
-- **Symbols** are read on code files only (not Markdown, HTML, CSS or data files), modified files
-  before new ones, 40 at most. When the cap is reached, the report says how many were left out:
-  name the ones that matter with `--symbols`. A generic file name (`index.ts`, `utils.py`) is looked
-  for with its folder (`a/index`), so other files of the same name do not count as citing it.
+- **Symbols** are module-level names read on code files only (not Markdown, HTML, CSS or data
+  files, never a test file's), modified files before new ones, 40 at most. A local variable or a
+  parameter is not a symbol: the function that holds it is; an object constant gives its keys; a type
+  gives its name and the member that changed. When the cap is reached, the report says how many were
+  left out: name the ones that matter with `--symbols`. A generic file name (`index.ts`, `utils.py`)
+  is looked for with its folder (`a/index`); a doc only by `folder/name`, never by its bare name.
+- **« Importent le fichier sans nommer un symbole changé : N »** (JSON: `imports_only`): tests that
+  import a modified file but name none of its changed symbols are not listed; the whole suite
+  replays them on `main` (#448). A new file keeps all its importers.
+- **« Le nomment sans charger son fichier : N »** (JSON: `unreached`): for a symbol of a Python or
+  JS/TS file, a test that names it but neither imports nor names that file cannot reach it, and is
+  left out. Swift, Kotlin and other languages without file imports keep every test that names it.
+- Only real test files are tests (`*.test.*`, `test_*`, `*_test.*`, `*Tests.swift`, `__tests__/`); a
+  helper under `tests/` is listed as code.
 
 **Tests the project declares** (#418): a test can reach a file without any name linking them, as
 the panel's render fingerprints (`rendu.test.tsx`) reach every render file of `hooks/` by drawing

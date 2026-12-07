@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.333.0 (2026-12-07)** : impact : la carte ne nomme plus que les tests liés au changement, symboles du module seuls, importeurs sans symbole changé comptés à part (#668)
 - **0.332.0 (2026-12-07)** : maestro : Maestro et le gardien s'épinglent seuls et ne proposent plus leur archivage ; le gardien ne se lie à aucune PR (#617)
 - **0.331.0 (2026-12-07)** : maestro : une session cloud close à la fusion se réabonne et s'archive à la clôture de sa ligne ; la bande dit le gardien « au repos » (#709)
 - **0.330.0 (2026-12-06)** : maestro, onboarding : une session cloud écrit directement à son Maestro (#693) ; un projet hybride reçoit l'arbre du travail sans code sous travail/ (#701)

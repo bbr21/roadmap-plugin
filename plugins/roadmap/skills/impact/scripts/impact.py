@@ -9,10 +9,24 @@ Python 3.9, standard library only; reads the repository through `git` (diff, ls-
         before coding: the files and symbols the session plans to touch
 
 For each changed file: the tracked files that contain its name (`tokens.ts`) or import it by its stem
-(`from '../hooks/tokens'`). For each changed symbol, read on the added or removed lines of the diff
-(functions, types, constants, object keys, every name of a Swift `case` line; code files only, modified
-files before new ones, 40 at most, the rest counted in `cut`): the files that contain
-it as a whole word. Each list is sorted tests first, then code; docs (`docs/`, `.md`) are only counted; the code list is cut at 15, never the tests.
+(`from '../hooks/tokens'`). A prose doc (`.md`, `.txt`) is only looked for as `folder/name`
+(`onb/SKILL.md`), never by its bare name; a root doc has no needle (only the project's rules).
+For a modified code file with changed symbols, a test that imports it without naming one of them (and
+without citing it by name or being declared) is left out and counted in `imports_only`: the suite
+replays it on main (#448). A new file, or a file with no symbol, keeps every importer (#668).
+
+For each changed symbol (#668: declared at module level only): a hunk line at column 0 gives its
+own declarations (functions, types, constants, object keys, every name of a Swift `case` line);
+an indented line gives its column-0 owner: a function gives its name (locals and parameters do
+not count), a constant object its name and the keys of the line, a type its name and the member
+that holds the line; an owner of over 400 lines does not give its own name. Removed lines are read
+in the old file (`git show BASE:path`). Code files only, never a test file's symbols (a changed test
+file lists itself among its tests); modified files before new ones, 40 at most, the rest counted in
+`cut`: the files that contain the name as a whole word; for a symbol of a Python or JS/TS file, only
+the tests that also import or name that file (the others counted in `unreached`). Only real test files are tests: by name
+(`*.test.*`, `*.spec.*`, `test_*`, `*_test.*`, `*_spec.*`, `*Test(s).*`) or under `__tests__/`; a helper
+under `tests/` is code. Each list is sorted tests first, then code; docs (`docs/`, `.md`) are only
+counted; the code list is cut at 15, never the tests.
 
 A project can declare tests that no name links to its files (#418: the render fingerprints of the
 roadmap panel, hit by any change of a render file, even one that only adds an `alt`), in
@@ -27,7 +41,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared"}], "symbols": [{"name", "tests", "code", "docs"}]}.
+JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -63,8 +77,6 @@ DECLARATIONS = [
     re.compile(r"^([A-Za-z_]\w*)\s*=[^=]"),
 ]
 SWIFT_CASE = re.compile(r"^\s*(?:indirect\s+)?case\s+(.+)$")
-
-TEST_DIRS = {"tests", "test", "__tests__", "spec"}
 
 # Files whose changed lines are prose, markup, style or data, not declarations: read as code, their
 # words (« Objectif : », `status:`, `color:`) took the place of the real symbols under the cap (#310).
@@ -147,36 +159,155 @@ def keep(name):
     return len(name) >= MIN_LEN and name.lower() not in KEYWORDS and not name.isdigit()
 
 
+# A line that opens a declaration at column 0 (what an indented line belongs to); closers, comments,
+# decorators and string delimiters at column 0 are not owners.
+NOT_OWNER_START = ("}", ")", "]", "//", "#", "/*", "*", "@", '"""', "\'\'\'", "`")
+MODIFIERS = (r"(?:(?:export|default|declare|abstract|public|private|protected|internal|fileprivate|static|async|"
+             r"open|final|override|suspend|inline|unsafe|extern|data|sealed|pub(?:\([^)]*\))?)\s+)*")
+OWNER_FUNCTION = re.compile(r"^" + MODIFIERS + r"(?:function\*?|def|func|fun|fn)\s*\*?\s*([A-Za-z_$][\w$]*)")
+OWNER_ARROW = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+                         r"(?:async\s+)?(?:\(|function\b|[A-Za-z_$][\w$]*\s*=>)")
+OWNER_OBJECT = re.compile(r"^(?:(?:export\s+)?(?:default\s+)?(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*"
+                          r"(?:Object\.freeze\(\s*)?[{\[]")
+OWNER_TYPE = re.compile(r"^" + MODIFIERS + r"(?:class|interface|type|enum|struct|protocol|extension|actor|trait|object)\s+"
+                        r"(?:class\s+)?([A-Za-z_$][\w$]*)")
+MEMBER_METHOD = re.compile(r"^\s*(?:(?:public|private|protected|internal|static|async|override|readonly|abstract|final|"
+                           r"open|get|set|export)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(")
+GIANT_OWNER = 400
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip())
+
+
+def is_anchor(line):
+    return bool(line.strip()) and not line[0].isspace() and not line.startswith(NOT_OWNER_START)
+
+
+def member_names(line):
+    return names_on_line(line) + MEMBER_METHOD.findall(line)
+
+
+def owner_names(lines, i):
+    """The module-level names a changed line stands for (#668): its own declarations when it starts at column 0;
+    otherwise the declaration at column 0 that contains it: a function gives its name (locals and parameters
+    do not count), a constant object its name and the keys of the line, a type its name and the member
+    that holds the line. A giant owner (over GIANT_OWNER lines) does not give its own name."""
+    line = lines[i] if 0 <= i < len(lines) else ""
+    if not line.strip():
+        return []
+    if not line[0].isspace():
+        return names_on_line(line)
+    j = i - 1
+    while j >= 0 and not is_anchor(lines[j]):
+        j -= 1
+    if j < 0:
+        return []
+    head = lines[j]
+    end = j + 1
+    while end < len(lines) and not is_anchor(lines[end]):
+        end += 1
+    giant = end - j > GIANT_OWNER
+    m = OWNER_FUNCTION.match(head) or OWNER_ARROW.match(head)
+    if m:
+        return [] if giant else [m.group(1)]
+    m = OWNER_OBJECT.match(head)
+    if m:
+        return ([] if giant else [m.group(1)]) + DECLARATIONS[1].findall(line)
+    m = OWNER_TYPE.match(head)
+    if not m:
+        return []
+    own = [] if giant else [m.group(1)]
+    k = j + 1
+    while k < len(lines) and not lines[k].strip():
+        k += 1
+    if k >= len(lines):
+        return own
+    member = indent_of(lines[k])
+    if indent_of(line) == member:
+        return own + member_names(line)
+    if indent_of(line) > member:
+        for q in range(i - 1, j, -1):
+            if lines[q].strip() and indent_of(lines[q]) == member and not lines[q].lstrip().startswith(NOT_OWNER_START):
+                return own + member_names(lines[q])[:1]
+    return own
+
+
+TRIPLE = re.compile(r'"""|\'\'\'')
+
+
+def code_lines(path, text):
+    """The lines of a file, those inside a Python triple-quoted string blanked: a docstring line at column 0
+    (`JSON: {…}`) is neither a declaration nor an owner (#668, the docstring of this very file)."""
+    lines = text.split("\n")
+    if not path.endswith(".py"):
+        return lines
+    out, quote = [], None
+    for line in lines:
+        inside = quote is not None
+        for m in TRIPLE.finditer(line):
+            if quote is None:
+                quote = m.group(0)
+            elif m.group(0) == quote:
+                quote = None
+        out.append("" if inside else line)
+    return out
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def changed_line_names(repo, base, path):
+    """Names of a modified file, hunk by hunk (removed lines read in the old file, added lines in the new one)."""
+    try:
+        old = code_lines(path, run_git(repo, "show", "%s:%s" % (base, path)))
+    except GitError:
+        old = []
+    new = code_lines(path, read_text(os.path.join(repo, path)) or "")
+    found = []
+    for row in run_git(repo, "diff", "-U0", "--no-ext-diff", base, "--", path).splitlines():
+        m = HUNK.match(row)
+        if not m:
+            continue
+        a, b, c, d = int(m.group(1)), int(m.group(2) or 1), int(m.group(3)), int(m.group(4) or 1)
+        for n in range(a, a + b):
+            found += owner_names(old, n - 1)
+        for n in range(c, c + d):
+            found += owner_names(new, n - 1)
+    return found
+
+
 def changed_symbols(repo, base, files):
-    """Names declared on the added or removed lines of the diff of the code files, then in each
-    untracked code file; every name found, uncut (impact() cuts and counts)."""
-    lines = []
-    files = [f for f in files if is_code(f)]
-    if files:
-        # A modified file first: its callers already exist. A new file's declarations come after,
-        # so that they do not fill the cap (the new impact.py did, on the diff of #305).
-        added = set(split_z(run_git(repo, "diff", "--name-only", "--diff-filter=A", "-z", base, "--", *files)))
-        for group in ([f for f in files if f not in added], [f for f in files if f in added]):
-            if not group:
-                continue
-            diff = run_git(repo, "diff", "-U0", base, "--", *group)
-            for line in diff.splitlines():
-                if line.startswith(("+++", "---")):
-                    continue
-                if line.startswith(("+", "-")):
-                    lines.append(line[1:])
-        tracked = set(split_z(run_git(repo, "ls-files", "-z", "--", *files)))
-        for f in files:
-            if f not in tracked:
-                text = read_text(os.path.join(repo, f))
-                if text:
-                    lines.extend(text.splitlines())
-    names = []
-    for text in lines:
-        for n in names_on_line(text):
-            if keep(n) and n not in names:
+    """Module-level names of the changed code files (never a test file's): a modified file's hunks first,
+    then each new or untracked file whole. Returns (every name found, uncut; {modified path: its names};
+    {name: the changed files it comes from})."""
+    files = [f for f in files if is_code(f) and not is_test(f)]
+    names, per_file, origins = [], {}, {}
+    if not files:
+        return names, per_file, origins
+    # A modified file first: its callers already exist. A new file's declarations come after,
+    # so that they do not fill the cap (the new impact.py did, on the diff of #305).
+    added = set(split_z(run_git(repo, "diff", "--name-only", "--diff-filter=A", "-z", base, "--", *files)))
+    tracked = set(split_z(run_git(repo, "ls-files", "-z", "--", *files)))
+    modified = [f for f in files if f in tracked and f not in added]
+    fresh = [f for f in files if f not in modified]
+    for f in modified + fresh:
+        if f in modified:
+            found = changed_line_names(repo, base, f)
+        else:
+            lines = code_lines(f, read_text(os.path.join(repo, f)) or "")
+            found = [n for i in range(len(lines)) for n in owner_names(lines, i)]
+        mine = []
+        for n in found:
+            if keep(n) and n not in mine:
+                mine.append(n)
+        if f in modified and mine:
+            per_file[f] = mine
+        for n in mine:
+            origins.setdefault(n, []).append(f)
+            if n not in names:
                 names.append(n)
-    return names
+    return names, per_file, origins
 
 
 def read_text(path):
@@ -204,16 +335,19 @@ def corpus(repo):
 
 
 def is_test(path):
+    """A real test file, by its name (`*.test.*`, `*.spec.*`, `test_*`, `*_test.*`, `*_spec.*`, `*Test(s).*`) or
+    under `__tests__/`; a helper or a case file under `tests/` is code to re-read, not a test (#668)."""
     parts = path.split("/")
     base = parts[-1]
-    if any(d in TEST_DIRS or d.endswith("Tests") for d in parts[:-1]):
-        return True
-    return (base.startswith("test_") or ".test." in base or ".spec." in base
-            or re.search(r"Tests?\.\w+$", base) is not None or base.endswith("_test.py"))
+    return ("__tests__" in parts[:-1] or base.startswith("test_") or ".test." in base or ".spec." in base
+            or re.search(r"Tests?\.\w+$", base) is not None or re.search(r"_(?:test|spec)\.\w+$", base) is not None)
+
+
+PROSE_EXT = (".md", ".markdown", ".txt")
 
 
 def is_doc(path):
-    return path.startswith("docs/") or path.lower().endswith((".md", ".markdown", ".txt"))
+    return path.startswith("docs/") or path.lower().endswith(PROSE_EXT)
 
 
 def sort_hits(paths):
@@ -226,13 +360,18 @@ def sort_hits(paths):
 
 
 def citers(path, texts):
-    """Files that name `path`: its file name, or an import of it (JS/TS with a `/` before the stem,
-    Python by module); a generic name (`index.ts`) only with its folder (`a/index`, or `from '../a'`)."""
+    """[(path, by_name)] of the files that name `path`: its file name (by_name), or an import of it (JS/TS with
+    a `/` before the stem, Python by module); a generic name (`index.ts`) only with its folder (`a/index`, or
+    `from '../a'`). A prose doc (`.md`, `.txt`) is only looked for as `folder/name`, never by its bare name
+    (`CLAUDE.md`, `spec.md` are words of hundreds of tests, #668): a root doc has no needle."""
     base = os.path.basename(path)
     stem = os.path.splitext(base)[0]
     parent = os.path.basename(os.path.dirname(path))
     q = re.escape(stem)
-    if stem.lower() in GENERIC_STEMS and parent:
+    if path.lower().endswith(PROSE_EXT):
+        needles = ["%s/%s" % (parent, base)] if parent else []
+        tests = []
+    elif stem.lower() in GENERIC_STEMS and parent:
         needles = ["%s/%s" % (parent, stem)]
         tests = [re.compile(r"""['"][^'"\n]*/%s/%s(?:\.\w+)?['"]""" % (re.escape(parent), q))]
         if stem in FOLDER_STEMS:
@@ -245,8 +384,10 @@ def citers(path, texts):
     for p, t in texts.items():
         if p == path:
             continue
-        if any(n in t for n in needles) or any(rx.search(t) for rx in tests):
-            hits.append(p)
+        if any(n in t for n in needles):
+            hits.append((p, True))
+        elif any(rx.search(t) for rx in tests):
+            hits.append((p, False))
     return hits
 
 
@@ -310,26 +451,68 @@ def declared_tests(path, rules):
     return found
 
 
-def file_entry(path, texts, rules):
-    e = sort_hits(citers(path, texts))
+def file_entry(path, texts, rules, symbols=()):
+    """The tests, code and docs that cite `path`. For a modified file with changed `symbols`, an importer that
+    neither cites the file by name, nor is declared, nor names one of the symbols is left out of `tests` and
+    counted in `imports_only` (#668): the whole suite replays it on main (#448)."""
+    hits = citers(path, texts)
     declared = declared_tests(path, rules)
-    e["tests"] = sorted(set(e["tests"]) | set(declared))
-    return dict(path=path, declared=declared, **e)
+    imports_only = 0
+    if symbols:
+        word = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in sorted(symbols, key=len, reverse=True)))
+        kept = []
+        for p, named in hits:
+            if named or is_doc(p) or not is_test(p) or p in declared or word.search(texts[p]):
+                kept.append((p, named))
+            else:
+                imports_only += 1
+        hits = kept
+    e = sort_hits([p for p, _ in hits])
+    extra = set(declared) | ({path} if is_test(path) and not is_doc(path) else set())
+    e["tests"] = sorted(set(e["tests"]) | extra)
+    return dict(path=path, declared=declared, imports_only=imports_only, **e)
+
+
+# Languages where a name of another file is only reachable by importing that file (or reading it by name).
+IMPORT_SCOPED_EXT = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+
+
+def symbol_entry(name, paths, origins, texts, reach):
+    """What names a changed symbol. When every file it comes from is import-scoped (Python, JS/TS), a test that
+    neither imports nor names one of those files cannot reach it: left out of `tests`, counted in `unreached`
+    (#668: `block`, a function of impact.py, named 57 tests that never load it). Swift, Kotlin… are kept whole."""
+    e = sort_hits(paths)
+    e["unreached"] = 0
+    src = origins.get(name) or []
+    if src and all(f.endswith(IMPORT_SCOPED_EXT) for f in src):
+        ok = set()
+        for f in src:
+            if f not in reach:
+                reach[f] = {p for p, _ in citers(f, texts)}
+            ok |= reach[f]
+        kept = [t for t in e["tests"] if t in ok]
+        e["unreached"] = len(e["tests"]) - len(kept)
+        e["tests"] = kept
+    return dict(name=name, **e)
 
 
 def impact(repo, base="HEAD", files=None, symbols=None):
     planned = files is not None or symbols is not None
     files = list(files or []) if planned else changed_files(repo, base)
-    found = list(symbols or []) if planned else changed_symbols(repo, base, files)
+    if planned:
+        found, per_file, origins = list(symbols or []), {}, {}
+    else:
+        found, per_file, origins = changed_symbols(repo, base, files)
     names = found if planned else found[:MAX_SYMBOLS]
     texts = corpus(repo)
     by_name = users(names, texts)
     rules = project_rules(repo)
+    reach = {}
     result = {
         "base": None if planned else base,
         "cut": len(found) - len(names),
-        "files": [file_entry(f, texts, rules) for f in files],
-        "symbols": [dict(name=n, **sort_hits(by_name.get(n, []))) for n in names],
+        "files": [file_entry(f, texts, rules, per_file.get(f, ())) for f in files],
+        "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach) for n in names],
     }
     heavy = heavy_tests(repo)
     named = {t for e in result["files"] + result["symbols"] for t in e["tests"]}
@@ -370,6 +553,11 @@ def block(title, entry, heavy=()):
     lines += listing("Tests", entry["tests"], heavy=heavy)
     if entry.get("declared"):
         lines += listing("dont par règle du projet (.claude/roadmap.json, impact)", entry["declared"], heavy=heavy)
+    if entry.get("imports_only"):
+        lines.append("  - Importent le fichier sans nommer un symbole changé : %d, rejoués par la suite de main (#448)"
+                     % entry["imports_only"])
+    if entry.get("unreached"):
+        lines.append("  - Le nomment sans charger son fichier : %d, écartés (#668)" % entry["unreached"])
     lines += listing("Code", entry["code"], SHOWN)
     if entry["docs"]:
         lines.append("  - Docs : %d" % entry["docs"])
