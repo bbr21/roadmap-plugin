@@ -12283,7 +12283,7 @@ export function maestroBandTree(
   zoneGen = 0,
   stuck: readonly StuckEntry[] = [],
   // #561 : la ligne du Gardien de Maestro, dessinée après les lignes de tâches, hors du compte de l'en-tête.
-  guard?: { sessionId: string; title: string; state: 'live' | 'wait'; since: string },
+  guard?: { sessionId: string; title: string; state: 'live' | 'wait' | 'idle'; since: string },
 ): RenderElement {
   const resolved = $.ui.resolve(e)
   const { Box, Text, Button } = resolved
@@ -12291,7 +12291,7 @@ export function maestroBandTree(
   const Client = 'Client' in resolved && Svg ? resolved.Client : undefined
   const words = brandText(band.brand)
   // #561 : le gardien se dessine comme une tâche (titre, état, mot, durée) : une tâche fabriquée, sans numéro.
-  const guardTask: BrandTask | undefined = guard ? { id: 'gardien', label: guard.title, state: guard.state, sessionId: guard.sessionId } : undefined
+  const guardTask: BrandTask | undefined = guard ? { id: 'gardien', label: guard.title, state: guard.state === 'idle' ? 'live' : guard.state, sessionId: guard.sessionId } : undefined
   const mine = contexts.mine
   // Les couleurs de #145 : t'attend en orange, toute finie en violet ; à fusionner en bleu-vert (#191) ;
   // #425 : une tâche faite en violet, même sa session encore au travail. La couleur pleine pour l'icône, sa
@@ -12370,7 +12370,9 @@ export function maestroBandTree(
     Svg ? <Svg key={`${key}-clock-gap`} source={`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="1"/>`} alt="espace" width={4} height={1} /> : null,
     <Text key={`${key}-since-text`} size="caption" tabular color={hex} wrap="truncate-end">{text}</Text>,
   ]
-  const wordPx = textColumnPx([...band.tasks, ...(guardTask ? [guardTask] : [])].map(t => rowWord(t)))
+  const guardIdle = guard?.state === 'idle'
+  // #709 : le gardien au repos dit « au repos » à la place du mot de son état ; la colonne le compte pour ne pas le tronquer.
+  const wordPx = textColumnPx([...band.tasks, ...(guardTask && !guardIdle ? [guardTask] : [])].map(t => rowWord(t)).concat(guardIdle ? ['au repos'] : []))
   // Le plafond de l'étape : l'ancien `BAND_INFO_MAX` signes, comptés à la largeur d'un signe de 12 px ; au-delà, elle se tronque.
   const detailPx = textColumnPx(infos.map(x => x.text), textColumnPx(['x'.repeat(BAND_INFO_MAX)]))
   // La durée : l'horloge de 12 px, 4 px d'écart, le texte ; l'archive de 14 px y tient.
@@ -12531,10 +12533,13 @@ export function maestroBandTree(
   // #561 (G1, BBR) : la ligne du Gardien, même grille que les tâches : le bouclier gris à la place de la case, le lieu, le titre
   // à la place du numéro (il ouvre sa session), l'icône d'état et son mot, les colonnes vides des points, de la jauge et du
   // détail pour que la durée reste alignée, puis la durée depuis sa création.
-  const guardRow = (g: { title: string; since: string }, t: BrandTask) => {
+  const guardRow = (g: { title: string; since: string; state: 'live' | 'wait' | 'idle' }, t: BrandTask) => {
     const mark = bandState(t)
     const [dot] = hue(t)
-    const ink = rowInk(t)
+    // #709 : au repos entre deux livraisons (sa session ne tourne pas), la roue figée grise et « au repos », pas « en session ».
+    const idle = g.state === 'idle'
+    const ink = idle ? palette.text3 : rowInk(t)
+    const word = idle ? 'au repos' : rowWord(t)
     const shield = Svg ? `<svg xmlns="http://www.w3.org/2000/svg" width="${MARK_SQUARE_PX}" height="${SIZE.strut.row}" viewBox="0 0 ${MARK_SQUARE_PX} ${SIZE.strut.row}">${shieldIcon(palette.text3, 14, 'Gardien de Maestro').replace(/^<svg /, `<svg x="${(MARK_SQUARE_PX - 14) / 2}" y="${(SIZE.strut.row - 14) / 2}" `)}</svg>` : undefined
     return (
       <Box key="band-row:gardien" flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
@@ -12546,9 +12551,9 @@ export function maestroBandTree(
         </Box>
         <Box key="band-state:gardien" flexShrink={0} flexDirection="row" alignItems="center" gap={SPACE.row}>
           <Box key="band-mark:gardien" width={2} flexShrink={0} flexDirection="row" justifyContent="center">
-            {stateIcon(mark.icon, mark.word, dot, t)}
+            {idle ? (Svg ? <Svg source={spinnerIcon(palette.text3, 14, 'au repos', true)} alt="au repos" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={palette.text3}>◌</Text>) : stateIcon(mark.icon, mark.word, dot, t)}
           </Box>
-          {!Svg ? <Text key="band-word:gardien" size="caption" color={ink} wrap="truncate-end">{rowWord(t)}</Text> : bandFit.word ? pxColumn('band-word:gardien', 'colonne mot', wordPx, <Text size="caption" color={ink} wrap="truncate-end">{rowWord(t)}</Text>) : null}
+          {!Svg ? <Text key="band-word:gardien" size="caption" color={ink} wrap="truncate-end">{word}</Text> : bandFit.word ? pxColumn('band-word:gardien', 'colonne mot', wordPx, <Text size="caption" color={ink} wrap="truncate-end">{word}</Text>) : null}
         </Box>
         {Svg && bandFit.dots && bandPassCells > 0 && <Box key="band-liv:gardien" width={bandPassCells} flexShrink={0} />}
         {Svg && bandFit.gauge && (

@@ -184,6 +184,24 @@ def regle_bloc_de_fin(ident):
     return REGLE_BLOC_DE_FIN % ident
 
 
+# #709 : à la fusion, l'app dit à la session qu'elle est désabonnée et que c'est l'issue finale ; elle prenait cela pour
+# la fin et ratait le commentaire de clôture, posté après. Même texte que `cloudCloseRule` du panneau.
+REGLE_CLOTURE = (
+    "La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue "
+    "finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro "
+    "… » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (`subscribe_pr_activity`, qui accepte une PR "
+    "fusionnée), puis pose un rappel `send_later` de 15 min nommé « #%s · clôture ». À chaque rappel, relis les "
+    "commentaires de ta PR (`gh api repos/<dépôt>/issues/<PR>/comments`) : le commentaire de clôture trouvé, fais "
+    "la fin (conclusion, dernier commentaire, puis `archive_session` sur toi-même ; docs/session-cloud.md, « La fin "
+    "d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
+    "dernier commentaire et arrête-toi."
+)
+
+
+def regle_cloture(ident):
+    return REGLE_CLOTURE % ident
+
+
 # #693 : la voie directe vers Maestro, qui remplace la voie « PR seule » de #503 : une demande d'action part par
 # `send_message` à la session Maestro du projet, le compte rendu de la PR restant le repli que Maestro relit. Mot pour
 # mot `cloudMaestroRule` du panneau (`hooks/parse.ts`).
@@ -466,6 +484,9 @@ def texte_brief(e):
         "",
         # #496, #559 : le bloc de fin que la personne colle dans Maestro.
         regle_bloc_de_fin(ident),
+        "",
+        # #709 : l'événement de fusion n'est pas la fin de la tâche.
+        regle_cloture(ident),
         "",
         # #693 : écrire à Maestro par message direct.
         regle_maestro(e["project"]),

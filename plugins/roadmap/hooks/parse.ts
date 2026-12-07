@@ -8635,6 +8635,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     // #496, #559 : le bloc de fin que la personne colle dans Maestro, mot pour mot comme brief_cloud.py.
     cloudEndBlockRule(o.id),
     '',
+    // #709 : l'événement de fusion n'est pas la fin de la tâche, mot pour mot comme brief_cloud.py.
+    cloudCloseRule(o.id),
+    '',
     // #693 : écrire à Maestro par message direct, mot pour mot comme brief_cloud.py.
     cloudMaestroRule(o.project),
     '',
@@ -12054,6 +12057,14 @@ export const CLOUD_ECONOMY ='Économie (#327) : le cadrage, la spec et le plan s
  */
 export function cloudEndBlockRule(id: string): string {
   return `Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui : \`#${id} prête à fusionner, PR <numéro>\` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis \`Findings : <n> à relever (findings.py relever --pr <numéro>)\` ou \`Findings : aucun\` ; puis \`Pour Maestro : <ce qui lui revient>\` ou \`Pour Maestro : rien\`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur seule source.`
+}
+
+/**
+ * La règle de clôture du brief cloud (#709), même texte que `regle_cloture` de brief_cloud.py : l'événement de fusion
+ * (« désabonnée, issue finale ») n'est pas la fin ; la session se réabonne et pose un rappel qui relit sa PR.
+ */
+export function cloudCloseRule(id: string): string {
+  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « #${id} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin (conclusion, dernier commentaire, puis \`archive_session\` sur toi-même ; docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi.`
 }
 
 /**
