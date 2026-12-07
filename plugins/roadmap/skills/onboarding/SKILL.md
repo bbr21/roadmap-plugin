@@ -77,7 +77,8 @@ Read `references/questions.md` in full. Take from the request what it says (name
 cap) and, for an existing project, from the repository (README, `package.json`, folders,
 `.gitignore`): ask only for the rest. Send the multiple-choice question rounds of that file, each
 built on the answers to the previous one. For an existing project whose roadmap is born now, the
-« Historique » round is one of them.
+« Historique » round is one of them. For `hybride`, ask the « Travail » round after the code rounds: its
+tree goes under `travail/` and `CLAUDE.md` gets the section « Le travail sans code ».
 
 ## 3. Show the plan, once
 

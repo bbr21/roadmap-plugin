@@ -37,6 +37,10 @@ VM). Mêmes textes que `cloudBriefText` du panneau.
 #559 : le compte rendu finit par un bloc de trois lignes que la personne colle dans Maestro (`REGLE_BLOC_DE_FIN`) :
 l'état et la PR, le compte des findings avec la commande qui les relève, ce qui revient à Maestro.
 
+#693 : le brief porte la règle « Écrire à Maestro » (`REGLE_MAESTRO`), après le bloc de fin : une demande d'action part en
+message direct à la session Maestro du projet (`send_message`, deux temps), le compte rendu de la PR restant le repli.
+Même texte que `cloudMaestroRule` du panneau.
+
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 
@@ -178,6 +182,28 @@ REGLE_BLOC_DE_FIN = (
 
 def regle_bloc_de_fin(ident):
     return REGLE_BLOC_DE_FIN % ident
+
+
+# #693 : la voie directe vers Maestro, qui remplace la voie « PR seule » de #503 : une demande d'action part par
+# `send_message` à la session Maestro du projet, le compte rendu de la PR restant le repli que Maestro relit. Mot pour
+# mot `cloudMaestroRule` du panneau (`hooks/parse.ts`).
+REGLE_MAESTRO = (
+    "Écrire à Maestro (#693) : ta session Maestro porte le nom du projet, « %(projet)s ». Une demande d'action "
+    "(ouvrir une task, trancher, fusionner) lui part en message direct, par l'outil `send_message` du serveur "
+    "`claude-code-remote` : d'abord `session_name: \"%(projet)s\"` et ton message sans `session_id` (rien ne part, "
+    "il rend les sessions de ce titre) ; puis, sur la seule ligne à `exact_title` vrai, le même message avec son "
+    "`session_id` et ce `session_name`. Ne dis « transmis » qu'après « delivered » dans sa réponse. Plusieurs "
+    "lignes : demande à la personne laquelle. Aucune ligne ou un refus : dis-le aussitôt à la personne, la raison "
+    "mot pour mot, et donne-lui le message prêt à coller dans Maestro, dans un bloc de code ; un refus qui "
+    "demande son accord (`elevated_session_untrusted_device`) : pose ensuite la carte `confirm_repository_trust` "
+    "avec son `content_digest`, puis renvoie une fois. Ton compte rendu reste le dernier commentaire de ta PR, « "
+    "Pour Maestro » compris : Maestro le relit à chaque passage. Détail : `docs/session-cloud.md`, « Écrire à "
+    "Maestro »."
+)
+
+
+def regle_maestro(projet):
+    return REGLE_MAESTRO % {"projet": projet}
 
 
 class ErreurLigne(Exception):
@@ -440,6 +466,9 @@ def texte_brief(e):
         "",
         # #496, #559 : le bloc de fin que la personne colle dans Maestro.
         regle_bloc_de_fin(ident),
+        "",
+        # #693 : écrire à Maestro par message direct.
+        regle_maestro(e["project"]),
         "",
     ]
     if preuve:

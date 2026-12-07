@@ -26,11 +26,11 @@ Un chantier fini se ferme en entier, dans cet ordre, sans attendre :
 CLAUDE.md          ces règles
 {{CARTE_ROADMAP}}docs/              vision, architecture, décisions, guides, plans
 scripts/           check.mjs, session-start.sh, new-session.sh
-```
+{{CARTE_TRAVAIL}}```
 
 Les dossiers du code s'ajoutent ici, une ligne chacun, dès qu'ils existent.
 
-## Commandes
+{{TRAVAIL_SECTION}}## Commandes
 
 ```bash
 node scripts/check.mjs                   # avant un commit : liens des docs, grammaire de ROADMAP, CLAUDE.md ≤ 150 lignes, aucun secret suivi
@@ -40,7 +40,7 @@ node scripts/check.mjs                   # avant un commit : liens des docs, gra
 ## Travailler en parallèle
 
 - **Une session = une branche = un worktree.** Préfixes : `feat/`, `fix/`, `spike/`, `docs/`. La règle vaut quelle que soit la taille de la tâche, parce que le dossier principal est partagé.
-- **Le dossier principal reste sur `main`.** On n'y touche qu'à `{{RM}}ROADMAP.md`, `{{RM}}ROADMAP-fait.md`, `{{RM}}ROADMAP-bilans.csv` et `docs/plans/inbox/ideas.md`, et on y fusionne. Committer ses seules lignes, `tasks.py commit {{DOSSIER}} --ids <ses numéros> -m …` pour la roadmap (un `git commit` du fichier entier emporte les changements des autres sessions, et le garde-fou du plugin le refuse dès qu'il touche deux numéros, #684), `git -C {{DOSSIER}} commit <fichier> -m …` pour un autre fichier{{PUSH_PRISE}}. Jamais `git add -A`, `git commit -a`, `git clean`, `git stash`, `git reset --hard` ni `git checkout <branche>` dans ce dossier : ils emportent ou détruisent le travail d'une autre session.
+- **Le dossier principal reste sur `main`.** On n'y touche qu'à `{{RM}}ROADMAP.md`, `{{RM}}ROADMAP-fait.md`, `{{RM}}ROADMAP-bilans.csv` et `docs/plans/inbox/ideas.md`, et on y fusionne{{PRINCIPAL_TRAVAIL}}. Committer ses seules lignes, `tasks.py commit {{DOSSIER}} --ids <ses numéros> -m …` pour la roadmap (un `git commit` du fichier entier emporte les changements des autres sessions, et le garde-fou du plugin le refuse dès qu'il touche deux numéros, #684), `git -C {{DOSSIER}} commit <fichier> -m …` pour un autre fichier{{PUSH_PRISE}}. Jamais `git add -A`, `git commit -a`, `git clean`, `git stash`, `git reset --hard` ni `git checkout <branche>` dans ce dossier : ils emportent ou détruisent le travail d'une autre session.
 - **Dans un worktree**, ne jamais modifier `{{RM}}ROADMAP.md`, `{{RM}}ROADMAP-fait.md`, `{{RM}}ROADMAP-bilans.csv` ni `ideas.md` : ces fichiers ne vivent que sur `main`.
 - **Fusionner** : toujours par les étapes de « Finir un chantier » plus haut.
 - **Maestro coordonne** : la session mère, nommée « Maestro » (`/maestro`), lance une session par tâche, lit leurs comptes rendus, choisit l'ordre des fusions et fusionne pour elles, une branche à la fois (skill `roadmap:maestro`). Sous Maestro, une session ne fusionne pas, et ne touche une ressource unique qu'avec la main de Maestro : c'est lui qui pose et retire son verrou.

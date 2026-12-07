@@ -8635,6 +8635,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     // #496, #559 : le bloc de fin que la personne colle dans Maestro, mot pour mot comme brief_cloud.py.
     cloudEndBlockRule(o.id),
     '',
+    // #693 : écrire à Maestro par message direct, mot pour mot comme brief_cloud.py.
+    cloudMaestroRule(o.project),
+    '',
     proved
       ? `Ta tâche est une preuve de fidélité (#455) : #${proved} est close et publiée, rien d'autre ne t'attend. Le chantier : \`${chantier}\`. Si la capture n'est pas encore dans ta session, écris la consigne de capture au gabarit (docs/session-cloud.md, « Une preuve de fidélité à part ») et attends-la ; un écart trouvé ouvre sa tâche de correctif, il ne rouvre pas #${proved}.`
       : CLOUD_RENDER_RULE,
@@ -12051,6 +12054,15 @@ export const CLOUD_ECONOMY ='Économie (#327) : le cadrage, la spec et le plan s
  */
 export function cloudEndBlockRule(id: string): string {
   return `Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui : \`#${id} prête à fusionner, PR <numéro>\` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis \`Findings : <n> à relever (findings.py relever --pr <numéro>)\` ou \`Findings : aucun\` ; puis \`Pour Maestro : <ce qui lui revient>\` ou \`Pour Maestro : rien\`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur seule source.`
+}
+
+/**
+ * La règle « Écrire à Maestro » du brief cloud (#693), même texte que `regle_maestro` de brief_cloud.py : une demande
+ * d'action part en message direct à la session Maestro du projet (`send_message`, en deux temps), le compte rendu de
+ * la PR restant le repli que Maestro relit. Remplace la voie « PR seule » de #503.
+ */
+export function cloudMaestroRule(project: string): string {
+  return `Écrire à Maestro (#693) : ta session Maestro porte le nom du projet, « ${project} ». Une demande d'action (ouvrir une task, trancher, fusionner) lui part en message direct, par l'outil \`send_message\` du serveur \`claude-code-remote\` : d'abord \`session_name: "${project}"\` et ton message sans \`session_id\` (rien ne part, il rend les sessions de ce titre) ; puis, sur la seule ligne à \`exact_title\` vrai, le même message avec son \`session_id\` et ce \`session_name\`. Ne dis « transmis » qu'après « delivered » dans sa réponse. Plusieurs lignes : demande à la personne laquelle. Aucune ligne ou un refus : dis-le aussitôt à la personne, la raison mot pour mot, et donne-lui le message prêt à coller dans Maestro, dans un bloc de code ; un refus qui demande son accord (\`elevated_session_untrusted_device\`) : pose ensuite la carte \`confirm_repository_trust\` avec son \`content_digest\`, puis renvoie une fois. Ton compte rendu reste le dernier commentaire de ta PR, « Pour Maestro » compris : Maestro le relit à chaque passage. Détail : \`docs/session-cloud.md\`, « Écrire à Maestro ».`
 }
 
 /**

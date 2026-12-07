@@ -773,7 +773,7 @@ def _hors_code(texte):
 
 def _racine_de_travail(main, nature):
     """Le dossier où vit le travail : le dossier pour `projet` ; `travail/` s'il existe pour `code` et `hybride` ;
-    sinon None (#701 posera `travail/`)."""
+    sinon None (l'onboarding le pose pour l'hybride, #701)."""
     if nature == "projet":
         return main
     racine = os.path.join(main, "travail")

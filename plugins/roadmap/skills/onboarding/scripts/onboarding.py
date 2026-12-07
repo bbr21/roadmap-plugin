@@ -343,6 +343,16 @@ def _fixe_posees(a):
     return [n for n in ORDRE_FIXE if n in noms]
 
 
+# Un projet hybride (#701) pose l'arbre sous ce dossier, sans `CLAUDE.md` ni roadmap à lui.
+DOSSIER_TRAVAIL = "travail/"
+TRAVAIL_MODELES = DOSSIER_TRAVAIL + "_fixe/modeles/"
+
+
+def _arbre_hybride(r):
+    """L'arbre posé sous `travail/` d'un projet hybride, ou None (projet de code seul, ou arbre qui ne pose rien)."""
+    return _arbre(r) if r.get("travail") == "hybride" else None
+
+
 def _chemin_fixe(nom):
     return "_fixe/modeles/livrable.md" if nom == "modeles" else "_fixe/%s.md" % nom
 
@@ -413,6 +423,29 @@ def fichiers_travail(r, v):
     return out
 
 
+def _ou_vit_arbre(a, prefixe=""):
+    """Les (chemin, texte) de l'arbre posé pour le tableau « Où vit quoi » : de `_fixe/` à `passes/`. Le préfixe
+    (`travail/` en hybride, #701) s'ajoute à chaque chemin cité."""
+    fixe = _fixe_posees(a)
+    lignes = []
+    entrees = [("`%s.md`" % n) for n in fixe if n != "modeles"]
+    if "modeles" in fixe or a["forme"] in ("fiches", "les-deux"):
+        entrees.append("`modeles/`")
+    if entrees:
+        lignes.append((prefixe + "_fixe/", "lu, jamais produit : %s" % ", ".join(entrees)))
+    if a["forme"] in ("fiches", "les-deux"):
+        noms = ["`CONTRAT.md`"] + ["`%s/`" % f["slug"] for f in a["fiches"]]
+        lignes.append((prefixe + a["etagere"] + "/", "les fiches, une par sujet : %s" % ", ".join(noms)))
+        if a["sorties"] and a["forme"] == "fiches":
+            lignes.append((prefixe + "livrables/", "naît au premier envoi : %s" % ", ".join("`%s/`" % s for s in a["sorties"])))
+    if a["etapes"]:
+        lignes.append((prefixe + "etapes/", "les étapes, dans l'ordre : %s ; chacune son `CONTRAT.md`" % ", ".join(
+            "`%02d-%s/`" % (i, e["slug"]) for i, e in enumerate(a["etapes"], 1))))
+    lignes.append((prefixe + "passes/", "naît à la première passe : `<AAAA-MM-JJ>-%s/`, une par tâche de la roadmap" % (
+        "<fiche>" if a["forme"] == "les-deux" else "<sujet>")))
+    return lignes
+
+
 def ou_vit_quoi(r):
     """Les lignes du tableau « Où vit quoi » de CLAUDE.md : un dossier ou un fichier à la racine, ce qu'on y trouve,
     puis une ligne par dossier de l'arbre posé ou annoncé (#699). Sans retour à la ligne en tête."""
@@ -428,23 +461,28 @@ def ou_vit_quoi(r):
                                    "(quoi relever comme tâche, quoi jamais)"))
     lignes.append((".claude/", "`roadmap.json` : les champs exigés, les clés déclarées, la vue du panneau"))
     if a:
-        fixe = _fixe_posees(a)
-        entrees = [("`%s.md`" % n) for n in fixe if n != "modeles"]
-        if "modeles" in fixe or a["forme"] in ("fiches", "les-deux"):
-            entrees.append("`modeles/`")
-        if entrees:
-            lignes.append(("_fixe/", "lu, jamais produit : %s" % ", ".join(entrees)))
-        if a["forme"] in ("fiches", "les-deux"):
-            noms = ["`CONTRAT.md`"] + ["`%s/`" % f["slug"] for f in a["fiches"]]
-            lignes.append((a["etagere"] + "/", "les fiches, une par sujet : %s" % ", ".join(noms)))
-            if a["sorties"] and a["forme"] == "fiches":
-                lignes.append(("livrables/", "naît au premier envoi : %s" % ", ".join("`%s/`" % s for s in a["sorties"])))
-        if a["etapes"]:
-            lignes.append(("etapes/", "les étapes, dans l'ordre : %s ; chacune son `CONTRAT.md`" % ", ".join(
-                "`%02d-%s/`" % (i, e["slug"]) for i, e in enumerate(a["etapes"], 1))))
-        lignes.append(("passes/", "naît à la première passe : `<AAAA-MM-JJ>-%s/`, une par tâche de la roadmap" % (
-            "<fiche>" if a["forme"] == "les-deux" else "<sujet>")))
+        lignes += _ou_vit_arbre(a)
     return "\n".join("| `%s` | %s |" % c for c in lignes)
+
+
+def _selon_arbre(a, qui, prefixe=""):
+    """Les lignes (si, va à, arrête-toi à) de « Selon ce qui arrive » que l'arbre posé ajoute : un nouveau sujet,
+    une passe. Le préfixe (`travail/` en hybride, #701) s'ajoute à chaque chemin de l'arbre cité."""
+    forme = a["forme"]
+    lignes = []
+    if forme in ("fiches", "les-deux"):
+        lignes.append(("Un nouveau sujet à suivre",
+                       "`%s%s/CONTRAT.md`, puis une copie de `%s_fixe/modeles/fiche.md` en `%s%s/<nom>/fiche.md`" % (
+                           prefixe, a["etagere"], prefixe, prefixe, a["etagere"]),
+                       "son « Vérifié par » : %s relit la fiche avant qu'elle serve" % qui))
+    if a["etapes"]:
+        sujet = "<fiche>" if forme == "les-deux" else "<sujet>"
+        lignes.append(("Une passe commence pour une fiche" if forme == "les-deux"
+                       else "Une passe commence (une tâche de la roadmap)",
+                       "`%setapes/01-%s/CONTRAT.md`, puis chaque étape dans l'ordre ; chaque sortie dans "
+                       "`%spasses/<AAAA-MM-JJ>-%s/`" % (prefixe, a["etapes"][0]["slug"], prefixe, sujet),
+                       "le « Vérifié par » de chaque étape, avant la suivante"))
+    return lignes
 
 
 def selon_ce_qui_arrive(r):
@@ -459,18 +497,8 @@ def selon_ce_qui_arrive(r):
                "`%sROADMAP.md`, « En cours » : prends ta ligne avec `qui:<titre de la session>`, ou ouvre-la avec le "
                "prochain `id:` (le plus grand des deux fichiers plus un)" % rm,
                "une ligne qu'une autre session tient déjà")]
-    if forme in ("fiches", "les-deux"):
-        lignes.append(("Un nouveau sujet à suivre",
-                       "`%s/CONTRAT.md`, puis une copie de `_fixe/modeles/fiche.md` en `%s/<nom>/fiche.md`" % (
-                           a["etagere"], a["etagere"]),
-                       "son « Vérifié par » : %s relit la fiche avant qu'elle serve" % qui))
-    if a and a["etapes"]:
-        sujet = "<fiche>" if forme == "les-deux" else "<sujet>"
-        lignes.append(("Une passe commence pour une fiche" if forme == "les-deux"
-                       else "Une passe commence (une tâche de la roadmap)",
-                       "`etapes/01-%s/CONTRAT.md`, puis chaque étape dans l'ordre ; chaque sortie dans "
-                       "`passes/<AAAA-MM-JJ>-%s/`" % (a["etapes"][0]["slug"], sujet),
-                       "le « Vérifié par » de chaque étape, avant la suivante"))
+    if a:
+        lignes += _selon_arbre(a, qui)
     lieux = []
     if forme == "fiches" and a["sorties"]:
         lieux.append("`livrables/`")
@@ -553,8 +581,9 @@ def valider(r):
     if not r["code"]:
         return valider_projet(r)
     if r.get("travail_arbre") is not None:
-        raise Erreur("travail_arbre : seulement pour un projet sans code (travail : projet) ; "
-                     "l'hybride vient avec #701")
+        if r["travail"] != "hybride":
+            raise Erreur("travail_arbre : seulement pour un projet sans code ou hybride (travail : projet ou hybride)")
+        valider_travail_arbre(r)
     for cle in ("nom", "dossier", "resume", "qui"):
         if not str(r.get(cle, "")).strip():
             raise Erreur("réponse manquante : %s" % cle)
@@ -584,6 +613,8 @@ def valider(r):
         if not isinstance(valeurs, list) or not all(isinstance(x, str) and forme.match(x.strip()) for x in valeurs):
             raise Erreur("%s : une liste de %s" % (cle, "chemins relatifs au dépôt" if cle == "ignorer" else "motifs .gitignore, un par ligne"))
         r[cle] = [x.strip() for x in valeurs if x.strip()]
+    if _arbre(r) and TRAVAIL_MODELES not in r["ignorer"]:  # #701 : les gabarits ne sont pas des documents à contrôler
+        r["ignorer"].append(TRAVAIL_MODELES)
     roadmap = r.get("roadmap") or DOSSIER_ROADMAP
     if roadmap not in (DOSSIER_ROADMAP, "."):
         raise Erreur("roadmap : « roadmap » (dossier roadmap/) ou « . » (racine)")
@@ -639,6 +670,22 @@ def variables(r, aujourdhui=None):
             "ROADMAP-fait.md    tâches closes, récentes en tête (chercher avec grep, ne pas lire en entier)\n"
             "ROADMAP-bilans.csv le bilan de chaque tâche close\n"
             "ROADMAP-REGLES.md  quoi relever comme tâche, quoi jamais (lu par toute skill qui l'écrit)\n" % qui)
+
+    # L'arbre de travail d'un projet hybride (#701) : trois gabarits du modèle, vides sans arbre.
+    v["CARTE_TRAVAIL"] = v["TRAVAIL_SECTION"] = v["PRINCIPAL_TRAVAIL"] = ""
+    arbre = _arbre_hybride(r)
+    if arbre:
+        v["CARTE_TRAVAIL"] = "%-19sle travail des lignes travail:projet (« Le travail sans code » plus bas)\n" % DOSSIER_TRAVAIL
+        v["PRINCIPAL_TRAVAIL"] = " ; une ligne `travail:projet` y touche aussi à `travail/` (« Le travail sans code »)"
+        v["TRAVAIL_SECTION"] = (
+            "## Le travail sans code\n\n"
+            "Une ligne `travail:projet` ne prend ni branche ni worktree : elle travaille dans `travail/` du dossier "
+            "principal et n'y touche qu'à `travail/` et à sa ligne de roadmap. Les chemins des contrats partent de "
+            "`travail/`.\n\n"
+            "| Où | Ce qu'on y trouve |\n|---|---|\n%s\n\n"
+            "| Si | Va à | Arrête-toi à |\n|---|---|---|\n%s\n\n" % (
+                "\n".join("| `%s` | %s |" % c for c in _ou_vit_arbre(arbre, DOSSIER_TRAVAIL)),
+                "\n".join("| %s | %s | %s |" % c for c in _selon_arbre(arbre, qui, DOSSIER_TRAVAIL))))
 
     # Finir un chantier
     etapes = []
@@ -842,6 +889,10 @@ def fichiers(r, aujourdhui=None):
             out[dest] = rendre(f.read(), v)
     if r.get("env"):
         out.setdefault(".env.example", "# Les noms des variables du .env (jamais leurs valeurs). Le .env n'est pas versionné.\n")
+    arbre = _arbre_hybride(r)
+    if arbre:  # #701 : l'arbre du projet sans code sous `travail/`, la roadmap vue d'un cran plus bas
+        for chemin, texte in fichiers_travail(r, {"QUI": v["QUI"], "RM": "../" + v["RM"]}).items():
+            out[DOSSIER_TRAVAIL + chemin] = texte
     nature = r.get("travail") if r.get("travail") in NATURES else "code"
     cfg = {"name": v["NOM"], "me": [v["QUI"]], "travail": nature}
     if r.get("roadmap", DOSSIER_ROADMAP) != ".":
@@ -851,6 +902,8 @@ def fichiers(r, aujourdhui=None):
         cfg["cles"] = dict(r.get("cles") or {}, travail=list(NATURES[:2]))
     if r.get("design"):
         cfg["design"] = r["design"]
+    elif arbre and "modeles" in _fixe_posees(arbre):
+        cfg["design"] = [{"chemin": TRAVAIL_MODELES, "pour": "les modèles de documents"}]
     _poser_declarations(cfg, r)
     _regles_declarees(out, r)
     out[".claude/roadmap.json"] = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"

@@ -147,11 +147,10 @@ are taken from the request as above; `qui` is the name of the person who leads (
      roadmap through its own tool) and `preuves` (the places to look for proof that a task is
      done, or `"#Preuves"`, a section of the rules file); the values are asked next in free text
 
-## « Travail » round (without code only)
+## « Travail » round (without code or hybride)
 
 Asked after the « Projet » round, in one send: four questions, the fifth only when answer 1 talks about clients
-or a product. It is also the round that #701 will reuse for `hybride` (not yet: `travail_arbre` is refused
-there). The answers go in `travail_arbre` (see below); nothing here reads or poses a cowork file.
+or a product. For `hybride` (#701) it is asked after the code rounds, and the same tree goes under `travail/`. The answers go in `travail_arbre` (see below); nothing here reads or poses a cowork file.
 
 1. **What repeats** (« Ce qui se répète »)
    - « Un client, une personne, un compte »: a shelf of fiches that accumulate (`forme: fiches`)
@@ -214,7 +213,7 @@ Without code (`python3 scripts/onboarding.py exemple --sans-code`): `code: false
 | `cles` | `{"type": ["Réunion", "Email"], "client": []}`: declared keys and their allowed values (empty list: free) |
 | `git` | `true` for a git repository (and `.gitignore`); `false` by default |
 | `github` | `<compte>/<nom>`, only with `git` |
-| `travail_arbre` | the « Travail » round's answers, below; absent or `forme: aucune`: no tree. Refused for `code` and `hybride` |
+| `travail_arbre` | the « Travail » round's answers, below; absent or `forme: aucune`: no tree. Refused for `code` ; for `hybride` the tree goes under `travail/` |
 
 Keys of `travail_arbre`:
 

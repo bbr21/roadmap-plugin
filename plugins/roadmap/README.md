@@ -902,6 +902,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.330.0 (2026-12-06)** : maestro, onboarding : une session cloud écrit directement à son Maestro (#693) ; un projet hybride reçoit l'arbre du travail sans code sous travail/ (#701)
 - **0.329.0 (2026-12-06)** : maestro, doctor, onboarding : l'annuaire des projets ; un finding cross-projet part seul dans la boîte d'arrivée du projet cible et prévient son Maestro (#683)
 - **0.328.0 (2026-12-06)** : doctor : le test à froid (--a-froid) dit si une session sans mémoire trouve son chemin par l'entrée seule (lignes de CLAUDE.md, contrats atteints, liens morts, recopies, budget)
 - **0.327.0 (2026-12-05)** : onboarding : le CLAUDE.md d'un projet sans code devient une entrée qui route (Où vit quoi, Selon ce qui arrive, Règles), sous 60 lignes
