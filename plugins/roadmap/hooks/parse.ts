@@ -65,6 +65,8 @@ import {
   openedLabel,
   orderSteps,
   parseRoadmap,
+  parseChangeBlock,
+  parseReportBlock,
   person,
   personBulletRule,
   prereqNumbers,
@@ -6473,12 +6475,23 @@ function designText(design?: Design): string {
   return `Toute maquette de ce projet s'appuie sur son design system, déclaré dans \`.claude/roadmap.json\` (\`design\`) : ${listFr(entries)}. Lis-le avant de dessiner (son README, ses composants, ses variables, son modèle ; s'il est publié par \`/design-sync\`, le projet claude.ai que nomme sa configuration \`.design-sync/config.json\`), et n'invente ni couleur, ni police, ni composant qu'il a déjà ; ce qui lui manque se propose comme un ajout au design system.`
 }
 
-function proposeRule(): string {
+function proposeRule(cloud = false): string {
+  if (cloud) return proposeRuleCloud()
   return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${person()} ou de toi, devient une task proposée dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours : transmettre son résultat à qui il revient (l'email qui annonce le résultat d'un contrôle, le récap au client) et tout ce que ${person()} y demande pour finir se font dans la session, même ligne déjà close ; ni pour une décision sans action (elle va dans la mémoire du projet) ; un sujet qui a déjà sa task : étoffe-la et dis-le en une ligne. Les règles du projet (\`ROADMAP-REGLES.md\`, ou le fichier \`regles\` de \`.claude/roadmap.json\`) passent en premier. Une carte par idée, sans doublon : relis la roadmap et les sessions liées (\`list_sessions\` avec \`linked: true\`) avant. Lancer garde le clic de ${person()} sur Start, même en autonome.`
 }
 
-/** La règle entière, avec la variante de la session, jointe à chaque message d'un projet à roadmap (#216). */
-export function proposeTaskText(kind: ProposeKind): string {
+/**
+ * La règle « Proposer une task » dans une VM cloud (#484) : la même détection, mais la proposition est la ligne de
+ * finding du commentaire de PR (Maestro la relève, #531) ; ni ligne de roadmap ni fichier d'idées, que la VM n'écrit pas.
+ */
+function proposeRuleCloud(): string {
+  const p = person()
+  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ton commentaire de PR, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Si l'outil \`spawn_task\` est dans la session (absent de \`ToolSearch\`, garde la ligne seule), pose aussi sa carte quand l'idée mérite qu'on ne la perde pas : titre \`Hors de #<ta tâche> : <idée>\`, prompt qui tient seul, et son \`task_id\` noté sous \`Hors de ma tâche :\`.`
+}
+
+/** La règle entière, avec la variante de la session, jointe à chaque message d'un projet à roadmap (#216). `cloud` : sa version de la VM (#484). */
+export function proposeTaskText(kind: ProposeKind, cloud = false): string {
+  if (cloud) return `Proposer une task (plugin roadmap, règle fixe, version cloud) : ${proposeRuleCloud()}`
   return `Proposer une task (plugin roadmap, règle fixe) : ${proposeRule()} ${proposeHow(kind)}`
 }
 
@@ -6497,8 +6510,19 @@ function reviewWhere(kind: ProposeKind): string {
   return "Quand la personne regarde la session, ouvre aussi le document toi-même : `show_pane` (pane `file`), ou `SendUserFile` avec `display: render`."
 }
 
-/** La règle fixe du document à lire ou à valider (#587), variante selon la session, en une ligne. */
-export function reviewLinkText(kind: ProposeKind): string {
+/** La règle du document à valider dans une VM cloud (#484, `docs/session-cloud.md`, « Un document à valider »). */
+function reviewLinkCloud(): string {
+  const p = person()
+  return [
+    `Document à valider (plugin roadmap, règle fixe, #587, version cloud) : tout ce que tu demandes à ${p} de lire ou de valider (note, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien qui s'ouvre d'un clic : jamais un chemin de ta VM, que le Mac n'a pas, ni un lien GitHub (dépôt privé : le navigateur de l'app répond 404).`,
+    "Publie-le en Artifact privé (outil `Artifact`, le même fichier à chaque version pour garder le lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien `[le nom du document](https://claude.ai/artifact/…)`, dans ton message et dans ton commentaire de PR.",
+    "Un plan, un brouillon ou un texte à envoyer que tu demandes de valider va en entier dans l'aperçu (`preview`) du formulaire, sur l'option qui l'envoie ou le valide : une ligne « À : … », un trait, puis le texte exact tel qu'il partira ; un document long s'ouvre plutôt en Artifact, son lien sous un résumé, puis un formulaire court qui ne porte que le choix (#626, #681, #687).",
+  ].join(' ')
+}
+
+/** La règle fixe du document à lire ou à valider (#587), variante selon la session, en une ligne. `cloud` : sa version de la VM (#484). */
+export function reviewLinkText(kind: ProposeKind, cloud = false): string {
+  if (cloud) return reviewLinkCloud()
   return [
     `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider ou d'envoyer va en entier dans le formulaire même, l'aperçu (\`preview\`) de l'option qui l'envoie ou le valide, visible tant que le formulaire est ouvert, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; sans lui, le plugin refuse le formulaire ; au-dessus, ton message en garde un résumé sous un titre « Le plan » et, long, le document entier ouvert à côté du chat (#626, #681). Ce brouillon dans l'aperçu vaut pour un texte court (un email de quelques lignes) ; un document long (plan, arbre, tableau) s'ouvre plutôt dans un fichier à côté du chat, ouvert par toi, son lien cliquable dans ton message, puis un formulaire court qui ne porte que le choix (#687).`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
@@ -6511,13 +6535,19 @@ export function reviewLinkText(kind: ProposeKind): string {
 // autre projet arrivait en une ligne `attend:<projet>` chez la session, sans rien chez le projet cible, et BBR
 // devait demander lui-même où lancer, puis le prompt. Règle fixe : le prompt prêt à coller arrive dans le même message.
 
-function crossProjectRule(): string {
+function crossProjectRule(cloud = false): string {
+  if (cloud) return crossProjectRuleCloud()
   return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt pour la session Maestro cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans sa roadmap, ouvertes et closes (dossier et roadmap : l'annuaire des projets, \`~/.claude/roadmap-annuaire/<clé>/projet.json\`) ; cite la plus proche et ce qui la distingue. Le plugin envoie seul ce bloc à la cible (boîte d'arrivée, message à son Maestro ouvert, #683) : ne l'envoie pas toi-même. Jamais d'écriture dans une autre roadmap ; chez toi une ligne \`attend:<projet cible>\`, avec le numéro cible quand ${person()} le donne.`
 }
 
-/** La règle fixe du finding cross-projet (#670), jointe à chaque message dû d'un projet à roadmap. */
-export function crossProjectText(): string {
-  return `Finding cross-projet (plugin roadmap, règle fixe, #670) : ${crossProjectRule()}`
+/** Le finding cross-projet dans une VM cloud (#484, `docs/session-cloud.md`, « Ce qui reste au Mac ») : la VM ne voit ni l'annuaire ni les dossiers du Mac. */
+function crossProjectRuleCloud(): string {
+  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; la voie est le Maestro de ta session (\`send_message\`) ou ton commentaire de PR. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
+}
+
+/** La règle fixe du finding cross-projet (#670), jointe à chaque message dû d'un projet à roadmap. `cloud` : sa version de la VM (#484). */
+export function crossProjectText(cloud = false): string {
+  return `Finding cross-projet (plugin roadmap, règle fixe, #670${cloud ? ', version cloud' : ''}) : ${crossProjectRule(cloud)}`
 }
 
 /** Les noms des projets connus : le dernier segment du dossier de chaque clé de `projets`, sans doublon, dans l'ordre. */
@@ -7131,7 +7161,7 @@ function autonomeOffText(): string {
   )
 }
 
-export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false): string {
+export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
   const lines: string[] = []
   if (prefs.questions) {
     lines.push(
@@ -7164,9 +7194,10 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(mockupText(design))
   // Proposer une task (#216) : dite dans tout projet à roadmap ; la variante de la session vient avec chaque message.
   if (roadmap) {
-    lines.push(`- **Proposer une task** (règle fixe, projet à roadmap) : ${proposeRule()}`)
-    lines.push(`- **Finding cross-projet** (règle fixe, projet à roadmap, #670) : ${crossProjectRule()}`)
+    lines.push(`- **Proposer une task** (règle fixe, projet à roadmap) : ${proposeRule(cloud)}`)
+    lines.push(`- **Finding cross-projet** (règle fixe, projet à roadmap, #670) : ${crossProjectRule(cloud)}`)
   }
+  if (cloud) lines.push(CLOUD_NOTE)
   const broken = error === undefined ? [] : [`- Le fichier ${SESSION_PREFS_FILE} est illisible (${error}) : réglages par défaut. La skill reglages-session le répare.`]
   return [
     `Réglages de session de ${person()}${project === undefined ? '' : ` pour le projet ${project}`} (plugin roadmap, ${SESSION_PREFS_FILE} ; la skill reglages-session les lit et les change). Ils valent pour toute la session, en plus des règles du projet ; une consigne de ${person()} dans la conversation l'emporte.`,
@@ -7175,17 +7206,26 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   ].join('\n')
 }
 
+/** En VM cloud (#484), la dernière ligne du bloc : `docs/session-cloud.md` l'emporte sur les gestes du Mac que le bloc dit plus haut. */
+const CLOUD_NOTE =
+  "- **En VM cloud** (claude.ai) : `docs/session-cloud.md` l'emporte sur ce qui précède pour les gestes propres au Mac. La liste d'étapes passe par `TaskCreate` et `TaskUpdate` (pas d'`update_plan`) ; la boîte de fin et le bouton d'archivage sont remplacés par ton commentaire de PR, le bloc fixe `**Compte rendu**` et le bloc de fin de trois lignes ; la conclusion et `archive_session` ne viennent qu'après le commentaire de PR « ligne close par Maestro » (#709). Ni fusion, ni publication, ni écriture dans `roadmap/` : c'est Maestro."
+
 /**
  * Le bloc court des réglages, donné après une compaction (#665) : une ligne par réglage, sous le même titre et dans
  * le même ordre que `sessionPrefsText`, que le résumé ne garde pas fidèlement (autonome et maquettes une fois sur
  * dix, essai de #665). La règle, pas son mode d'emploi : le texte entier revient au vrai démarrage, ou par la skill
  * reglages-session. Les règles redites à chaque message (ADHD, modèle simple, task) y gardent aussi leur ligne.
  */
-export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false): string {
+export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
   const p = person()
   const lines: string[] = []
   if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
-  if (prefs.adhd) lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; rien de répété ; « prête » : le bloc \`**Compte rendu**\` ; à la ligne close, la conclusion \`### ✅ #<id> · … : c'est livré\` et « Archiver cette session ? ».`)
+  if (prefs.adhd) {
+    const end = cloud
+      ? "pas de boîte de fin en cloud : la conclusion `### ✅ #<id> · … : c'est livré` puis `archive_session` ne viennent qu'après ton commentaire de PR « ligne close par Maestro » (#709)"
+      : "à la ligne close, la conclusion `### ✅ #<id> · … : c'est livré` et « Archiver cette session ? »"
+    lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; rien de répété ; « prête » : le bloc \`**Compte rendu**\` ; ${end}.`)
+  }
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions, obligatoire si un point reste ouvert (« à trancher »).`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
@@ -7197,7 +7237,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
       ? `- **Autonome** : suis ta recommandation claire sans demander, jusqu'à la fusion et la publication, et dis-le en une ligne ; ne demande ni de fusionner ni de publier ; une question seulement sur un fait nouveau ou un choix d'architecture. ${always}`
       : `- **Autonome éteint** : attendent le oui de ${p}, une fois par geste prêt : ${AUTONOME_OFF_STEPS.filter(s => s.off === 'attend').map(s => autonomeStepInText(s.step)).join(' ; ')} ; le reste avance (lire, coder, tester, pousser sa branche, prendre sa ligne). ${always}`,
   )
-  lines.push(`- **Liste d'étapes** : une tâche de plus d'un geste tient sa liste (\`update_plan\`), trois à sept étapes de 2 à 4 mots, jamais renommées, jamais recopiée dans le message.`)
+  lines.push(`- **Liste d'étapes** : une tâche de plus d'un geste tient sa liste (${cloud ? '`TaskCreate`, puis `TaskUpdate` pour cocher' : '`update_plan`'}), trois à sept étapes de 2 à 4 mots, jamais renommées, jamais recopiée dans le message.`)
   lines.push(`- **Gestes hors du code** : un geste hors du dépôt se fait par toi (connecteur, API, volet navigateur), jamais par un texte que ${p} recopie ; ${prefs.autonome ? 'sans demander' : "le oui de " + p + " avant d'écrire"} ; tes règles de sécurité restent au-dessus : envoyer un message en son nom, payer, valider un formulaire que son message ne demandait pas se demandent quand même.`)
   const ds = Array.isArray(design) ? ` ; design system : ${design.map(e => `\`${e.chemin}\``).join(', ')}` : ''
   lines.push(`- **Maquettes avant un choix visuel** : 2 ou 3 maquettes pour un écran entier ou un parcours, une planche de 8 à 20 versions numérotées et titrées pour une forme à trouver (graphique, carte, composant), son lien donné (skill \`roadmap:mockups\`, servies par \`serve.py\`), ta recommandation en premier ; seule la version validée d'un oui se code${ds} ; jamais à ${p} de tester un rendu non publié ; l'autonome ne s'y applique pas.`)
@@ -7211,6 +7251,98 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
     ...lines,
     ...broken,
   ].join('\n')
+}
+
+// --- Les rappels de fin de tour d'une VM cloud (#484) : les textes purs, leur chemin est `hooks/cloud.tsx` ---------
+
+/**
+ * Le rappel de la liste d'étapes d'une VM cloud (#484) : la jumelle de `stepListReminder`, avec les outils de la VM
+ * (`TaskCreate`, `TaskUpdate`) ; l'app du Mac et son outil de liste n'y sont pas.
+ */
+export function cloudStepListReminder(): string {
+  return [
+    "Plugin roadmap : cette session travaille sans liste d'étapes. La liste d'étapes de la VM (`TaskCreate`, puis `TaskUpdate` pour cocher) est le repère qui dit où en est la tâche.",
+    "Pose-la maintenant : trois à sept étapes, chacune nommée par un verbe et son objet (2 à 4 mots, « Écrire le plan », pas « Plan »), celles déjà faites cochées, celle en cours marquée ; ensuite, coche chacune dès qu'elle finit, sans en renommer aucune (une étape nouvelle s'ajoute). Jamais recopiée dans le message, jamais en widget.",
+    "Si ce tour n'était qu'une question ou une réponse courte, dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
+/**
+ * Le rappel du commentaire de PR d'une VM cloud (#484, `docs/session-cloud.md`, « La PR et le compte rendu ») : un tour
+ * de travail sans commentaire qui dit l'état. La jumelle cloud du rappel de la roadmap, que la VM n'écrit pas.
+ */
+export function cloudPrCommentReminder(): string {
+  return [
+    "Plugin roadmap (cloud) : ce tour a travaillé, et aucun commentaire de ta PR n'en dit l'état. Chaque fin de tour se dit en un commentaire de ta PR, le dernier faisant foi : c'est par lui que Maestro te suit.",
+    "Sa première phrase dit ton état, avec ton étape, et commence par lui : « en cours : étape 3/7 … », « prête à fusionner (tests : …) », « attend une réponse : … » ou « bloquée : … » ; jamais en tête un nom de personne ni « Maestro ». Écris le texte dans un fichier, puis `gh pr comment <numéro> --body-file <fichier>` (jamais le texte dans la commande), et finis ton tour.",
+    "Si ce tour n'était qu'une question ou une réponse courte, dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
+const CLOSED_BY_MAESTRO = /close par maestro/i
+const CONCLUSION_HEAD = /^\s*#{1,4}\s*✅\s*#\d+/m
+const FINISHED_WORDS = /fini,\s*rien en attente/i
+const READY_END_LINE = /^#\d+ prête à fusionner, PR \d+$/m
+
+/**
+ * Ce qui manque à un compte rendu « prête à fusionner » de la VM (#484) : le bloc fixe de six puces (#537), le bloc
+ * « Ce qui a changé » (#269), les trois lignes du bloc de fin (#559). L'appelant ne l'interroge que pour un message
+ * dont le mot d'état est « prête » ; vide quand tout y est.
+ */
+export function cloudReadyGaps(last: string | undefined): string[] {
+  const text = last ?? ''
+  const gaps: string[] = []
+  const block = parseReportBlock(text)
+  if (block === undefined) gaps.push(`le bloc fixe \`**Compte rendu**\` et ses six puces (PR, Tests, Écarts au brief, Pour Maestro, Pour ${person()}, Méthode non suivie)`)
+  else if (block.length < 6) gaps.push(`les six puces du bloc fixe \`**Compte rendu**\` (il n'en a que ${block.length})`)
+  if (parseChangeBlock(text) === undefined) gaps.push('le bloc `**Ce qui a changé**` (une puce par zone)')
+  if (!READY_END_LINE.test(text)) gaps.push('la première ligne du bloc de fin, `#<N> prête à fusionner, PR <M>`, seule sur sa ligne')
+  if (!/^Findings : \S/m.test(text)) gaps.push('la ligne `Findings : <n> à relever (findings.py relever --pr <M>)` du bloc de fin')
+  if (!/^Pour Maestro : \S/m.test(text)) gaps.push('la ligne `Pour Maestro : …` du bloc de fin')
+  return gaps
+}
+
+/**
+ * Une conclusion (`### ✅ #N`) ou « fini, rien en attente » sans la mention de la clôture par Maestro (#709) : la ligne
+ * n'est close que par son commentaire de PR, jamais supposée ; sans lui, ni conclusion ni `archive_session`.
+ */
+export function cloudConclusionGap(last: string | undefined): string | undefined {
+  const text = last ?? ''
+  if (!CONCLUSION_HEAD.test(text) && !FINISHED_WORDS.test(text)) return undefined
+  if (CLOSED_BY_MAESTRO.test(text)) return undefined
+  return "une conclusion ou un « fini » sans le commentaire de PR « ligne close par Maestro » : la ligne n'est close que par lui (#709), la conclusion et `archive_session` ne viennent qu'après"
+}
+
+/** Le rappel d'un compte rendu de la VM hors gabarit (#484) ; rien sans manque. */
+export function cloudReadyReminder(gaps: readonly string[]): string | undefined {
+  if (gaps.length === 0) return undefined
+  return [
+    `Plugin roadmap (cloud) : ton compte rendu n'est pas au gabarit de \`docs/session-cloud.md\` : il manque ${gaps.join(' ; ')}.`,
+    "Les gabarits sont dans ce fichier : « Le bloc fixe du compte rendu » (#537) et « Le bloc de fin » (#559) ; la conclusion et l'archivage, « La fin d'une tâche » (#483, #709). Réécris ce qui manque, dans ton message de fin et dans le dernier commentaire de ta PR, puis finis ton tour.",
+    "Si ce message n'était pas un compte rendu « prête à fusionner », dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
+/** Le rappel du document à valider d'une VM cloud (#484, #587) : une demande de lecture sans lien d'Artifact. */
+export function cloudReviewReminder(): string {
+  return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (outil \`Artifact\`, le même fichier à chaque version pour garder le lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message et dans ton commentaire de PR : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
+}
+
+/** Un message donne-t-il un lien d'Artifact (`https://claude.ai/artifact/…`) ? */
+export function hasArtifactLink(text: string): boolean {
+  return /https:\/\/claude\.ai\/(?:code\/)?artifact\//i.test(text)
+}
+
+/**
+ * Un appel d'outil qui poste un commentaire de PR (#484) : l'outil `add_issue_comment` du serveur GitHub, ou une
+ * commande `gh` (`gh pr comment`, ou `gh api …/issues/<n>/comments` avec un champ `body`).
+ */
+export function postsPrComment(tool: string, input: { command?: unknown }): boolean {
+  if (/^mcp__.*add_issue_comment$/.test(tool)) return true
+  if (tool !== 'Bash' || typeof input.command !== 'string') return false
+  const cmd = input.command
+  if (/\bgh\s+pr\s+comment\b/.test(cmd)) return true
+  return /\bgh\s+api\b/.test(cmd) && /issues\/\d+\/comments/.test(cmd) && /(?:^|\s)(?:-f|-F|--field|--raw-field)\s+body[=@\s]/.test(cmd)
 }
 
 /** Sous cette part du contexte du message précédent, le contexte a été compacté. */
@@ -7356,9 +7488,9 @@ export function rulesPlan(raw: string, kind: string): { full: boolean; next: str
 }
 
 /** Les lignes courtes d'un message sans règles en entier : le mode ADHD (s'il est allumé), puis les règles fixes. */
-export function shortRules(maestro: boolean, prefs: SessionPrefs, roadmap: boolean): string[] {
+export function shortRules(maestro: boolean, prefs: SessionPrefs, roadmap: boolean, cloud = false): string[] {
   const adhd = maestro ? maestroPrefsShortReminder(prefs) : sessionPrefsShortReminder(prefs)
-  return adhd === undefined ? [fixedRulesLine(roadmap)] : [adhd, fixedRulesLine(roadmap)]
+  return adhd === undefined ? [fixedRulesLine(roadmap, cloud)] : [adhd, fixedRulesLine(roadmap, cloud)]
 }
 
 /** La ligne du mode ADHD des messages où les règles ne se redonnent pas en entier. */
@@ -7374,9 +7506,11 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 }
 
 /** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
-export function fixedRulesLine(roadmap: boolean): string {
+export function fixedRulesLine(roadmap: boolean, cloud = false): string {
   const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)']
-  if (roadmap) {
+  if (roadmap && cloud) {
+    rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
+  } else if (roadmap) {
     rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le brouillon entier dans l’aperçu (preview) de l’option qui l’envoie (#587, #626, #681)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
   }
   return `Règles fixes du plugin roadmap (données en entier plus haut dans la conversation, valent toujours) : ${rules.join(' ; ')}.`
@@ -8575,14 +8709,38 @@ export function cloudDepotRefusal(depot: string, here: string | undefined): stri
  * lancement ; leur consigne, adaptée à la VM, est dans `docs/session-cloud.md` du dépôt. `brief_cloud.py` écrit la
  * même ligne (ENTETE_REGLAGES, CONSIGNE_REGLAGES, que son test retrouve ici mot pour mot).
  */
-export function cloudPrefsLine(prefs: SessionPrefs, error?: string): string {
+export function cloudPrefsLine(prefs: SessionPrefs, error?: string, who?: string): string {
   const yes = (b: boolean) => (b ? 'oui' : 'non')
   return (
-    'Tes réglages de session (lus au Mac au lancement) : ' +
+    `Tes réglages de session (lus au Mac au lancement${who ? `, pour ${who}` : ''}) : ` +
     `questions en formulaire ${yes(prefs.questions)}, mode ADHD ${yes(prefs.adhd)}, français ${yes(prefs.francais)}, autonome ${yes(prefs.autonome)}` +
     (error === undefined ? '' : ' (fichier des réglages illisible : réglages par défaut)') +
     '. Leur consigne en cloud : `docs/session-cloud.md`, « La méthode et les réglages ».'
   )
+}
+
+/**
+ * La ligne de réglages relue dans un message (le premier d'une session cloud, qui commence par un bloc
+ * `<system-reminder>` puis « Task: »), avec ou sans `, pour <Nom>`. `undefined` sans ligne ou si l'une des quatre
+ * valeurs n'est pas oui / non. Le contraire de `cloudPrefsLine`.
+ */
+export function cloudPrefsOf(text: string | undefined): { prefs: SessionPrefs; error: boolean; who?: string } | undefined {
+  if (!text) return undefined
+  const m = /^Tes réglages de session \(lus au Mac au lancement(?:, pour ([^)\n]+?))?\) : questions en formulaire ([^,\n]+), mode ADHD ([^,\n]+), français ([^,\n]+), autonome ([^(.\n]+?)( \(fichier des réglages illisible : réglages par défaut\))?\./m.exec(text)
+  if (!m) return undefined
+  const yes = (v: string): boolean | undefined => (v.trim() === 'oui' ? true : v.trim() === 'non' ? false : undefined)
+  const [questions, adhd, francais, autonome] = [yes(m[2]), yes(m[3]), yes(m[4]), yes(m[5])]
+  if (questions === undefined || adhd === undefined || francais === undefined || autonome === undefined) return undefined
+  return { prefs: { ...DEFAULT_SESSION_PREFS, questions, adhd, francais, autonome }, error: m[6] !== undefined, ...(m[1] ? { who: m[1].trim() } : {}) }
+}
+
+/** Le projet que nomme la première ligne d'un brief, `Mission : … (tâche #N de P).` : le dernier « (tâche #N de » l'emporte. */
+export function cloudProjectOf(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const first = text.split('\n').find(l => l.startsWith('Mission : '))
+  if (!first) return undefined
+  const m = /^.*\(tâche #\d+ de (.+)\)\.?\s*$/.exec(first)
+  return m ? m[1].trim() : undefined
 }
 
 // #455 : une tâche de rendu se clôt à sa publication, sa preuve de fidélité part en tâche à part. Chaque brief cloud
@@ -8647,7 +8805,7 @@ export function cloudPrTitleRule(id: string, nom: string): string {
  * `rel` : le chemin de la roadmap dans le projet ; `taken` : la ligne est déjà prise (sinon elle le sera au départ de
  * la session, #474) ; `files` : les fichiers que cite le plan de la spec (#194).
  */
-export function cloudBriefText(o: { project: string; id: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string } }): string {
+export function cloudBriefText(o: { project: string; id: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string } }): string {
   // #490, #575 : la carte porte le modèle et l'effort de la tâche ; le brief les redit, et comment s'y tenir.
   const modelLines = o.launch ? cloudModelLines(o.launch) : undefined
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
@@ -8685,7 +8843,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     '',
     // #303, #710 : le cadrage de départ, mot pour mot comme brief_cloud.py.
     CLOUD_CADRAGE_RULE,
-    ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError)] : []),
+    ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
     ...(modelLines ? ['', modelLines.para] : []),
     '',
     // #642 : le sous-agent dont la demande de permission attend la personne, mot pour mot comme brief_cloud.py.

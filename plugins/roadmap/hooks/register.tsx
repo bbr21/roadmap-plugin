@@ -21,6 +21,7 @@ import {
 } from './cartes'
 import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
+import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { cardTargetOf } from './depart'
 import { startedAtCall } from './prise-cloud'
 import {
@@ -683,7 +684,7 @@ export const register: Register = (on, options) => {
   // En Compte Team / Enterprise (#219, #223), il n'est pas enregistré, et l'app n'a plus de saut à dire.
   if (settings.account !== 'team') {
     on('classic.SessionStart', async ($, e, next) => {
-      if (await inCloud($)) return next(e)
+      if (await inCloud($)) return cloudSessionStart($, e, next)
       const result = await next(e)
       const block = await sessionPrefsBlock($)
       // #663 : une reprise recharge le fil, qui porte déjà le bloc ; une ligne courte, ou ses lignes changées.
@@ -719,7 +720,7 @@ export const register: Register = (on, options) => {
   // /clear ou compaction : le démarrage classique qui suit redonne les réglages, sinon le message suivant
   // (sec-default saute la compaction, #116). Le contexte mesuré repart de zéro (#119).
   on('session.end', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudSessionEnd($, e, next)
     if (e.reason === 'clear') {
       await forgetGiven($)
       await updateContextSeenAtom($, () => 0)
@@ -767,7 +768,7 @@ export const register: Register = (on, options) => {
   // « Maestro » en tête du message : le panneau s'ouvre et Claude reçoit l'état d'avancement.
   // Par prompt.submit, que sec-default laisse aux plugins installés (#116), le contexte joint à la descente.
   on('prompt.submit', async ($, e, next) => {
-    if (await inCloud($)) return next(noteCadrageBrief(e))
+    if (await inCloud($)) return cloudSubmit($, noteCadrageBrief(e), next)
     // #710 : le brief de tâche se note sur l'événement d'origine, avant toute réécriture du texte.
     noteCadrageBrief(e)
     // #522 : un message est un geste : la minuterie lente reprend son pas de 3 s.
@@ -972,7 +973,7 @@ export const register: Register = (on, options) => {
   // #255 : chez Maestro, une ligne écrite à la main reçoit le rappel de la skill tasks.
   // #292 : une page de maquettes écrite se note pour le rappel de design.
   on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
-    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
     // #710 : le geste refusé ne compte pour rien.
     const gate = cadrageGate(e)
     if (gate) return gate
@@ -981,7 +982,7 @@ export const register: Register = (on, options) => {
     return yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => next(e), e.file_path)))
   })
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
-    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
     // #710 : le geste refusé ne compte pour rien.
     const gate = cadrageGate(e)
     if (gate) return gate
@@ -990,7 +991,7 @@ export const register: Register = (on, options) => {
     return yesNote(e, await handWriteNote($, e, 'Write', await written($, () => next(e), e.file_path)))
   })
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
-    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
     // #710 : le geste refusé ne compte pour rien.
     const gate = cadrageGate(e)
     if (gate) return gate
@@ -999,7 +1000,7 @@ export const register: Register = (on, options) => {
   })
   // #327 : un appel à un sous-agent dispense du rappel de déléguer.
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
-    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? cloudAgent($, e, next)
     // #710 : le geste refusé ne compte pour rien.
     const gate = cadrageGate(e)
     if (gate) return gate
@@ -1169,7 +1170,7 @@ export const register: Register = (on, options) => {
     })
   }
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
-    if (await inCloud($)) return draftGate(e) ?? next(e)
+    if (await inCloud($)) return draftGate(e) ?? cloudAsk($, e, next)
     // #626, #681 : un plan, un brouillon ou un document à valider se montre dans l'aperçu du formulaire, refusé à chaque envoi sinon.
     const gate = draftGate(e, { opened: docBeside, text: turnText })
     if (gate) return gate
@@ -1254,7 +1255,7 @@ export const register: Register = (on, options) => {
   // Les outils du tour, ceux du modèle de la session seule (ni sous-agent, ni appel d'un plugin) :
   // un tour de travail sans liste d'étapes (#98).
   on('tool.call', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudToolCall($, e, next)
     const tool = (e as { tool?: unknown }).tool
     if (next.origin.plugin === 'engine' && !fromAgent(e) && tool !== UPDATE_PLAN_TOOL && tool !== WRAP_UP_TOOL) stepList.tools += 1
     // Maestro n'exécute pas (#250) : à un tour de la personne, un geste d'exécution se note pour la fin du tour.
@@ -1334,7 +1335,7 @@ export const register: Register = (on, options) => {
 
   // #671 : le texte des réponses du modèle principal, gardé pour le tour (les sous-agents n'y comptent pas).
   on('session.append', { door: 'response' }, async ($, e, next) => {
-    if (await inCloud($)) return next(noteCadrageReply(e))
+    if (await inCloud($)) return cloudAppend($, noteCadrageReply(e), next)
     noteCadrageReply(e)
     if (e.agentId === undefined) {
       const content = (e as { message?: { content?: unknown } }).message?.content
@@ -1346,7 +1347,7 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudTurnStart($, e, next)
     if (e.agentId === undefined) {
       setTurnText('')
       setDocBeside(false)
@@ -1423,7 +1424,7 @@ export const register: Register = (on, options) => {
   // Fin d'un tour de cette session (pas d'un agent) : sa tâche « attend ta réponse » tout de suite.
   // Sous sec-default, Stop est sauté (#116) : le rappel de fin de tour attend le message suivant, en contexte (#140).
   on('turn.complete', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudTurnComplete($, e, next)
     const result = await next(e)
     if (e.agentId !== undefined) return result
     // La fin du tour relit git une fois (#523) : un commit fait hors des outils (un terminal) se voit.
@@ -1484,7 +1485,7 @@ export const register: Register = (on, options) => {
   // Une skill de méthode superpowers, ou swiftui-pro, lancée (outil Skill, commande, préchargement) : notée pour le rappel.
   if (settings.account !== 'team') {
     on('skill.prompt', async ($, e, next) => {
-      if (await inCloud($)) return next(e)
+      if (await inCloud($)) return cloudSkill($, e, next)
       setSkillPrompted(true)
       noteSkill(e.skill)
       return next(e)
@@ -1493,7 +1494,7 @@ export const register: Register = (on, options) => {
   // Sous sec-default, skill.prompt est sauté (#116) : l'outil Skill et la commande tapée notent la skill
   // aussi, et l'outil ouvre le volet des skills Réglages et panneau, la note dans le contexte du résultat.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudSkill($, e, next)
     noteSkill(e.skill)
     setSkillPrompted(false)
     const result = await next(e)
@@ -1502,7 +1503,7 @@ export const register: Register = (on, options) => {
     return note === undefined ? result : { ...result, context: [...(result.context ?? []), note] }
   })
   on('command.run', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudSkill($, e, next)
     noteSkill(e.command)
     return next(e)
   })
@@ -1517,7 +1518,7 @@ export const register: Register = (on, options) => {
 
   if (settings.account !== 'team') {
     on('classic.Stop', async ($, e, next) => {
-      if (await inCloud($)) return next(e)
+      if (await inCloud($)) return cloudStop($, e, next)
       stopTurn.stopRan = true
       stopTurn.background = (e as { background_tasks?: unknown }).background_tasks
       // La conclusion se garde ici (#307) : si ce Stop relance Claude, la fin de tour ne lira que la réponse relancée.

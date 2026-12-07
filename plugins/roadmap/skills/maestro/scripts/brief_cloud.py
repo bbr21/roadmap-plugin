@@ -57,8 +57,10 @@ import suivi_cloud
 
 
 FICHIER_REGLAGES = "~/.claude/reglages-session.json"
+FICHIER_PERSO = "~/.claude/roadmap-perso.json"
 DEFAUTS = {"questions": True, "adhd": True, "francais": True, "autonome": False}
-ENTETE_REGLAGES = "Tes réglages de session (lus au Mac au lancement) : "
+ENTETE_REGLAGES = "Tes réglages de session (lus au Mac au lancement"
+FIN_ENTETE_REGLAGES = ") : "
 CONSIGNE_REGLAGES = ". Leur consigne en cloud : `docs/session-cloud.md`, « La méthode et les réglages »."
 
 PREUVE = re.compile(r"^Prouver la fidélité de #(\d+)\b")
@@ -386,22 +388,41 @@ def reglages(depot, fichier=None, maison=None):
     return prefs, False
 
 
-def ligne_reglages(prefs, illisible=False):
+def nom_de_la_personne(fichier=None, maison=None):
+    """Le premier nom de `me` dans roadmap-perso.json (comme `personNamed` du plugin) ; '' sans fichier lisible."""
+    if fichier is None:
+        fichier = (maison.rstrip("/") + "/" + FICHIER_PERSO[2:]) if maison is not None else os.path.expanduser(FICHIER_PERSO)
+    try:
+        with open(fichier, encoding="utf-8") as f:
+            brut = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    me = brut.get("me") if isinstance(brut, dict) else None
+    if isinstance(me, str):
+        me = [me]
+    for nom in me if isinstance(me, list) else []:
+        if isinstance(nom, str) and nom.strip():
+            return nom.strip()
+    return ""
+
+
+def ligne_reglages(prefs, illisible=False, qui=None):
+    """La ligne des réglages, comme `cloudPrefsLine` du plugin ; `qui` (le nom de la personne) s'ajoute à l'en-tête."""
     oui = lambda b: "oui" if b else "non"  # noqa: E731
-    return (ENTETE_REGLAGES + "questions en formulaire %s, mode ADHD %s, français %s, autonome %s"
+    return ((ENTETE_REGLAGES + (", pour " + qui if qui else "") + FIN_ENTETE_REGLAGES) + "questions en formulaire %s, mode ADHD %s, français %s, autonome %s"
             % (oui(prefs["questions"]), oui(prefs["adhd"]), oui(prefs["francais"]), oui(prefs["autonome"]))
             + (" (fichier des réglages illisible : réglages par défaut)" if illisible else "")
             + CONSIGNE_REGLAGES)
 
 
-def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None):
-    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui))
+def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None):
+    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso))
 
 
 NOMS_COURTS = {"opus": "Opus 5.5", "sonnet": "Sonnet 5.5"}
 
 
-def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None):
+def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None):
     """Ce que le brief dit de la ligne #ident de DEPOT, lu une fois : l'entrée de `texte_brief`, la même que celle de
     `cloudBriefText` du panneau (#510, jumelles : `tests/jumelles-cas.ts`)."""
     rel, ligne, prise = trouver_ligne(depot, ident, branche, aujourdhui)
@@ -409,11 +430,13 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
     charge = reco_cloud.charge_de_ligne(depot, ident, ligne["libelle"])
     modele, effort = reco_cloud.modele(charge)
     prefs, illisible = reglages(depot, fichier_reglages, maison)
+    qui = nom_de_la_personne(fichier_perso, maison)
     entree = {
         "project": nom_projet(depot), "id": str(ident), "label": ligne["libelle"], "line": ligne["brut"],
         "branch": c["branche"], "rel": rel, "taken": prise,
         "files": fichiers_du_plan(depot, c["spec"]) if c.get("spec") else [],
         "prefs": prefs, "prefsError": illisible,
+        **({"who": qui} if qui else {}),
         "launch": {"charge": charge, "model": "sonnet" if "sonnet" in modele else "opus", "effort": effort},
     }
     if c.get("spec"):
@@ -487,7 +510,7 @@ def texte_brief(e):
         # #303, #710 : le cadrage de départ.
         REGLE_CADRAGE,
         "",
-        ligne_reglages(e["prefs"], e["prefsError"]),
+        ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",
         "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (
             NOMS_CHARGES[l["charge"]], nom, l["effort"], CONSIGNE_327),

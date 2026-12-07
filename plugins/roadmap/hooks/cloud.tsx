@@ -1,0 +1,443 @@
+// Le chemin cloud du module (#484) : en VM claude.ai, le module reste muet (#457) sauf pour ce qui donne à la session
+// les mêmes réglages et les mêmes rappels qu'au Mac, dits avec les gestes de la VM. Une couche entre `register.tsx`
+// (seul à l'importer) et `socle.tsx` : les réglages ne viennent pas de `~/.claude/reglages-session.json`, que la VM
+// n'a pas, mais de la ligne « Tes réglages de session » du brief, que `cloudPrefsOf` relit. Le chemin du Mac ne
+// passe jamais ici. Son état est du module (des `let`), pas des atomes : un atome ne s'écrit que dans le fichier qui le déclare.
+import type { EngineInterface } from 'claude-code'
+import { fromAgent, storeGet, storeSet } from './socle'
+import { wakeWordOf } from './reveil-cloud'
+import {
+  DEFAULT_SESSION_PREFS,
+  STEP_LIST_MIN_TOOLS,
+  baseName,
+  captureConsigneGaps,
+  captureConsigneNoteText,
+  captureTemplatePath,
+  cloudConclusionGap,
+  cloudPrCommentReminder,
+  cloudPrefsOf,
+  cloudProjectOf,
+  cloudReadyGaps,
+  cloudReadyReminder,
+  cloudReviewReminder,
+  cloudStepListReminder,
+  codeWithoutTests,
+  crossProjectText,
+  deferredReminder,
+  delegationNote,
+  designReminder,
+  designSkills,
+  findingReminder,
+  hasArtifactLink,
+  isCodeEdit,
+  isDesignSkill,
+  isMethodSkill,
+  isMockupPage,
+  isPlanLine,
+  methodReminder,
+  optimizationTableReminder,
+  parseProjectConfig,
+  plancheGap,
+  plancheReminder,
+  postsPrComment,
+  proposeTaskText,
+  readsSource,
+  reviewAsked,
+  reviewLinkText,
+  rulesPlan,
+  sessionPrefsReminder,
+  sessionPrefsShortText,
+  sessionPrefsText,
+  setPerson,
+  shortRules,
+  simpleModelReminder,
+  sourceClaimReminder,
+  sourceClaims,
+  sourceFirstReminder,
+  unreadableFindings,
+} from './parse'
+import type { Design, SessionPrefs } from './parse'
+
+/** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
+export const CLOUD_PREFS_KEY = 'cloud-prefs'
+
+/** Les réglages lus du brief : de quoi redire le bloc entier et les rappels aux messages suivants. */
+type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?: string }
+
+let known: CloudKnown | undefined
+/** Le design system et la roadmap du dépôt, lus une fois (`.claude/roadmap.json`). */
+let repo: { design?: Design; roadmap: boolean } | undefined
+/** Le bloc entier déjà donné ('' : aucun). */
+let given = ''
+/** La mémoire de `rulesPlan` : les règles entières ou la ligne courte. */
+let rulesMemo = ''
+/** Le rappel de fin de tour d'un Stop sauté (sec-default), donné au message suivant (#140). */
+let pending: string | undefined
+/** Le message qui ouvre le tour a reçu ce rappel : le tour tient le rôle du deuxième arrêt (`stop_hook_active`). */
+let carried = false
+/** Les faits de la session, d'un tour à l'autre : une liste d'étapes posée, les skills lancées, les HEAD déjà rappelés pour la méthode. */
+let planned = false
+let skills: string[] = []
+const methodAsked = new Set<string>()
+/** Le tour du fil principal : ce que ses outils et ses messages ont fait, pour le rappel de fin de tour. */
+type CloudTurn = {
+  id: string
+  stopRan: boolean
+  fromReminder: boolean
+  head?: string
+  tools: number
+  reads: number
+  edited: Set<string>
+  agentCalls: number
+  prComment: boolean
+  asked: boolean
+  text: string
+  mockup?: { what: string; page: string }
+}
+const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, asked: false, text: '' })
+let turn: CloudTurn = freshTurn()
+
+function knownOf(value: unknown): CloudKnown | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const v = value as { prefs?: unknown; error?: unknown; who?: unknown; project?: unknown }
+  const p = v.prefs
+  if (p === null || typeof p !== 'object') return undefined
+  const b = (key: keyof SessionPrefs): boolean => {
+    const x = (p as Record<string, unknown>)[key]
+    return typeof x === 'boolean' ? x : DEFAULT_SESSION_PREFS[key]
+  }
+  return {
+    prefs: { questions: b('questions'), adhd: b('adhd'), francais: b('francais'), autonome: b('autonome') },
+    ...(typeof v.error === 'string' ? { error: v.error } : {}),
+    ...(typeof v.who === 'string' ? { who: v.who } : {}),
+    ...(typeof v.project === 'string' ? { project: v.project } : {}),
+  }
+}
+
+/** Les réglages du brief : ceux du message s'il les porte (gardés en mémoire et au store), sinon ceux déjà lus, sinon ceux du store. */
+async function learn($: EngineInterface, text: string | undefined): Promise<CloudKnown | undefined> {
+  const line = cloudPrefsOf(text)
+  const project = cloudProjectOf(text)
+  if (line || project !== undefined) {
+    const next: CloudKnown = {
+      prefs: line?.prefs ?? known?.prefs ?? { ...DEFAULT_SESSION_PREFS },
+      ...(line?.error ? { error: 'fichier des réglages illisible' } : known?.error && !line ? { error: known.error } : {}),
+      ...((line?.who ?? known?.who) ? { who: (line?.who ?? known?.who) as string } : {}),
+      ...((project ?? known?.project) ? { project: (project ?? known?.project) as string } : {}),
+    }
+    known = next
+    try {
+      await storeSet($, CLOUD_PREFS_KEY, next as never)
+    } catch {
+      // store illisible : les réglages restent en mémoire
+    }
+  } else if (known === undefined) {
+    try {
+      known = knownOf(await storeGet($, CLOUD_PREFS_KEY))
+    } catch {
+      // store illisible : les défauts
+    }
+  }
+  if (known?.who) setPerson([known.who])
+  return known
+}
+
+/** Le design system du dépôt (`.claude/roadmap.json`, lu comme au Mac) et la présence d'une roadmap ; lu une fois. */
+async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean }> {
+  if (repo !== undefined) return repo
+  let design: Design | undefined
+  let found = false
+  try {
+    const root = await $.session.root()
+    const text = await $.fs.read(`${root}/.claude/roadmap.json`)
+    found = text !== undefined
+    const source = text === undefined ? undefined : parseProjectConfig(text, root, { name: project ?? 'projet', me: [] })
+    design = source?.design
+  } catch {
+    // dépôt sans fichier, ou illisible : pas de design system lu
+  }
+  repo = { ...(design ? { design } : {}), roadmap: found || project !== undefined }
+  return repo
+}
+
+type Submit = { text?: string; context?: readonly string[] }
+
+/**
+ * `prompt.submit` en cloud : les réglages entiers au premier message, puis les rappels de chaque message
+ * (`rulesPlan` : les règles en entier, ou leur ligne courte), comme `register.tsx` au Mac. Le texte du message ne change pas.
+ */
+export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const texts: string[] = []
+  // Le rappel laissé par un Stop sauté au tour d'avant, en tête (#140).
+  if (pending !== undefined) {
+    texts.push(deferredReminder(pending))
+    pending = undefined
+    carried = true
+  }
+  try {
+    const k = (await learn($, e.text)) ?? { prefs: { ...DEFAULT_SESSION_PREFS } }
+    const { design, roadmap } = await readRepo($, k.project)
+    const block = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true)
+    if (block !== given) {
+      texts.push(block)
+      given = block
+    }
+    const kind = k.project !== undefined ? 'child' : 'solo'
+    const plan = rulesPlan(rulesMemo, `${kind}|${k.prefs.adhd}|${roadmap}`)
+    rulesMemo = plan.next
+    if (plan.full) {
+      const reminder = sessionPrefsReminder(k.prefs)
+      if (reminder !== undefined) texts.push(reminder)
+      texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder())
+      if (roadmap) texts.push(proposeTaskText(kind, true), reviewLinkText(kind, true), crossProjectText(true))
+    } else texts.push(...shortRules(false, k.prefs, roadmap, true))
+  } catch {
+    // réglages ou état illisibles : le message passe sans eux
+  }
+  return next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
+}
+
+type Start = { source?: string }
+type Started = { additionalContext?: readonly string[] }
+
+/**
+ * `classic.SessionStart` en cloud : une compaction redonne le bloc court des réglages (#665) et les règles en entier
+ * au message suivant ; un autre départ n'ajoute rien (les réglages viennent du brief, que le premier message porte).
+ */
+export async function cloudSessionStart<E extends Start, R extends Started>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const result = await next(e)
+  if (e.source !== 'compact') return result
+  try {
+    const k = await learn($, undefined)
+    if (k === undefined) return result
+    const { design, roadmap } = await readRepo($, k.project)
+    given = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true)
+    rulesMemo = ''
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), sessionPrefsShortText(k.prefs, k.error, k.project, design, roadmap, true)] }
+  } catch {
+    return result
+  }
+}
+
+/** `session.end` en cloud : un /clear oublie ce qui a été donné, le message suivant redonne les réglages et les règles. */
+export async function cloudSessionEnd<E extends { reason?: string }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  if (e.reason === 'clear') {
+    given = ''
+    rulesMemo = ''
+    pending = undefined
+    carried = false
+    planned = false
+    skills = []
+    methodAsked.clear()
+    turn = freshTurn()
+  }
+  return next(e)
+}
+
+// --- Les rappels de fin de tour (#484) : les mêmes que ceux du Mac, ceux qui ont un sens en VM, dits avec ses gestes ---
+
+type Ran = { deny?: string; isError?: boolean; block?: string }
+
+/** `turn.start` en cloud : le tour du fil principal repart de zéro, et son HEAD de départ se note pour les commits du tour. */
+export async function cloudTurnStart<E extends { agentId?: unknown; turnId?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  if (e.agentId === undefined) {
+    turn = freshTurn()
+    turn.id = e.turnId ?? ''
+    turn.fromReminder = carried
+    carried = false
+    turn.head = await headOf($)
+  }
+  return next(e)
+}
+
+/** HEAD du dépôt de la session ; hors dépôt git ou en échec, rien. */
+async function headOf($: EngineInterface): Promise<string | undefined> {
+  try {
+    const ran = await $.process.run(['git', '-C', await $.session.root(), 'rev-parse', 'HEAD'])
+    return ran.exitCode === 0 ? ran.stdout.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Les outils du tour, ceux du modèle de la session seule (ni sous-agent, ni appel d'un plugin) : leur compte, les sources
+ * lues, la liste d'étapes posée (`TaskCreate`, `TaskUpdate`), le commentaire de PR posté.
+ */
+export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const tool = e.tool
+  const own = (next as unknown as { origin?: { plugin?: unknown } }).origin?.plugin === 'engine' && !fromAgent(e) && typeof tool === 'string'
+  const listTool = tool === 'TaskCreate' || tool === 'TaskUpdate'
+  if (own) {
+    if (listTool) planned = true
+    else turn.tools += 1
+  }
+  const result = await next(e)
+  if (own && result.deny === undefined && result.isError !== true) {
+    if (readsSource(tool as string, true)) turn.reads += 1
+    if (postsPrComment(tool as string, e as { command?: unknown })) turn.prComment = true
+  }
+  return result
+}
+
+/** Un fichier édité par le fil principal : de quoi le rappel de déléguer et celui de design. */
+export async function cloudEdit<E extends { agentId?: unknown; file_path?: unknown; notebook_path?: unknown }, R extends Ran>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const result = await next(e)
+  if (e.agentId !== undefined || result.deny !== undefined || result.isError === true) return result
+  const path = typeof e.file_path === 'string' ? e.file_path : typeof e.notebook_path === 'string' ? e.notebook_path : undefined
+  if (path === undefined) return result
+  if (isCodeEdit(path)) turn.edited.add(path)
+  if (isMockupPage(path)) turn.mockup = { what: `\`${baseName(path)}\``, page: path }
+  return result
+}
+
+/** Un appel du fil principal à un sous-agent dispense du rappel de déléguer (#327). */
+export async function cloudAgent<E extends { agentId?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  if (e.agentId === undefined) turn.agentCalls += 1
+  return next(e)
+}
+
+/** Un formulaire posé par le fil principal : un choix demandé dans le tour, pour le rappel de la planche. */
+export async function cloudAsk<E extends { agentId?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  if (e.agentId === undefined) turn.asked = true
+  return next(e)
+}
+
+/** Le texte des réponses du fil principal, gardé pour le tour (60 000 derniers signes), comme au Mac. */
+export function cloudAppend<E extends { agentId?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): R | Promise<R> {
+  if (e.agentId === undefined) {
+    const content = (e as { message?: { content?: unknown } }).message?.content
+    const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
+    if (texts.length > 0) turn.text = [turn.text, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000)
+  }
+  return next(e)
+}
+
+/** Une skill lancée (outil Skill, `skill.prompt`, commande) : une skill de méthode ou de design compte pour les rappels. */
+export async function cloudSkill<E extends { skill?: unknown; command?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const name = typeof e.skill === 'string' ? e.skill : typeof e.command === 'string' ? e.command : undefined
+  if (name !== undefined && !skills.includes(name)) skills.push(name)
+  return next(e)
+}
+
+/** `classic.Stop` en cloud : le rappel de fin de tour en `block`, une fois par tour (le deuxième arrêt, `stop_hook_active`, le laisse). */
+export async function cloudStop<E extends { stop_hook_active?: boolean; last_assistant_message?: string }, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  turn.stopRan = true
+  const result = await next(e)
+  if (e.stop_hook_active === true || result.block !== undefined) return result
+  try {
+    const block = await cloudEndOfTurn($, e.last_assistant_message)
+    return block === undefined ? result : { ...result, block }
+  } catch {
+    return result
+  }
+}
+
+/** `turn.complete` en cloud : Stop sauté (sec-default), le rappel attend le message suivant (#140). */
+export async function cloudTurnComplete<E extends { agentId?: unknown; turnId?: string; reason?: string; answer?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const result = await next(e)
+  if (e.agentId !== undefined) return result
+  if (e.turnId === turn.id && !turn.stopRan && e.reason === 'answer' && !turn.fromReminder) {
+    try {
+      const block = await cloudEndOfTurn($, e.answer)
+      if (block !== undefined) pending = block
+    } catch {
+      // état du tour illisible : pas de rappel
+    }
+  }
+  return result
+}
+
+/** Les fichiers des commits du tour (chaîne principale, sans les merges qui apportent le travail des autres). */
+async function turnFiles($: EngineInterface, root: string, before: string, now: string): Promise<string[] | undefined> {
+  const log = await $.process.run(['git', '-C', root, 'log', '--first-parent', '--no-merges', '--format=', '--name-only', `${before}..${now}`])
+  if (log.exitCode !== 0) return undefined
+  return [...new Set(log.stdout.split('\n').map(l => l.trim()).filter(l => l !== ''))]
+}
+
+/** Un `plan.md` sous `docs/plans/` change-t-il sur la branche (contre `origin/main`, la VM n'a pas `main`) ou en attente ? */
+async function planChanged($: EngineInterface, root: string): Promise<boolean> {
+  const branch = await $.process.run(['git', '-C', root, 'diff', '--name-only', 'origin/main...HEAD'])
+  if (branch.exitCode !== 0) throw new Error('git illisible')
+  if (branch.stdout.split('\n').some(isPlanLine)) return true
+  const pendingFiles = await $.process.run(['git', '-C', root, 'status', '--porcelain'])
+  return pendingFiles.exitCode === 0 && pendingFiles.stdout.split('\n').some(isPlanLine)
+}
+
+/**
+ * Le rappel de fin de tour d'une VM, ou rien : ceux du Mac qui ont un sens en cloud, chacun dans sa version cloud. Jamais
+ * la roadmap, ni `ideas.md`, ni le rangement, ni la livraison : la VM n'écrit pas `roadmap/`, Maestro le fait.
+ */
+export async function cloudEndOfTurn($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  const notes: (string | undefined)[] = []
+  // Pur, dans tout projet : une ligne de finding illisible, un état affirmé sans source lue.
+  notes.push(findingReminder(unreadableFindings(last)))
+  notes.push(sourceClaimReminder(sourceClaims(last), turn.reads > 0))
+  let root: string | undefined
+  let now: string | undefined
+  try {
+    root = await $.session.root()
+    now = await headOf($)
+  } catch {
+    // pas de dépôt : ni méthode, ni commits
+  }
+  const commits = turn.head !== undefined && now !== undefined && now !== turn.head
+  // La méthode : les commits du tour touchent du code sans test, ou aucune skill de méthode n'a été lancée. Une fois par HEAD.
+  try {
+    if (root !== undefined && commits && !methodAsked.has(now as string)) {
+      const files = await turnFiles($, root, turn.head as string, now as string)
+      if (files !== undefined && files.some(f => codeWithoutTests([f]) !== undefined)) {
+        const note = methodReminder(codeWithoutTests(files), !skills.some(isMethodSkill), undefined, undefined)
+        if (note) {
+          methodAsked.add(now as string)
+          notes.push(note)
+        }
+      }
+    }
+  } catch {
+    // git illisible : pas de rappel de méthode
+  }
+  // Déléguer (#327) : trois fichiers de code ou plus codés dans la session principale, un plan sur la branche, aucun sous-agent.
+  try {
+    if (root !== undefined && turn.edited.size >= 3 && turn.agentCalls === 0) {
+      notes.push(delegationNote({ edits: turn.edited.size, agentCalls: turn.agentCalls, planChanged: await planChanged($, root), codeModel: 'sonnet' }))
+    }
+  } catch {
+    // git illisible : pas de rappel de délégation
+  }
+  const worked = turn.tools >= STEP_LIST_MIN_TOOLS
+  // La liste d'étapes, avec les outils de la VM.
+  if (worked && !planned) notes.push(cloudStepListReminder())
+  // Chaque fin de tour d'un tour de travail se dit en un commentaire de la PR : seulement dans une session de tâche,
+  // dont le brief nomme le projet ; une session cloud ouverte à la main n'a pas de PR à tenir.
+  if ((worked || commits) && !turn.prComment) {
+    await learn($, undefined).catch(() => undefined)
+    if (known?.project !== undefined) notes.push(cloudPrCommentReminder())
+  }
+  // Le compte rendu « prête » hors gabarit, et la conclusion avant la clôture par Maestro (#709).
+  if (typeof last === 'string') {
+    const gaps = [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)]
+    notes.push(cloudReadyReminder(gaps))
+    // Le document à valider : son lien d'Artifact.
+    if (reviewAsked(last) && !hasArtifactLink(last)) notes.push(cloudReviewReminder())
+  }
+  // Design et planche : une maquette écrite dans le tour.
+  if (turn.mockup !== undefined) {
+    try {
+      await learn($, undefined)
+      const { design } = await readRepo($, known?.project)
+      if (!skills.some(s => isDesignSkill(s, designSkills(design)))) notes.push(designReminder(turn.mockup.what, designSkills(design), Array.isArray(design)))
+      if (turn.asked) {
+        const html = await $.fs.read(turn.mockup.page).catch(() => undefined)
+        const gap = plancheGap({ page: turn.mockup.page, html, text: [turn.text, last].filter(t => t !== undefined && t !== '').join('\n\n'), asked: turn.asked })
+        if (gap !== undefined) notes.push(plancheReminder(gap))
+      }
+    } catch {
+      // design ou page illisibles : pas de rappel
+    }
+  }
+  // La consigne de capture, au gabarit.
+  notes.push(captureConsigneNoteText(captureConsigneGaps(last), captureTemplatePath(`${$.plugin.root}/skills/maestro/scripts/fidelite.py`)))
+  const block = notes.filter((n): n is string => n !== undefined).join('\n\n')
+  return block === '' ? undefined : block
+}

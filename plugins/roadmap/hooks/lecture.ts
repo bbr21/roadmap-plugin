@@ -2945,6 +2945,11 @@ export function person(): string {
   return personName || "l'utilisateur"
 }
 
+/** Le nom posé de la personne, ou '' sans nom (là où `person()` dit « l'utilisateur »). */
+export function personNamed(): string {
+  return personName
+}
+
 /** `person()` en tête de phrase. */
 export function Person(): string {
   const p = person()

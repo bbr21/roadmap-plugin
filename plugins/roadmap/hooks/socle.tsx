@@ -336,6 +336,7 @@ import {
   partialCloseNote,
   parsePerso,
   person,
+  personNamed,
   setPerson,
   Person,
   parseTitles,
@@ -7558,7 +7559,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       }
       // #449 : les réglages de session de la personne partent avec le brief ; une panne de lecture n'empêche pas le lancement.
       const read = await readSessionPrefs($).catch(() => undefined)
-      const prefs = read ? { prefs: read.prefs, ...(read.error !== undefined ? { prefsError: read.error } : {}) } : {}
+      const prefs = read ? { prefs: read.prefs, ...(read.error !== undefined ? { prefsError: read.error } : {}), ...(personNamed() ? { who: personNamed() } : {}) } : {}
       // #455 : une preuve de fidélité nomme le chantier de la tâche qu'elle prouve, lu à son `spec:` (ouverte ou close).
       const proved = proofOf(task.label)
       const proofSpec = proved ? specOfLine([taken.text, await $.fs.read(files(source).done).catch(() => undefined)], proved) : undefined
