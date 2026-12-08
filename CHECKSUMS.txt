@@ -1,8 +1,8 @@
-# roadmap 0.340.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.340.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-5f90dd116423ca62d46a050d34a0ede23216f75c62f81dbb017f4386c59e714c  .claude-plugin/plugin.json
-663d16a50f57c6b83e31b7c6d5eaf43ac76158f9077ac618947c0e6c43bd7f18  README.md
-63712e9a867483315df26929f10e9359fbed0627fbfef3749549b43e23461529  SECURITE.md
+# roadmap 0.341.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.341.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+886485b6ffb027cbe5d26639ba9071fe8fae6bbbc07c31d3e0913f05d889f5a2  .claude-plugin/plugin.json
+178b891dc5a9a53ef4894a56cba28dc63c6caf9a9c21dfacab13aebd87f35a91  README.md
+d59cf36c2edfb870a439fda3445e99c5a9eb88a5894bc011e268d954f9a81869  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts

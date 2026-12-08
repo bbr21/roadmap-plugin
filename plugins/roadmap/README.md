@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.341.0 (2026-12-07)** : publication, tests : un délai dépassé dans un test Python se rejoue seul, la file des tests tient sous charge, test_doctor.py deux fois plus court (#613)
 - **0.340.0 (2026-12-07)** : maestro, cadrage : le garde du cadrage lit aussi la ligne « Cadrage : » que l'app a reformulée en réflexion, et une ligne dite par echo (#714)
 - **0.339.0 (2026-12-07)** : maestro : la bande de Maestro se masque d'un clic sur son chevron ; masquée, une languette « Maestro · N » et ses alertes la rouvrent, l'état gardé au rechargement (#713)
 - **0.338.0 (2026-12-07)** : maestro, cadrage : le garde du cadrage de départ retient aussi une commande Bash qui écrit dans le projet, lectures, tests et /tmp exceptés (#712)
