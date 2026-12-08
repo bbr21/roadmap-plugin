@@ -14,8 +14,9 @@ de `release.py` (`roadmap-check-vert`), qui ne relance pas ses tests pour lui.
 Le commentaire porte un marqueur lisible par machine, `<!-- suite-main {json} -->` : sha, arbre, état (verte,
 rouge, bloquee), fichiers en échec (tests du plugin `tests/x.test.tsx`, tests Python par leur chemin). `lire`
 prend le dernier commentaire à marqueur de l'issue (celui du SHA demandé s'il est donné), par `gh api`, avec un
-délai de 20 s ; sans `gh` ou sans réponse : « inconnu », code 3. `--marquer` n'écrit que pour un résultat vert
-dont l'arbre est celui de HEAD du DEPOT, worktree propre. Codes : 0 verte, 1 rouge, 2 dépôt ou commit
+délai de 20 s ; sans `gh` ou sans réponse : « inconnu », code 3. `--marquer` n'écrit que pour un résultat vert : l'empreinte du
+dossier du plugin au sha testé (`roadmap-suite-verte`, #717 : release.py ne publie qu'un dossier ainsi inscrit),
+quel que soit HEAD ; puis, si l'arbre est celui de HEAD du DEPOT, worktree propre, `roadmap-check-vert`. Codes : 0 verte, 1 rouge, 2 dépôt ou commit
 introuvables, 3 aucun résultat lisible, 4 bloquée.
 
 L'analyse (`corps`, `echecs_suite`, `echecs_check`, `lire_marqueur`, `dernier_resultat`) est pure : elle se teste
@@ -41,6 +42,9 @@ MARQUEUR = re.compile(r"<!-- suite-main (\{.*?\}) -->", re.S)
 DELAI_GH = 20
 FICHIER_VERT = "roadmap-check-vert"
 GARDE_VERT = 20
+# La suite verte par dossier du plugin (#717) : une empreinte `git rev-parse <sha>:plugins/roadmap` par ligne,
+# du plus ancien au plus récent, 20 au plus ; release.py ne publie qu'un dossier du plugin ainsi inscrit.
+FICHIER_SUITE = "roadmap-suite-verte"
 # Sorties de tools/rejouer_delais.py (vrais échecs « tests/x :: test », rejeu encore rouge) et de release.py check
 # (« - plugins/…/test_x.py : test en échec … »).
 VRAI_ECHEC = re.compile(r"^\s+(tests/\S+\.test\.tsx?) :: ")
@@ -281,10 +285,35 @@ def resultat(depot, sha=None, issue=None, run=None):
 
 
 def marquer(depot, d, run=None):
-    """Inscrit l'arbre vert du résultat à l'empreinte de release.py si c'est celui de HEAD, worktree propre.
-    Rend le texte de ce qui a été fait."""
+    """Inscrit le résultat vert : d'abord l'empreinte du dossier du plugin au sha testé (roadmap-suite-verte,
+    sans condition sur HEAD ni sur le worktree, #717), puis l'arbre vert à l'empreinte de release.py si c'est
+    celui de HEAD, worktree propre. Rend le texte de ce qui a été fait."""
     if d.get("etat") != "verte":
         return "rien inscrit : la suite n'est pas verte"
+    prefixe = ""
+    if d.get("sha"):
+        try:
+            cle = git(depot, "rev-parse", "%s:plugins/roadmap" % d["sha"], run=run)
+            chemin = os.path.join(git(depot, "rev-parse", "--path-format=absolute", "--git-common-dir", run=run),
+                                  FICHIER_SUITE)
+            try:
+                with open(chemin, encoding="utf-8") as f:
+                    cles = [l.strip() for l in f if l.strip()]
+            except OSError:
+                cles = []
+            cles = [c for c in cles if c != cle] + [cle]
+            tmp = "%s.%d.tmp" % (chemin, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write("\n".join(cles[-GARDE_VERT:]) + "\n")
+            os.replace(tmp, chemin)
+            prefixe = "suite inscrite verte pour le plugin %s ; " % cle[:7]
+        except ErreurDepot:
+            prefixe = "suite pas inscrite : commit %s introuvable ici (ou sans plugins/roadmap) ; " % str(d["sha"])[:7]
+    return prefixe + _marquer_arbre(depot, d, run)
+
+
+def _marquer_arbre(depot, d, run=None):
+    """L'inscription de l'arbre à roadmap-check-vert, avec ses refus (d est vert)."""
     arbre = git(depot, "rev-parse", "HEAD^{tree}", run=run)
     if d.get("arbre") != arbre:
         return "rien inscrit : l'arbre testé (%s) n'est pas celui de HEAD (%s)" % (str(d.get("arbre"))[:7], arbre[:7])

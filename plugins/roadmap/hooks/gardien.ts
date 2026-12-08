@@ -40,6 +40,19 @@ export function gardienOf(rows: readonly unknown[], maestroId: string): string |
 }
 
 /**
+ * À qui écrit le relais (#716), dans l'ordre : le gardien ouvert de ce Maestro, puis Maestro s'il est ouvert. Une rangée
+ * archivée, ou sans `isArchived`, ne compte pas ; personne : liste vide.
+ */
+export function relayTarget(rows: readonly unknown[], maestroId: string): { id: string; role: 'gardien' | 'maestro' }[] {
+  const gardien = gardienOf(rows, maestroId)
+  const maestro = rows.some(raw => {
+    const r = raw as { sessionId?: unknown; isArchived?: unknown } | null
+    return r?.sessionId === maestroId && r.isArchived === false
+  })
+  return [...(gardien !== undefined ? [{ id: gardien, role: 'gardien' as const }] : []), ...(maestro ? [{ id: maestroId, role: 'maestro' as const }] : [])]
+}
+
+/**
  * Le premier gardien ouvert dont le `cwd` est dans le dossier du projet (un des préfixes de `match`), quel que soit le
  * Maestro qui l'a lancé (#577). Une rangée sans `isArchived` ou sans `cwd` ne compte pas.
  */

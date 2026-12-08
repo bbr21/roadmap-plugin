@@ -994,7 +994,11 @@ The merge itself:
   `python3 "<skill folder>/scripts/suite_cloud.py" lire <main folder> --marquer` (code 0 green, 1 red, 3 no result
   yet, 4 blocked). Green: `--marquer` writes the tested tree to `release.py`'s green fingerprint when it is the main
   folder's HEAD, so `release.py release` publishes without rerunning its tests (a commit pushed since: the tree
-  differs and `release.py` tests again, on the Mac). Red: the bisection above, `serie_main.py … --cloud`. Blocked
+  differs and `release.py` tests again, on the Mac). It also writes the tested commit's plugin folder to
+  `roadmap-suite-verte` (#717): `release.py release` refuses a plugin folder that has no green whole suite there, so
+  one suite per series is enough as long as the plugin folder has not changed since (roadmap commits do not count);
+  a green `rejouer_delais.py` on the Mac writes it too. Publishing without it takes `--sans-suite "<reason>"`, written
+  in the version's history: only for an urgent fix, and say so to BBR. Red: the bisection above, `serie_main.py … --cloud`. Blocked
   (no `claude`, network, quota) or a card refused for want of a cloud target: run the suite on the Mac's queue as
   before. The cloud session archives like any other; it has no PR and no line.
 - **How to publish** (#410, #446): the way the project's `CLAUDE.md` gives (« Finir un chantier »). In

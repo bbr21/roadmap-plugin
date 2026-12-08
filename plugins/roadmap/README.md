@@ -269,7 +269,8 @@ worktree) ; Bertrand clique Start une fois. Gardien ouvert, lui seul relit, fusi
 fois, publie et clôt les lignes ; Maestro garde la conversation, les lignes et les lancements, et
 reçoit une ligne par livraison (« #N livrée X.Y.Z : ce qui change »). Les « prête à fusionner » des
 sessions et le réveil cloud (#496) vont au gardien ; sans gardien ouvert, ou muet depuis 3 minutes
-pour le réveil cloud, ils reviennent à Maestro, qui livre comme avant. En projet sans code, le gardien
+pour le réveil cloud, ils reviennent à Maestro, qui livre comme avant ; les deux mis en pause par l'app
+depuis 5 minutes, une autre session éveillée du Mac, même d'un autre projet, lit les PR et leur écrit (#716). En projet sans code, le gardien
 se lance à la demande et tient le suivi (relances, échéances, preuve avant clôture, point du jour).
 
 **Maestro et le gardien restent ouverts** (#617) : leur panneau les épingle dans la barre latérale, ce qui les
@@ -908,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.342.0 (2026-12-08)** : maestro, publication : une session éveillée du Mac relaie au gardien les PR cloud prêtes quand Maestro et le gardien dorment (#716) ; release.py refuse une version sans suite entière verte, sauf --sans-suite (#717)
 - **0.341.0 (2026-12-07)** : publication, tests : un délai dépassé dans un test Python se rejoue seul, la file des tests tient sous charge, test_doctor.py deux fois plus court (#613)
 - **0.340.0 (2026-12-07)** : maestro, cadrage : le garde du cadrage lit aussi la ligne « Cadrage : » que l'app a reformulée en réflexion, et une ligne dite par echo (#714)
 - **0.339.0 (2026-12-07)** : maestro : la bande de Maestro se masque d'un clic sur son chevron ; masquée, une languette « Maestro · N » et ses alertes la rouvrent, l'état gardé au rechargement (#713)

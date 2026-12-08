@@ -15,6 +15,9 @@ export const CLOUD_WAKE_EVERY_MS = 60_000
 /** Derrière un gardien (#528), Maestro ne relit les PR que si le gardien n'a rien lu depuis ce délai : il a repris. */
 export const CLOUD_WAKE_TAKEOVER_MS = 180_000
 
+/** Sans lecture de personne depuis ce délai, une session éveillée du Mac, quel que soit son projet, relaie (#716). */
+export const CLOUD_RELAY_MS = 300_000
+
 /** Qui lit le réveil cloud : Maestro, ou son gardien (#528). */
 export type WakeRole = 'maestro' | 'gardien'
 
@@ -104,19 +107,19 @@ export function firstSentence(body: unknown): string {
   return ''
 }
 
-/** L'état gardé au store : la dernière lecture et, par PR, la date du dernier commentaire de l'auteur déjà vu. */
-export type CloudWakeState = { at: number; seen: Record<string, string>; by?: WakeRole }
+/** L'état gardé au store : la dernière lecture (`token` : la session qui relaie, #716) et, par PR, la date du dernier commentaire de l'auteur déjà vu. */
+export type CloudWakeState = { at: number; seen: Record<string, string>; by?: WakeRole | 'relais'; token?: string }
 
 /** L'état d'un projet dans le store (`{ [racine]: état }`), mal formé : `{ at: 0, seen: {} }`. */
 export function wakeStateOf(stored: unknown, root: string): CloudWakeState {
   const one = stored && typeof stored === 'object' ? (stored as Record<string, unknown>)[root] : undefined
-  const o = one as { at?: unknown; seen?: unknown; by?: unknown } | null | undefined
+  const o = one as { at?: unknown; seen?: unknown; by?: unknown; token?: unknown } | null | undefined
   if (!o || typeof o.at !== 'number' || !o.seen || typeof o.seen !== 'object' || Array.isArray(o.seen)) {
     return { at: 0, seen: {} }
   }
   const seen: Record<string, string> = {}
   for (const [k, v] of Object.entries(o.seen as Record<string, unknown>)) if (typeof v === 'string') seen[k] = v
-  return { at: o.at, seen, ...(o.by === 'maestro' || o.by === 'gardien' ? { by: o.by } : {}) }
+  return { at: o.at, seen, ...(o.by === 'maestro' || o.by === 'gardien' || o.by === 'relais' ? { by: o.by } : {}), ...(typeof o.token === 'string' ? { token: o.token } : {}) }
 }
 
 /**
@@ -128,6 +131,26 @@ export function cloudWakeDue(state: CloudWakeState, now: number, role: WakeRole)
   if (now < state.at) return true
   const wait = role === 'maestro' && state.by === 'gardien' ? CLOUD_WAKE_TAKEOVER_MS : CLOUD_WAKE_EVERY_MS
   return now - state.at >= wait
+}
+
+/**
+ * Le projet à relayer (#716) : celui de `cloud-wake` lu il y a le plus longtemps, depuis `CLOUD_RELAY_MS` au moins.
+ * `mine` : le projet dont cette session est Maestro ou gardien, qu'elle lit déjà. Un projet jamais lu ne compte pas.
+ */
+export function relayRoot(stored: unknown, now: number, mine?: string): string | undefined {
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return undefined
+  let found: { root: string; at: number } | undefined
+  for (const root of Object.keys(stored)) {
+    const { at } = wakeStateOf(stored, root)
+    if (root === mine || at <= 0 || now - at < CLOUD_RELAY_MS) continue
+    if (!found || at < found.at) found = { root, at }
+  }
+  return found?.root
+}
+
+/** Le message du relais (#716) : le réveil du rôle qui le reçoit, plus sa provenance ; jamais le texte d'un commentaire. */
+export function relayPrompt(events: readonly WakeEvent[], role: WakeRole, maestroId?: string): string {
+  return `${wakePrompt(events, role, maestroId)}\nRelayé par le panneau d'une autre session du Mac (#716) : ni Maestro ni son gardien n'avaient lu les PR depuis plus de cinq minutes.`
 }
 
 export type WakeEvent = { id: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[] }

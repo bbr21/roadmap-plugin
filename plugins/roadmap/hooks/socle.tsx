@@ -97,10 +97,12 @@ import {
   cloudWakeDue,
   cloudWakes,
   readyPrs,
+  relayPrompt,
+  relayRoot,
   wakePrompt,
   wakeStateOf,
 } from './reveil-cloud'
-import type { WakeEvent, WakeRole } from './reveil-cloud'
+import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
@@ -124,7 +126,7 @@ import {
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
-import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, withoutGardien } from './gardien'
+import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
@@ -7238,6 +7240,8 @@ async function poll($: EngineInterface): Promise<void> {
     await checkCloudWatches($)
     // #496 : le réveil de Maestro par le dernier commentaire d'une PR cloud (il ne lève jamais).
     await checkCloudWake($)
+    // #716 : le relais des projets dont Maestro et le gardien dorment ; pas attendu, l'envoi peut demander un accord.
+    void checkCloudRelay($)
     // #581 : le rappel de Maestro tant qu'une mission cloud n'a pas de fin lue (il ne lève jamais).
     await checkMissionWake($)
     // #675 : les messages de cette session classés « undelivered », renvoyés une fois s'ils n'ont laissé aucune trace (il ne lève jamais).
@@ -8167,6 +8171,97 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // un regard raté : la minute suivante réessaie
   } finally {
     cloudWaking = false
+  }
+}
+
+// --- Le relais des PR cloud (#716) ------------------------------------------------------------------------------------
+// L'app met Maestro et son gardien en pause ensemble, et leur minuterie s'arrête : une PR prête attendait des heures.
+// Toute session éveillée du Mac, quel que soit son projet (BBR, 2026-12-08), regarde une fois par minute la clé
+// `cloud-wake` ; un projet que personne n'a lu depuis `CLOUD_RELAY_MS` est pris (`at`, `token`), ses PR lues, et le
+// réveil part en message à son gardien, sinon à son Maestro, trouvés par l'annuaire (#683) : un message relance une
+// session en pause (#675). La PR n'est marquée vue qu'une fois le message parti.
+
+/** Le prochain regard de cette session ; 0 : au premier pas, il se pose une minute plus loin. */
+let relayNextAt = 0
+let relaying = false
+/** Après un envoi refusé, cette session se tait : une autre relaiera, et l'app ne redemande pas sans cesse l'accord. */
+const RELAY_REFUSED_MS = 3_600_000
+
+/** La source d'un autre projet, par son inscription à l'annuaire ; sans `roadmap.json`, `roadmap-perso.json`, sinon son dossier. */
+async function relaySource($: EngineInterface, entry: ProjectEntry): Promise<Source> {
+  const perso = await readPerso($)
+  const declared = parseProjectConfigSafe(await readOr($, `${entry.dossier}/.claude/roadmap.json`), entry.dossier, { name: entry.nom, me: perso.me })
+  return declared ?? perso.sources.find(s => (s.root ?? s.dir) === entry.dossier) ?? { name: entry.nom, me: perso.me, match: [entry.dossier], dir: entry.roadmap, subjects: [] }
+}
+
+/** Un pas de la minuterie : une fois par minute au plus, un projet que personne ne lit (il ne lève jamais). */
+async function checkCloudRelay($: EngineInterface): Promise<void> {
+  if (relaying || ownSession?.id === undefined) return
+  relaying = true
+  try {
+    const now = await $.clock.now()
+    if (relayNextAt === 0) relayNextAt = now + CLOUD_WAKE_EVERY_MS
+    // Une horloge revenue en arrière (veille, réglage) ne fige pas la garde.
+    if (now < relayNextAt && relayNextAt - now <= RELAY_REFUSED_MS) return
+    relayNextAt = now + CLOUD_WAKE_EVERY_MS
+    if (await inCloud($)) return
+    const me = ownSession.id
+    const reads = knownSource && ((await isMaestroHere($)) || isGardienSession(ownSession.title))
+    const stored = await storeGet($, CLOUD_WAKE_KEY)
+    const root = relayRoot(stored, now, reads && knownSource ? (knownSource.root ?? knownSource.dir) : undefined)
+    if (root === undefined) return
+    const save = async (state: CloudWakeState) => {
+      const all = await storeGet($, CLOUD_WAKE_KEY)
+      await storeSet($, CLOUD_WAKE_KEY, { ...(all as Record<string, unknown>), [root]: state } as unknown as StoreValue)
+    }
+    const before = wakeStateOf(stored, root)
+    await save({ at: now, seen: before.seen, by: 'relais', token: me })
+    // Ma prise tient-elle encore ? Une autre session, ou le gardien revenu, a pu la reprendre.
+    const mine = async () => {
+      const s = wakeStateOf(await storeGet($, CLOUD_WAKE_KEY), root)
+      return s.at === now && s.token === me
+    }
+    const directory = await directoryDir($)
+    if (!directory) return
+    const dir = `${directory}/${projectKey(root.replace(/\/+$/, ''))}`
+    const entry = parseEntry(await readOr($, `${dir}/projet.json`))
+    const maestro = parseMaestroEntry(await readOr($, `${dir}/maestro.json`))
+    if (!entry || !maestro) return
+    const targets = relayTarget((await readListRows($)).rows, maestro.session).filter(t => t.id !== me)
+    if (targets.length === 0) return
+    const source = await relaySource($, entry)
+    const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
+    if (typeof tasks === 'string') return
+    const repo = await cloudRepoOf($, root, projectSettings(source).depot)
+    if (!repo || !(await mine())) return
+    const prs = await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS])
+    if (prs === undefined) return
+    const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+    const woke = cloudWakes(tasks, prs, before.seen, now, held)
+    if (!(await mine())) return
+    if (woke.events.length > 0) {
+      let told = false
+      for (const t of targets) {
+        const ran = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: t.id, message: relayPrompt(woke.events, t.role, maestro.session) }).catch(() => undefined)
+        // Un refus ne lève pas (Pièges) : refusé ou en erreur, rien n'est parti.
+        if (ran && ran.deny === undefined && !ran.isError) {
+          told = true
+          break
+        }
+      }
+      if (!told) {
+        relayNextAt = now + RELAY_REFUSED_MS
+        return
+      }
+    }
+    if (woke.events.length === 0 && Object.entries(woke.seen).every(([n, at]) => before.seen[n] === at)) return
+    // Envoyé : vu, même si l'envoi a attendu et qu'une autre lecture a pris la suite.
+    const after = wakeStateOf(await storeGet($, CLOUD_WAKE_KEY), root)
+    await save({ ...after, seen: { ...after.seen, ...woke.seen } })
+  } catch {
+    // un regard raté : le suivant réessaie
+  } finally {
+    relaying = false
   }
 }
 
