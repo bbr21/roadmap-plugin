@@ -53,7 +53,7 @@ import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { BEFORE_KEY, NATIVE_KEY, keepBefore, keepNative } from './cartes'
 import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
-import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, lostMailStep, lostMailText, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
+import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, lostMailStep, lostMailText, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
 import {
   CARD_DEADLINE_MS,
@@ -96,6 +96,7 @@ import {
   cloudWakeAdopts,
   cloudWakeDue,
   cloudWakes,
+  mergeRepoPrs,
   readyPrs,
   relayPrompt,
   relayRoot,
@@ -103,6 +104,7 @@ import {
   wakeStateOf,
 } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
+import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
@@ -7251,6 +7253,8 @@ async function poll($: EngineInterface): Promise<void> {
     await checkCloudWatches($)
     // #496 : le réveil de Maestro par le dernier commentaire d'une PR cloud (il ne lève jamais).
     await checkCloudWake($)
+    // #723 : la reprise d'une PR que cette session tient encore, sa ligne ouverte (il ne lève jamais).
+    await checkHoldResume($)
     // #716 : le relais des projets dont Maestro et le gardien dorment ; pas attendu, l'envoi peut demander un accord.
     void checkCloudRelay($)
     // #581 : le rappel de Maestro tant qu'une mission cloud n'a pas de fin lue (il ne lève jamais).
@@ -7768,7 +7772,7 @@ let remindReadAt = 0
 /** #621 : l'instant du premier passage de `checkCloudWake` dans ce chargement : le premier rappel attend 10 min depuis lui. */
 let remindLoadedAt = 0
 /** #621 : les PR prêtes et rattachées à la dernière lecture du rappel : une prête qui n'y était pas se redit tout de suite. */
-let remindKnown: Set<number> | undefined
+let remindKnown: Set<string> | undefined
 let cloudWaking = false
 /** Les marques Maestro, relues au plus une fois par minute (temps réel) : la minuterie de 3 s ne lit pas le store. */
 let cloudWakeMarks: { at: number; ids: Record<string, number> } | undefined
@@ -8036,6 +8040,26 @@ export async function noteLostMail($: EngineInterface, resultText: string, body:
   return lostMailText('track', mail)
 }
 
+/**
+ * Un envoi du Mac vers une session cloud (#720) : sa PR ouverte, lue dans les PR du projet déjà gardées 60 s
+ * (`readCloudPrs`), et le dépôt où la commenter. Inconnue (pas de roadmap, pas de `gh`, PR pas encore ouverte) : rien,
+ * et le message part avec un rappel. Jamais d'exception.
+ */
+export async function cloudMailRoute($: EngineInterface, session: string): Promise<{ pr: number; repo: string } | undefined> {
+  try {
+    const source = await sourceNow($)
+    if (!source) return undefined
+    const root = source.root ?? source.dir
+    const depot = projectSettings(source).depot
+    const pr = cloudMailPr(await readCloudPrs($, root, depot), session)
+    if (pr === undefined) return undefined
+    const repo = await cloudRepoOf($, root, depot)
+    return repo === undefined ? undefined : { pr, repo }
+  } catch {
+    return undefined
+  }
+}
+
 /** Ce que montre le destinataire : sa fiche (dossier, tour en cours) et ses transcripts depuis l'envoi. */
 async function probeLostMail($: EngineInterface, mail: LostMail, home: string): Promise<LostMailProbe | undefined> {
   const ran = await sessionCall($, { tool: GET_SESSION_TOOL, session_id: mail.to })
@@ -8158,7 +8182,9 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // bande), jamais sur ce que la bande a déjà lu : chez un gardien ou une session sans bande récente, la mémoire
     // manquait et la PR d'une tâche non prise ne réveillait personne. L'ordre des conditions garde le budget : avec une
     // ligne cloud prise, rien n'est lu ici.
-    if (!tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) {
+    // #722 : avec des dépôts suivis (`depots`), la garde ne lit pas la bande, qui ne connaît que le principal : une PR
+    // de cowork-plugins rattachée par son seul titre (#695) ne réveillait personne ; la lecture se fait plus bas.
+    if (!projectSettings(source).depots?.length && !tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) {
       const known = await readCloudPrs($, root, projectSettings(source).depot)
       if (!cloudWakeAdopts(tasks, known, now)) return
     }
@@ -8172,10 +8198,9 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     if (!due && !remind) return
     const all = (o: unknown) => (typeof o === 'object' && o !== null && !Array.isArray(o) ? { ...(o as Record<string, unknown>) } : {})
     if (due) await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role } } as unknown as StoreValue)
-    const repo = await cloudRepoOf($, root, projectSettings(source).depot)
-    if (!repo) return
-    const prs = await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS])
-    if (prs === undefined) return
+    const read = await readOpenCloudPrs($, root, projectSettings(source))
+    if (read === undefined) return
+    const { prs, main: repo } = read
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     let events: WakeEvent[] = []
     let onSent: (() => Promise<void>) | undefined
@@ -8185,7 +8210,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
         try {
-          await runGh($, ['api', '-X', 'POST', `repos/${repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id)}`])
+          await runGh($, ['api', '-X', 'POST', `repos/${m.repo ?? repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id)}`])
         } catch {
           // un rappel raté : la minute suivante réessaie
         }
@@ -8210,13 +8235,72 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       remindKnown = readyPrs(tasks, prs, now, held)
     }
     if (events.length === 0 && reminders.length === 0) return
-    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders), onSent)
+    // #723 : chaque prête dit qui la tient ; chez Maestro, un gardien ouvert lui fait écrire la prête au gardien au lieu
+    // de la fusionner. La liste des sessions ne se lit qu'ici, quand un réveil part.
+    const gardienOpen = await gardienOpenFor($, role)
+    const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
+    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders, { prises, gardienOpen }), onSent)
     // Le panneau se redessine et envoie le réveil.
     await update($, liveVersionAtom, v => v + 1)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
     cloudWaking = false
+  }
+}
+
+// --- La reprise d'une PR tenue (#723) ---------------------------------------------------------------------------------
+// Le 07/12, l'app a été quittée entre la fusion de la PR 256 et sa publication, et le gardien n'a pas repris seul. Une
+// fois par minute, chez Maestro ou son gardien, une prise de cette session dont la tâche est encore ouverte et dont la
+// dernière étape date de plus de `RESUME_MS` lui revient en message : « Reprends #N … », une fois par prise et par
+// étape dans ce chargement du panneau (un chargement neuf, après un redémarrage de l'app, la redit).
+
+/** Un gardien est-il ouvert pour ce rôle (#723) : toujours chez le gardien ; chez Maestro, d'après la liste des sessions. */
+async function gardienOpenFor($: EngineInterface, role: WakeRole): Promise<boolean> {
+  if (role === 'gardien') return true
+  try {
+    const id = (await readOwnSession($)).id
+    return id !== undefined && gardienOf((await readListRows($)).rows, id) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** Les prises déjà redites dans ce chargement : `<pr>:<étape>`. */
+const resumeTold = new Set<string>()
+let resumeNextAt = 0
+let resuming = false
+
+async function checkHoldResume($: EngineInterface): Promise<void> {
+  if (resuming || !knownSource || !ownSession) return
+  resuming = true
+  try {
+    const maestro = await isMaestroHere($)
+    const gardienFor = maestro ? undefined : await gardienHere($)
+    const role: WakeRole | undefined = gardienFor !== undefined ? 'gardien' : maestro ? 'maestro' : undefined
+    if (role === undefined) return
+    const now = await $.clock.now()
+    if (now < resumeNextAt && resumeNextAt - now <= CLOUD_WAKE_EVERY_MS) return
+    resumeNextAt = now + CLOUD_WAKE_EVERY_MS
+    // Un envoi attend déjà (le réveil cloud de cette minute) : la minute suivante redira la reprise.
+    if (wakeOutbox !== undefined || launchOutbox !== undefined) return
+    const source = knownSource
+    const root = source.root ?? source.dir
+    const all = await loadPrises($, root)
+    if (Object.keys(all).length === 0) return
+    const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
+    if (typeof tasks === 'string') return
+    const prises = livePrises(all, openTaskIds(tasks))
+    const due = resumeDue(prises, role, now, resumeTold)
+    if (due.length === 0) return
+    for (const d of due) resumeTold.add(d.key)
+    const gardienOpen = await gardienOpenFor($, role)
+    queueWake($, wakePrompt([], role, gardienFor, [], { prises, gardienOpen, resume: due.map(d => d.line) }))
+    await update($, liveVersionAtom, v => v + 1)
+  } catch {
+    // un regard raté : la minute suivante réessaie
+  } finally {
+    resuming = false
   }
 }
 
@@ -8278,9 +8362,8 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     const source = await relaySource($, entry)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return
-    const repo = await cloudRepoOf($, root, projectSettings(source).depot)
-    if (!repo || !(await mine())) return
-    const prs = await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS])
+    if (!(await mine())) return
+    const prs = (await readOpenCloudPrs($, root, projectSettings(source)))?.prs
     if (prs === undefined) return
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const woke = cloudWakes(tasks, prs, before.seen, now, held)
@@ -9880,6 +9963,29 @@ async function cloudRepoOf($: EngineInterface, root: string, depot?: string): Pr
   }
 }
 
+/** #722 : `owner/repo` du dépôt principal (`cloudRepoOf`) suivi des `depots` du projet, sans doublon (casse ignorée) ; `[]` sans dépôt principal. */
+async function cloudReposOf($: EngineInterface, root: string, depot?: string, depots?: readonly string[]): Promise<string[]> {
+  const main = await cloudRepoOf($, root, depot)
+  if (!main) return []
+  const out = [main]
+  for (const d of depots ?? []) if (!out.some(o => o.toLowerCase() === d.toLowerCase())) out.push(d)
+  return out
+}
+
+/**
+ * #722 : les PR ouvertes du dépôt principal et de chaque dépôt de `depots`, en une liste (`mergeRepoPrs`), pour le
+ * réveil de Maestro et son relais. `undefined` : pas de dépôt, ou le principal illisible.
+ */
+async function readOpenCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }): Promise<{ prs: unknown[]; main: string } | undefined> {
+  const repos = await cloudReposOf($, root, settings.depot, settings.depots)
+  if (repos.length === 0) return undefined
+  const lists = await Promise.all(
+    repos.map(async repo => ({ repo, prs: await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS]) })),
+  )
+  const prs = mergeRepoPrs(lists)
+  return prs === undefined ? undefined : { prs, main: repos[0] }
+}
+
 /** `gh pr list` du dépôt d'origine de `root` ; `undefined` si `git` ou `gh` manquent, ne sont pas connectés ou lèvent. */
 async function runCloudGh($: EngineInterface, root: string, depot?: string): Promise<unknown> {
   const repo = await cloudRepoOf($, root, depot)
@@ -10035,6 +10141,80 @@ export const cloudQuietWord = (t: { cloud?: CloudPr; mission?: BrandTask['missio
 
 /** Le fichier des missions d'un projet, relu seulement quand sa date ou sa taille change (#337), comme `loadParsed`. */
 const missionsKept = new Map<string, { path?: string; stamp?: string; missions: Record<string, MissionEntry> }>()
+
+/** Le fichier des prises de PR d'un projet (#723), relu seulement quand sa date ou sa taille change, comme `loadMissions`. */
+const prisesKept = new Map<string, { path?: string; stamp?: string; prises: Record<string, PrHold> }>()
+
+/**
+ * Les prises de PR du dossier principal (#723) : `.git/roadmap-prises-pr.json`, sinon `.claude/`, écrit par
+ * `prise_pr.py` de la skill maestro. Absent ou illisible : aucune prise, jamais d'exception.
+ */
+export async function loadPrises($: EngineInterface, root: string): Promise<Record<string, PrHold>> {
+  let kept = prisesKept.get(root)
+  if (kept?.path === undefined) {
+    const isDir = async (path: string): Promise<boolean> => {
+      try {
+        return (await $.fs.stat(path)).kind === 'dir'
+      } catch {
+        return false
+      }
+    }
+    const dir = (await isDir(`${root}/.git`)) ? '.git' : (await isDir(`${root}/.claude`)) ? '.claude' : undefined
+    kept = { ...(dir ? { path: `${root}/${dir}/${PRISES_PR_FILE}` } : {}), prises: {} }
+    prisesKept.set(root, kept)
+  }
+  if (kept.path === undefined) return {}
+  let stamp: string | undefined
+  try {
+    const st = await statOnce($, kept.path)
+    stamp = `${st.mtimeMs}:${st.size}`
+  } catch {
+    stamp = undefined
+  }
+  if (stamp === undefined) {
+    kept.stamp = undefined
+    kept.prises = {}
+  } else if (kept.stamp !== stamp) {
+    kept.stamp = stamp
+    kept.prises = parsePrises((await readOr($, kept.path)) ?? '')
+  }
+  return kept.prises
+}
+
+/** Les numéros des tâches ouvertes : une prise dont la tâche est close ne compte plus (#723). */
+function openTaskIds(tasks: readonly Task[]): Set<string> {
+  return new Set(tasks.flatMap(t => (!t.done && typeof t.id === 'string' ? [t.id] : [])))
+}
+
+/**
+ * La garde de la fusion (#723) : chez Maestro ou son gardien, `gh pr merge N` d'une PR tenue par l'autre (encore
+ * ouvert), ou que personne ne tient quand un gardien est ouvert, est refusée, avec la commande qui la prend. Une
+ * session de tâche, ou Maestro sans gardien ouvert, passe. Une lecture qui échoue laisse passer : la garde ne bloque
+ * pas une fusion sur une panne.
+ */
+export async function mergeHoldGuard($: EngineInterface, command: unknown): Promise<string | undefined> {
+  const prs = prMergeNumbers(command)
+  if (prs.length === 0) return undefined
+  try {
+    const own = await readOwnSession($)
+    const maestroId = isGardienSession(own.title) && typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined
+    const me: HoldRole | undefined = maestroId !== undefined ? 'gardien' : (await maestroHere($)) ? 'maestro' : undefined
+    if (me === undefined) return undefined
+    const rows = (await readListRows($)).rows
+    const gardienOpen = me === 'gardien' || (own.id !== undefined && gardienOf(rows, own.id) !== undefined)
+    if (me === 'maestro' && !gardienOpen) return undefined
+    const otherOpen = me === 'maestro' ? gardienOpen : relayTarget(rows, maestroId as string).some(t => t.role === 'maestro')
+    const source = await sourceNow($)
+    if (!source) return undefined
+    const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
+    if (typeof tasks === 'string') return undefined
+    const root = source.root ?? source.dir
+    const prises = livePrises(await loadPrises($, root), openTaskIds(tasks))
+    return mergeHoldRefusal({ prs, me, prises, otherOpen, gardienOpen, script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Les missions du fichier de Maestro (#469) : `.git/roadmap-missions.json`, sinon `.claude/` (le dossier de cache de la

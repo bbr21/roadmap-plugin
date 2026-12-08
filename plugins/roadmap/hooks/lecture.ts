@@ -161,6 +161,8 @@ export type Source = {
   sessions?: Sessions
   /** `depot` (#444) : le dépôt GitHub du code (`owner/repo`) quand la roadmap vit hors de lui ; sans, l'origine git du dossier. */
   depot?: string
+  /** `depots` (#722) : d'autres dépôts GitHub du code, lus en plus de `depot` pour le réveil de Maestro par les PR cloud. */
+  depots?: string[]
   /** `cloud` (#476) : `missions` fait du ▶ Cloud du panneau une carte de mission, sans branche ni PR. */
   cloud?: CloudMode
   /** `a_preuve` (#277) : les `ref:` des coquilles dont les étapes de semaine attendent la preuve, sans report. */
@@ -247,6 +249,8 @@ export type ProjectSettings = {
   sessions: Sessions
   /** `depot` (#444) : le dépôt GitHub du code quand la roadmap vit hors de lui ; absent : l'origine git du dossier. */
   depot?: string
+  /** `depots` (#722) : d'autres dépôts GitHub du code, lus en plus de `depot` pour le réveil de Maestro par les PR cloud. */
+  depots?: string[]
   /** `cloud` (#476) : `missions` pour un projet dont le Cloud lance des missions (sans code) ; absent sinon. */
   cloud?: CloudMode
   /** `a_preuve` (#277) : les coquilles dont les étapes ne passent pas seules à la semaine suivante ; aucune par défaut. */
@@ -315,6 +319,7 @@ export function projectSettings(source: Source): ProjectSettings {
     sessions: source.sessions ?? 'mac', // #408
     // #444 : relu ici aussi, car une entrée de roadmap-perso.json arrive brute.
     ...(depotOf(source.depot) ? { depot: depotOf(source.depot) } : {}),
+    ...(depotsOf(source.depots) ? { depots: depotsOf(source.depots) } : {}),
     ...(source.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
     aPreuve: source.aPreuve ?? [],
   }
@@ -3958,6 +3963,20 @@ export function depotOf(value: unknown): string | undefined {
   const v = value.trim()
   if (/^[A-Za-z0-9][A-Za-z0-9_.-]*\/[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v)) return v.replace(/\.git$/, '')
   return githubRepoOf(v)
+}
+
+/**
+ * #722 : les dépôts que nomme `depots` de roadmap.json, en plus de `depot` : chaque entrée passe par `depotOf`, une
+ * entrée illisible est ignorée, un doublon (casse ignorée) aussi. `undefined` : pas une liste, ou rien de lisible.
+ */
+export function depotsOf(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const out: string[] = []
+  for (const v of value) {
+    const r = depotOf(v)
+    if (r !== undefined && !out.some(o => o.toLowerCase() === r.toLowerCase())) out.push(r)
+  }
+  return out.length > 0 ? out : undefined
 }
 
 /** « Bertrand, BBR » → ['Bertrand', 'BBR']. */

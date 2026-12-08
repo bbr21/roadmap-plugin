@@ -1,0 +1,190 @@
+// Qui tient la PR (#723, trou 8 de l'audit du gardien #592) : Maestro et son gardien ne fusionnent pas la même PR.
+// `prise_pr.py` (skill maestro) écrit `.git/roadmap-prises-pr.json` dans le dossier principal ; ce module le lit.
+// Fonctions pures, sans appel au moteur : le garde `gh pr merge`, les lignes du réveil et la reprise passent par
+// elles. Il n'importe rien (des types seulement) : `reveil-cloud.ts` l'importe, jamais l'inverse.
+
+export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
+
+export type HoldRole = 'gardien' | 'maestro'
+export type HoldStep = 'prise' | 'fusionnee' | 'publiee'
+export type PrHold = { id: string; par: HoldRole; depuis: string; etape: HoldStep; maj: string; reprise?: HoldRole }
+
+/** Une prise sans nouvelle étape depuis ce délai se redit à sa tenante (« Reprends »). */
+export const RESUME_MS = 20 * 60_000
+
+const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro'
+const isStep = (v: unknown): v is HoldStep => v === 'prise' || v === 'fusionnee' || v === 'publiee'
+const nameOf = (r: HoldRole): string => (r === 'gardien' ? 'le gardien' : 'Maestro')
+
+/** Le fichier des prises : `{ "prises": { "<pr>": {...} } }`. Illisible : `{}` ; une entrée invalide est sautée. */
+export function parsePrises(text: unknown): Record<string, PrHold> {
+  let data: unknown = text
+  if (typeof text === 'string') {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      return {}
+    }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return {}
+  const raw = (data as { prises?: unknown }).prises
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, PrHold> = {}
+  for (const [pr, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(pr) || !v || typeof v !== 'object') continue
+    const e = v as Record<string, unknown>
+    if (typeof e.id !== 'string' || !/^\d+$/.test(e.id)) continue
+    if (!isRole(e.par) || !isStep(e.etape)) continue
+    if (typeof e.depuis !== 'string') continue
+    if (e.maj !== undefined && typeof e.maj !== 'string') continue
+    const hold: PrHold = { id: e.id, par: e.par, depuis: e.depuis, etape: e.etape, maj: (e.maj as string | undefined) ?? e.depuis }
+    if (isRole(e.reprise)) hold.reprise = e.reprise
+    out[pr] = hold
+  }
+  return out
+}
+
+/** Les prises dont la tâche (`id`) est encore ouverte : une tâche close ne tient plus rien. */
+export function livePrises(prises: Record<string, PrHold>, openIds: ReadonlySet<string>): Record<string, PrHold> {
+  const out: Record<string, PrHold> = {}
+  for (const [pr, h] of Object.entries(prises)) if (openIds.has(h.id)) out[pr] = h
+  return out
+}
+
+/** Découpe une ligne shell en étapes (`;`, `&&`, `||`, `|`, `&`, fin de ligne hors guillemets), chacune en mots sans guillemets. */
+function shellSteps(command: string): string[][] {
+  const steps: string[][] = []
+  let words: string[] = []
+  let word = ''
+  let has = false
+  let quote = ''
+  const endWord = (): void => {
+    if (has) words.push(word)
+    word = ''
+    has = false
+  }
+  const endStep = (): void => {
+    endWord()
+    if (words.length) steps.push(words)
+    words = []
+  }
+  for (const c of command) {
+    if (quote) {
+      if (c === quote) quote = ''
+      else word += c
+    } else if (c === '"' || c === "'") {
+      quote = c
+      has = true
+    } else if (c === ';' || c === '&' || c === '|' || c === '\n' || c === '\r') endStep()
+    else if (/\s/.test(c)) endWord()
+    else {
+      word += c
+      has = true
+    }
+  }
+  endStep()
+  return steps
+}
+
+// Les options de `gh pr merge` qui prennent une valeur (sauf sous la forme `--opt=valeur`, un seul mot).
+const VALUE_OPTIONS = new Set(['--match-head-commit', '-R', '--repo', '-t', '--subject', '-b', '--body', '-F', '--body-file', '-A', '--author-email'])
+// Les options globales de `gh` qui peuvent précéder `pr` : `gh -R o/r pr merge 3` vise bien la PR 3.
+const GLOBAL_VALUE_OPTIONS = new Set(['-R', '--repo'])
+
+/** Les numéros de PR de chaque `gh pr merge` d'une ligne shell, sans doublon, dans l'ordre. Un nom de branche ne donne rien. */
+export function prMergeNumbers(command: unknown): number[] {
+  if (typeof command !== 'string') return []
+  const out: number[] = []
+  for (const words of shellSteps(command)) {
+    let i = 0
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++
+    if (i >= words.length || words[i].split('/').pop() !== 'gh') continue
+    i++
+    while (i < words.length && words[i].startsWith('-')) i += GLOBAL_VALUE_OPTIONS.has(words[i]) ? 2 : 1
+    if (words[i] !== 'pr' || words[i + 1] !== 'merge') continue
+    for (i += 2; i < words.length; i++) {
+      const w = words[i]
+      if (w.startsWith('-')) {
+        if (VALUE_OPTIONS.has(w)) i++
+        continue
+      }
+      const m = /^#?(\d+)$/.exec(w) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(w)
+      if (m) {
+        const n = Number(m[1])
+        if (n > 0 && !out.includes(n)) out.push(n)
+      }
+      break // le premier argument positionnel seul
+    }
+  }
+  return out
+}
+
+/**
+ * Le refus d'un `gh pr merge` quand la PR n'est pas tenue par la session qui fusionne (#723), ou `undefined`.
+ * `prises` est déjà filtrée par `livePrises`. Maestro sans gardien ouvert fusionne comme avant.
+ */
+export function mergeHoldRefusal(o: {
+  prs: readonly number[]
+  me: HoldRole
+  prises: Record<string, PrHold>
+  otherOpen: boolean
+  gardienOpen: boolean
+  script: string
+  dossier: string
+}): string | undefined {
+  if (o.me === 'maestro' && !o.gardienOpen) return undefined
+  const other: HoldRole = o.me === 'maestro' ? 'gardien' : 'maestro'
+  const take = (pr: number, id: string, reprendre: boolean): string =>
+    `python3 "${o.script}" prendre "${o.dossier}" --pr ${pr} --id ${id} --par ${o.me}${reprendre ? ' --reprendre' : ''}`
+  for (const pr of o.prs) {
+    const h = o.prises[String(pr)]
+    if (h && h.par === o.me) continue
+    if (h && o.otherOpen) {
+      const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
+      return `Refusé (#723) : la PR ${pr} (#${h.id}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+    }
+    if (h) {
+      return `Refusé (#723) : la PR ${pr} (#${h.id}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est fermé : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+    }
+    return `Refusé (#723) : prends d'abord la PR ${pr}, pour qu'une seule session la tienne : \`${take(pr, '<N>', false)}\` (N : le numéro de sa tâche), puis relance la fusion. Après elle, \`etape … fusionnee\` ; après la publication, \`publiee\` ; à la clôture, \`lacher\`.`
+  }
+  return undefined
+}
+
+/** Le suffixe d'une ligne de réveil « prête » : qui tient la PR. */
+export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRole, gardienOpen: boolean): string {
+  const h = prises[String(pr)]
+  if (h) {
+    const since = `depuis ${h.depuis} (étape ${h.etape})`
+    if (h.par === me) return ` ; tenue par toi ${since}`
+    // Chez Maestro, le gardien qui la tient est fermé : la PR lui revient, par une reprise notée.
+    if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé : reprends-la (prise_pr.py prendre --reprendre) avant de fusionner`
+    return ` ; tenue par ${nameOf(h.par)} ${since} : ne la fusionne pas`
+  }
+  if (me === 'maestro' && gardienOpen) return " ; libre : écris-la au gardien, ne la prends que s'il est fermé"
+  return ' ; libre : prends-la (prise_pr.py prendre) avant de fusionner'
+}
+
+/** Les prises de `me` sans nouvelle étape depuis `RESUME_MS`, pas encore redites (`told` : clés `${pr}:${etape}`), par numéro de PR. */
+export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: number, told: ReadonlySet<string>): { key: string; line: string }[] {
+  const out: { pr: number; key: string; line: string }[] = []
+  for (const [prKey, h] of Object.entries(prises)) {
+    if (h.par !== me) continue
+    const age = now - Date.parse(h.maj)
+    if (!Number.isFinite(age) || age < RESUME_MS) continue
+    const key = `${prKey}:${h.etape}`
+    if (told.has(key)) continue
+    const minutes = Math.floor(age / 60_000)
+    out.push({
+      pr: Number(prKey),
+      key,
+      line: `Reprends #${h.id} : PR ${prKey}, tenue par toi depuis ${h.depuis}, dernière étape « ${h.etape} » il y a ${minutes} min : finis-la avant le reste (fusion, publication, clôture, puis prise_pr.py lacher), ou lâche-la si elle n'est plus à toi.`,
+    })
+  }
+  return out.sort((a, b) => a.pr - b.pr).map(({ key, line }) => ({ key, line }))
+}
+
+/** L'en-tête du message de reprise. */
+export function resumeHead(): string {
+  return 'Reprise du panneau roadmap (#723) : tu tiens ces PR et leur ligne est encore ouverte.'
+}

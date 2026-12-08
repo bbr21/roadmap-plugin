@@ -145,3 +145,59 @@ export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'body', mail: L
       return `Renvoi du plugin roadmap (#675) : ce message d'une autre session n'a laissé aucune trace dans ton transcript (tu étais en pause). S'il t'est déjà arrivé, ignore ce double.\n\n${mail.body}`
   }
 }
+
+// ---------------------------------------------------------------- Le Mac vers une session cloud (#720)
+// Trou 4 de l'audit #592 : une session du Mac (Bypass) qui écrit à une session cloud (Accept edits) peut voir son
+// message retenu pour un accord, puis abandonné non lu après environ 5 min (envoi à #682, 2026-12-01). La voie sûre est
+// le commentaire de PR, que la session cloud suit. Le hook d'envoi (`register.tsx`) refuse le message direct quand la
+// PR de la session est connue, et le rappelle quand il passe faute de PR ; les modes de la personne ne changent pas.
+
+// Les marques de #721 (`reveil-cloud.ts`), redites ici sans import.
+const MAESTRO_MARK_TEXT = '<!-- roadmap:maestro -->'
+const GARDIEN_MARK_TEXT = '<!-- roadmap:gardien -->'
+
+/** La session cloud que vise un envoi (`to` de SendMessage, `session_id` de l'outil de l'app) : `session_…` ; sinon rien. */
+export function cloudMailTarget(call: unknown): string | undefined {
+  if (typeof call !== 'object' || call === null) return undefined
+  const { to, session_id } = call as { to?: unknown; session_id?: unknown }
+  const id = typeof session_id === 'string' ? session_id : typeof to === 'string' ? to : undefined
+  return id !== undefined && /^session_[A-Za-z0-9]+$/.test(id) ? id : undefined
+}
+
+/**
+ * La PR ouverte d'une session cloud, d'après les PR lues par le panneau (`readCloudPrs` : `session`, le lien
+ * `https://claude.ai/code/session_…` de son corps). La plus récente si plusieurs ; aucune : rien.
+ */
+export function cloudMailPr(prs: unknown, session: string): number | undefined {
+  if (!Array.isArray(prs)) return undefined
+  let found: number | undefined
+  for (const p of prs) {
+    if (typeof p !== 'object' || p === null) continue
+    const { number, state, session: link } = p as { number?: unknown; state?: unknown; session?: unknown }
+    if (typeof number !== 'number' || String(state).toUpperCase() !== 'OPEN' || typeof link !== 'string') continue
+    if (!link.endsWith(`/${session}`)) continue
+    if (found === undefined || number > found) found = number
+  }
+  return found
+}
+
+/** La réponse de l'app qui retient le message pour un accord, les deux sessions n'ayant pas le même mode (#682). */
+export function heldByMode(text: string): boolean {
+  return /\bapproval\b|permission mode differs/i.test(text)
+}
+
+/**
+ * Les textes : `refusal`, le refus du message direct quand la PR est connue ; `no-pr`, la note jointe à l'envoi parti
+ * faute de PR ; `held`, la note jointe à un envoi que l'app retient pour un accord. `someone` : la personne.
+ */
+export function cloudMailText(kind: 'refusal' | 'no-pr' | 'held', o: { to: string; pr?: number; repo?: string }, someone = "l'utilisateur"): string {
+  const why = "un message direct du Mac vers une session cloud peut y être retenu pour un accord, puis abandonné non lu après environ 5 min (#682 : les deux sessions n'ont pas le même mode de permissions)"
+  switch (kind) {
+    case 'refusal':
+      return `Plugin roadmap (#720) : ${o.to} est une session cloud, et ${why}. Écris-le en commentaire de sa PR, qu'elle suit et qui la réveille : gh pr comment ${o.pr} -R ${o.repo} --body "<ton message>" ; Maestro ou gardien, finis-le par ta marque, \`${MAESTRO_MARK_TEXT}\` ou \`${GARDIEN_MARK_TEXT}\` (#721), sinon il passe pour son compte rendu. Sa réponse viendra en commentaire de la même PR.`
+    case 'no-pr':
+      return `Plugin roadmap (#720) : ${o.to} est une session cloud sans PR connue ; le message est parti, mais ${why}. Ne le crois pas reçu : dès que sa PR existe (elle l'ouvre à son départ), redis-le en commentaire de sa PR (gh pr comment <n> --body …), ou dis-le à ${someone}.`
+    case 'held':
+      return `Plugin roadmap (#720) : l'app retient ce message pour un accord (les deux sessions n'ont pas le même mode de permissions) et peut l'abandonner non lu. Pour une session cloud, redis-le en commentaire de sa PR (gh pr comment <n> --body …) ; sinon dis-le à ${someone}.`
+  }
+}

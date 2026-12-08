@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Qui tient la PR : la trace des prises entre Maestro et son gardien (#723).
+
+Une PR prête n'est tenue que par une session, le gardien s'il est ouvert, sinon Maestro. Qui la tient s'écrit ici
+avant de fusionner ; le panneau lit ce fichier, refuse `gh pr merge N` à l'autre et réveille la tenante coupée.
+
+  python3 prise_pr.py prendre DOSSIER --pr N --id ID --par gardien|maestro [--reprendre]
+  python3 prise_pr.py etape DOSSIER --pr N fusionnee|publiee
+  python3 prise_pr.py lacher DOSSIER --pr N
+  python3 prise_pr.py lire DOSSIER [--par gardien|maestro]
+
+Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roadmap-prises-pr.json` :
+`{"prises": {"<pr>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
+(sa tenante est fermée) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
+
+Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER (ou arguments invalides) ; 3 prise refusée (PR tenue par l'autre)
+ou étape d'une PR sans prise.
+
+Python 3.9 et plus, bibliothèque standard seulement.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import sys
+
+FICHIER = "roadmap-prises-pr.json"  # lu par le panneau (PRISES_PR_FILE de hooks/prise-pr.ts)
+FORMAT_DATE = "%Y-%m-%dT%H:%M:%SZ"
+NOMS = {"gardien": "le gardien", "maestro": "Maestro"}
+
+
+def chemin_du(dossier):
+    """Le fichier des prises : sous .git/ sinon sous .claude/, sinon None."""
+    for sous in (".git", ".claude"):
+        if os.path.isdir(os.path.join(dossier, sous)):
+            return os.path.join(dossier, sous, FICHIER)
+    return None
+
+
+def lire_prises(chemin):
+    """Les prises du fichier ; absent ou illisible vaut vide."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            lu = json.load(f)
+        prises = lu.get("prises") if isinstance(lu, dict) else None
+        if isinstance(prises, dict):
+            return {k: v for k, v in prises.items() if isinstance(v, dict)}
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+def ecrire_prises(chemin, prises):
+    """Écriture atomique : fichier temporaire dans le même dossier, puis remplacement."""
+    temporaire = "%s.%d.tmp" % (chemin, os.getpid())
+    with open(temporaire, "w", encoding="utf-8") as f:
+        json.dump({"prises": prises}, f, ensure_ascii=False, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(temporaire, chemin)
+
+
+def maintenant_de(valeur):
+    """L'heure donnée (ISO, pour les tests) ou l'heure UTC courante, au format du fichier."""
+    if valeur:
+        return valeur
+    return datetime.datetime.now(datetime.timezone.utc).strftime(FORMAT_DATE)
+
+
+def prendre(prises, pr, id_tache, par, reprendre, maintenant):
+    """Rend (prises, code, message d'erreur). Ne touche pas `prises` quand la prise est refusée."""
+    cle = str(pr)
+    actuelle = prises.get(cle)
+    if actuelle is None:
+        prises[cle] = {"id": id_tache, "par": par, "depuis": maintenant, "etape": "prise", "maj": maintenant}
+        return prises, 0, ""
+    if actuelle.get("par") == par:
+        if id_tache:
+            actuelle["id"] = id_tache
+        return prises, 0, ""
+    if not reprendre:
+        return prises, 3, (
+            "prise_pr : la PR %s (#%s) est tenue par %s depuis %s, étape %s ; ne la fusionne pas. Fermé ? `--reprendre`."
+            % (cle, actuelle.get("id", id_tache), NOMS.get(actuelle.get("par"), actuelle.get("par")), actuelle.get("depuis"),
+               actuelle.get("etape"))
+        )
+    prises[cle] = {"id": id_tache, "par": par, "depuis": maintenant, "etape": "prise", "maj": maintenant,
+                   "reprise": actuelle.get("par")}
+    return prises, 0, ""
+
+
+def entier_positif(texte):
+    try:
+        n = int(texte)
+    except ValueError:
+        raise argparse.ArgumentTypeError("« %s » n'est pas un entier" % texte)
+    if n <= 0:
+        raise argparse.ArgumentTypeError("« %s » n'est pas positif" % texte)
+    return n
+
+
+def chiffres(texte):
+    if not texte.isdigit():
+        raise argparse.ArgumentTypeError("« %s » n'est pas un numéro de tâche (chiffres seuls)" % texte)
+    return texte
+
+
+def parseur():
+    p = argparse.ArgumentParser(prog="prise_pr", description="Qui tient la PR (#723).")
+    sous = p.add_subparsers(dest="commande", required=True)
+
+    def commun(s):
+        s.add_argument("dossier")
+        s.add_argument("--maintenant", help=argparse.SUPPRESS)
+
+    a = sous.add_parser("prendre", help="écrit la prise d'une PR")
+    commun(a)
+    a.add_argument("--pr", type=entier_positif, required=True)
+    a.add_argument("--id", type=chiffres, required=True)
+    a.add_argument("--par", choices=("gardien", "maestro"), required=True)
+    a.add_argument("--reprendre", action="store_true", help="prend la PR de l'autre, dont la tenante est fermée")
+    e = sous.add_parser("etape", help="avance l'étape d'une prise")
+    commun(e)
+    e.add_argument("--pr", type=entier_positif, required=True)
+    e.add_argument("etape", choices=("fusionnee", "publiee"))
+    la = sous.add_parser("lacher", help="retire la prise")
+    commun(la)
+    la.add_argument("--pr", type=entier_positif, required=True)
+    li = sous.add_parser("lire", help="écrit les prises en JSON")
+    commun(li)
+    li.add_argument("--par", choices=("gardien", "maestro"))
+    return p
+
+
+def main(argv=None):
+    args = parseur().parse_args(argv)
+    chemin = chemin_du(args.dossier)
+    if chemin is None:
+        print("prise_pr : ni .git ni .claude dans %s" % args.dossier, file=sys.stderr)
+        return 2
+    prises = lire_prises(chemin)
+    if args.commande == "lire":
+        if args.par:
+            prises = {k: v for k, v in prises.items() if v.get("par") == args.par}
+        print(json.dumps({"prises": prises}, ensure_ascii=False, indent=2, sort_keys=True))
+        return 0
+    maintenant = maintenant_de(args.maintenant)
+    cle = str(args.pr)
+    if args.commande == "prendre":
+        prises, code, erreur = prendre(prises, args.pr, args.id, args.par, args.reprendre, maintenant)
+        if code:
+            print(erreur, file=sys.stderr)
+            return code
+        ecrire_prises(chemin, prises)
+        print("PR %s prise par %s (#%s)" % (cle, args.par, prises[cle]["id"]))
+        return 0
+    if args.commande == "etape":
+        if cle not in prises:
+            print("prise_pr : la PR %s n'a pas de prise ; prends-la d'abord (`prendre`)." % cle, file=sys.stderr)
+            return 3
+        prises[cle]["etape"] = args.etape
+        prises[cle]["maj"] = maintenant
+        ecrire_prises(chemin, prises)
+        print("PR %s : étape %s" % (cle, args.etape))
+        return 0
+    # lacher
+    if cle in prises:
+        del prises[cle]
+        ecrire_prises(chemin, prises)
+    print("PR %s lâchée" % cle)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

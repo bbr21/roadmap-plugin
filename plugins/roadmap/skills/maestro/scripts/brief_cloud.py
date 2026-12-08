@@ -37,9 +37,9 @@ VM). Mêmes textes que `cloudBriefText` du panneau.
 #559 : le compte rendu finit par un bloc de trois lignes que la personne colle dans Maestro (`REGLE_BLOC_DE_FIN`) :
 l'état et la PR, le compte des findings avec la commande qui les relève, ce qui revient à Maestro.
 
-#693 : le brief porte la règle « Écrire à Maestro » (`REGLE_MAESTRO`), après le bloc de fin : une demande d'action part en
-message direct à la session Maestro du projet (`send_message`, deux temps), le compte rendu de la PR restant le repli.
-Même texte que `cloudMaestroRule` du panneau.
+#693, #720 : le brief porte la règle « Écrire à Maestro » (`REGLE_MAESTRO`), après le bloc de fin : une demande d'action
+s'écrit en commentaire de la PR, le message direct à la session Maestro (`send_message`, deux temps) n'étant qu'un
+doublon. Même texte que `cloudMaestroRule` du panneau.
 
 Python 3.9 et plus, bibliothèque standard seulement.
 """
@@ -218,21 +218,27 @@ def regle_cloture(ident):
     return REGLE_CLOTURE % ident
 
 
-# #693 : la voie directe vers Maestro, qui remplace la voie « PR seule » de #503 : une demande d'action part par
-# `send_message` à la session Maestro du projet, le compte rendu de la PR restant le repli que Maestro relit. Mot pour
-# mot `cloudMaestroRule` du panneau (`hooks/parse.ts`).
+# #693, #720 : la PR est la voie vers Maestro, la seule qui arrive toujours : une demande d'action s'écrit en commentaire
+# de la PR (« attend une réponse : … » réveille Maestro par le panneau, sinon « Pour Maestro »), le message direct
+# (`send_message`) n'étant qu'un doublon, Remote Control étant éteint d'ordinaire chez Maestro. Mot pour mot
+# `cloudMaestroRule` du panneau (`hooks/parse.ts`).
 REGLE_MAESTRO = (
-    "Écrire à Maestro (#693) : ta session Maestro porte le nom du projet, « %(projet)s ». Une demande d'action "
-    "(ouvrir une task, trancher, fusionner) lui part en message direct, par l'outil `send_message` du serveur "
-    "`claude-code-remote` : d'abord `session_name: \"%(projet)s\"` et ton message sans `session_id` (rien ne part, "
-    "il rend les sessions de ce titre) ; puis, sur la seule ligne à `exact_title` vrai, le même message avec son "
-    "`session_id` et ce `session_name`. Ne dis « transmis » qu'après « delivered » dans sa réponse. Plusieurs "
-    "lignes : demande à la personne laquelle. Aucune ligne ou un refus : dis-le aussitôt à la personne, la raison "
-    "mot pour mot, et donne-lui le message prêt à coller dans Maestro, dans un bloc de code ; un refus qui "
-    "demande son accord (`elevated_session_untrusted_device`) : pose ensuite la carte `confirm_repository_trust` "
-    "avec son `content_digest`, puis renvoie une fois. Ton compte rendu reste le dernier commentaire de ta PR, « "
-    "Pour Maestro » compris : Maestro le relit à chaque passage. Détail : `docs/session-cloud.md`, « Écrire à "
-    "Maestro »."
+    "Écrire à Maestro (#693, #720) : ta PR est ta voie vers Maestro, la seule qui arrive toujours. Une demande "
+    "d'action (ouvrir une task, trancher, fusionner) s'écrit dans un commentaire de ta PR : si tu ne peux pas "
+    "avancer sans sa réponse, ce commentaire commence par « attend une réponse : … », que le panneau du Mac lit "
+    "pour réveiller Maestro ; sinon elle va dans « Pour Maestro » de ton compte rendu, qu'il relit à chaque "
+    "passage. Il te répond par commentaire de la même PR. Pas encore de PR : ouvre-la tout de suite vers main, en "
+    "brouillon, sur ta branche poussée (le commit de départ suffit), puis commente. Le message direct n'est qu'un "
+    "doublon, jamais à la place du commentaire : il n'arrive que si ta session Maestro, « %(projet)s », est "
+    "suivie par Remote Control, éteint d'ordinaire. Pour l'essayer : l'outil `send_message` du serveur "
+    "`claude-code-remote`, d'abord `session_name: \"%(projet)s\"` et ton message sans `session_id` (rien ne part, "
+    "il rend les sessions de ce titre), puis, sur la seule ligne à `exact_title` vrai, le même message avec son "
+    "`session_id` et ce `session_name`. Aucune ligne, ou un refus : ton commentaire suffit, n'insiste pas ; seule "
+    "une PR dans un autre dépôt que celui du projet (le panneau ne la lit pas) demande en plus de donner à la "
+    "personne le message prêt à coller dans Maestro, dans un bloc de code. Un refus qui demande son accord "
+    "(`elevated_session_untrusted_device`) : pose la carte `confirm_repository_trust` avec son `content_digest` "
+    "seulement si ta PR vit dans un autre dépôt, puis renvoie une fois. Détail : `docs/session-cloud.md`, « "
+    "Écrire à Maestro »."
 )
 
 

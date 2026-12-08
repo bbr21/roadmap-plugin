@@ -36,7 +36,9 @@ Lit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) et lance `gh pr list --head <
 pour chaque ligne, dans DEPOT, avec un délai de 20 s. Les appels partent en même temps (8 au plus), en deux phases :
 les titres des PR et la PR de chaque ligne cloud, puis la PR de chaque tâche rattachée ; l'ordre du résultat reste
 celui de la roadmap. Si DEPOT/.claude/roadmap.json nomme un dépôt GitHub (`depot`, une
-roadmap qui vit hors de son dépôt de code, #444), `gh` le vise par `-R`. Lecture seule : rien n'est écrit, aucune PR n'est touchée. `gh`
+roadmap qui vit hors de son dépôt de code, #444), `gh` le vise par `-R`. `depots` (#722) en nomme d'autres, secondaires : leurs PR (titres, ouvertes, PR d'une branche, tant
+que le principal n'en a pas) se lisent aussi, l'entrée trouvée dans l'un porte `depot` et le texte dit « PR 3 de
+owner/repo » ; relevé des findings et comparaisons de numéros ne valent que pour le principal. Lecture seule : rien n'est écrit, aucune PR n'est touchée. `gh`
 absent, non connecté, trop lent ou illisible : l'état de la ligne est « inconnu », rien ne lève. Code de retour 2
 quand le dépôt ou sa roadmap sont introuvables. Sortie en texte, une ligne par tâche :
 
@@ -437,6 +439,35 @@ def depot_github(depot):
     return "%s/%s" % (m.group(1), m.group(2)) if m else None
 
 
+def depots_suivis(depot):
+    """Les `owner/repo` SECONDAIRES que nomme `depots` de DEPOT/.claude/roadmap.json (#722) : le code d'un projet peut
+    vivre dans un second dépôt. Chaque entrée est validée comme `depot` (`depot_github`), les douteuses sont ignorées ;
+    sans doublon (casse ignorée) ni le dépôt principal (`depot_github`), dans l'ordre ; [] sans clé ou fichier illisible."""
+    try:
+        with open(os.path.join(depot, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            v = json.load(f).get("depots")
+    except (OSError, ValueError, AttributeError):
+        return []
+    if not isinstance(v, list):
+        return []
+    principal = depot_github(depot)
+    vus = {principal.lower()} if principal else set()
+    rendu = []
+    for entree in v:
+        if not isinstance(entree, str):
+            continue
+        entree = entree.strip()
+        if DEPOT_GITHUB.match(entree):
+            repo = re.sub(r"\.git$", "", entree)
+        else:
+            m = ADRESSE_GITHUB.match(entree)
+            repo = "%s/%s" % (m.group(1), m.group(2)) if m else None
+        if repo and repo.lower() not in vus:
+            vus.add(repo.lower())
+            rendu.append(repo)
+    return rendu
+
+
 def nom_projet(depot):
     """Le nom du projet, celui des clés de l'index du store : `name` de DEPOT/.claude/roadmap.json, sinon le nom du
     dossier (même règle que le panneau, `parseProjectConfig`)."""
@@ -504,6 +535,24 @@ def pr_de(depot, branche, run, repo=None):
         return {"etat": "inconnu", "url": None, "numero": None, "depuis": None, "dit": "", "findings": 0,
                 "pret_depuis": None}
     return etat_pr(prs)
+
+
+def pr_de_depots(depot, branche, run, repo, secondaires):
+    """La PR d'une branche : le dépôt principal d'abord, puis chaque secondaire tant qu'aucune n'est trouvée (#722) ;
+    l'entrée trouvée dans un secondaire porte `depot`. Rien trouvé : l'état du principal."""
+    premier = pr_de(depot, branche, run, repo)
+    if premier["numero"] is not None:
+        return premier
+    for second in secondaires:
+        e = pr_de(depot, branche, run, second)
+        if e["numero"] is not None:
+            return dict(e, depot=second)
+    return premier
+
+
+def _marquees(prs, second):
+    """Les PR lues sur un dépôt secondaire, chacune marquée de son `depot` (#722)."""
+    return [dict(p, depot=second) if isinstance(p, dict) else p for p in prs]
 
 
 def titres_prs(depot, run, repo=None):
@@ -581,18 +630,26 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
     consommateurs d'entrées à `id` ne le demandent pas."""
     run = run or run_gh
     repo = depot_github(depot)
+    secondaires = depots_suivis(depot)
     texte = lire_roadmap(depot)
     cloud = lignes_cloud(texte)
     vues = {l["id"] for l in cloud}
     quand = time.time() if maintenant is None else maintenant
     # Les appels `gh` partent en même temps (2,9 s à la suite, audit #514), en deux phases : les titres et la
     # PR de chaque ligne cloud ; puis la PR de chaque rattachée, qui dépend des titres. `map` garde l'ordre des lignes.
-    with ThreadPoolExecutor(max_workers=max(1, min(MAX_FILS, len(cloud) + 2))) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, min(MAX_FILS, len(cloud) + 2 * (1 + len(secondaires))))) as pool:
         futur_titres = pool.submit(titres_prs, depot, run, repo)
         futur_ouvertes = pool.submit(prs_ouvertes, depot, run, repo) if avec_orphelines else None
-        etats = list(pool.map(lambda l: pr_de(depot, l["branche"], run, repo), cloud))
+        # #722 : les titres et les PR ouvertes des dépôts secondaires, lus dans le même pool.
+        titres_seconds = [pool.submit(titres_prs, depot, run, s) for s in secondaires]
+        ouvertes_seconds = [pool.submit(prs_ouvertes, depot, run, s) for s in secondaires] if avec_orphelines else []
+        etats = list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), cloud))
         titres = futur_titres.result()
         ouvertes = futur_ouvertes.result() if futur_ouvertes else []
+        for s, f in zip(secondaires, titres_seconds):
+            titres = titres + _marquees(f.result(), s)
+        for s, f in zip(secondaires, ouvertes_seconds):
+            ouvertes = ouvertes + _marquees(f.result(), s)
     rattachees = [l for l in lignes_rattachees(texte, titres, quand) if l["id"] not in vues]
     tenues = None
     if rattachees:  # #573 : le store ne se lit que si une PR rattacherait une tâche.
@@ -600,11 +657,12 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
         rattachees = [l for l in rattachees if l["id"] not in tenues]
     if rattachees:
         with ThreadPoolExecutor(max_workers=min(MAX_FILS, len(rattachees))) as pool:
-            etats += list(pool.map(lambda l: pr_de(depot, l["branche"], run, repo), rattachees))
+            etats += list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), rattachees))
     rendu, relevees = [], prs_relevees(depot)
     for l, e in zip(cloud + rattachees, etats):
         t = dict(l, **e)
-        t["releve"] = t["numero"] in relevees
+        # Le registre des findings est celui du dépôt principal : le numéro d'une PR d'un secondaire n'y vaut rien (#722).
+        t["releve"] = t["numero"] in relevees if not t.get("depot") else None
         t["mot"], t["detail"] = mot_pr(t["etat"])
         t["pret_depuis"] = _age_prete(t.get("pret_depuis"), quand)
         _sommeil(t, quand)
@@ -616,6 +674,9 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
                       and p["headRefName"] and p["headRefName"] not in suivies]
         orphelines = [(p, _orpheline(p, quand)) for p in candidates]
         orphelines = [(p, t) for p, t in orphelines if t]
+        for p, t in orphelines:
+            if p.get("depot"):
+                t["depot"] = p["depot"]
         if orphelines:
             if tenues is None:
                 tenues = tenues_mac(depot, store)
@@ -642,11 +703,16 @@ def _texte_sommeil(t):
     return "en sommeil possible (point de reprise : %s)" % ("oui" if t.get("reprise") else "non")
 
 
+def _de_depot(t):
+    """« de owner/repo » pour une PR d'un dépôt secondaire (#722), vide pour le principal."""
+    return " de %s" % t["depot"] if t.get("depot") else ""
+
+
 def ligne_texte(t, maintenant=None):
     """La ligne texte d'une entrée ; `maintenant` (secondes) sert à l'âge d'une prête (#621), l'heure courante sinon."""
     age = _depuis(t.get("pret_depuis"), maintenant)
     if t.get("orpheline"):
-        parts = ["PR %s sans ligne" % t["numero"], (t["mot"] + age) if t["mot"] == "prête" else t["mot"], t["detail"]]
+        parts = ["PR %s%s sans ligne" % (t["numero"], _de_depot(t)), (t["mot"] + age) if t["mot"] == "prête" else t["mot"], t["detail"]]
         if t.get("sommeil"):
             parts.append(_texte_sommeil(t))
         if t["dit"]:
@@ -661,6 +727,8 @@ def ligne_texte(t, maintenant=None):
         parts.append("sans ligne prise (%s)" % t["branche"])
     mot, detail = mot_pr(t["etat"])
     parts += [mot, detail]
+    if t.get("depot"):
+        parts.append("PR %s de %s" % (t["numero"], t["depot"]))
     if age and t["etat"] != "fusionnée":
         parts.append("prête" + age)
     if t.get("sommeil"):
@@ -673,7 +741,7 @@ def ligne_texte(t, maintenant=None):
         if t.get("findings"):
             parts.append("%d finding%s : findings.py relever --pr %s" % (
                 t["findings"], "s" if t["findings"] > 1 else "", t["numero"]))
-        elif t["etat"] in ("fusionnée", "fermée") and t.get("releve") is False:
+        elif t["etat"] in ("fusionnée", "fermée") and t.get("releve") is False and not t.get("depot"):
             parts.append("à relever avant la clôture : findings.py relever --pr %s" % t["numero"])
         if t["url"]:
             parts.append(t["url"])

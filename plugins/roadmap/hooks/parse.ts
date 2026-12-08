@@ -42,6 +42,7 @@ import {
   declaredAxes,
   deliveredCount,
   depotOf,
+  depotsOf,
   designLead,
   doneLabel,
   dueLabel,
@@ -4559,7 +4560,7 @@ export function routineBrief(
 export function parseProjectConfig(text: string, base: string, defaults: { name: string; me: string[] }): Source | undefined {
   const data: unknown = JSON.parse(text)
   if (typeof data !== 'object' || data === null) return undefined
-  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; cloud?: unknown; travail?: unknown }
+  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown }
   const dir = typeof c.dir === 'string' && c.dir !== '' ? (c.dir.startsWith('/') ? c.dir : `${base}/${c.dir}`) : base
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   // Une valeur inconnue ou d'un mauvais type prend le défaut : le panneau s'ouvre quand même. `auto`
@@ -4629,6 +4630,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(c.sessions === 'cloud' && SESSIONS.includes(c.sessions) ? { sessions: c.sessions as Sessions } : {}),
     // #444 : un `owner/repo` GitHub, ou son adresse ; toute autre valeur s'ignore et le doctor la signale.
     ...(depotOf(c.depot) ? { depot: depotOf(c.depot) } : {}),
+    ...(depotsOf(c.depots) ? { depots: depotsOf(c.depots) } : {}),
     ...(c.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
   }
 }
@@ -8896,7 +8898,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     // #709 : l'événement de fusion n'est pas la fin de la tâche, mot pour mot comme brief_cloud.py.
     cloudCloseRule(o.id),
     '',
-    // #693 : écrire à Maestro par message direct, mot pour mot comme brief_cloud.py.
+    // #693, #720 : écrire à Maestro par la PR, mot pour mot comme brief_cloud.py.
     cloudMaestroRule(o.project),
     '',
     proved
@@ -12343,12 +12345,12 @@ export function cloudCloseRule(id: string): string {
 }
 
 /**
- * La règle « Écrire à Maestro » du brief cloud (#693), même texte que `regle_maestro` de brief_cloud.py : une demande
- * d'action part en message direct à la session Maestro du projet (`send_message`, en deux temps), le compte rendu de
- * la PR restant le repli que Maestro relit. Remplace la voie « PR seule » de #503.
+ * La règle « Écrire à Maestro » du brief cloud (#693, #720), même texte que `regle_maestro` de brief_cloud.py : la PR
+ * est la voie vers Maestro (commentaire « attend une réponse : … » qui le réveille, sinon « Pour Maestro »), le
+ * message direct (`send_message`, en deux temps) n'étant qu'un doublon.
  */
 export function cloudMaestroRule(project: string): string {
-  return `Écrire à Maestro (#693) : ta session Maestro porte le nom du projet, « ${project} ». Une demande d'action (ouvrir une task, trancher, fusionner) lui part en message direct, par l'outil \`send_message\` du serveur \`claude-code-remote\` : d'abord \`session_name: "${project}"\` et ton message sans \`session_id\` (rien ne part, il rend les sessions de ce titre) ; puis, sur la seule ligne à \`exact_title\` vrai, le même message avec son \`session_id\` et ce \`session_name\`. Ne dis « transmis » qu'après « delivered » dans sa réponse. Plusieurs lignes : demande à la personne laquelle. Aucune ligne ou un refus : dis-le aussitôt à la personne, la raison mot pour mot, et donne-lui le message prêt à coller dans Maestro, dans un bloc de code ; un refus qui demande son accord (\`elevated_session_untrusted_device\`) : pose ensuite la carte \`confirm_repository_trust\` avec son \`content_digest\`, puis renvoie une fois. Ton compte rendu reste le dernier commentaire de ta PR, « Pour Maestro » compris : Maestro le relit à chaque passage. Détail : \`docs/session-cloud.md\`, « Écrire à Maestro ».`
+  return `Écrire à Maestro (#693, #720) : ta PR est ta voie vers Maestro, la seule qui arrive toujours. Une demande d'action (ouvrir une task, trancher, fusionner) s'écrit dans un commentaire de ta PR : si tu ne peux pas avancer sans sa réponse, ce commentaire commence par « attend une réponse : … », que le panneau du Mac lit pour réveiller Maestro ; sinon elle va dans « Pour Maestro » de ton compte rendu, qu'il relit à chaque passage. Il te répond par commentaire de la même PR. Pas encore de PR : ouvre-la tout de suite vers main, en brouillon, sur ta branche poussée (le commit de départ suffit), puis commente. Le message direct n'est qu'un doublon, jamais à la place du commentaire : il n'arrive que si ta session Maestro, « ${project} », est suivie par Remote Control, éteint d'ordinaire. Pour l'essayer : l'outil \`send_message\` du serveur \`claude-code-remote\`, d'abord \`session_name: "${project}"\` et ton message sans \`session_id\` (rien ne part, il rend les sessions de ce titre), puis, sur la seule ligne à \`exact_title\` vrai, le même message avec son \`session_id\` et ce \`session_name\`. Aucune ligne, ou un refus : ton commentaire suffit, n'insiste pas ; seule une PR dans un autre dépôt que celui du projet (le panneau ne la lit pas) demande en plus de donner à la personne le message prêt à coller dans Maestro, dans un bloc de code. Un refus qui demande son accord (\`elevated_session_untrusted_device\`) : pose la carte \`confirm_repository_trust\` avec son \`content_digest\` seulement si ta PR vit dans un autre dépôt, puis renvoie une fois. Détail : \`docs/session-cloud.md\`, « Écrire à Maestro ».`
 }
 
 /**

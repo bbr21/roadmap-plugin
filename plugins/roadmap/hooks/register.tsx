@@ -23,6 +23,7 @@ import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { cardTargetOf } from './depart'
+import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
 import { startedAtCall } from './prise-cloud'
 import {
   PREFS_START_KEY,
@@ -139,6 +140,7 @@ import {
   axisPalette,
   closedByTasksWrite,
   awaitsPerson,
+  person,
 } from './parse'
 import type { Task, ChildWake } from './parse'
 import {
@@ -224,6 +226,7 @@ import {
   gitHead,
   gitState,
   guardBash,
+  mergeHoldGuard,
   handWarned,
   handWriteNote,
   holdUnlaunched,
@@ -369,6 +372,7 @@ import {
   sendLaunch,
   sendWake,
   noteLostMail,
+  cloudMailRoute,
   SEND_MESSAGE_TOOL,
   sessionBrandOf,
   sessionDeadline,
@@ -1127,14 +1131,25 @@ export const register: Register = (on, options) => {
   }
   // #675 : un message du modèle classé « undelivered » ou « unconfirmed » se suit (transcript du destinataire, renvoi une
   // fois, réveil de l'envoyeur) ; ceux du panneau passent par `sendTracked` (#718), que ce hook ne voit pas.
+  // #720 : vers une session cloud, la voie sûre est le commentaire de sa PR ; le message direct se refuse quand elle est
+  // connue (la commande donnée), et se rappelle quand il part faute de PR, ou quand l'app le retient pour un accord.
   for (const tool of ['SendMessage', SEND_MESSAGE_TOOL]) {
     on('tool.call', { tool }, async ($, e, next) => {
       if (await inCloud($)) return next(e)
+      const fromModel = next.origin.plugin === 'engine'
+      const cloud = fromModel ? cloudMailTarget(e) : undefined
+      const route = cloud !== undefined ? await cloudMailRoute($, cloud) : undefined
+      if (cloud !== undefined && route !== undefined) return { deny: cloudMailText('refusal', { to: cloud, ...route }) }
       const ran = await next(e)
-      if (next.origin.plugin !== 'engine' || fromAgent(e) || ran.deny !== undefined) return ran
+      if (!fromModel || ran.deny !== undefined) return ran
+      const said = ran.text ?? JSON.stringify(ran.result ?? '')
+      if (cloud !== undefined) return { ...ran, context: [...(ran.context ?? []), cloudMailText('no-pr', { to: cloud }, person())] }
+      const held = heldByMode(said) ? [cloudMailText('held', { to: '' }, person())] : []
+      if (fromAgent(e)) return held.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...held] }
       const body = (e as { message?: unknown }).message
-      const note = await noteLostMail($, ran.text ?? JSON.stringify(ran.result ?? ''), typeof body === 'string' ? body : '').catch(() => undefined)
-      return note === undefined ? ran : { ...ran, context: [...(ran.context ?? []), note] }
+      const note = await noteLostMail($, said, typeof body === 'string' ? body : '').catch(() => undefined)
+      const notes = [...(note === undefined ? [] : [note]), ...held]
+      return notes.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...notes] }
     })
   }
   // #313 : une session qui s'archive (« Oui, archiver »), ou qui archive une autre session : le ménage
@@ -1289,6 +1304,9 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return cadrageGate(e) ?? next(e)
     const refusal = await guardBash($, (e as { command?: unknown }).command)
     if (refusal !== undefined) return { deny: refusal }
+    // #723 : une PR tenue par l'autre, de Maestro ou du gardien, ne se fusionne pas (modèle principal seulement).
+    const held = fromAgent(e) ? undefined : await mergeHoldGuard($, (e as { command?: unknown }).command)
+    if (held !== undefined) return { deny: held }
     // #712 : après le garde-fou du dossier principal, dont le refus ne compte pas parmi ceux du cadrage.
     const gate = cadrageGate(e)
     if (gate) return gate
