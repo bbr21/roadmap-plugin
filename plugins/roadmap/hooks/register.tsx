@@ -325,6 +325,8 @@ import {
   queueSeen,
   queueWanted,
   readBandContextAtom,
+  readBandHidden,
+  setBandHidden,
   readContextSeenAtom,
   readLiveVersionAtom,
   readOr,
@@ -1767,7 +1769,7 @@ export const register: Register = (on, options) => {
     }
   })
 
-  // L'arbre de Maestro au-dessus de la saisie (#147, style C) : toujours visible, chez Maestro avec au
+  // L'arbre de Maestro au-dessus de la saisie (#147, style C) : visible, masquable d'un clic (#713, il ne se rouvre jamais seul), chez Maestro avec au
   // moins une session, jamais pendant un sondage ; sinon la bande reste à l'app. La boîte de fin qui
   // pose une question prend sa place (l'app) : l'arbre revient quand elle est répondue.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -1787,6 +1789,8 @@ export const register: Register = (on, options) => {
       const guardRow = ownId !== undefined ? gardienBandRow(sessionRows, ownId, { match: found?.data.source.match }) : undefined
       const guardAsking = guardRow !== undefined ? (await readSteps($, guardRow.sessionId))?.question !== undefined : false
       const gardien = guardRow !== undefined ? { ...guardRow, state: guardAsking ? ('wait' as const) : guardRow.state } : undefined
+      // #713 : la bande masquée ou non, lue au store une fois puis gardée.
+      const hidden = await readBandHidden($)
       const band = maestroBand({ brand: found?.brand, hasSurvey: e.props.hasSurvey, shown: BRAND_TASKS_SHOWN, others, alerts: stuck.length, guard: gardien !== undefined })
       if (!found || !band) return next(e)
       const now = await $.clock.now()
@@ -1829,7 +1833,7 @@ export const register: Register = (on, options) => {
         archive: t => void archiveTaskRow($, t, now),
         compact: () => void compactFromBand($),
         openStuck: s => void (s.open ? openSession($, { sessionId: s.open, startedAt: now, title: `Maestro ${s.project}` }) : undefined),
-      }, now, contexts, await readZoneGenAtom($), stuck, gardien ? { sessionId: gardien.sessionId, title: gardien.title, state: gardien.state, since: sinceLabel(createdBySession.get(gardien.sessionId), now) } : undefined)
+      }, now, contexts, await readZoneGenAtom($), stuck, gardien ? { sessionId: gardien.sessionId, title: gardien.title, state: gardien.state, since: sinceLabel(createdBySession.get(gardien.sessionId), now) } : undefined, { hidden, toggle: () => void setBandHidden($, !hidden) })
     } catch {
       return next(e)
     }

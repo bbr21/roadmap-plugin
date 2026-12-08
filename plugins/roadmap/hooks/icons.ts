@@ -472,8 +472,9 @@ export function folderIcon(hex: string, size = 24): string {
   return line(hex, size, 1.5, '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>')
 }
 
-export function chevronIcon(hex: string, isOpen: boolean, size = 16): string {
-  return line(hex, size, STROKE.base, isOpen ? '<path d="M6 9.5l6 6 6-6"/>' : '<path d="M9.5 6l6 6-6 6"/>')
+/** Le chevron : ouvert vers le bas, fermé vers la droite ; `up` (#713) le tourne vers le haut, la languette de la bande. */
+export function chevronIcon(hex: string, isOpen: boolean, size = 16, up = false): string {
+  return line(hex, size, STROKE.base, up ? '<path d="M6 14.5l6-6 6 6"/>' : isOpen ? '<path d="M6 9.5l6 6 6-6"/>' : '<path d="M9.5 6l6 6-6 6"/>')
 }
 
 /**

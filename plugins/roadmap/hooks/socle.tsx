@@ -27,6 +27,7 @@ import {
   handIcon,
   mergeIcon,
   archiveIcon,
+  chevronIcon,
   cloudIcon,
   computerIcon,
   cloudTints,
@@ -632,6 +633,8 @@ import {
   cadrageBriefOf,
   cadrageRefusal,
   cadrageSaid,
+  BAND_HIDDEN_KEY,
+  bandTab,
 } from './parse'
 import type {
   Account,
@@ -9673,6 +9676,24 @@ const CLOUD_PRS_MS = 60_000
 const CLOUD_PR_FIELDS = 'headRefName,title,number,url,state,isDraft,mergeable,statusCheckRollup,createdAt,updatedAt,isCrossRepository,body'
 let cloudPrsMem: { root: string; at: number; value: unknown } | undefined
 let cloudPrsFlight: { root: string; run: Promise<unknown> } | undefined
+// #713 : la bande de Maestro masquée ; lue une fois au store (elle tient au rechargement du plugin), puis gardée ici.
+let bandHidden: boolean | undefined
+
+export async function readBandHidden($: EngineInterface): Promise<boolean> {
+  if (bandHidden === undefined) {
+    const stored = await storeGet($, BAND_HIDDEN_KEY).catch(() => undefined)
+    bandHidden = stored === true
+  }
+  return bandHidden
+}
+
+/** #713 : masque ou rouvre la bande, pour tous les Maestro ; la bande ne se rouvre jamais seule. */
+export async function setBandHidden($: EngineInterface, hidden: boolean): Promise<void> {
+  bandHidden = hidden
+  await storeSet($, BAND_HIDDEN_KEY, hidden as StoreValue).catch(() => undefined)
+  $.ui.invalidate('ui.render')
+}
+
 let cloudHiddenMem: { at: number; keys: Set<string> } | undefined
 
 /** `gh <args>` lancé par l'un de ses chemins connus, sa sortie JSON lue ; `undefined` s'il manque, refuse ou lève. */
@@ -12529,6 +12550,8 @@ export function maestroBandTree(
   stuck: readonly StuckEntry[] = [],
   // #561 : la ligne du Gardien de Maestro, dessinée après les lignes de tâches, hors du compte de l'en-tête.
   guard?: { sessionId: string; title: string; state: 'live' | 'wait' | 'idle'; since: string },
+  // #713 : la bande se masque d'un clic sur le chevron de son en-tête ; masquée, une languette la rouvre.
+  hide?: { hidden: boolean; toggle: () => void },
 ): RenderElement {
   const resolved = $.ui.resolve(e)
   const { Box, Text, Button } = resolved
@@ -12811,11 +12834,62 @@ export function maestroBandTree(
       </Box>
     )
   }
+  // #713 : une zone de clic posée après le dessin, comme celle de `compactButton` ; au terminal, un bouton de texte.
+  const hideZone = (id: string, body: any, press: () => void) => {
+    pressHandlers.set(id, press)
+    zoneDrawn(zones, 'press-hit', now)
+    return (
+      <Box key={id} flexDirection="row" alignItems="center">
+        {body}
+        <Box position="absolute" top={0} left={0} right={0}>
+          {Client && <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />}
+        </Box>
+      </Box>
+    )
+  }
+  const hideChevron = () => {
+    if (!hide) return null
+    if (!Svg || !Client) return <Button key="band-hide" plain dimColor label="Masquer" onPress={hide.toggle} />
+    return hideZone('band-hide', <Svg source={chevronIcon(palette.text2, true, 14)} alt="Masquer la bande de Maestro" width={SIZE.icon.sm} height={SIZE.icon.sm} />, hide.toggle)
+  }
+  // #713 (maquette B) : la bande masquée, une languette à droite : « Maestro · N », ses alertes, un chevron fermé.
+  const hiddenTab = () => {
+    if (!hide) return null
+    const waiting = band.tasks.filter(t => bandState(t).icon === 'hand').length + stuck.length + (guard?.state === 'wait' ? 1 : 0)
+    const tab = bandTab({ sessions: band.brand.tasks.length, waiting, compact: contexts.mine?.compact === true })
+    if (!Svg || !Client) return <Button key="band-show" plain label={`${[tab.label, ...tab.pills.map(p => p.text)].join(' · ')} ▴`} onPress={hide.toggle} />
+    const tone = { block: { bg: palette.blockTint, fg: palette.blockOn }, late: { bg: palette.lateTint, fg: palette.lateOn } }
+    const body = (
+      <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={1} backgroundColor={palette.btn}>
+        {strut}
+        <Text size="caption" color={palette.text2}>{tab.label}</Text>
+        {tab.pills.map(p => {
+          const pill = pillIcon({ text: p.text, bg: tone[p.tone].bg, fg: tone[p.tone].fg, height: BAND_PILL })
+          return (
+            <Box key={`band-tab-pill:${p.tone}`} flexShrink={0} flexDirection="row" alignItems="center">
+              <Svg source={pill.source} alt={p.text} width={pill.width} height={pill.height} />
+            </Box>
+          )
+        })}
+        {/* Le chevron pointe vers le haut, comme le ▴ de la maquette B : la bande s'ouvre au-dessus. */}
+        <Svg source={chevronIcon(palette.text2, false, 14, true)} alt="Rouvrir la bande de Maestro" width={SIZE.icon.sm} height={SIZE.icon.sm} />
+      </Box>
+    )
+    return hideZone('band-show', body, hide.toggle)
+  }
+  if (hide?.hidden) {
+    return (
+      <Box flexDirection="row" justifyContent="flex-end" backgroundColor={palette.bg} padding="sm">
+        {hiddenTab()}
+      </Box>
+    )
+  }
   return (
     <Box flexDirection="column" gap={SPACE.tight} backgroundColor={palette.bg} padding="sm">
       {/* L'en-tête commence comme une ligne, par le même trait d'espace : « Maestro » au droit des pastilles (#326). */}
       <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
         {strut}
+        {hideChevron()}
         <Text size="footnote" weight="semibold">{words.title}</Text>
         {words.foot !== '' && <Text size="caption" color={palette.text3}>{`· ${words.foot}`}</Text>}
         {/* #468 (maquette A du compte) : le compte par lieu après le compte des sessions, en gris, avec les icônes des lignes. */}

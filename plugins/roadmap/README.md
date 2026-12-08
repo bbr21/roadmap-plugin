@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.339.0 (2026-12-07)** : maestro : la bande de Maestro se masque d'un clic sur son chevron ; masquée, une languette « Maestro · N » et ses alertes la rouvrent, l'état gardé au rechargement (#713)
 - **0.338.0 (2026-12-07)** : maestro, cadrage : le garde du cadrage de départ retient aussi une commande Bash qui écrit dans le projet, lectures, tests et /tmp exceptés (#712)
 - **0.337.0 (2026-12-07)** : onboarding, doctor : les plugins du compte que l'app charge sans que claude plugin list les liste se voient et se coupent par projet, sous <nom>@inline (#711)
 - **0.336.0 (2026-12-07)** : maestro, cloud : une session cloud reçoit les mêmes réglages et rappels qu'au Mac, lus dans .claude/roadmap.json, sans rien écrire dans roadmap/ (#484)

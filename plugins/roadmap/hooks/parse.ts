@@ -9533,6 +9533,20 @@ export function maestroTaskSessions(o: {
 /** L'arbre de Maestro dans la bande au-dessus de la saisie (#147) : ses tâches montrées et le reste compté. */
 export type MaestroBand = { brand: Extract<Brand, { kind: 'maestro' }>; tasks: BrandTask[]; more: number }
 
+/** #713 : la clé du store où la bande de Maestro garde d'être masquée (un booléen, le même pour tous les Maestro). */
+export const BAND_HIDDEN_KEY = 'band-hidden'
+
+/**
+ * #713 (maquette B) : la languette de la bande masquée : « Maestro · N » (N sessions comptées), puis ses alertes, qui
+ * restent visibles : les sessions qui attendent Bertrand (orange) et « Compacter » (rouge) quand le contexte passe 65 %.
+ */
+export function bandTab(o: { sessions: number; waiting: number; compact: boolean }): { label: string; pills: { text: string; tone: 'block' | 'late' }[] } {
+  const pills: { text: string; tone: 'block' | 'late' }[] = []
+  if (o.waiting > 0) pills.push({ text: `${o.waiting} ${o.waiting === 1 ? 't’attend' : 't’attendent'}`, tone: 'block' })
+  if (o.compact) pills.push({ text: 'Compacter', tone: 'late' })
+  return { label: `Maestro · ${o.sessions}`, pills }
+}
+
 /**
  * Si la bande au-dessus de la saisie porte l'arbre de Maestro (#147) : chez Maestro seulement, avec au
  * moins une session, et jamais quand un sondage de l'app la tient. Sinon rien : la bande reste à l'app.
