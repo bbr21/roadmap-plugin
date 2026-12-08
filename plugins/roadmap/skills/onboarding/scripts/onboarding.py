@@ -33,6 +33,7 @@ Python 3.9 et plus, bibliothèque standard seulement.
 """
 
 import argparse
+import contextlib
 import csv
 import datetime
 import io
@@ -927,8 +928,47 @@ def _regles_declarees(out, r):
 # ---------------------------------------------------------------- init et vérification
 
 
+# Les lectures git qu'un diagnostic refait sans qu'elles changent (#724, F172 de #613) : gardées le temps d'un
+# `lectures_git_gardees()`, par dossier et par commande. Toute autre commande, sauf une lecture connue, vide la
+# mémoire : un `init` ou un `remote add` en cours de route se relit.
+LECTURES_GARDEES = frozenset({("rev-parse", "--git-dir"), ("worktree", "list", "--porcelain"),
+                              ("remote", "get-url", "origin"), ("branch", "--show-current")})
+_SANS_EFFET = frozenset({"log", "ls-files", "rev-list", "rev-parse", "show", "status", "diff", "cat-file"})
+_MEMOIRE_GIT = {"ouvertes": 0, "lectures": {}}
+
+
+@contextlib.contextmanager
+def lectures_git_gardees():
+    """Le temps d'un diagnostic, chaque lecture de LECTURES_GARDEES ne se lance qu'une fois par dossier."""
+    _MEMOIRE_GIT["ouvertes"] += 1
+    try:
+        yield
+    finally:
+        _MEMOIRE_GIT["ouvertes"] -= 1
+        if not _MEMOIRE_GIT["ouvertes"]:
+            _MEMOIRE_GIT["lectures"].clear()
+
+
+def git_garde(dossier, args, lancer):
+    """`lancer()` lance `git -C dossier args` ; sa réponse est gardée si la commande est une lecture gardée et
+    qu'un diagnostic est ouvert. Partagé avec `git` de doctor.py, qui lance par sa propre fonction."""
+    args = tuple(args)
+    if not _MEMOIRE_GIT["ouvertes"]:
+        return lancer()
+    lectures = _MEMOIRE_GIT["lectures"]
+    if args in LECTURES_GARDEES:
+        cle = (os.path.realpath(dossier), args)
+        if cle not in lectures:
+            lectures[cle] = lancer()
+        return lectures[cle]
+    if not args or args[0] not in _SANS_EFFET:
+        lectures.clear()
+    return lancer()
+
+
 def git(dossier, *args):
-    return subprocess.run(["git", "-C", dossier] + list(args), capture_output=True, text=True)
+    return git_garde(dossier, args, lambda: subprocess.run(["git", "-C", dossier] + list(args),
+                                                            capture_output=True, text=True))
 
 
 def init(dossier, r, manquants=False, aujourdhui=None):

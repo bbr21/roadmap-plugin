@@ -615,8 +615,11 @@ def skill_ios(requis, plugins, home):
 
 
 def git(dossier, *args):
-    r = lancer(["git", "-C", dossier] + list(args))
-    return r if r is not None else subprocess.CompletedProcess(args, 1, "", "")
+    """Une lecture gardée (`ob.LECTURES_GARDEES`) ne se lance qu'une fois par diagnostic (#724)."""
+    def une_fois():
+        r = lancer(["git", "-C", dossier] + list(args))
+        return r if r is not None else subprocess.CompletedProcess(args, 1, "", "")
+    return ob.git_garde(dossier, args, une_fois)
 
 
 def depot(dossier):
@@ -1935,7 +1938,15 @@ def diagnostiquer(dossier, plugins="lire", home=None, avec_outils=True, gere=Non
                   jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, plugins_effectifs=None, grammaire=False, a_froid=False, reparer=False):
     """`plugins_effectifs` : la liste de `claude plugin list --json` depuis le projet (#659) ; lue si absente et
     si les outils sont jugés. `grammaire` : ajoute la ligne « Grammaire » (#694). `a_froid` : ajoute, après elle, la ligne « À froid » (#700). `empreintes_de` : la lecture des empreintes publiées ; par défaut le réseau, seulement quand le
-    doctor juge les outils de la machine."""
+    doctor juge les outils de la machine. Les lectures git qui ne changent pas en cours de route ne se lancent
+    qu'une fois par diagnostic (#724, `ob.lectures_git_gardees`)."""
+    with ob.lectures_git_gardees():
+        return _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours, seuil, plugins_effectifs,
+                           grammaire, a_froid, reparer)
+
+
+def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours, seuil, plugins_effectifs, grammaire,
+                a_froid, reparer):
     dossier = os.path.abspath(os.path.expanduser(dossier))
     home = home or os.path.expanduser("~")
     requis = charger_requis()

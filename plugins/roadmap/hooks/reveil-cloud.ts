@@ -51,13 +51,25 @@ function headLine(body: unknown): string {
   return ''
 }
 
+/** La marque invisible (commentaire HTML) qui finit chaque commentaire de Maestro (#721). */
+export const MAESTRO_MARK = '<!-- roadmap:maestro -->'
+/** La marque invisible qui finit chaque commentaire du gardien de Maestro (#721). */
+export const GARDIEN_MARK = '<!-- roadmap:gardien -->'
+
+/** Le corps, espaces de fin retirés, finit-il exactement par une marque ? Une citation au milieu, ou entre accents graves, ne compte pas. */
+const MARK_AT_END = /<!--\s*roadmap:(?:maestro|gardien)\s*-->\s*$/
+
 /**
  * Ce commentaire est-il de Maestro (ou de son gardien) et non le compte rendu de la session ? Maestro commente sous le
  * même compte GitHub que la session (#580 : PR 156 de #566, « Maestro → session de #566 : … » prise pour son compte
- * rendu ; PR 164 de #576). Sa première ligne, sans Markdown ni accents, commence par « Maestro » ou « Gardien », par
- * « ligne close par Maestro » (#483) ou par « #N publiée » (#409). Jumelle de `commentaire_maestro` de suivi_cloud.py.
+ * rendu ; PR 164 de #576). Il l'est quand le corps finit par la marque invisible `MAESTRO_MARK` ou `GARDIEN_MARK`
+ * (#721 : « Ordre de fusion (Maestro, par le gardien) … » ou « #710 (PR 261) est fusionnée » cachaient une « prête »
+ * faute de début reconnu), ou quand sa première ligne, sans Markdown ni accents, commence par « Maestro » ou « Gardien »,
+ * par « ligne close par Maestro » (#483) ou par « #N publiée » (#409) : les anciens commentaires sans marque.
+ * Jumelle de `commentaire_maestro` de suivi_cloud.py.
  */
 export function isMaestroComment(body: unknown): boolean {
+  if (typeof body === 'string' && MARK_AT_END.test(body)) return true
   const line = headLine(body)
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -382,6 +394,8 @@ export function cadrageReminder(id: string): string {
     `**Maestro → session de #${id} : cadrage de départ manquant (#303, #710).**`,
     '',
     'Ta PR montre du travail sans ligne « Cadrage : » ni question à la personne. Avant ton prochain geste : relis ta ligne et ton brief ; dis en commentaire de cette PR « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose ton formulaire si ta ligne laisse un point ouvert (« à affiner avec … », « à trancher »). Si tu as déjà avancé, dis ce que tu aurais demandé et ce que tu as choisi, puis continue. Ton compte rendu « prête » le redira sous « Méthode non suivie ».',
+    '',
+    MAESTRO_MARK,
   ].join('\n')
 }
 

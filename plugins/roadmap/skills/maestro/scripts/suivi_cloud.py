@@ -251,11 +251,21 @@ def _tete(corps):
     return ""
 
 
+MARQUE_MAESTRO = "<!-- roadmap:maestro -->"  # la marque invisible qui finit chaque commentaire de Maestro (#721)
+MARQUE_GARDIEN = "<!-- roadmap:gardien -->"  # celle du gardien de Maestro (#721)
+# Le corps, espaces de fin retirés, finit exactement par une marque : une citation au milieu ou entre accents graves ne compte pas.
+MARQUE_EN_FIN = re.compile(r"<!--\s*roadmap:(?:maestro|gardien)\s*-->\s*\Z")
+
+
 def commentaire_maestro(corps):
     """Vrai quand le commentaire est de Maestro et non de la session (#580) : Maestro commente sous le même compte
-    GitHub que la session (PR 156 de #566, « Maestro → session de #566 : … » ; PR 164). Sa première ligne commence par
-    « Maestro » ou « Gardien », par « ligne close par Maestro » (#483) ou par « #N publiée » (#409). Jumelle de
-    `isMaestroComment` de hooks/reveil-cloud.ts."""
+    GitHub que la session (PR 156 de #566, « Maestro → session de #566 : … » ; PR 164). Il l'est quand le corps finit par
+    la marque invisible `MARQUE_MAESTRO` ou `MARQUE_GARDIEN` (#721 : « Ordre de fusion (Maestro, par le gardien) … » ou
+    « #710 (PR 261) est fusionnée » cachaient une « prête » faute de début reconnu), ou quand sa première ligne commence
+    par « Maestro » ou « Gardien », par « ligne close par Maestro » (#483) ou par « #N publiée » (#409) : les anciens
+    commentaires sans marque. Jumelle de `isMaestroComment` de hooks/reveil-cloud.ts."""
+    if isinstance(corps, str) and MARQUE_EN_FIN.search(corps):
+        return True
     t = _tete(corps)
     return bool(re.match(r"(maestro|gardien)\b", t) or t.startswith("ligne close par maestro")
                 or re.match(r"#\d+\s+publiee\b", t))

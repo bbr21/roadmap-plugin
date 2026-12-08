@@ -7772,19 +7772,31 @@ let remindKnown: Set<number> | undefined
 let cloudWaking = false
 /** Les marques Maestro, relues au plus une fois par minute (temps réel) : la minuterie de 3 s ne lit pas le store. */
 let cloudWakeMarks: { at: number; ids: Record<string, number> } | undefined
-/** Le message de réveil en attente d'envoi. */
-let wakeOutbox: string | undefined
+/** Le message de réveil en attente d'envoi, avec son rappel « une fois remis » (#721). */
+let wakeOutbox: { text: string; onSent?: () => Promise<void> | void } | undefined
 
-/** Envoie le réveil en attente, une seule fois : depuis le dessin du panneau, ou le secours. */
+/**
+ * Envoie le réveil en attente, une seule fois : depuis le dessin du panneau, ou le secours. #721 : le rappel `onSent`
+ * (qui marque les PR vues) ne part qu'une fois `$.prompt.submit` résolu ; un envoi refusé ne marque rien, la PR revient.
+ */
 export function sendWake($: EngineInterface, text?: string): void {
-  if (wakeOutbox === undefined || (text !== undefined && wakeOutbox !== text)) return
+  if (wakeOutbox === undefined || (text !== undefined && wakeOutbox.text !== text)) return
   const out = wakeOutbox
   wakeOutbox = undefined
-  void $.prompt.submit({ text: out }).catch(() => undefined)
+  void $.prompt
+    .submit({ text: out.text })
+    .then(async () => {
+      try {
+        await out.onSent?.()
+      } catch {
+        // marque non écrite : la PR revient à la minute suivante
+      }
+    })
+    .catch(() => undefined)
 }
 
-function queueWake($: EngineInterface, text: string): void {
-  wakeOutbox = text
+function queueWake($: EngineInterface, text: string, onSent?: () => Promise<void> | void): void {
+  wakeOutbox = { text, onSent }
   try {
     $.clock.after(LAUNCH_FALLBACK_MS, () => sendWake($, text))
   } catch {
@@ -8119,7 +8131,10 @@ async function isMaestroHere($: EngineInterface): Promise<boolean> {
   return cloudWakeMarks.ids[own.id] !== undefined
 }
 
-/** Un pas de la minuterie : dans une session Maestro, une fois par minute au plus, les PR des lignes cloud. */
+/**
+ * Un pas de la minuterie : dans une session Maestro, une fois par minute au plus, les PR des lignes cloud.
+ * #721 : une PR n'est marquée vue qu'une fois son réveil remis (`sendWake`) ; un réveil perdu revient à la minute suivante.
+ */
 async function checkCloudWake($: EngineInterface): Promise<void> {
   if (cloudWaking || !knownSource || !ownSession) return
   cloudWaking = true
@@ -8163,6 +8178,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     if (prs === undefined) return
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     let events: WakeEvent[] = []
+    let onSent: (() => Promise<void>) | undefined
     if (due) {
       const woke = cloudWakes(tasks, prs, state.seen, now, held)
       events = woke.events
@@ -8174,8 +8190,18 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
           // un rappel raté : la minute suivante réessaie
         }
       }
-      const again = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-      await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role } } as unknown as StoreValue)
+      // #721 : sans événement, rien à remettre, les marques s'écrivent tout de suite ; avec, elles attendent l'envoi.
+      if (events.length === 0) {
+        const again = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
+        await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role } } as unknown as StoreValue)
+      } else {
+        onSent = async () => {
+          const after = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
+          const cur = wakeStateOf(after, root)
+          // La minute et le lecteur d'après (une lecture suivante, le relais #716) se gardent : seules les PR vues changent.
+          await storeSet($, CLOUD_WAKE_KEY, { ...all(after), [root]: { ...cur, seen: { ...cur.seen, ...woke.seen } } } as unknown as StoreValue)
+        }
+      }
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
     const reminders = role === 'maestro' ? cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown) : []
@@ -8184,7 +8210,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       remindKnown = readyPrs(tasks, prs, now, held)
     }
     if (events.length === 0 && reminders.length === 0) return
-    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders))
+    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders), onSent)
     // Le panneau se redessine et envoie le réveil.
     await update($, liveVersionAtom, v => v + 1)
   } catch {

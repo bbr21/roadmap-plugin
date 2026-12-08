@@ -95,7 +95,7 @@ Without a folder, it takes the current folder; from a worktree, it goes up to th
 `--json` gives the same diagnosis in JSON. `--jours N` and `--seuil N` set the window (7 days) and the
 threshold (10 failures) of the failing hooks line; a wide window reads every log of the project and
 can take ten seconds or more. `--grammaire` adds the Grammar line (#694): run it when the person asks whether the roadmap's lines are valid, after lines were written by hand or by another tool, or when the panel or `tasks` refuses a write because of an older line. `--a-froid` adds the Cold test line (#700): run it at the end of an onboarding (with `--grammaire`), after the work tree or the entry changed by hand, or when the person asks whether a fresh session finds its way. The walk of an agent with no memory is not scripted: after a green line, open the entry yourself and follow it to one contract, as a fresh session would, and say where it got stuck if it did. `--reparer` (#683) writes the directory entries of the projects the Directory line found missing, nothing else: run it when that line is « À voir » for a missing project. Exit code 1 if there is a KO. The script is in
-`scripts/doctor.py`; it runs on the user's machine (terminal, Claude Code, or the
+`scripts/doctor.py`; within one diagnosis, the git reads that do not change on the way (`rev-parse --git-dir`, `worktree list`, `remote get-url origin`, `branch --show-current`) run once per folder (#724, `lectures_git_gardees` of `onboarding.py`). It runs on the user's machine (terminal, Claude Code, or the
 « Control your Mac » tool), not in a container.
 
 If `python3` answers « Use `uv run python …` » or hangs, a plugin shim stands in front of it (#279):

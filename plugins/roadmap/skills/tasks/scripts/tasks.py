@@ -1785,6 +1785,8 @@ def _refs(v, quoi):
 
 SIGNAL_PHRASE = "ligne close par Maestro"
 SIGNAL_TEMPS_MAX = 30
+# #721 : la marque invisible qui finit chaque commentaire de Maestro, pour que la session ne le prenne pas pour son compte rendu.
+MARQUE_MAESTRO = "<!-- roadmap:maestro -->"
 
 
 def _gh(dossier, args):
@@ -1825,7 +1827,7 @@ def _poster_signal(dossier, signal):
             return {"etat": "echec", "pr": pr, "raison": err or "gh pr view a échoué"}
         if any(_est_signal(c.get("body")) for c in json.loads(sortie or "{}").get("comments") or []):
             return {"etat": "deja", "pr": pr, "raison": ""}
-        code, _, err = _gh(dossier, ["pr", "comment", str(pr), "--body", signal["texte"]])
+        code, _, err = _gh(dossier, ["pr", "comment", str(pr), "--body", "%s %s" % (signal["texte"], MARQUE_MAESTRO)])
         if code != 0:
             return {"etat": "echec", "pr": pr, "raison": err or "gh pr comment a échoué"}
         return {"etat": "poste", "pr": pr, "raison": ""}
@@ -2707,7 +2709,7 @@ def _lignes_signaux(signaux):
     for s in signaux:
         n = s.get("pr")
         quoi = "la PR %s" % n if n else "sa PR"
-        commande = 'gh pr comment %s --body "%s"' % (n or "<n>", s["texte"])
+        commande = 'gh pr comment %s --body "%s %s"' % (n or "<n>", s["texte"], MARQUE_MAESTRO)
         if s["etat"] == "a_poster":
             lignes.append("Signal de clôture à poster sur %s à l'écriture : %s" % (quoi, s["texte"]))
         elif s["etat"] == "poste":

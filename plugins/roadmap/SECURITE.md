@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.343.0
+Version décrite : roadmap 0.344.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -98,7 +98,7 @@ pour s'épingler, comme son gardien :
 | Vers | Quand | Ce qui part |
 |---|---|---|
 | `raw.githubusercontent.com` | quand tu cliques sur Rafraîchir dans le panneau, par `curl` ; et quand le doctor tourne | une simple lecture du `plugin.json` publié dans le dépôt public `bbr21/roadmap-plugin`, et pour le doctor de son `CHECKSUMS.txt` ; rien de toi n'est envoyé |
-| `api.github.com` | la même lecture par `gh`, quand `curl` manque ; à l'onboarding, la liste des pull requests du projet ; dans le doctor, quand ta version n'est plus la dernière, la liste des commits du dépôt public, par `curl` ; et à la clôture d'une tâche cloud ou rattachée à une pull request, par `gh`, sur la pull request de cette tâche dans le dépôt de ton projet (#588) | ta connexion GitHub CLI, comme pour toute commande `gh` ; rien pour le doctor, qui lit sans connexion ; à la clôture, le commentaire « ligne close par Maestro le AAAA-MM-JJ, version X.Y.Z » ; pour une session cloud sans cadrage dit, le rappel « Maestro → session de #N : cadrage de départ manquant … », un texte fixe, une fois par pull request (#710) ; rien d'autre |
+| `api.github.com` | la même lecture par `gh`, quand `curl` manque ; à l'onboarding, la liste des pull requests du projet ; dans le doctor, quand ta version n'est plus la dernière, la liste des commits du dépôt public, par `curl` ; et à la clôture d'une tâche cloud ou rattachée à une pull request, par `gh`, sur la pull request de cette tâche dans le dépôt de ton projet (#588) | ta connexion GitHub CLI, comme pour toute commande `gh` ; rien pour le doctor, qui lit sans connexion ; à la clôture, le commentaire « ligne close par Maestro le AAAA-MM-JJ, version X.Y.Z » ; pour une session cloud sans cadrage dit, le rappel « Maestro → session de #N : cadrage de départ manquant … », un texte fixe, une fois par pull request (#710) ; chacun finit par la marque invisible `<!-- roadmap:maestro -->`, qui le distingue du compte rendu de la session (#721) ; rien d'autre |
 | le dépôt distant de ton projet | quand tu coches, rouvres ou édites une tâche dans le panneau | un commit des seuls fichiers de la roadmap, poussé par `git push` vers le `origin` que ton projet a déjà |
 | le dépôt distant de ton projet | après l'archivage d'une session, et au démarrage d'une session au plus toutes les 10 minutes, l'option « Branches nettoyées » allumée (#313) | la suppression des branches déjà fusionnées sur main que plus rien ne tient (`git push origin :refs/heads/…`), après un `git fetch --prune` |
 | `$.model.complete` | une fois par tâche nouvelle | le libellé de la tâche part à Claude, sur ton compte et par l'app, pour en tirer un titre court ; modèle réglable (« Modèle des titres courts ») |

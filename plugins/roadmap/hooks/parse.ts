@@ -6985,11 +6985,18 @@ const CADRAGE_NARRATED_RE =
   /(?:^|[\n.!?:;,])[\s>*_]*(?:(?:le|mon) )?cadrage(?: de depart)?(?:\s?:| (?:est |a ete )?(?:acte|pose|fixe|fait|dit|termine|fini|valide|tranche|verrouille|clos|etabli|arrete|confirme|note)\b)|\b(?:rien|aucun point|sans point) a trancher\b/i
 
 /**
- * Le cadrage dit par une commande Bash, `echo "Cadrage : …"` (#714) : la voie que l'app ne reformule jamais, donnée
- * par le refus.
+ * Le cadrage dit par une commande Bash (#714) : la voie que l'app ne reformule jamais, donnée par le refus.
+ * `echo "Cadrage : …"`, et depuis le cas de la PR 275 (2026-12-08) toute commande qui porte la ligne : en tête d'une ligne de son texte (le corps
+ * d'un commentaire de PR par `gh api`, un heredoc), après un guillemet ouvrant, `echo` ou `body=`, gras ou citation
+ * admis (`**Cadrage :**`, `> Cadrage :`). Une recherche (grep, rg, `--grep`) qui ne fait que la citer ne compte pas.
  */
 export function cadrageEcho(command: string): boolean {
-  return /(?:^|[\s;&|(])echo\s+["']?\s*Cadrage\s?:/i.test(command)
+  const said = /(?:^|["']|\becho\s+|\bbody=["']?)[\s>*_]*Cadrage\s?:/i
+  const search = /(?:^|[\s;&|(])(?:grep|egrep|rg|ag|ack)\s|--grep\b/
+  return command.split('\n').some(line => {
+    const m = said.exec(line)
+    return m !== null && !search.test(line.slice(0, m.index))
+  })
 }
 
 /**
