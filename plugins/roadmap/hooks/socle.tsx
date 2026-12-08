@@ -631,6 +631,7 @@ import {
   plancheReminder,
   CADRAGE_MAX_REFUSALS,
   cadrageBriefOf,
+  cadrageEcho,
   cadrageRefusal,
   cadrageSaid,
   BAND_HIDDEN_KEY,
@@ -1716,6 +1717,11 @@ export function noteCadrageReply<E>(e: E): E {
 export function cadrageGate(e: unknown): { deny: string } | undefined {
   if (fromAgent(e) || !cadrage.task || cadrage.said || cadrage.refusals >= CADRAGE_MAX_REFUSALS) return undefined
   const command = (e as { command?: unknown }).command
+  // #714 : la ligne dite par `echo "Cadrage : …"`, la voie du refus quand l'app a reformulé celle du message.
+  if (typeof command === 'string' && !cadrage.task.open && cadrageEcho(command)) {
+    setCadrage({ ...cadrage, said: true })
+    return undefined
+  }
   const seen = typeof command === 'string' ? bashWrite(command, cadrage.scripts) : undefined
   if (typeof command === 'string' && seen === undefined) {
     const posed = bashScriptsWritten(command)

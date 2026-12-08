@@ -6978,15 +6978,33 @@ export function cadrageBriefOf(text: unknown): { id: string; open: boolean } | u
 }
 
 /**
+ * Le cadrage dans une phrase que l'app a reformulée (#714), accents ôtés : « Le cadrage est acté : … », « Cadrage
+ * fait, … », « Cadrage : … » en tête de phrase, ou « rien à trancher ». Pas une phrase qui ne fait qu'en parler.
+ */
+const CADRAGE_NARRATED_RE =
+  /(?:^|[\n.!?:;,])[\s>*_]*(?:(?:le|mon) )?cadrage(?: de depart)?(?:\s?:| (?:est |a ete )?(?:acte|pose|fixe|fait|dit|termine|fini|valide|tranche|verrouille|clos|etabli|arrete|confirme|note)\b)|\b(?:rien|aucun point|sans point) a trancher\b/i
+
+/**
+ * Le cadrage dit par une commande Bash, `echo "Cadrage : …"` (#714) : la voie que l'app ne reformule jamais, donnée
+ * par le refus.
+ */
+export function cadrageEcho(command: string): boolean {
+  return /(?:^|[\s;&|(])echo\s+["']?\s*Cadrage\s?:/i.test(command)
+}
+
+/**
  * Le modèle a-t-il dit le cadrage dans cette réponse (#710) ? Un appel `AskUserQuestion` toujours ; la ligne
- * « Cadrage : » seulement quand le brief ne laisse aucun point ouvert (`open` faux).
+ * « Cadrage : » seulement quand le brief ne laisse aucun point ouvert (`open` faux). Sous Opus, l'app garde une
+ * partie des phrases écrites entre deux outils en bloc `thinking` reformulé, sans bloc `text` (#714) : la ligne s'y
+ * lit aussi ; la vraie réflexion y est vide, ou en anglais.
  */
 export function cadrageSaid(content: unknown, open: boolean): boolean {
   if (!Array.isArray(content)) return false
   for (const b of content) {
     if (!b || typeof b !== 'object') continue
-    const block = b as { type?: unknown; name?: unknown; text?: unknown }
+    const block = b as { type?: unknown; name?: unknown; text?: unknown; thinking?: unknown }
     if (block.type === 'tool_use' && block.name === 'AskUserQuestion') return true
+    if (!open && block.type === 'thinking' && typeof block.thinking === 'string' && CADRAGE_NARRATED_RE.test(stripAccents(block.thinking))) return true
     if (!open && block.type === 'text' && typeof block.text === 'string' && /^[\s>*_]*Cadrage\s?:/im.test(block.text)) return true
   }
   return false
@@ -7003,7 +7021,9 @@ export function cadrageRefusal(open: boolean, tries: number, seen?: string): str
       ? `Cette commande écrit dans le projet (${seen}) (#712) : lire, chercher, lancer un test et écrire dans /tmp ou le scratchpad passent sans cadrage. `
       : '') +
     'Avant ce premier geste qui écrit, relis ta ligne, sa spec et ton brief, puis dis en une ligne « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose un seul formulaire (AskUserQuestion) d\'une à quatre questions, ta recommandation en premier ; puis refais ce geste. ' +
-    (open ? 'Ta ligne ou ton brief laisse un point ouvert à trancher avec la personne : la ligne seule ne suffit pas, le formulaire est obligatoire. ' : '') +
+    (open
+      ? 'Ta ligne ou ton brief laisse un point ouvert à trancher avec la personne : la ligne seule ne suffit pas, le formulaire est obligatoire. '
+      : 'Tu viens de l\'écrire ? L\'app l\'a gardée en réflexion reformulée (#714) : redis-la par Bash, `echo "Cadrage : …"`. ') +
     (tries >= 1
       ? 'Dernier rappel : le geste suivant passera, ton compte rendu dira alors « Méthode non suivie : cadrage ».'
       : `Il te reste ${CADRAGE_MAX_REFUSALS - tries} refus avant que le geste passe.`)
