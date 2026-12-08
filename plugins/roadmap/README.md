@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.337.0 (2026-12-07)** : onboarding, doctor : les plugins du compte que l'app charge sans que claude plugin list les liste se voient et se coupent par projet, sous <nom>@inline (#711)
 - **0.336.0 (2026-12-07)** : maestro, cloud : une session cloud reçoit les mêmes réglages et rappels qu'au Mac, lus dans .claude/roadmap.json, sans rien écrire dans roadmap/ (#484)
 - **0.335.0 (2026-12-07)** : onboarding, doctor : chaque projet garde ses connecteurs claude.ai, les autres coupés par permissions.deny, et le doctor dit ce que la dernière session a chargé (#328)
 - **0.334.0 (2026-12-07)** : maestro, panneau : le cadrage de départ se fait respecter, premier geste qui écrit refusé sans « Cadrage : » ni formulaire, filet par les PR cloud (#710)

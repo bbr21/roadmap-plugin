@@ -1925,6 +1925,20 @@ def jeu_de_plugins(plugins, travail, ios, reglages_projet, familles=None):
     return out
 
 
+def avec_la_session(effectifs, session, reglages_projet):
+    """La liste effective, plus les plugins du compte que la dernière session de l'app a chargés (ses skills
+    `<plugin>:<skill>`) sans que `claude plugin list` les liste : l'app les passe par dossier sous `<nom>@inline`
+    (#328, #711). Un nom que la liste porte déjà, ou que le projet a déjà décidé (une clé `<nom>@…` dans
+    `enabledPlugins`), ne s'ajoute pas."""
+    effectifs = list(effectifs or [])
+    connus = {_nom_plugin(p.get("id", "")) for p in effectifs}
+    decides = {k.split("@")[0] for k in ((reglages_projet or {}).get("enabledPlugins") or {})}
+    for nom in sorted(((session or {}).get("skills") or {})):
+        if nom and nom not in connus and nom not in decides:
+            effectifs.append({"id": nom + "@inline", "enabled": True, "source": "session"})
+    return effectifs
+
+
 def plugins_effectifs(dossier, timeout=30):
     """La liste effective des plugins du dossier (`claude plugin list --json`, lancé depuis lui), ou None sans
     `claude` ou en cas d'erreur."""
@@ -2015,12 +2029,18 @@ def _ids(valeur):
     return [x.strip() for x in (valeur or "").split(",") if x.strip()]
 
 
-def plugins_du_projet(dossier, couts=False, retirer=(), garder=(), appliquer=False, effectifs=None):
-    """Le jeu de plugins du dossier (#659), en dict JSON ; avec `appliquer`, l'écrit dans `.claude/settings.json`."""
+def plugins_du_projet(dossier, couts=False, retirer=(), garder=(), appliquer=False, effectifs=None,
+                      session="lire", home=None):
+    """Le jeu de plugins du dossier (#659), en dict JSON ; avec `appliquer`, l'écrit dans `.claude/settings.json`.
+    La liste effective s'augmente des plugins du compte chargés par la dernière session de l'app (`session` :
+    `session_app.derniere_session`, #711). Un id de `retirer` ou `garder` absent de cette liste se refuse."""
     if effectifs is None:
         effectifs = plugins_effectifs(dossier)
     if effectifs is None:
         raise Erreur("la liste des plugins est illisible (claude absent ou en erreur)")
+    if session == "lire":
+        session = session_app.derniere_session(dossier, home)
+    effectifs = avec_la_session(effectifs, session, reglages_du_projet(dossier))
     j = jeu_de_plugins(effectifs, travail_du_dossier(dossier), est_ios(dossier), reglages_du_projet(dossier))
     j["travail"] = travail_du_dossier(dossier)
     if couts:
@@ -2028,6 +2048,10 @@ def plugins_du_projet(dossier, couts=False, retirer=(), garder=(), appliquer=Fal
         j["total"] = sum(c for c in j["couts"].values() if c)
     if appliquer:
         actifs = {p["id"] for p in effectifs if p.get("enabled")}
+        inconnus = [i for i in list(retirer) + list(garder) if i not in actifs]
+        if inconnus:
+            raise Erreur("plugin inconnu ou éteint : %s, rien n'est écrit ; ids possibles : %s"
+                         % (", ".join(inconnus), ", ".join(sorted(actifs)) or "aucun"))
         a_couper = list(dict.fromkeys(j["couper"] + [i for i in retirer if i in actifs]))
         a_garder = [i for i in garder if i in actifs and i not in a_couper]
         j["ecrit"] = ecrire_jeu(dossier, a_couper, a_garder)
@@ -2291,6 +2315,7 @@ def main(argv=None):
     pp.add_argument("--retirer")
     pp.add_argument("--garder")
     pp.add_argument("--appliquer", action="store_true")
+    pp.add_argument("--home", help=argparse.SUPPRESS)  # pour les tests
     pc = sub.add_parser("connecteurs")
     pc.add_argument("dossier")
     pc.add_argument("--connecteurs", help="la réponse de session_connectors_status, en JSON (en plus des fiches de l'app)")
@@ -2315,7 +2340,8 @@ def main(argv=None):
                                                    _ids(a.ajouter), _ids(a.retirer), a.appliquer),
                              ensure_ascii=False, indent=2))
         elif a.cmd == "plugins":
-            print(json.dumps(plugins_du_projet(a.dossier, a.couts, _ids(a.retirer), _ids(a.garder), a.appliquer),
+            print(json.dumps(plugins_du_projet(a.dossier, a.couts, _ids(a.retirer), _ids(a.garder), a.appliquer,
+                                                home=a.home),
                              ensure_ascii=False, indent=2))
         elif a.cmd == "exemple":
             print(json.dumps(EXEMPLE_PROJET if a.sans_code or a.mode == "projet" else EXEMPLE, ensure_ascii=False, indent=2))

@@ -525,6 +525,8 @@ def plugins_du_projet(main, travail, ios, effectifs, session=None):
         if not charges:
             return None
         return ligne(VOIR, "Plugins du projet", extra, geste)
+    # Les plugins du compte chargés par la session sans que `claude plugin list` les liste (#711).
+    effectifs = ob.avec_la_session(effectifs, session, ob.reglages_du_projet(main))
     j = ob.jeu_de_plugins(effectifs, travail, ios, ob.reglages_du_projet(main))
     if not j["couper"] and not j["a_choisir"]:
         if charges:

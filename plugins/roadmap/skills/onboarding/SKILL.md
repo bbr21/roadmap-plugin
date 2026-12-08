@@ -156,8 +156,11 @@ the plan, not the whole scoping.
    code, SwiftUI outside iOS) and the other plugins « à choisir », with their always-on cost in tokens. Show
    both, ask one question (« Je coupe ces plugins pour ce projet ? »), then on yes run the same command with
    `--appliquer` (add `--retirer id,id` for plugins the person also wants off, `--garder id,id` for those they
-   keep: the choice is recorded). It writes `enabledPlugins` in the project's `.claude/settings.json`, nothing
-   else, and never turns a plugin back on. It takes effect in sessions opened afterwards.
+   keep: the choice is recorded; an id it does not list is refused, nothing written). It writes `enabledPlugins`
+   in the project's `.claude/settings.json`, nothing else, and never turns a plugin back on. It takes effect in
+   sessions opened afterwards. The account's own plugins, which the app loads per folder without `claude plugin
+   list` listing them, come from the skills of the project's last app session and are named `<nom>@inline`
+   (#711).
    **Connectors** (#328): the claude.ai connectors of the account reach every session of the app (tool names
    re-read at each call). The project declares, by name, the ones it **keeps**. Run
    `onboarding.py connecteurs <folder>`: it lists the known connectors (every account of this Mac) and, when
