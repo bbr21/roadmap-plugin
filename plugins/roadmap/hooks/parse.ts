@@ -6942,13 +6942,16 @@ export function cadrageText(form = true): string {
     "Sinon, " + (form ? 'un seul formulaire (AskUserQuestion)' : 'en un seul message') + ", d'une à quatre questions, seulement celles dont la réponse change ce que tu feras (rendu et style, architecture, périmètre, ce qui est déjà en place) : courtes, des options concrètes, ta recommandation en premier" + (form ? ", un aperçu (`preview`) quand une option se voit" : '') + ". Puis l'accord en une ligne (« Cadrage : … »), et alors seulement l'exécution. " +
     "Seul un brief qui porte un paragraphe « Cadrage : » de Maestro ne se recadre pas : ne demande que ce qui manque. " +
     "Quand ta ligne ou ton brief laisse un point ouvert (« à affiner avec … », « à trancher », « rien de tranché », « à décider avec … »), " + (form ? 'le formulaire est obligatoire' : 'la question en un message est obligatoire') + " : la ligne « Cadrage : rien à trancher » ne suffit plus. " +
-    "Le plugin refuse le premier geste qui écrit (Edit, Write, NotebookEdit, Agent) d'une session de tâche tant que ni la ligne « Cadrage : » ni le formulaire n'ont été dits (#710). " +
+    "Le plugin refuse le premier geste qui écrit (Edit, Write, NotebookEdit, Agent, ou une commande Bash qui écrit dans le projet ; #712) d'une session de tâche tant que ni la ligne « Cadrage : » ni le formulaire n'ont été dits (#710). " +
     "Pas pour une question, une lecture ou une retouche d'une ligne. Sans personne pour répondre, décide seule et dis-le."
   )
 }
 
-/** Les gestes qui écrivent, que le garde du cadrage de départ retient (#710) ; lire, chercher et le git du départ passent. */
-export const CADRAGE_GATE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Agent'] as const
+/**
+ * Les gestes qui écrivent, que le garde du cadrage de départ retient (#710) ; lire, chercher et le git du départ passent.
+ * Bash (#712) seulement quand sa commande écrit dans le projet (`bashWrite`, `hooks/bash-ecrit.ts`).
+ */
+export const CADRAGE_GATE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Agent', 'Bash'] as const
 
 /** Le garde refuse au plus deux fois par session, puis le geste passe (#710). */
 export const CADRAGE_MAX_REFUSALS = 2
@@ -6989,10 +6992,16 @@ export function cadrageSaid(content: unknown, open: boolean): boolean {
   return false
 }
 
-/** Le texte du refus du premier geste qui écrit (#710) ; `tries` : refus déjà faits avant celui-ci (0 ou 1). */
-export function cadrageRefusal(open: boolean, tries: number): string {
+/**
+ * Le texte du refus du premier geste qui écrit (#710) ; `tries` : refus déjà faits avant celui-ci (0 ou 1) ;
+ * `seen` : ce qu'une commande Bash écrit dans le projet (#712), dit en tête.
+ */
+export function cadrageRefusal(open: boolean, tries: number, seen?: string): string {
   return (
     'Plugin roadmap (#303, #710) : cadrage de départ d\'abord. ' +
+    (seen !== undefined
+      ? `Cette commande écrit dans le projet (${seen}) (#712) : lire, chercher, lancer un test et écrire dans /tmp ou le scratchpad passent sans cadrage. `
+      : '') +
     'Avant ce premier geste qui écrit, relis ta ligne, sa spec et ton brief, puis dis en une ligne « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose un seul formulaire (AskUserQuestion) d\'une à quatre questions, ta recommandation en premier ; puis refais ce geste. ' +
     (open ? 'Ta ligne ou ton brief laisse un point ouvert à trancher avec la personne : la ligne seule ne suffit pas, le formulaire est obligatoire. ' : '') +
     (tries >= 1

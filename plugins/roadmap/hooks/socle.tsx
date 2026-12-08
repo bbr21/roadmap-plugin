@@ -101,6 +101,7 @@ import {
 } from './reveil-cloud'
 import type { WakeEvent, WakeRole } from './reveil-cloud'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
+import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
 import type { CompactRole } from './compactage'
 import {
@@ -1679,7 +1680,8 @@ export function setDocBeside(v: boolean): boolean {
 }
 
 // #710 : le cadrage de départ d'une session de tâche : le brief du premier message, le cadrage dit ou non, les refus faits.
-export let cadrage: { task?: { id: string; open: boolean }; said: boolean; refusals: number } = { said: false, refusals: 0 }
+// #712 : `scripts`, les scripts que les commandes Bash de la session ont posés dans /tmp ou le scratchpad, relus s'ils sont lancés.
+export let cadrage: { task?: { id: string; open: boolean }; said: boolean; refusals: number; scripts?: Record<string, string> } = { said: false, refusals: 0 }
 /** Écrit `cadrage` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setCadrage(v: typeof cadrage): typeof cadrage {
   return (cadrage = v)
@@ -1702,12 +1704,24 @@ export function noteCadrageReply<E>(e: E): E {
   return e
 }
 
-/** Le garde du premier geste qui écrit (#710) : refus avec le rappel, au plus `CADRAGE_MAX_REFUSALS` fois, jamais pour un sous-agent. */
+/**
+ * Le garde du premier geste qui écrit (#710) : refus avec le rappel, au plus `CADRAGE_MAX_REFUSALS` fois, jamais pour un sous-agent.
+ * #712 : un appel Bash (il porte `command`) n'est retenu que si sa commande écrit dans le projet (`bashWrite`) ; sinon il
+ * passe, et les scripts qu'il pose dans /tmp ou le scratchpad sont gardés pour être relus s'ils sont lancés ensuite.
+ * Fonction pure, sans aller-retour au moteur : elle vaut telle quelle en cloud (`tools/test_cloud_muet.py`).
+ */
 export function cadrageGate(e: unknown): { deny: string } | undefined {
   if (fromAgent(e) || !cadrage.task || cadrage.said || cadrage.refusals >= CADRAGE_MAX_REFUSALS) return undefined
+  const command = (e as { command?: unknown }).command
+  const seen = typeof command === 'string' ? bashWrite(command, cadrage.scripts) : undefined
+  if (typeof command === 'string' && seen === undefined) {
+    const posed = bashScriptsWritten(command)
+    if (Object.keys(posed).length > 0) setCadrage({ ...cadrage, scripts: { ...cadrage.scripts, ...posed } })
+    return undefined
+  }
   const tries = cadrage.refusals
   setCadrage({ ...cadrage, refusals: tries + 1 })
-  return { deny: cadrageRefusal(cadrage.task.open, tries) }
+  return { deny: cadrageRefusal(cadrage.task.open, tries, seen) }
 }
 
 export const questionsPath = (source: Source) => files(source).open.replace(/[^/]*$/, 'ROADMAP-questions.json')

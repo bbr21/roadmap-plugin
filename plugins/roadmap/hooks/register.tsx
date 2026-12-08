@@ -1281,10 +1281,14 @@ export const register: Register = (on, options) => {
     }
   })
   // Garde-fou du dossier principal (#87) : une commande git interdite n'est pas lancée.
+  // #712 : une commande qui écrit dans le projet passe par le garde du cadrage de départ (#710), au Mac comme en cloud.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? next(e)
     const refusal = await guardBash($, (e as { command?: unknown }).command)
     if (refusal !== undefined) return { deny: refusal }
+    // #712 : après le garde-fou du dossier principal, dont le refus ne compte pas parmi ceux du cadrage.
+    const gate = cadrageGate(e)
+    if (gate) return gate
     // #244 : les questions que `tasks.py write` a imprimées attendent la personne ; la dernière sortie l'emporte.
     // Relues avant le journal que l'écriture remet (#261).
     const tasksOut = (r: ToolCallResult) => {

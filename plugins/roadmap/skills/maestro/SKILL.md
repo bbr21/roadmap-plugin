@@ -82,8 +82,8 @@ rule at the end of a turn that executed (below).
   in every session) asks only what is still missing, and says in one line when nothing is. Without
   that paragraph (every brief of the panel's ▶, which Maestro did not frame), the Maestro clause
   says so, and the sub-session frames the task itself (#710). The plugin holds every task session
-  to it: its first writing gesture (`Edit`, `Write`, `NotebookEdit`, `Agent`) is refused, twice at
-  most, until a « Cadrage : » line or a form is said, and a form is required when the line leaves
+  to it: its first writing gesture (`Edit`, `Write`, `NotebookEdit`, `Agent`, or a Bash command
+  that writes into the project, #712) is refused, twice at most, until a « Cadrage : » line or a form is said, and a form is required when the line leaves
   a point open (« à affiner avec … », « à trancher »); in a cloud VM too when the plugin is
   installed there. For cloud tasks, the panel reading their PRs posts once « Maestro → session de
   #N : cadrage de départ manquant … » on a PR whose reports carry no « Cadrage : » line and no
