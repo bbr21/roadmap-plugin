@@ -407,7 +407,7 @@ Write `<scratchpad>/operations.json`:
   `fait:AAAA-MM-JJ HH:MM` (the time of the write when the date is today; a past date gets no
   invented time), its bilan row to the bilan journal. Optional `version` (X.Y.Z): for a `lieu:cloud` line or one tied
   to a PR, `--apply` also posts on that PR « ligne close par Maestro le AAAA-MM-JJ, version X.Y.Z » (« sans version »
-  without one; not reposted; a failure never blocks and prints the `gh pr comment` command, #588). On a line held by a session (`qui:` and `branche:`, which `update` refuses to touch), `version` also adds `X.Y.Z@AAAA-MM-JJ` (`#<PR>` when the proof names « PR #n ») to its `livré:`, once per version, so the line closes as published and `check` is required (#692); a version not shaped X.Y.Z is refused. A recurring standalone task (`tous:`) is
+  without one; not reposted when a comment already opens with that phrase, a mere quote of it does not count, #719; a failure never blocks and prints the `gh pr comment` command, #588). On a line held by a session (`qui:` and `branche:`, which `update` refuses to touch), `version` also adds `X.Y.Z@AAAA-MM-JJ` (`#<PR>` when the proof names « PR #n ») to its `livré:`, once per version, so the line closes as published and `check` is required (#692); a version not shaped X.Y.Z is refused. A recurring standalone task (`tous:`) is
   marked done with the panel's « Marquer faite » button, which carries it over. **A task whose
   requested step could not be done is never done (#487)** (no connection, the person absent, a
   tool or connector unavailable): `done` is refused when the bilan's `manque` says so, or, without

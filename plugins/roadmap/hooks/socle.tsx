@@ -53,7 +53,7 @@ import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { BEFORE_KEY, NATIVE_KEY, keepBefore, keepNative } from './cartes'
 import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
-import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, lostMailStep, lostMailText, transcriptDirOf, transcriptHasMessage, undeliveredSend, undeliveredTitle } from './courrier'
+import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, lostMailStep, lostMailText, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
 import {
   CARD_DEADLINE_MS,
@@ -4027,7 +4027,7 @@ export async function forwardProposal(
     ...(Object.keys(options).length > 0 ? { options } : {}),
   }
   try {
-    const sent = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: maestro.id, message: maestroProposalText([proposal]) })
+    const sent = await sendTracked($, maestro.id, maestroProposalText([proposal]))
     if (sent.deny === undefined && !sent.isError) return { deny: proposalSentNote(name, card.title, 'message', proposal.initiation) }
   } catch {
     // outil absent : la proposition est gardée pour Maestro
@@ -4303,7 +4303,7 @@ async function noticeMaestro($: EngineInterface, dir: string, ownId: string | un
     const fiche = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: maestro.session })
     if (fiche.deny !== undefined || fiche.isError) return false
     if ((JSON.parse(fiche.text ?? '{}') as { isArchived?: unknown }).isArchived !== false) return false
-    const sent = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: maestro.session, message: boxNotice(de) })
+    const sent = await sendTracked($, maestro.session, boxNotice(de))
     return sent.deny === undefined && !sent.isError
   } catch {
     return false
@@ -4485,6 +4485,17 @@ export async function inFlight($: EngineInterface, turnId: string): Promise<Back
 }
 
 /**
+ * Un message que le panneau envoie lui-même (#718) : la réponse « undelivered » ou « unconfirmed » se suit comme celle
+ * d'un envoi du modèle (#675), que le hook de l'outil ne voit pas (origine du plugin). Rend la réponse telle quelle ;
+ * lève comme `$.tool.call`. Jamais pour le renvoi du suivi lui-même.
+ */
+export async function sendTracked($: EngineInterface, to: string, message: string): Promise<ToolCallResult> {
+  const ran = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: to, message })
+  if (ran.deny === undefined && !ran.isError) await noteLostMail($, ran.text ?? '', message, to).catch(() => undefined)
+  return ran
+}
+
+/**
  * Une session lancée par Maestro lui dit, par message, l'état où elle s'arrête (#131) : l'app ne le
  * réveille que quand toutes ses sessions sont au repos. Une fois par état ; rien sans Maestro pour
  * parent ; aucune panne (fiche, message refusé) ne bloque le tour.
@@ -4511,14 +4522,14 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     if (goesToGardien(wake.kind)) {
       const gardien = gardienOf((await readListRows($)).rows, me.parent)
       if (gardien !== undefined && gardien !== me.id) {
-        const toGardien = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: gardien, message: childWakeText(wake, child, { maestro: me.parent }) })
+        const toGardien = await sendTracked($, gardien, childWakeText(wake, child, { maestro: me.parent }))
         if (toGardien.deny === undefined && !toGardien.isError) {
           toldMaestro = wake.key
           return
         }
       }
     }
-    const sent = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: me.parent, message: childWakeText(wake, child) })
+    const sent = await sendTracked($, me.parent, childWakeText(wake, child))
     if (sent.deny === undefined && !sent.isError) toldMaestro = wake.key
   } catch {
     // fiche illisible ou outil absent : Maestro l'apprendra par l'app ou au message suivant
@@ -6865,7 +6876,7 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
         if (head.kind === 'resume') {
           const p = pauses[head.sessionId ?? '']
           if (p && head.sessionId) {
-            const ran = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: head.sessionId, message: resumeText(p.by, p.for) })
+            const ran = await sendTracked($, head.sessionId, resumeText(p.by, p.for))
             if (ran.deny !== undefined || ran.isError) throw new Error('reprise refusée')
             await writePause($, head.sessionId, undefined)
             delete pauses[head.sessionId]
@@ -7985,9 +7996,12 @@ async function saveLostMail($: EngineInterface, mails: LostMail[]): Promise<void
   await (mails.length === 0 ? storeDelete($, key) : storeSet($, key, mails as never)).catch(() => undefined)
 }
 
-/** L'outil d'envoi a répondu « undelivered » : le message se suit ; rend la note jointe à la réponse. */
-export async function noteLostMail($: EngineInterface, resultText: string, body: string): Promise<string | undefined> {
-  const sent = undeliveredSend(resultText)
+/**
+ * L'outil d'envoi a répondu « undelivered » ou « unconfirmed » : le message se suit ; rend la note jointe à la réponse.
+ * `to` : le destinataire, pour un envoi du panneau dont la réponse ne le nommerait pas (#718).
+ */
+export async function noteLostMail($: EngineInterface, resultText: string, body: string, to?: string): Promise<string | undefined> {
+  const sent = undeliveredSend(resultText, to)
   if (!sent) return undefined
   // Le suivi vit sous l'identifiant de l'envoyeur : la fiche gardée, sinon relue sans borne de temps.
   if (!lostMailOwner) {
@@ -7997,7 +8011,13 @@ export async function noteLostMail($: EngineInterface, resultText: string, body:
       lostMailOwner = ran.deny === undefined && !ran.isError ? sessionIdIn(ran.text ?? '') : undefined
     }
   }
-  const mail: LostMail = { ...sent, title: undeliveredTitle(resultText, sent.to), body, sentAt: await $.clock.now() }
+  const mail: LostMail = {
+    ...sent,
+    ...(lostMailOwner ? { from: lostMailOwner } : {}),
+    title: undeliveredTitle(resultText, sent.to),
+    body,
+    sentAt: await $.clock.now(),
+  }
   const mails = (await loadLostMail($)).filter(m => m.messageId !== mail.messageId)
   await saveLostMail($, [...mails, mail])
   lostMailNextAt = 0
@@ -8025,7 +8045,7 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
     const st = await $.fs.stat(path).catch(() => undefined)
     if (!st || st.mtimeMs < mail.sentAt - 60_000) continue
     if (st.mtimeMs > mail.sentAt) wroteSince = true
-    const seenKey = `${mail.messageId}|${path}`
+    const seenKey = `${mail.messageId}|${mail.resentAt ?? ''}|${path}`
     if (lostMailSeen.get(seenKey) === st.mtimeMs) continue
     // Une lecture en panne ne dit rien : ni absence, ni date gardée ; la vérification suivante relit.
     let text: string
@@ -8034,7 +8054,7 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
     } catch {
       return undefined
     }
-    if (transcriptHasMessage(text, mail.messageId) || (mail.resentId !== undefined && transcriptHasMessage(text, mail.resentId))) {
+    if (transcriptHasMail(text, mail)) {
       traced = true
       break
     }
@@ -8242,7 +8262,7 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (woke.events.length > 0) {
       let told = false
       for (const t of targets) {
-        const ran = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: t.id, message: relayPrompt(woke.events, t.role, maestro.session) }).catch(() => undefined)
+        const ran = await sendTracked($, t.id, relayPrompt(woke.events, t.role, maestro.session)).catch(() => undefined)
         // Un refus ne lève pas (Pièges) : refusé ou en erreur, rien n'est parti.
         if (ran && ran.deny === undefined && !ran.isError) {
           told = true

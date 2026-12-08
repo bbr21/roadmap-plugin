@@ -2,12 +2,15 @@
 // repos (`governor_evict`) ; un message vers l'une d'elles la relance à froid (45 s à 5 min), et l'app peut le
 // classer « undelivered » sans que le CLI le lise jamais (Splitmybill, 2026-11-27 02:22-02:24 : le gardien n'a rien
 // reçu, son Maestro a fusionné lui-même). L'app dit alors « ne le renvoie pas » : elle ne sait pas s'il arrivera.
-// Le plugin le sait : un message lu laisse son `message_id` comme `uuid` d'une ligne du transcript du
-// destinataire. Fonctions pures, sans import : `socle.tsx` lit les fichiers, renvoie et prévient l'envoyeur.
+// Le plugin le sait : un message lu laisse chez le destinataire une ligne `origin: { kind: "peer", from, body }`,
+// l'envoyeur et le texte (#718 : son `uuid` n'est jamais le `message_id` de l'envoi, audit #592, 0 sur 2 290).
+// Fonctions pures, sans import : `socle.tsx` lit les fichiers, renvoie et prévient l'envoyeur.
 
 /** Ce que suit l'envoyeur, par message classé « undelivered ». */
 export type LostMail = {
   to: string
+  /** La session qui envoie (#718) : la ligne reçue la nomme dans `origin.from`. */
+  from?: string
   title: string
   messageId: string
   body: string
@@ -47,12 +50,15 @@ export const LOST_MAIL_MAX_REFUSALS = 3
 /** La clé du store : par session qui envoie, ses messages suivis. */
 export const LOST_MAIL_KEY = 'lost-mail'
 
-/** La réponse de l'outil d'envoi qui dit « undelivered » : son destinataire et son message ; sinon rien. */
-export function undeliveredSend(text: string): { to: string; messageId: string } | undefined {
-  const m = /\(delivery: undelivered; message_id: ([0-9a-f-]{36})\)/.exec(text)
+/**
+ * La réponse de l'outil d'envoi qui dit « undelivered » ou « unconfirmed » (#718) : son destinataire et son message ;
+ * sinon rien. `to` : le destinataire connu de l'envoyeur (un envoi du panneau), quand la réponse ne le nomme pas.
+ */
+export function undeliveredSend(text: string, to?: string): { to: string; messageId: string } | undefined {
+  const m = /\(delivery: (?:undelivered|unconfirmed); message_id: ([0-9a-f-]{36})\)/.exec(text)
   if (!m) return undefined
-  const to = /\bsession (local_[0-9a-f-]{36})\b/.exec(text)
-  return to ? { to: to[1], messageId: m[1] } : undefined
+  const named = /\bsession (local_[0-9a-f-]{36})\b/.exec(text)?.[1] ?? to
+  return named ? { to: named, messageId: m[1] } : undefined
 }
 
 /** Le titre que l'app donne au destinataire, entre guillemets après son identifiant. */
@@ -66,9 +72,39 @@ export function transcriptDirOf(home: string, cwd: string): string {
   return `${home.replace(/\/+$/, '')}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, '-')}`
 }
 
-/** Le transcript porte-t-il ce message ? Le CLI l'écrit sous son `message_id` comme `uuid`. */
-export function transcriptHasMessage(text: string, messageId: string): boolean {
-  return text.includes(`"uuid":"${messageId}"`)
+/** Un texte comparé sans ses blancs : l'app peut replier un saut de ligne ou une espace de bout. */
+function flat(s: string): string {
+  return s.replace(/\s+/g, ' ').trim()
+}
+
+/** Deux identifiants de la même session, avec ou sans leur préfixe (`local_`, `session_`). */
+function sameSession(a: string, b: string): boolean {
+  const bare = (s: string) => s.replace(/^(?:local|session)_/, '').toLowerCase()
+  return bare(a) === bare(b)
+}
+
+/**
+ * Le transcript porte-t-il ce message, ou son renvoi ? Une ligne reçue d'une autre session porte
+ * `origin: { kind: "peer", from, body }` (#718) : le texte envoyé (blancs repliés, ou contenu dans la ligne s'il est
+ * assez long pour ne pas se confondre) et, quand la ligne le nomme, le même envoyeur.
+ */
+export function transcriptHasMail(text: string, mail: LostMail): boolean {
+  const bodies = [mail.body, ...(mail.resentAt !== undefined ? [lostMailText('body', mail)] : [])].map(flat).filter(b => b !== '')
+  if (bodies.length === 0) return false
+  for (const line of text.split('\n')) {
+    if (!line.includes('"peer"')) continue
+    let origin: { kind?: unknown; from?: unknown; body?: unknown } | undefined
+    try {
+      origin = (JSON.parse(line) as { origin?: typeof origin }).origin
+    } catch {
+      continue
+    }
+    if (origin?.kind !== 'peer' || typeof origin.body !== 'string') continue
+    if (typeof origin.from === 'string' && mail.from !== undefined && !sameSession(origin.from, mail.from)) continue
+    const got = flat(origin.body)
+    if (bodies.some(b => got === b || (b.length >= 40 && got.includes(b)))) return true
+  }
+  return false
 }
 
 /** Le pas suivant pour un message suivi. */

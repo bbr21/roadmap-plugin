@@ -12,7 +12,8 @@ python3 tasks.py commit FOLDER --ids 448[,450] -m "…"   (#684 : committe les s
 
 `write` finit par le compte rendu (#232), en lignes de journal depuis #261 : une puce par tâche, son glyphe devant.
 Une clôture (`done`, `handoff`) d'une ligne cloud ou à PR poste, après l'écriture, « ligne close par Maestro le …, version X.Y.Z »
-sur sa PR (`POSTER_SIGNAL`, #588) ; jamais bloquant, jamais en essai à blanc.
+sur sa PR (`POSTER_SIGNAL`, #588) ; jamais bloquant, jamais en essai à blanc ; pas reposté quand un commentaire
+s'ouvre déjà sur cette phrase, une simple citation ne comptant pas (`_est_signal`, #719).
 
 Le chrono d'un `write` sur une roadmap de la taille des plus grosses : `banc_tasks.py` (#649,
 docs/plans/feat-tasks-py-write-plus-rapide/note.md).
@@ -1792,6 +1793,17 @@ def _gh(dossier, args):
     return r.returncode, (r.stdout or ""), (r.stderr or "").strip()
 
 
+def _est_signal(corps):
+    """#719 : vrai quand le commentaire EST le signal de clôture, c'est-à-dire que sa première ligne non vide commence par
+    « ligne close par Maestro » (gras toléré) ; une session qui cite la phrase, plus bas ou en citation `>`, ne compte
+    pas (PR 268 de #712 : le signal n'est jamais parti)."""
+    for ligne in (corps or "").splitlines():
+        ligne = ligne.strip().lstrip("*_").strip()
+        if ligne:
+            return ligne.startswith(SIGNAL_PHRASE)
+    return False
+
+
 def _poster_signal(dossier, signal):
     """#588 : poste le signal de clôture sur la PR et rend {"etat": "poste"|"deja"|"echec"|"sans_pr", "pr", "raison"}.
     Ne lève jamais : la roadmap est déjà écrite."""
@@ -1811,7 +1823,7 @@ def _poster_signal(dossier, signal):
         code, sortie, err = _gh(dossier, ["pr", "view", str(pr), "--json", "comments"])
         if code != 0:
             return {"etat": "echec", "pr": pr, "raison": err or "gh pr view a échoué"}
-        if any(SIGNAL_PHRASE in (c.get("body") or "") for c in json.loads(sortie or "{}").get("comments") or []):
+        if any(_est_signal(c.get("body")) for c in json.loads(sortie or "{}").get("comments") or []):
             return {"etat": "deja", "pr": pr, "raison": ""}
         code, _, err = _gh(dossier, ["pr", "comment", str(pr), "--body", signal["texte"]])
         if code != 0:

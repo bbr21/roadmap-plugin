@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.343.0 (2026-12-08)** : tasks : le signal de clôture n'est plus cru posté quand la session l'a seulement cité (#719) ; panneau : le suivi des messages perdus reconnaît un message arrivé par son texte et suit aussi « unconfirmed » et les envois du panneau (#718)
 - **0.342.0 (2026-12-08)** : maestro, publication : une session éveillée du Mac relaie au gardien les PR cloud prêtes quand Maestro et le gardien dorment (#716) ; release.py refuse une version sans suite entière verte, sauf --sans-suite (#717)
 - **0.341.0 (2026-12-07)** : publication, tests : un délai dépassé dans un test Python se rejoue seul, la file des tests tient sous charge, test_doctor.py deux fois plus court (#613)
 - **0.340.0 (2026-12-07)** : maestro, cadrage : le garde du cadrage lit aussi la ligne « Cadrage : » que l'app a reformulée en réflexion, et une ligne dite par echo (#714)

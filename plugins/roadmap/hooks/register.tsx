@@ -1125,7 +1125,8 @@ export const register: Register = (on, options) => {
       return next(e)
     })
   }
-  // #675 : un message classé « undelivered » se suit (transcript du destinataire, renvoi une fois, réveil de l'envoyeur).
+  // #675 : un message du modèle classé « undelivered » ou « unconfirmed » se suit (transcript du destinataire, renvoi une
+  // fois, réveil de l'envoyeur) ; ceux du panneau passent par `sendTracked` (#718), que ce hook ne voit pas.
   for (const tool of ['SendMessage', SEND_MESSAGE_TOOL]) {
     on('tool.call', { tool }, async ($, e, next) => {
       if (await inCloud($)) return next(e)
