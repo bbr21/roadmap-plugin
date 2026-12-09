@@ -113,15 +113,6 @@ export type WrittenCard = {
   mother?: { done: number; total: number; launch: number }
 }
 
-/** Ce que la mémoire de l'avant garde d'une tâche (#371) : les trois champs que la carte montre en « avant → après ». */
-export type WrittenBefore = Pick<Task, 'due' | 'attend' | 'prio'>
-
-/** « 2026-11-12 » → « 12/11 » : les cartes disent les dates en jour/mois, comme les lignes du compte rendu. */
-const ddmm = (iso: string): string => {
-  const [, m, d] = iso.slice(0, 10).split('-')
-  return m && d ? `${d}/${m}` : iso
-}
-
 /** La date `JJ/MM` d'une nouvelle introuvable, ramenée à l'année qui la rend proche d'aujourd'hui. */
 function isoOfDdmm(text: string, today: string): string | undefined {
   const m = /^(\d{2})\/(\d{2})$/.exec(text)
@@ -165,55 +156,6 @@ function tookDays(task: Task): string | undefined {
   return Number.isNaN(n) || n < 0 ? undefined : n === 0 ? 'le jour même' : `en ${n} j`
 }
 
-/**
- * « ce qui a changé » avec l'avant gardé : `redatée au …` / `due retiré` deviennent `échéance 12/11 → 13/11` à leur place,
- * les clés `prio` et `attend` de `complétée : …` (ou `… retiré`) deviennent `priorité non → oui` et `attend X → Y` en fin de
- * ligne. Un morceau que la ligne ne dit pas, ou dont l'avant égale l'état d'aujourd'hui, garde son texte.
- */
-export function beforeAfter(change: string, before: WrittenBefore, now: Task): string {
-  const dueB = before.due
-  const dueN = now.ownDue ?? now.due
-  const dueDiffers = dueB !== dueN
-  const prioB = isPriority(before) ? 'oui' : 'non'
-  const prioN = isPriority(now) ? 'oui' : 'non'
-  const attendB = before.attend === undefined ? 'aucun' : shortAttend(before.attend)
-  const attendN = now.attend === undefined ? 'aucun' : shortAttend(now.attend)
-  const swap = { prio: prioB !== prioN, attend: attendB !== attendN }
-  const out: string[] = []
-  const tail: string[] = []
-  const pushed = new Set<string>()
-  const add = (key: 'prio' | 'attend') => {
-    if (pushed.has(key)) return
-    pushed.add(key)
-    tail.push(key === 'prio' ? `priorité ${prioB} → ${prioN}` : `attend ${attendB} → ${attendN}`)
-  }
-  for (const part of change.split(' · ')) {
-    if (dueDiffers && (/^redatée au \d{2}\/\d{2}$/.test(part) || part === 'due retiré')) {
-      out.push(`échéance ${dueB ? ddmm(dueB) : 'aucune'} → ${dueN ? ddmm(dueN) : 'aucune'}`)
-      continue
-    }
-    const retired = /^(prio|attend) retiré$/.exec(part)?.[1] as 'prio' | 'attend' | undefined
-    if (retired && swap[retired]) {
-      add(retired)
-      continue
-    }
-    const keys = /^complétée : (.+)$/.exec(part)?.[1]
-    if (keys) {
-      const kept = keys.split(', ').filter(k => {
-        if ((k === 'prio' || k === 'attend') && swap[k]) {
-          add(k)
-          return false
-        }
-        return true
-      })
-      if (kept.length > 0) out.push(`complétée : ${kept.join(', ')}`)
-      continue
-    }
-    out.push(part)
-  }
-  return [...out, ...tail].join(' · ')
-}
-
 export type WrittenCardsOptions = {
   /** Le nom court d'une tâche. */
   short: (t: Task) => string
@@ -223,8 +165,6 @@ export type WrittenCardsOptions = {
   who?: (t: Task) => WrittenWho | undefined
   /** Mes noms : l'attente d'un autre dit « attend <Nom> ». */
   me?: readonly string[]
-  /** L'avant de chaque tâche mise à jour (mémoire `written-before`). */
-  before?: ReadonlyMap<string, WrittenBefore>
   /** Les bilans de la roadmap (`ROADMAP-bilans.csv`, déjà en mémoire du panneau) : la description et la version d'une faite. */
   bilans?: ReadonlyMap<string, Bilan>
   /** #479 : le lieu où part le Start d'une Nouvelle (la cible de l'interrupteur, sinon la reco) ; absent : celui de sa ligne. */
@@ -246,15 +186,12 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
     const dueIso = task ? (live ? task.due : undefined) : line.due ? isoOfDdmm(line.due, o.today) : undefined
     const due = dueIso ? dueOf(dueIso, o.today) : undefined
     const who = live ? (o.who?.(task) ?? (isThirdParty(task.attend, o.me ?? []) ? { text: `attend ${shortAttend(task.attend as string)}`, tone: 'wait' as const } : undefined)) : undefined
-    const known = task ? o.before?.get(line.id) : undefined
     const bilan = line.kind === 'done' && task ? o.bilans?.get(line.id) : undefined
     const fait = bilan && bilan.fait.trim() !== '' ? doneFait(bilan.fait.trim()) : undefined
     const change =
       line.kind === 'new'
         ? [line.label !== '' && line.label !== title ? line.label : '', dueIso ? '' : 'sans échéance'].filter(x => x !== '').join(' · ')
-        : line.kind === 'upd' && task && known
-          ? beforeAfter(line.change, known, task)
-          : (fait?.text ?? line.change)
+        : (fait?.text ?? line.change)
     const foot: FootRun[][] = []
     if (task && task.axis !== '') foot.push([{ text: 'Axe ', ink: 'text2' }, { text: task.axis, ink: 'text', strong: true }])
     if (open && due) foot.push([{ text: due.text, ink: DUE_INK[due.tone] }])
@@ -300,41 +237,7 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
   })
 }
 
-// ── La mémoire de l'avant et les sessions de test (#371) ─────────────────────
-
-/** La clé du store qui garde l'avant des tâches mises à jour : `[id, avant][]`, les plus récentes en dernier. */
-export const BEFORE_KEY = 'written-before'
-const BEFORE_MAX = 200
-
-/** Une liste `[id, avant][]` lue dans le store, sans ce qui n'en a pas la forme. */
-function beforeEntries(stored: unknown): [string, WrittenBefore][] {
-  if (!Array.isArray(stored)) return []
-  return stored.flatMap(x => {
-    if (!Array.isArray(x) || typeof x[0] !== 'string' || typeof x[1] !== 'object' || x[1] === null) return []
-    const b = x[1] as Record<string, unknown>
-    return [[x[0], { ...(typeof b.due === 'string' ? { due: b.due } : {}), ...(typeof b.attend === 'string' ? { attend: b.attend } : {}), ...(b.prio === 'oui' || b.prio === '1' || b.prio === '2' || b.prio === '3' ? { prio: b.prio } : {}) }] as [string, WrittenBefore]]
-  })
-}
-
-/** La mémoire de l'avant, lue du store : `id` → ce que la tâche était avant l'écriture. */
-export function beforeMap(stored: unknown): Map<string, WrittenBefore> {
-  return new Map(beforeEntries(stored))
-}
-
-/**
- * La mémoire de l'avant après un tour : l'avant de chaque tâche mise à jour (échéance, attente, priorité seulement),
- * les plus récentes en dernier, 200 au plus. Une liste en liste de paires, non un objet : les clés « 375 » d'un objet
- * se rangent par numéro, et l'ordre d'écriture se perdrait.
- */
-export function keepBefore(stored: unknown, fresh: readonly (readonly [string, WrittenBefore])[]): [string, WrittenBefore][] {
-  const out = beforeEntries(stored)
-  for (const [id, b] of fresh) {
-    const at = out.findIndex(([k]) => k === id)
-    if (at >= 0) out.splice(at, 1)
-    out.push([id, { ...(b.due !== undefined ? { due: b.due } : {}), ...(b.attend !== undefined ? { attend: b.attend } : {}), ...(b.prio !== undefined ? { prio: b.prio } : {}) }])
-  }
-  return out.slice(-BEFORE_MAX)
-}
+// ── Les cartes fermées et les cartes natives (#371, #436) ───────────────────
 
 /** La clé du store qui garde les cartes fermées par la croix : `<empreinte du texte du message>:<id>`, les plus récentes en dernier. */
 export const CLOSED_KEY = 'written-closed'

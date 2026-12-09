@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.354.2 (2026-12-09)** : cartes du chat : la mémoire de l'avant (written-before) n'est plus écrite à chaque tour, son code mort retiré (#755)
 - **0.354.1 (2026-12-09)** : cartes du chat : la mère et la nouvelle tâche en bleu pâle, l'annulée au bandeau rouge, plus de carte « Tâche mise à jour » (#753)
 - **0.354.0 (2026-12-09)** : onboarding : la liste de permissions des sessions cloud (allow et deny) vient d'un modèle, onboarding.py permissions la montre et ne l'écrit qu'au oui ; le doctor signale l'écart (#752)
 - **0.353.1 (2026-12-09)** : panneau : le menu Ranger reste ouvert quand l'app fait défiler le panneau jusqu'à lui, un défilement dans la seconde qui suit un focus ne le fait plus quitter (#751)

@@ -50,7 +50,7 @@ import {
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
 import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
-import { BEFORE_KEY, NATIVE_KEY, keepBefore, keepNative } from './cartes'
+import { NATIVE_KEY, keepNative } from './cartes'
 import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
 import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, relayReopen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
@@ -1755,26 +1755,6 @@ export function cadrageGate(e: unknown): { deny: string } | undefined {
 
 export const questionsPath = (source: Source) => files(source).open.replace(/[^/]*$/, 'ROADMAP-questions.json')
 
-/** Le dernier avant gardé (#371) : le même tour relu ne réécrit pas le store. */
-let writtenBeforeSig = ''
-
-/**
- * L'avant des tâches mises à jour dans ce tour (#371), gardé dans le store pour que la carte d'un message dise
- * « échéance 12/11 → 13/11 » : l'avant de `reportTurn.changes`, jamais réécrit s'il n'a pas changé.
- */
-async function keepWrittenBefore($: EngineInterface): Promise<void> {
-  const fresh = reportTurn.changes.flatMap(c => (c.before !== undefined && c.after?.id !== undefined ? [[c.after.id, c.before] as const] : []))
-  const sig = JSON.stringify(fresh)
-  if (fresh.length === 0 || sig === writtenBeforeSig) return
-  try {
-    const kept = keepBefore(await storeGet($, BEFORE_KEY), fresh)
-    await storeSet($, BEFORE_KEY, kept as StoreValue)
-    writtenBeforeSig = sig
-  } catch {
-    // store illisible : les cartes gardent le texte de leurs lignes
-  }
-}
-
 /** Le clic sur une carte de tâche écrite (#371) : le panneau s'ouvre, sur la fiche de la tâche (le geste d'un clic sur sa ligne). */
 export async function openTaskFiche($: EngineInterface, source: Source, id: string): Promise<void> {
   await paneToFront($, source)
@@ -1791,7 +1771,6 @@ export async function turnReport($: EngineInterface): Promise<{ markdown: string
   // #245 : une close et sa suite chez un tiers, dites en une ligne ; le tiers se juge par les noms `me` du projet.
   const data = reportOf(reportTurn.changes, waiting, capture.source.me)
   if (data.ajoutees.length + data.mises_a_jour.length + data.t_attendent.length === 0) return undefined
-  await keepWrittenBefore($)
   let now = Date.now()
   try {
     now = await $.clock.now()
