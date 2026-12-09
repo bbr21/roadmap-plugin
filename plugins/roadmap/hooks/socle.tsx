@@ -197,6 +197,9 @@ import {
   SETTINGS_SKILL,
   settingsSkillNote,
   methodReminder,
+  projectStack,
+  reviewNeeds,
+  reviewSkillOf,
   isRenderFile,
   fidelityGaps,
   fidelityImage,
@@ -1336,6 +1339,10 @@ type Capture = {
   mockupYesWarned: boolean
   /** Les HEAD dont le rappel de méthode a déjà été donné : une fois par commit. */
   methodAsked: Set<string>
+  /** Les skills de relecture (écran, React, base, sécurité) lancées dans la session (#737 ; perdu au rechargement du module, #734). */
+  reviewUsed: Set<string>
+  /** Les skills de relecture déjà rappelées : une fois par skill et par session (#737). */
+  reviewAsked: Set<string>
   /** La roadmap au début du tour : une idée à coder n'appelle sa ligne que si elle n'a pas bougé (#83). */
   roadmapAtTurn?: string
   /** Une carte de session posée pendant le tour (`start_session` sans erreur). */
@@ -1416,6 +1423,8 @@ export async function startCapture($: EngineInterface, source: Source): Promise<
     mockupModule: false,
     mockupYesWarned: false,
     methodAsked: new Set(),
+    reviewUsed: new Set(),
+    reviewAsked: new Set(),
     cardThisTurn: false,
     boxThisTurn: '',
   }
@@ -1497,9 +1506,15 @@ async function methodNote($: EngineInterface, c: Capture): Promise<string | unde
   const code = files.some(f => codeWithoutTests([f]) !== undefined)
   // #96 : de l'interface créée ou très modifiée, sans aucune maquette montrée dans la session.
   const unmocked = c.mockupShown ? undefined : await uiToMock($, before, now)
-  if (!code && !unmocked) return undefined
-  const note = methodReminder(codeWithoutTests(files), code && !c.methodUsed, c.swiftUIUsed ? undefined : swiftUIFiles(files), unmocked)
-  if (note) c.methodAsked.add(now)
+  // #737 : la skill de relecture qui va avec les fichiers, une fois par skill et par session.
+  const stack = projectStack(await readOr($, `${await $.session.root()}/package.json`))
+  const needs = reviewNeeds(files, stack).filter(n => !c.reviewUsed.has(n.skill) && !c.reviewAsked.has(n.skill))
+  if (!code && !unmocked && needs.length === 0) return undefined
+  const note = methodReminder(codeWithoutTests(files), code && !c.methodUsed, c.swiftUIUsed ? undefined : swiftUIFiles(files), unmocked, needs)
+  if (note) {
+    c.methodAsked.add(now)
+    for (const n of needs) c.reviewAsked.add(n.skill)
+  }
   return note
 }
 
@@ -12143,6 +12158,8 @@ export function setSkillPrompted(v: typeof skillPrompted): typeof skillPrompted 
 export function noteSkill(name: string): void {
   if (capture && isMethodSkill(name)) capture.methodUsed = true
   if (capture && isSwiftUISkill(name)) capture.swiftUIUsed = true
+  const review = reviewSkillOf(name)
+  if (capture && review) capture.reviewUsed.add(review)
   if (capture && isDesignSkill(name, designSkills(capture.source.design))) capture.designUsed = true
 }
 

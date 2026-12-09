@@ -87,7 +87,12 @@ REGLE_METHODE = (
     "d'abord ; `superpowers:systematic-debugging` devant un bug ou un test rouge, avant tout correctif ; "
     "`superpowers:subagent-driven-development` pour les étapes du plan ; `roadmap:impact` avant ta première édition "
     "et sur tout ton diff avant « prête », puis `superpowers:verification-before-completion`, la commande lancée et "
-    "sa sortie lue ; `superpowers:brainstorming` seulement si la personne est là pour répondre. Une retouche de doc "
+    "sa sortie lue ; `superpowers:brainstorming` seulement si la personne est là pour répondre. Avant « prête », la "
+    "relecture selon les fichiers changés (#737) : un écran web (HTML, CSS, composant React), "
+    "`web-design-guidelines` ; un composant React ou Next.js, `vercel-react-best-practices` ; la base (SQL, Prisma, "
+    "migrations), `supabase-postgres-best-practices` ; un accès, une API, une route ou un outil MCP, "
+    "`security-review` ; une de ces skills absente de ta liste : relis à la main d'après ses règles et dis-le sous "
+    "« Méthode non suivie ». Une retouche de doc "
     "ou d'une ligne s'en passe. Superpowers absent de ta liste de skills (`claude plugin list` : environnement sans "
     "le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
 )

@@ -35,6 +35,9 @@ import {
   isMockupPage,
   isPlanLine,
   methodReminder,
+  projectStack,
+  reviewNeeds,
+  reviewSkillOf,
   optimizationTableReminder,
   parseProjectConfig,
   plancheGap,
@@ -79,6 +82,8 @@ let carried = false
 let planned = false
 let skills: string[] = []
 const methodAsked = new Set<string>()
+/** Les skills de relecture déjà rappelées (#737) : une fois par skill et par session, remis à zéro avec `skills`. */
+const reviewSkillsAsked = new Set<string>()
 /** Le tour du fil principal : ce que ses outils et ses messages ont fait, pour le rappel de fin de tour. */
 type CloudTurn = {
   id: string
@@ -229,6 +234,7 @@ export async function cloudSessionEnd<E extends { reason?: string }, R>(_$: Engi
     planned = false
     skills = []
     methodAsked.clear()
+    reviewSkillsAsked.clear()
     turn = freshTurn()
   }
   return next(e)
@@ -386,11 +392,18 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   try {
     if (root !== undefined && commits && !methodAsked.has(now as string)) {
       const files = await turnFiles($, root, turn.head as string, now as string)
-      if (files !== undefined && files.some(f => codeWithoutTests([f]) !== undefined)) {
-        const note = methodReminder(codeWithoutTests(files), !skills.some(isMethodSkill), undefined, undefined)
-        if (note) {
-          methodAsked.add(now as string)
-          notes.push(note)
+      if (files !== undefined) {
+        const code = files.some(f => codeWithoutTests([f]) !== undefined)
+        // #737 : la skill de relecture qui va avec les fichiers, une fois par skill et par session.
+        const stack = projectStack(await $.fs.read(`${root}/package.json`).catch(() => undefined))
+        const needs = reviewNeeds(files, stack).filter(n => !skills.some(s => reviewSkillOf(s) === n.skill) && !reviewSkillsAsked.has(n.skill))
+        if (code || needs.length > 0) {
+          const note = methodReminder(codeWithoutTests(files), code && !skills.some(isMethodSkill), undefined, undefined, needs)
+          if (note) {
+            methodAsked.add(now as string)
+            for (const n of needs) reviewSkillsAsked.add(n.skill)
+            notes.push(note)
+          }
         }
       }
     }

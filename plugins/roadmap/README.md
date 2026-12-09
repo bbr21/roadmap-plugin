@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.348.0 (2026-12-09)** : hooks, brief cloud : après un commit, rappel de la skill de relecture qui va avec les fichiers (écran, React, base, sécurité), une fois par skill et par session ; les briefs Mac et cloud les nomment (#737)
 - **0.347.0 (2026-12-09)** : tasks : tasks.py commit ne prend plus que les fichiers de roadmap posés dans son dossier, jamais une sauvegarde, et le garde-fou lit le numéro d'une ligne dans son bloc de champs (#738)
 - **0.346.0 (2026-12-08)** : cloud : le script d'installation des environnements pose Superpowers, et chaque brief cloud exige la méthode du Mac (writing-plans, test rouge d'abord, vérification avant « prête ») (#733)
 - **0.345.0 (2026-12-08)** : Maestro : le Mac écrit à une session cloud par sa PR, jamais en direct (#720) ; le réveil, le suivi et le signal de clôture lisent aussi les PR des dépôts de depots (#722) ; une PR se prend par Maestro ou le gardien, et la fusion de l'autre est refusée (#723)

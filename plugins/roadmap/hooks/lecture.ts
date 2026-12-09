@@ -1557,6 +1557,59 @@ export function mockupYesReminder(file: string, what: string): string {
 const shownFiles = (files: readonly string[]) =>
   files.slice(0, 5).map(f => `\`${f}\``).join(', ') + (files.length > 5 ? `, et ${files.length - 5} autres` : '')
 
+// Les skills de relecture selon les fichiers changés (#737) : écran, React, base, sécurité.
+/** Ce que déclare le `package.json` de la racine du dépôt : React (ou son équivalent), une base de données. */
+export type Stack = { react: boolean; db: boolean }
+/** Une skill de relecture qui manque : ce que le commit touche, et les fichiers. */
+export type ReviewNeed = { skill: string; what: string; files: string[] }
+
+export const REVIEW_SKILLS = ['web-design-guidelines', 'vercel-react-best-practices', 'supabase-postgres-best-practices', 'security-review'] as const
+
+/** Une des skills de relecture, avec ou sans le préfixe de son plugin ; rien pour une autre. */
+export function reviewSkillOf(name: string): string | undefined {
+  const bare = name.slice(name.lastIndexOf(':') + 1)
+  return (REVIEW_SKILLS as readonly string[]).includes(bare) ? bare : undefined
+}
+
+const REACT_DEPS = ['react', 'react-dom', 'next', 'preact']
+const DB_DEPS = ['pg', 'postgres', '@prisma/client', 'prisma', '@supabase/supabase-js', 'drizzle-orm', 'kysely', 'knex', 'typeorm', 'sequelize', 'mysql2']
+
+/** La pile du projet d'après son `package.json` ; illisible ou absent : ni React ni base. */
+export function projectStack(packageJson: string | undefined): Stack {
+  const none = { react: false, db: false }
+  if (packageJson === undefined) return none
+  try {
+    const pkg = JSON.parse(packageJson) as unknown
+    if (typeof pkg !== 'object' || pkg === null) return none
+    const { dependencies, devDependencies } = pkg as { dependencies?: unknown; devDependencies?: unknown }
+    const names = new Set([dependencies, devDependencies].flatMap(d => (typeof d === 'object' && d !== null ? Object.keys(d) : [])))
+    return { react: REACT_DEPS.some(d => names.has(d)), db: DB_DEPS.some(d => names.has(d)) }
+  } catch {
+    return none
+  }
+}
+
+const REVIEW_SKIPPED = /(^|\/)(docs|node_modules)\//
+const SCREEN_FILE = /\.(html?|css|scss|sass|less|vue|svelte)$/
+const REACT_FILE = /\.(tsx|jsx)$/
+const SQL_FILE = /\.(sql|prisma)$/
+const DB_DIR = /(^|\/)(migrations|prisma|supabase|db|database)\//
+const SECURITY_PATH = /(^|\/)(api|auth|mcp|middleware|permissions?)[/._-]|(^|\/)route\.(ts|js|mjs)$/i
+
+/** Les skills de relecture qu'appellent les fichiers d'un commit, dans l'ordre écran, React, base, sécurité (#737). */
+export function reviewNeeds(files: readonly string[], stack: Stack): ReviewNeed[] {
+  const eligible = files.filter(f => !TEST_FILE.test(f) && !REVIEW_SKIPPED.test(f))
+  const code = eligible.filter(f => CODE_FILE.test(f))
+  const react = stack.react ? eligible.filter(f => REACT_FILE.test(f)) : []
+  const needs: ReviewNeed[] = [
+    { skill: 'web-design-guidelines', what: 'un écran', files: eligible.filter(f => SCREEN_FILE.test(f) || react.includes(f)) },
+    { skill: 'vercel-react-best-practices', what: 'des composants React', files: react },
+    { skill: 'supabase-postgres-best-practices', what: 'la base de données', files: eligible.filter(f => SQL_FILE.test(f) || (stack.db && DB_DIR.test(f) && CODE_FILE.test(f))) },
+    { skill: 'security-review', what: 'des accès, une API ou des outils MCP', files: code.filter(f => SECURITY_PATH.test(f)) },
+  ]
+  return needs.filter(n => n.files.length > 0)
+}
+
 /**
  * Le rappel de méthode d'un commit de code : sans test, sans aucune skill de méthode dans la
  * session, des fichiers SwiftUI touchés sans `swiftui-pro` dans la session, ou des fichiers
@@ -1567,8 +1620,9 @@ export function methodReminder(
   noSkill: boolean,
   unreviewedSwift?: readonly string[],
   unmocked?: readonly string[],
+  unreviewed?: readonly ReviewNeed[],
 ): string | undefined {
-  if (!untested && !noSkill && !unreviewedSwift && !unmocked) return undefined
+  if (!untested && !noSkill && !unreviewedSwift && !unmocked && !(unreviewed && unreviewed.length > 0)) return undefined
   const lines = ['Plugin roadmap : ce tour a enregistré un commit qui touche du code.']
   if (untested) {
     lines.push(
@@ -1588,6 +1642,11 @@ export function methodReminder(
   if (unmocked) {
     lines.push(
       `Il crée ou modifie beaucoup des fichiers d'interface (${shownFiles(unmocked)}) et la session n'a montré aucune maquette : un choix visuel passe par 2 ou 3 maquettes que ${person()} choisit avant d'être codé (aperçu dans AskUserQuestion, widget \`mockup\`, page HTML dans le volet navigateur). Si le rendu était déjà choisi, ou si ce n'est pas un choix visuel (logique, correctif), dis-le en une ligne ; sinon, montre les maquettes avant d'aller plus loin.`,
+    )
+  }
+  for (const need of unreviewed ?? []) {
+    lines.push(
+      `Il touche ${need.what} (${shownFiles(need.files)}) et la session n'a pas lancé \`${need.skill}\` : relis ces fichiers avec elle par l'outil Skill avant de dire fini (#737). Si elle a déjà été lancée (le plugin l'oublie quand il se recharge, #734), dis-le en une ligne ; absente de ta liste de skills, relis-les à la main et dis-le sous « Méthode non suivie ».`,
     )
   }
   lines.push("C'est un rappel, pas un blocage : si le commit ne change aucun comportement (doc, renommage, config, retouche d'une ligne), dis-le en une ligne et termine.")
