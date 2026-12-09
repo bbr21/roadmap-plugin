@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.346.0 (2026-12-08)** : cloud : le script d'installation des environnements pose Superpowers, et chaque brief cloud exige la méthode du Mac (writing-plans, test rouge d'abord, vérification avant « prête ») (#733)
 - **0.345.0 (2026-12-08)** : Maestro : le Mac écrit à une session cloud par sa PR, jamais en direct (#720) ; le réveil, le suivi et le signal de clôture lisent aussi les PR des dépôts de depots (#722) ; une PR se prend par Maestro ou le gardien, et la fusion de l'autre est refusée (#723)
 - **0.344.0 (2026-12-08)** : panneau : le garde du cadrage lit « Cadrage : » dans une commande Bash (#725) ; doctor : les lectures git d'un diagnostic ne se relancent plus (#724) ; Maestro : une marque invisible signe ses commentaires et ceux du gardien, le réveil cloud n'est marqué vu qu'une fois remis (#721)
 - **0.343.0 (2026-12-08)** : tasks : le signal de clôture n'est plus cru posté quand la session l'a seulement cité (#719) ; panneau : le suivi des messages perdus reconnaît un message arrivé par son texte et suit aussi « unconfirmed » et les envois du panneau (#718)

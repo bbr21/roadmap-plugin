@@ -8787,6 +8787,11 @@ export function cloudProjectOf(text: string | undefined): string | undefined {
 export const CLOUD_RENDER_RULE =
   "Un rendu codé d'après une maquette : ta ligne se clôt à sa publication et sa preuve de fidélité part en tâche à part, « Prouver la fidélité de #N » (#455), qui ne retient ni ta tâche ni aucune autre (docs/session-cloud.md, « Un chantier de rendu »)."
 
+// #733, le même texte que brief_cloud.py (REGLE_METHODE) : la méthode de `CODE_METHOD`, dite en entier dans tout brief
+// cloud, quel que soit le `travail:` du projet (une tâche cloud code dans un dépôt).
+export const CLOUD_METHOD_RULE =
+  "Ta méthode (#733), la même qu'au Mac, par l'outil Skill : `superpowers:writing-plans` avant la première édition d'un lot de plusieurs fichiers (spec et plan dans `docs/plans/<type>-<slug>/`, jamais `docs/superpowers/`) ; `superpowers:test-driven-development` pour un changement de comportement, le test rouge d'abord ; `superpowers:systematic-debugging` devant un bug ou un test rouge, avant tout correctif ; `superpowers:subagent-driven-development` pour les étapes du plan ; `roadmap:impact` avant ta première édition et sur tout ton diff avant « prête », puis `superpowers:verification-before-completion`, la commande lancée et sa sortie lue ; `superpowers:brainstorming` seulement si la personne est là pour répondre. Une retouche de doc ou d'une ligne s'en passe. Superpowers absent de ta liste de skills (`claude plugin list` : environnement sans le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
+
 // #671, le même texte que brief_cloud.py (REGLE_PLANCHE) : une forme à trouver passe par une planche avant l'écran final.
 export const CLOUD_PLANCHE_RULE =
   "Un choix de forme (graphique, carte, composant, mise en page d'un bloc) : d'abord le cahier des charges en trois lignes, confirmé ; puis une planche de 8 à 20 versions numérotées et titrées, mêmes données, une seule chose qui change, publiée et son lien donné, avant tout essai dans l'écran final ; deux refus sur le même sujet, on s'arrête (#671)."
@@ -8881,6 +8886,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     '',
     // #303, #710 : le cadrage de départ, mot pour mot comme brief_cloud.py.
     CLOUD_CADRAGE_RULE,
+    '',
+    // #733 : la méthode, mot pour mot comme brief_cloud.py.
+    CLOUD_METHOD_RULE,
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
     ...(modelLines ? ['', modelLines.para] : []),
     '',

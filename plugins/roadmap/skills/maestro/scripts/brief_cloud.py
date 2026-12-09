@@ -77,6 +77,21 @@ REGLE_PLANCHE = (
     "s'arrête (#671)."
 )
 
+# #733 : la méthode d'une session de code, la même que `CODE_METHOD` du brief du Mac, dite ici en entier : une tâche cloud
+# code toujours dans un dépôt, quel que soit le `travail:` du projet, et la copie de docs/session-cloud.md d'un autre
+# dépôt peut manquer (#645). Même texte que `CLOUD_METHOD_RULE` du panneau.
+REGLE_METHODE = (
+    "Ta méthode (#733), la même qu'au Mac, par l'outil Skill : `superpowers:writing-plans` avant la première "
+    "édition d'un lot de plusieurs fichiers (spec et plan dans `docs/plans/<type>-<slug>/`, jamais "
+    "`docs/superpowers/`) ; `superpowers:test-driven-development` pour un changement de comportement, le test rouge "
+    "d'abord ; `superpowers:systematic-debugging` devant un bug ou un test rouge, avant tout correctif ; "
+    "`superpowers:subagent-driven-development` pour les étapes du plan ; `roadmap:impact` avant ta première édition "
+    "et sur tout ton diff avant « prête », puis `superpowers:verification-before-completion`, la commande lancée et "
+    "sa sortie lue ; `superpowers:brainstorming` seulement si la personne est là pour répondre. Une retouche de doc "
+    "ou d'une ligne s'en passe. Superpowers absent de ta liste de skills (`claude plugin list` : environnement sans "
+    "le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
+)
+
 # #537 : le bloc fixe qui ouvre le compte rendu « prête », que Maestro lit sans ouvrir la session. `REGLE_BLOC` est la
 # ligne du brief, mot pour mot celle du panneau (`CLOUD_REPORT_BLOCK_RULE`, hooks/parse.ts). `BLOC` est son gabarit,
 # tel que le définit `reportBlockLines` du plugin et que le citent docs/session-cloud.md et la skill maestro
@@ -515,6 +530,9 @@ def texte_brief(e):
         "",
         # #303, #710 : le cadrage de départ.
         REGLE_CADRAGE,
+        "",
+        # #733 : la méthode, dite en entier.
+        REGLE_METHODE,
         "",
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",

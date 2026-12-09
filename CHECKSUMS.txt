@@ -1,8 +1,8 @@
-# roadmap 0.345.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.345.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-62d995fb10e1a518af7d0bcd802034bc426a37e1f6069ecd05137244d3a507f8  .claude-plugin/plugin.json
-b2b18dc0bc5343116683ceac1c7b54fcabe58a986d1aae8b7d14e77e68b5a749  README.md
-8b39705f65f3fcd24034fc3aaa80a3363575cf80d5c056782e519d5f69579db5  SECURITE.md
+# roadmap 0.346.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.346.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+61e1f59b3c73caab17258931c0c44408eb8837c2a89b8a5ffd260b416e05fa21  .claude-plugin/plugin.json
+3560df709d38f01959572548ad5a37594b1c02a97f60e318cf549ff45591c7d9  README.md
+59bc8a252b817c036ca16aff7f4260862752c97336cfb065648f04ae7cb5c826  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -19,7 +19,7 @@ d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.js
 e6df81187f4a15973c57262b55cd9bc91605aa71dd88a621c39515026228957b  hooks/icons.ts
 e009e9489118f54a71efb6db5c85d153c0b59688f553494bed5f49a88f60b01f  hooks/lecture.ts
 a8a655283af9e34600ac0a21b866c0a3cc7b46bab5cb6117a9afb627df66d4d7  hooks/panneau.tsx
-d8a458d7e78c54b09e57681ec140d5eb4fb4c86c52112e003a2825a8f6c1dfdb  hooks/parse.ts
+c719a4503de0ad3a8a05e5484d0284471e818e505ef82c80e64352eec1fd9cc2  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 52b6b80acb84e20fe38bc8a9116af5078aaf7a925b8a58d9a4061c01e53e9d84  hooks/prise-cloud.ts
 f1382b3a0b3bcb9e067adae7ee5a3ff6c88ef63245ae2e291a44ad22c86c6907  hooks/prise-pr.ts
@@ -44,7 +44,7 @@ d03d82bd6711dcf7cc14ccdfc6bd4b932b4a963c34e1b4b44b663010992ee0cf  skills/doctor/
 f4c618eebb003e4e83ded8636d2da6b3e4201b11b54e7033a7d5000ce222f45b  skills/maestro/SKILL.md
 525466e64c2194b8845c348757ff2097385e5297260c7eb2a559653f9c47fa90  skills/maestro/references/consigne-capture.md
 47fae48bb912e9aeca32c75b7da696979ddbc7761e2fc85945ff9c24abeaa937  skills/maestro/scripts/annuaire.py
-47ad33b20781b06ef9c0b3949a08a87af34fd065321869a080bb7bc80c19eecc  skills/maestro/scripts/brief_cloud.py
+0bbed76ff8b9878de0e74585faaeb01fd6c2c2312122462a07ec078ffd2654ae  skills/maestro/scripts/brief_cloud.py
 b39412d7bc1868f45b5690e7c0d239fe50456cb9ef63b626a704742c188d1b1b  skills/maestro/scripts/etat_maestro.py
 a30bf92116a06db299a94b55dde32f6d41efe756f4b1a8d3e4944489ac4178d9  skills/maestro/scripts/fidelite.py
 7c0cdce32588282f80aa89fb5fd6d9a5c74cb525d00625550e21060cb2e59325  skills/maestro/scripts/findings.py
