@@ -53,7 +53,7 @@ import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { BEFORE_KEY, NATIVE_KEY, keepBefore, keepNative } from './cartes'
 import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
-import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, lostMailStep, lostMailText, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
+import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, relayReopen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
 import {
   CARD_DEADLINE_MS,
@@ -4321,8 +4321,9 @@ async function noticeMaestro($: EngineInterface, dir: string, ownId: string | un
     const fiche = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: maestro.session })
     if (fiche.deny !== undefined || fiche.isError) return false
     if ((JSON.parse(fiche.text ?? '{}') as { isArchived?: unknown }).isArchived !== false) return false
-    const sent = await sendTracked($, maestro.session, boxNotice(de))
-    return sent.deny === undefined && !sent.isError
+    // #729 : l'avis se suit en silence (la boîte suffit) ; retenu par l'app, il ne compte pas comme prévenu.
+    const sent = await sendTracked($, maestro.session, boxNotice(de), { kind: 'box' })
+    return sent.deny === undefined && !sent.isError && !heldByMode(sent.text ?? '')
   } catch {
     return false
   }
@@ -4507,9 +4508,12 @@ export async function inFlight($: EngineInterface, turnId: string): Promise<Back
  * d'un envoi du modèle (#675), que le hook de l'outil ne voit pas (origine du plugin). Rend la réponse telle quelle ;
  * lève comme `$.tool.call`. Jamais pour le renvoi du suivi lui-même.
  */
-export async function sendTracked($: EngineInterface, to: string, message: string): Promise<ToolCallResult> {
+export async function sendTracked($: EngineInterface, to: string, message: string, carried?: LostMail['carried']): Promise<ToolCallResult> {
   const ran = await $.tool.call({ tool: SEND_MESSAGE_TOOL, session_id: to, message })
-  if (ran.deny === undefined && !ran.isError) await noteLostMail($, ran.text ?? '', message, to).catch(() => undefined)
+  if (ran.deny !== undefined || ran.isError) return ran
+  // #729 : un message porté et retenu par l'app (modes différents) ne se suit pas : l'appelant le tient pour non remis.
+  if (carried !== undefined && heldByMode(ran.text ?? '')) return ran
+  await noteLostMail($, ran.text ?? '', message, to, carried).catch(() => undefined)
   return ran
 }
 
@@ -8032,7 +8036,7 @@ async function saveLostMail($: EngineInterface, mails: LostMail[]): Promise<void
  * L'outil d'envoi a répondu « undelivered » ou « unconfirmed » : le message se suit ; rend la note jointe à la réponse.
  * `to` : le destinataire, pour un envoi du panneau dont la réponse ne le nommerait pas (#718).
  */
-export async function noteLostMail($: EngineInterface, resultText: string, body: string, to?: string): Promise<string | undefined> {
+export async function noteLostMail($: EngineInterface, resultText: string, body: string, to?: string, carried?: LostMail['carried']): Promise<string | undefined> {
   const sent = undeliveredSend(resultText, to)
   if (!sent) return undefined
   // Le suivi vit sous l'identifiant de l'envoyeur : la fiche gardée, sinon relue sans borne de temps.
@@ -8049,6 +8053,7 @@ export async function noteLostMail($: EngineInterface, resultText: string, body:
     title: undeliveredTitle(resultText, sent.to),
     body,
     sentAt: await $.clock.now(),
+    ...(carried !== undefined ? { carried } : {}),
   }
   const mails = (await loadLostMail($)).filter(m => m.messageId !== mail.messageId)
   await saveLostMail($, [...mails, mail])
@@ -8115,6 +8120,15 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
   return { traced, running: fiche.isRunning === true, wroteSince }
 }
 
+/** Un relais perdu (#729) : ses PR redeviennent à lire et la prise se libère ; cette session ne le reprend pas elle-même. */
+async function reopenRelay($: EngineInterface, carried: { root: string; prs: string[] }, sentAt: number): Promise<void> {
+  const stored = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
+  const state = relayReopen(wakeStateOf(stored, carried.root), carried.prs, sentAt)
+  const all = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {}
+  await storeSet($, CLOUD_WAKE_KEY, { ...all, [carried.root]: state } as unknown as StoreValue)
+  relayNextAt = (await $.clock.now()) + RELAY_REFUSED_MS
+}
+
 /** Un pas de la minuterie : les messages suivis de cette session, toutes les 30 s au plus (il ne lève jamais). */
 async function checkLostMail($: EngineInterface): Promise<void> {
   if (lostMailBusy || lostMailKey() === undefined) return
@@ -8134,7 +8148,9 @@ async function checkLostMail($: EngineInterface): Promise<void> {
       const step = lostMailStep(mail, probe ?? { traced: false, running: true, wroteSince: false }, now)
       if (step === 'arrived') continue
       if (step === 'lost') {
-        told.push(lostMailText('lost', mail, person()))
+        // #729 : un message porté ne réveille jamais l'envoyeur ; un relais perdu rouvre ses PR pour une autre session.
+        if (mail.carried === undefined) told.push(lostMailText('lost', mail, person()))
+        else if (mail.carried.kind === 'relay') await reopenRelay($, mail.carried, mail.sentAt)
         continue
       }
       if (step === 'resend') {
@@ -8147,7 +8163,7 @@ async function checkLostMail($: EngineInterface): Promise<void> {
         }
         const resentId = /message_id: ([0-9a-f-]{36})/.exec(ran.text ?? '')?.[1]
         kept.push({ ...mail, resentAt: now, ...(resentId ? { resentId } : {}) })
-        told.push(lostMailText('resend', mail))
+        if (mail.carried === undefined) told.push(lostMailText('resend', mail))
         continue
       }
       kept.push(mail)
@@ -8325,7 +8341,9 @@ async function checkHoldResume($: EngineInterface): Promise<void> {
 // Toute session éveillée du Mac, quel que soit son projet (BBR, 2026-12-08), regarde une fois par minute la clé
 // `cloud-wake` ; un projet que personne n'a lu depuis `CLOUD_RELAY_MS` est pris (`at`, `token`), ses PR lues, et le
 // réveil part en message à son gardien, sinon à son Maestro, trouvés par l'annuaire (#683) : un message relance une
-// session en pause (#675). La PR n'est marquée vue qu'une fois le message parti.
+// session en pause (#675). La PR n'est marquée vue qu'une fois le message parti. #729 : un envoi que l'app retient (les
+// deux sessions n'ont pas le même mode) n'est pas remis : cible suivante, sinon la session se tait une heure ; un envoi
+// non confirmé se suit en silence, et perdu il rouvre la PR pour une autre session (`relayReopen`).
 
 /** Le prochain regard de cette session ; 0 : au premier pas, il se pose une minute plus loin. */
 let relayNextAt = 0
@@ -8386,10 +8404,11 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (!(await mine())) return
     if (woke.events.length > 0) {
       let told = false
+      const sentPrs = Object.keys(woke.seen).filter(n => woke.seen[n] !== before.seen[n])
       for (const t of targets) {
-        const ran = await sendTracked($, t.id, relayPrompt(woke.events, t.role, maestro.session)).catch(() => undefined)
-        // Un refus ne lève pas (Pièges) : refusé ou en erreur, rien n'est parti.
-        if (ran && ran.deny === undefined && !ran.isError) {
+        const ran = await sendTracked($, t.id, relayPrompt(woke.events, t.role, maestro.session), { kind: 'relay', root, prs: sentPrs }).catch(() => undefined)
+        // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis : cible suivante.
+        if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
           told = true
           break
         }

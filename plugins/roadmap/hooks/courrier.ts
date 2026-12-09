@@ -21,6 +21,8 @@ export type LostMail = {
   /** Les renvois refusés par l'outil d'envoi (F135), et l'instant du dernier : rien n'est parti. */
   refused?: number
   refusedAt?: number
+  /** Un message que le panneau porte pour un autre : jamais de réveil de l'envoyeur (#729). */
+  carried?: { kind: 'box' } | { kind: 'relay'; root: string; prs: string[] }
 }
 
 /** Ce que le plugin a vu chez le destinataire. */
@@ -149,8 +151,8 @@ export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'body', mail: L
 // ---------------------------------------------------------------- Le Mac vers une session cloud (#720)
 // Trou 4 de l'audit #592 : une session du Mac (Bypass) qui écrit à une session cloud (Accept edits) peut voir son
 // message retenu pour un accord, puis abandonné non lu après environ 5 min (envoi à #682, 2026-12-01). La voie sûre est
-// le commentaire de PR, que la session cloud suit. Le hook d'envoi (`register.tsx`) refuse le message direct quand la
-// PR de la session est connue, et le rappelle quand il passe faute de PR ; les modes de la personne ne changent pas.
+// le commentaire de PR, que la session cloud suit. Le hook d'envoi (`register.tsx`) refuse le message direct, PR connue
+// ou non (#729 : la commande du commentaire, ou celle qui cherche la PR) ; les modes de la personne ne changent pas.
 
 // Les marques de #721 (`reveil-cloud.ts`), redites ici sans import.
 const MAESTRO_MARK_TEXT = '<!-- roadmap:maestro -->'
@@ -183,12 +185,28 @@ export function cloudMailPr(prs: unknown, session: string): number | undefined {
 
 /** La réponse de l'app qui retient le message pour un accord, les deux sessions n'ayant pas le même mode (#682). */
 export function heldByMode(text: string): boolean {
-  return /\bapproval\b|permission mode differs/i.test(text)
+  return /\bapproval\b|\bheld\b|permission mode differs|bypasses permissions/i.test(text)
+}
+
+/** Le délai de lecture d'un projet par le relais (`CLOUD_RELAY_MS` de `reveil-cloud.ts`), redit ici sans import. */
+const RELAY_READ_MS = 300_000
+
+/**
+ * Le relais d'un réveil de PR est perdu (#729) : ses PR redeviennent à lire (retirées de `seen`) et la prise se libère
+ * (`at` assez loin pour que `relayRoot` la redonne tout de suite). Quelqu'un a lu depuis (`at` après l'envoi) : l'état
+ * reste tel quel.
+ */
+export function relayReopen<S extends { at: number; seen: Record<string, string>; by?: unknown; token?: unknown }>(state: S, prs: string[], sentAt: number): S {
+  if (state.at > sentAt) return state
+  const seen = { ...state.seen }
+  for (const n of prs) delete seen[n]
+  const { by: _by, token: _token, ...rest } = state
+  return { ...rest, seen, at: Math.max(1, sentAt - RELAY_READ_MS) } as unknown as S
 }
 
 /**
- * Les textes : `refusal`, le refus du message direct quand la PR est connue ; `no-pr`, la note jointe à l'envoi parti
- * faute de PR ; `held`, la note jointe à un envoi que l'app retient pour un accord. `someone` : la personne.
+ * Les textes : `refusal`, le refus du message direct quand la PR est connue ; `no-pr`, le refus quand la PR n'est pas
+ * encore connue (#729) ; `held`, la note jointe à un envoi que l'app retient pour un accord. `someone` : la personne.
  */
 export function cloudMailText(kind: 'refusal' | 'no-pr' | 'held', o: { to: string; pr?: number; repo?: string }, someone = "l'utilisateur"): string {
   const why = "un message direct du Mac vers une session cloud peut y être retenu pour un accord, puis abandonné non lu après environ 5 min (#682 : les deux sessions n'ont pas le même mode de permissions)"
@@ -196,7 +214,7 @@ export function cloudMailText(kind: 'refusal' | 'no-pr' | 'held', o: { to: strin
     case 'refusal':
       return `Plugin roadmap (#720) : ${o.to} est une session cloud, et ${why}. Écris-le en commentaire de sa PR, qu'elle suit et qui la réveille : gh pr comment ${o.pr} -R ${o.repo} --body "<ton message>" ; Maestro ou gardien, finis-le par ta marque, \`${MAESTRO_MARK_TEXT}\` ou \`${GARDIEN_MARK_TEXT}\` (#721), sinon il passe pour son compte rendu. Sa réponse viendra en commentaire de la même PR.`
     case 'no-pr':
-      return `Plugin roadmap (#720) : ${o.to} est une session cloud sans PR connue ; le message est parti, mais ${why}. Ne le crois pas reçu : dès que sa PR existe (elle l'ouvre à son départ), redis-le en commentaire de sa PR (gh pr comment <n> --body …), ou dis-le à ${someone}.`
+      return `Plugin roadmap (#720, #729) : ${o.to} est une session cloud, et ${why}. Sa PR n'est pas encore connue du panneau : cherche-la, gh pr list --search "${o.to} in:body" --state open (ajoute -R <dépôt> pour un autre dépôt), puis écris-lui en commentaire de sa PR (gh pr comment <n> --body …), finie par ta marque, \`${MAESTRO_MARK_TEXT}\` ou \`${GARDIEN_MARK_TEXT}\` (#721). Aucune PR : elle l'ouvre à son départ ; sinon dis-le à ${someone}.`
     case 'held':
       return `Plugin roadmap (#720) : l'app retient ce message pour un accord (les deux sessions n'ont pas le même mode de permissions) et peut l'abandonner non lu. Pour une session cloud, redis-le en commentaire de sa PR (gh pr comment <n> --body …) ; sinon dis-le à ${someone}.`
   }

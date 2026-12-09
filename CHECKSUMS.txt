@@ -1,8 +1,8 @@
-# roadmap 0.350.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.350.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-95122dffececf031405aab96c068f6db0c756a003a65fc0b23ae413e8d2921a8  .claude-plugin/plugin.json
-f081d78ea0bfaedb7b1d32f382a81065381e094fdbe3da9127d469bf5d419701  README.md
-647eee651c32590234bce6ccd583e5401dac8474661b905facb34487e1cfcac9  SECURITE.md
+# roadmap 0.351.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.351.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+8af4fcd4ece8ba87a09b930f392efeb5e6fd75a8a8c32d88eb585226ccbce2e0  .claude-plugin/plugin.json
+66dcd5b1fae81e2426dc871ad8cda420e00938aac52a95381985410b7432d14f  README.md
+6f73f9367c716ae43b9a09742e0125c71df37cb65d4c57fb5dc71f56868fc987  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -10,7 +10,7 @@ d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecr
 5c399a43d61ca86c5d6e117f96124314a6f981d953cee6e7a16307a00b21ad26  hooks/cloud.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
 7b2d0b264386ef04405dea734ce26eb8b411779c078b183220292425f2090aaf  hooks/controle.tsx
-16c6ea064acbe76f7462e529b6bd083a77903a53dcedbf66be9dbc79225382cd  hooks/courrier.ts
+ca1afafd86fb83cf47c72fcfd760072089ff1c55d4c36c193902e47ab339cf17  hooks/courrier.ts
 d785bf3560d83bdd05a63c7d4d8e05f0e79032d59cdfdb10bd18a58526771816  hooks/depart.ts
 24387c7ebf678c8c7ed5c9cee4be7aa908712c43d03f08c0106f5342c16f823f  hooks/donut-hit.tsx
 71496aee3a5b78996b0a189653e2cb8c129c95cd5e045494c9928750b7c90dc4  hooks/epingle.ts
@@ -23,12 +23,12 @@ a8a655283af9e34600ac0a21b866c0a3cc7b46bab5cb6117a9afb627df66d4d7  hooks/panneau.
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 52b6b80acb84e20fe38bc8a9116af5078aaf7a925b8a58d9a4061c01e53e9d84  hooks/prise-cloud.ts
 f1382b3a0b3bcb9e067adae7ee5a3ff6c88ef63245ae2e291a44ad22c86c6907  hooks/prise-pr.ts
-20e098b6b000d2760195aafd8c0eca4c28e5a5cc4cd81d4ae7cec9c4031ada70  hooks/register.tsx
+d3423ce38d42ced5e21583454fb92e5f2279e423dfe9f6f77526967ac38f7eb9  hooks/register.tsx
 318d761f4d41e0416dc4442db3d4c4ba5c106472d49caa97e44729fd5a1a4d09  hooks/reglages.tsx
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 b0b4c8646f79a8c8bd3d8de786b8a2d096d4c73416de2977fc26c067339a6a1d  hooks/reveil-cloud.ts
 c3ca17e4ee5c3b65a51e2e54a6e9c046864a1e0ff3b587e61025a1e0f8958de9  hooks/reveil-mission.ts
-aab4a9d97ccfa4f5e1163824a23ee5fe94df20b2c5db56578b617c6667bff516  hooks/socle.tsx
+16d35f31a316ffc692db97005af10433678880b0374d59bb60030b4127c0254f  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 adfc4c3214763ed1f9d2178ee3e84cce688d1654f079f1b0a6b2530b8049c265  hooks/titre.ts
 ee3e0d04f7d05c2d22300d69accad8bfedf06ecc1f86452e4537fc20ffe68905  hooks/tokens.ts
@@ -41,7 +41,7 @@ d94bfe7797c9bdb62dc457a2f1085e6d878b095d6c69cc488ccea4491389de04  skills/doctor/
 e775bd6810ceab143b556413da090ff6d25aa0d503c7c4c4f3cc716355ac209c  skills/doctor/scripts/doctor.py
 5282051adafe811070abd4e88d55a19fcbc995348d8a4f36a84cb4e1e444c90d  skills/impact/SKILL.md
 40b1271d2258be7d310f67314cd8e1214201972bb760e6f5faf653e33355a329  skills/impact/scripts/impact.py
-969c0c7f8f7d274e928f028abc6217748b0ea88ccdded821c098283a798701be  skills/maestro/SKILL.md
+f0dcbce674bad672a473458bfdc890e9b18519ddc18a1df7e56c8dd4d3c8cd40  skills/maestro/SKILL.md
 525466e64c2194b8845c348757ff2097385e5297260c7eb2a559653f9c47fa90  skills/maestro/references/consigne-capture.md
 47fae48bb912e9aeca32c75b7da696979ddbc7761e2fc85945ff9c24abeaa937  skills/maestro/scripts/annuaire.py
 620a9daa0dfb8ad4c00f26e2381a64f88a94cae6d8e0e34c35422eeb6bd1e9a9  skills/maestro/scripts/brief_cloud.py

@@ -494,8 +494,8 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
 - **Talk by PR comment**: `gh pr comment <n> --body "…"` (a question, « fusionne main dans ta branche » on a conflict, a test
   feedback), its last line the mark `<!-- roadmap:maestro -->` (#721); the session is subscribed to its PR and wakes
   on it. Its answer is its next comment. (#720) Never by `SendMessage` to a cloud session: a message from the Mac
-  (Bypass) to a cloud session (Accept edits) can be held for approval and dropped unread; the plugin refuses it when
-  the session's PR is known and gives you the `gh pr comment` command.
+  (Bypass) to a cloud session (Accept edits) can be held for approval and dropped unread; the plugin refuses it, with the
+  `gh pr comment` command when the session's PR is known, else the `gh pr list --search "<session> in:body"` that finds it (#729).
 - **Merge** by the project's rule, on the Mac: `git -C <main folder> fetch origin <branche>`, review the diff
   (`git diff main...origin/<branche>`), run the tests its impact map names on a local checkout of the branch, then
   let GitHub merge the PR itself, on the head that was tested: `gh pr merge <n> --merge --match-head-commit

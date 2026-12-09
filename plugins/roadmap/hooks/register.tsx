@@ -1132,7 +1132,8 @@ export const register: Register = (on, options) => {
   // #675 : un message du modèle classé « undelivered » ou « unconfirmed » se suit (transcript du destinataire, renvoi une
   // fois, réveil de l'envoyeur) ; ceux du panneau passent par `sendTracked` (#718), que ce hook ne voit pas.
   // #720 : vers une session cloud, la voie sûre est le commentaire de sa PR ; le message direct se refuse quand elle est
-  // connue (la commande donnée), et se rappelle quand il part faute de PR, ou quand l'app le retient pour un accord.
+  // connue (la commande donnée) comme inconnue (#729 : la commande qui la cherche) ; l'app retient aussi un message pour un
+  // accord quand les modes diffèrent, noté après l'envoi.
   for (const tool of ['SendMessage', SEND_MESSAGE_TOOL]) {
     on('tool.call', { tool }, async ($, e, next) => {
       if (await inCloud($)) return next(e)
@@ -1140,10 +1141,10 @@ export const register: Register = (on, options) => {
       const cloud = fromModel ? cloudMailTarget(e) : undefined
       const route = cloud !== undefined ? await cloudMailRoute($, cloud) : undefined
       if (cloud !== undefined && route !== undefined) return { deny: cloudMailText('refusal', { to: cloud, ...route }) }
+      if (cloud !== undefined) return { deny: cloudMailText('no-pr', { to: cloud }, person()) }
       const ran = await next(e)
       if (!fromModel || ran.deny !== undefined) return ran
       const said = ran.text ?? JSON.stringify(ran.result ?? '')
-      if (cloud !== undefined) return { ...ran, context: [...(ran.context ?? []), cloudMailText('no-pr', { to: cloud }, person())] }
       const held = heldByMode(said) ? [cloudMailText('held', { to: '' }, person())] : []
       if (fromAgent(e)) return held.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...held] }
       const body = (e as { message?: unknown }).message
