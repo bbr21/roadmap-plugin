@@ -1253,6 +1253,8 @@ class _Preparation:
             raise Erreur("%s : nom:%s dépasse %d caractères (un nom court, clair)" % (quoi, val, NOM_MAX))
         if k == "prio" and val != "oui":
             raise Erreur("%s : prio vaut oui, pas %r (une tâche prioritaire, #300)" % (quoi, val))
+        if k == "optim" and val != "oui":
+            raise Erreur("%s : optim vaut oui, pas %r (une tâche d'optimisation, #739)" % (quoi, val))
         if not val:
             raise Erreur("%s : valeur vide pour %s" % (quoi, k))
         return val

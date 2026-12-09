@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.350.0 (2026-12-09)** : tasks : tasks.py write accepte le champ optim:oui sur une ligne, que check.mjs et le panneau admettent déjà ; toute autre valeur est refusée (#744)
 - **0.349.0 (2026-12-09)** : doctor, briefs : le doctor dit quelles skills de relecture manquent (#743) ; un champ optim:oui sur une ligne ajoute au brief le cadre en quatre points d'une optimisation : plafond, levier, invariant, preuve (#739)
 - **0.348.0 (2026-12-09)** : hooks, brief cloud : après un commit, rappel de la skill de relecture qui va avec les fichiers (écran, React, base, sécurité), une fois par skill et par session ; les briefs Mac et cloud les nomment (#737)
 - **0.347.0 (2026-12-09)** : tasks : tasks.py commit ne prend plus que les fichiers de roadmap posés dans son dossier, jamais une sauvegarde, et le garde-fou lit le numéro d'une ligne dans son bloc de champs (#738)
