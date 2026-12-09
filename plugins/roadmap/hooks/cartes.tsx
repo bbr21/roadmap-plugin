@@ -386,6 +386,18 @@ export function withoutNative(parts: readonly MessagePart[], ids: ReadonlySet<st
   })
 }
 
+/**
+ * #753 (choix de BBR du 2026-12-09) : une ligne « mise à jour » ne se dessine plus, ni carte ni texte de repli ; les autres
+ * gardent leur place et une pile vidée disparaît. Le texte que lit le modèle ne change pas.
+ */
+export function withoutUpdated(parts: readonly MessagePart[]): MessagePart[] {
+  return parts.flatMap((part): MessagePart[] => {
+    if (part.kind === 'text') return [part]
+    const lines = part.lines.filter(l => l.kind !== 'upd')
+    return lines.length > 0 ? [{ kind: 'cards', lines }] : []
+  })
+}
+
 // ── Le dessin (maquette n1b : la carte native, version 3) ────────────────────
 
 /** Le mot du bandeau : la sorte de la ligne, dite en mots. */
@@ -426,11 +438,15 @@ export type WrittenDrawOptions = {
 /** #388 : l'état d'une carte après « Start » : en file chez un Maestro (rang, 1 pour la prochaine), ou la carte « New session » posée. */
 export type WrittenStart = { state: 'queued'; rank: number; maestro: string } | { state: 'proposed' }
 
-/** L'encre du point et du mot de la sorte (version 5) : nouvelle verte, mise à jour bleue, faite violette, annulée grise. */
-const kindInk = (p: Palette, kind: WrittenKind): string => ({ new: p.ok, upd: p.liveOn, done: p.finishedOn, cancel: p.text3 })[kind]
+/** L'encre du mot de la sorte : nouvelle bleue (#753), faite violette, annulée rouge (#753) ; la mise à jour, qui ne se dessine plus, garde le bleu. */
+const kindInk = (p: Palette, kind: WrittenKind): string => ({ new: p.liveOn, upd: p.liveOn, done: p.finishedOn, cancel: p.lateOn })[kind]
 
 /** Le point de 8 px de la sorte : un disque plein de son encre. */
 const dotSource = (hex: string): string => `<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="${hex}"/></svg>`
+
+/** #753 : l'icône d'une annulée (maquette C) : une croix dans un rond de 14 px, en trait, de la couleur du mot. */
+const crossCircleSource = (hex: string): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${hex}" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg>`
 
 /** #616 : le mot du bandeau de la carte d'une mère. */
 export const MOTHER_WORD = 'Nouvelle tâche mère'
@@ -466,7 +482,11 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
     // #436 (maquette A) : la faite ressort au violet de fin : fond, filet, bandeau mêlé, coche, titre en heading ; la croix encadrée sur toutes les sortes (#489).
     const done = c.kind === 'done'
     const ink = kindInk(palette, c.kind)
-    const bandBg = done ? mixOver(palette.finished, palette.finishedTint, 0.22) : palette.hover
+    // #753 (maquettes R3 et C, choix de BBR du 2026-12-09) : la mère et la nouvelle sont bleues (filet `live`, bandeau `liveTint`),
+    // l'annulée garde le filet neutre et un bandeau rouge pâle ; la faite ne change pas.
+    const blue = c.mother !== undefined || c.kind === 'new'
+    const edge = done ? palette.finished : blue ? palette.live : palette.border
+    const bandBg = done ? mixOver(palette.finished, palette.finishedTint, 0.22) : blue ? palette.liveTint : cancelled ? palette.lateTint : palette.hover
     // #436 : l'icône et le mot du lieu à droite du bandeau ; sur une Nouvelle aussi, le lieu où part son Start (#479).
     const place = c.lieu !== undefined && (() => {
       const cloud = c.lieu === 'cloud'
@@ -493,7 +513,7 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
         {Svg ? (
           <Svg key="written-gauge-bar" source={gaugeSource(c.mother.done, c.mother.total, palette.sel, palette.ok)} alt={`${c.mother.done} ${c.mother.done > 1 ? 'filles faites' : 'fille faite'} sur ${c.mother.total}`} width={GAUGE_WIDTH} height={GAUGE_HEIGHT} />
         ) : null}
-        <Text size="footnote" color={palette.text2}>{`${c.mother.done}/${c.mother.total}`}</Text>
+        <Text size="footnote" color={palette.liveOn}>{`${c.mother.done}/${c.mother.total}`}</Text>
       </Box>
     )
     const launching = c.mother !== undefined && c.mother.launch > 0
@@ -517,17 +537,19 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
       </Box>
     )
     return (
-      <Box key={`written:${c.id}${suffix}`} flexDirection="column" width="60%" borderStyle="round" borderColor={done ? palette.finished : palette.border} paddingX={0} paddingY={0} {...(done ? { backgroundColor: palette.finishedTint } : {})}>
+      <Box key={`written:${c.id}${suffix}`} flexDirection="column" width="60%" borderStyle="round" borderColor={edge} paddingX={0} paddingY={0} {...(done ? { backgroundColor: palette.finishedTint } : {})}>
         {/* Le filet du bandeau est de la couleur de son fond : ses coins s'arrondissent dans ceux de la carte. */}
         <Box key={`written-band:${c.id}${suffix}`} backgroundColor={bandBg} borderStyle="round" borderColor={bandBg} paddingX="lg" paddingY="sm">
           <Box key={`written-band-row:${c.id}${suffix}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.tight}>
             <Box key="written-kind" flexDirection="row" alignItems="center" gap={SPACE.tight}>
               {c.mother
-                ? (Svg ? <Svg key="written-dot" source={motherMarkSource(palette.text2)} alt="Tâche mère" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={palette.text2}>▢</Text>)
+                ? (Svg ? <Svg key="written-dot" source={motherMarkSource(palette.liveOn)} alt="Tâche mère" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={palette.liveOn}>▢</Text>)
                 : done
                 ? (Svg ? <Svg key="written-dot" source={checkIcon(ink, SIZE.icon.sm)} alt={KIND_WORD[c.kind]} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={ink}>✓</Text>)
-                : (Svg ? <Svg key="written-dot" source={dotSource(ink)} alt={KIND_WORD[c.kind]} width={8} height={8} /> : <Text key="written-dot" size="footnote" color={ink}>●</Text>)}
-              <Text size="footnote" weight="bold" color={c.mother ? palette.text : ink}>{c.mother ? MOTHER_WORD : KIND_WORD[c.kind]}</Text>
+                : cancelled
+                ? (Svg ? <Svg key="written-dot" source={crossCircleSource(ink)} alt={KIND_WORD[c.kind]} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={ink}>⊗</Text>)
+                : (Svg ? <Svg key="written-dot" source={dotSource(c.kind === 'new' ? palette.live : ink)} alt={KIND_WORD[c.kind]} width={8} height={8} /> : <Text key="written-dot" size="footnote" color={ink}>●</Text>)}
+              <Text size="footnote" weight="bold" color={c.mother ? palette.liveOn : ink}>{c.mother ? MOTHER_WORD : KIND_WORD[c.kind]}</Text>
             </Box>
             {place || null}
           </Box>
@@ -535,13 +557,13 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
         <Box key="written-body" flexDirection="column" gap={SPACE.tight} paddingX="lg" paddingTop="md" paddingBottom="xs">
           <Box key="written-title" flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.tight}>
             <Box key="written-title-text" flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text {...(done ? { size: 'heading' as const, weight: 'semibold' as const, color: palette.finishedOn } : { size: 'body' as const, weight: 'medium' as const })} wrap="truncate-end" {...(cancelled ? { strikethrough: true, color: palette.text3 } : done ? {} : { color: palette.text })}>{`#${c.id} · ${c.title}`}</Text>
+              <Text {...(done ? { size: 'heading' as const, weight: 'semibold' as const, color: palette.finishedOn } : c.mother ? { size: 'heading' as const, weight: 'semibold' as const } : { size: 'body' as const, weight: 'medium' as const })} wrap="truncate-end" {...(cancelled ? { strikethrough: true, color: palette.text2 } : done ? {} : { color: palette.text })}>{`#${c.id} · ${c.title}`}</Text>
             </Box>
             {gauge}
             {/* #489 (choix de BBR du 2026-11-12) : la croix de toute carte a le même rond, au filet de sa carte. */}
-            <Box key={`written-close-frame:${c.id}${suffix}`} borderStyle="round" borderColor={done ? palette.finished : palette.border} paddingX={0} paddingY={0} flexShrink={0}>
+            <Box key={`written-close-frame:${c.id}${suffix}`} borderStyle="round" borderColor={edge} paddingX={0} paddingY={0} flexShrink={0}>
               <Button key={`written-close:${c.id}${suffix}`} plain onPress={() => o.close?.(c.id)}>
-                <Text color={done ? palette.finishedOn : palette.text3}>×</Text>
+                <Text color={done ? palette.finishedOn : blue ? palette.liveOn : palette.text3}>×</Text>
               </Button>
             </Box>
           </Box>

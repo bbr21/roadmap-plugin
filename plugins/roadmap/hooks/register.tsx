@@ -6,10 +6,8 @@ import type { LiveEntry } from '../types'
 import { axisColor } from './icons'
 import { SPACE } from './tokens'
 import {
-  BEFORE_KEY,
   CLOSED_KEY,
   NATIVE_KEY,
-  beforeMap,
   closedKeys,
   drawWrittenMessage,
   keepClosed,
@@ -17,6 +15,7 @@ import {
   splitWritten,
   withoutClosed,
   withoutNative,
+  withoutUpdated,
   writtenCards,
 } from './cartes'
 import type { WrittenLine, WrittenWho } from './cartes'
@@ -1732,7 +1731,7 @@ export const register: Register = (on, options) => {
   })
 
   // Les lignes « - Roadmap : #N … » du compte rendu (#244), dessinées en une carte par tâche (#371, maquette A2 v3) :
-  // l'échéance relative, qui tient la tâche, sa place dans la chaîne, l'avant → après (store `written-before`) et un clic
+  // l'échéance relative, qui tient la tâche, sa place dans la chaîne et un clic (une mise à jour ne se dessine plus, #753)
   // qui ouvre sa fiche. Sans ligne, résumé de bloc ou lecture en panne, le message garde son dessin : le texte reste lisible.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
@@ -1747,17 +1746,15 @@ export const register: Register = (on, options) => {
       if (typeof data.open === 'string') return next(e)
       const tasks = [...data.open, ...data.done]
       const now = await $.clock.now()
-      // L'avant : une seule lecture du store par message, et seulement si une ligne dit une mise à jour.
-      // Les cartes fermées par la croix se lisent avec lui, dans la même passe : la lecture abonne le dessin, qui reprend à l'écriture.
-      const [storedBefore, storedClosed, storedNative] = await Promise.all([storeGet($, BEFORE_KEY), storeGet($, CLOSED_KEY), storeGet($, NATIVE_KEY)].map(r => r.catch(() => undefined)))
+      // Les cartes fermées par la croix et les natives posées se lisent dans la même passe : la lecture abonne le dessin, qui reprend à l'écriture.
+      const [storedClosed, storedNative] = await Promise.all([storeGet($, CLOSED_KEY), storeGet($, NATIVE_KEY)].map(r => r.catch(() => undefined)))
       const fingerprint = hashLabel(e.props.text)
       // #436 : une Nouvelle dont la carte native est posée (par Claude, ou par Start : « proposée ») ne se dessine plus.
       const project = `${source.root ?? source.dir}|`
       const natives = new Set([...nativeKeys(storedNative)].filter(k => k.startsWith(project)).map(k => k.slice(project.length)))
       for (const [k, st] of cardStarts) if (st.state === 'proposed' && k.startsWith(project)) natives.add(k.slice(project.length))
-      const parts = withoutNative(withoutClosed(whole, fingerprint, closedKeys(storedClosed)), natives)
-      const updated = parts.some(part => part.kind === 'cards' && part.lines.some(l => l.kind === 'upd'))
-      const before = updated ? beforeMap(storedBefore) : undefined
+      // #753 : une mise à jour ne se dessine plus (ni carte ni ligne) : la mémoire de l'avant n'a plus à se lire ici.
+      const parts = withoutUpdated(withoutNative(withoutClosed(whole, fingerprint, closedKeys(storedClosed)), natives))
       // Qui tient la tâche : ce que le module sait déjà des sessions (jamais un nouvel appel d'outil).
       // La session qui tient chaque tâche : le bouton de sa carte l'ouvre, par le chemin de « Ouvrir la session » de la fiche.
       const sessions = new Map<string, LiveEntry>()
@@ -1768,7 +1765,7 @@ export const register: Register = (on, options) => {
         return found.entry.sessionId !== undefined && runningBySession.get(found.entry.sessionId) === false ? { text: "t'attend", tone: 'soon', session: true } : { text: 'en session', tone: 'live', session: true }
       }
       // Les bilans : ce que le panneau a déjà en mémoire (`paneData`), jamais une nouvelle lecture.
-      const cards = (lines: WrittenLine[]) => writtenCards(lines, tasks, { short: t => shownTitle(t, data.titles), today: todayOf(now), me: source.me, who, bilans: data.bilan.bilans, ...(before ? { before } : {}), reco: (t: Task) => (isRoutine(t) ? 'mac' : launchTargetOf(source, t)) })
+      const cards = (lines: WrittenLine[]) => writtenCards(lines, tasks, { short: t => shownTitle(t, data.titles), today: todayOf(now), me: source.me, who, bilans: data.bilan.bilans, reco: (t: Task) => (isRoutine(t) ? 'mac' : launchTargetOf(source, t)) })
       // #616 : « Lancer les filles » de la carte d'une mère, le geste de son ▶ du panneau (#552) : la consigne part dans la conversation.
       const launchDaughtersFromCard = (id: string) => {
         const mother = tasks.find(x => x.id === id)
