@@ -1,8 +1,8 @@
-# roadmap 0.352.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.352.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-5464d71b0ed631a3df3b52628543aa17f6b52a0bcf398af21aacbdcdaade2b1c  .claude-plugin/plugin.json
-1e6b6db392a31f3d7e445cb610fdbd3c8cf7eefa08a8a491948766cdee01b343  README.md
-2a12a84cfb090ab56fcb74abe5e21541720092ba72a76d75d90876b10ad739d7  SECURITE.md
+# roadmap 0.353.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.353.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+5a6dd9e90d8b28d29af6a5883756b2410ac037eacbee14d5832f0fb99fe1e2b0  .claude-plugin/plugin.json
+b10fe3b7405e97afcb5f2c42ad1826bd321a95343465906f8f1d37ff821d63a8  README.md
+f84073f322154abcc26750cc4b168fc8c1311874e92e9e0d63401b5370b92774  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -36,15 +36,16 @@ be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at
 b14567eacda639d54c407b7435348850484cb0e1c8fececb2806fcaa42fafd87  skills/audit/SKILL.md
 873d7c85835876a067d9d043788e023b41af24ffb6cf229b26e550418ad33338  skills/audit/scripts/audit.py
 8597d909a0c1281bc461cdf9dcbe74525db1634e71e26f100a3eee7ceefb3019  skills/audit/scripts/frictions.py
-feb3211fccd0660877c35a14f60a263e432501f75be408911b62591e2fd7823e  skills/doctor/SKILL.md
+404ef9eb51368f4b0ab8ebde5db7c0509f10ea254a97bea57df202b557ec40c3  skills/doctor/SKILL.md
 d94bfe7797c9bdb62dc457a2f1085e6d878b095d6c69cc488ccea4491389de04  skills/doctor/references/requis.json
-e775bd6810ceab143b556413da090ff6d25aa0d503c7c4c4f3cc716355ac209c  skills/doctor/scripts/doctor.py
+23a5adae76828c6e499c129ba0d15305b72eac2347c6bb8ace360fa9bace725b  skills/doctor/scripts/doctor.py
 5282051adafe811070abd4e88d55a19fcbc995348d8a4f36a84cb4e1e444c90d  skills/impact/SKILL.md
 40b1271d2258be7d310f67314cd8e1214201972bb760e6f5faf653e33355a329  skills/impact/scripts/impact.py
-f0dcbce674bad672a473458bfdc890e9b18519ddc18a1df7e56c8dd4d3c8cd40  skills/maestro/SKILL.md
+2691cee56abc590c9685d9f4c9ae56037142799159b66a61723d4f3036acbce6  skills/maestro/SKILL.md
 525466e64c2194b8845c348757ff2097385e5297260c7eb2a559653f9c47fa90  skills/maestro/references/consigne-capture.md
 47fae48bb912e9aeca32c75b7da696979ddbc7761e2fc85945ff9c24abeaa937  skills/maestro/scripts/annuaire.py
 5f3885813aab4d4fa11f0f3dcf0130110b6e631490dc7ffc42fee4914f3d6499  skills/maestro/scripts/brief_cloud.py
+73e0643edbe1a70316092dffd6aaecd49f15d4c7ee56d309568a08a21887a97d  skills/maestro/scripts/copie_gardien.py
 b39412d7bc1868f45b5690e7c0d239fe50456cb9ef63b626a704742c188d1b1b  skills/maestro/scripts/etat_maestro.py
 a30bf92116a06db299a94b55dde32f6d41efe756f4b1a8d3e4944489ac4178d9  skills/maestro/scripts/fidelite.py
 7c0cdce32588282f80aa89fb5fd6d9a5c74cb525d00625550e21060cb2e59325  skills/maestro/scripts/findings.py
@@ -102,7 +103,7 @@ d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboard
 7e70f250239a1e3b67925958fc3f9e613583534b00f9b5ca49f5b4fe93458a34  skills/onboarding/references/questions.md
 9d5f6dae849c65f5649d37214108ce1e7548cc4b83ed19e3b3db279dc70b0214  skills/onboarding/scripts/importer.py
 8eb058409ce0e8a2bdabd9dcc1cbbb4dea7fc615ac5fd99129bb78fb99fa1da7  skills/onboarding/scripts/onboarding.py
-190170db904ff2fe0a498d5ab3e048c8b9cb2dafd68c181d0f3b53d5414e81e0  skills/onboarding/scripts/session_app.py
+177dd66917acd9c11e0b9f283ed1624e7b517272dd27f6ae7011e693107526a8  skills/onboarding/scripts/session_app.py
 a2a8a34826389815492240a5d90092c7bc52063074e514879d37cbd3cd3e3d35  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
 401135cdd68886922ed748aabb36b6fda2074a5719708fe821d7271b52965e86  skills/tasks/SKILL.md

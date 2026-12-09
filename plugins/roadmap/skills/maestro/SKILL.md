@@ -996,7 +996,7 @@ The merge itself:
   result, #450; else Maestro's rerun on the Mac, or `gh run view <id> --log-failed`). A single
   PR merge in the series is the faulty one; otherwise it bisects: rerun only the failing tests on the
   middle commit, in a detached copy (`git worktree add --detach`, then `tools/un_test.sh`), red: the
-  faulty one is there or before, green: after. Send the faulty branch back to its session by message
+  faulty one is there or before, green: after (the copy then goes by `copie_gardien.py retirer`, #746). Send the faulty branch back to its session by message
   or PR comment, the failing job and test named: it merges `main` into its branch, fixes, and is ready
   again by green targeted tests. The merges stopped resume once `main` is green again.
 - **The suite of `main` in the cloud** (#450, BBR's choice of 2026-11-11: keep the Mac for publishing only). After
@@ -1386,6 +1386,16 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line. With the `autonome` setting it merges
   and publishes on its own; without it, it proposes the merge to the person in its own session (end box, button
   « Fusionner #N »).
+- **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a
+  check before the merge), run them in the gardien's single copy, never in a new copy per PR: `python3 "<skill
+  folder>/scripts/copie_gardien.py" preparer <main folder> --pr N` puts `Gardien-<project>`, next to the main folder,
+  on the PR's head (created at the first call, reused after: its installed dependencies stay); one PR after the
+  other, like the merges. It refuses (code 3) a copy with uncommitted work, and first saves to a `sauvegarde/…`
+  branch a commit of the copy that no branch carries. Any other copy made outside the app (a bisection, an old
+  `Gardien-<PR>`) goes once done, without loss: `copie_gardien.py retirer <copy>` saves its orphan commits to
+  `sauvegarde/…`, then `git worktree remove` without `--force` (refused, code 3, while work is not committed). Never
+  `rm -rf` a copy, never `--force`. On 2026-12-09 fifteen `Gardien-<PR>` copies of 3 to 4 GB each had left the Mac
+  with 5 GB free; the doctor now lists any copy outside the app idle for 3 days (« Copies hors de l'app »).
 - **The closed task's session is archived in the closing turn** (#669, § 6 « Archived at the closing »): the panel
   does it after your `tasks.py write --apply`; when the result asks you to, call `archive_session` for the ids it
   gives, in that same turn, and say it in your line to Maestro (« #N livrée X.Y.Z : …, session archivée »). Your own

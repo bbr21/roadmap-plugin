@@ -59,6 +59,25 @@ def dossiers_de_journaux(dossier, home=None):
             if os.path.isdir(p)]
 
 
+def dossiers_des_sessions_ouvertes(home=None):
+    """Les dossiers de travail (`cwd`, `worktreePath`) des sessions de l'app qui ne sont pas archivées, d'après leurs
+    fiches `claude-code-sessions/<compte>/<org>/local_*.json` (#746) ; chemins réels, sans doublon."""
+    base = os.path.join(_home(home), "Library", "Application Support", "Claude", "claude-code-sessions")
+    dossiers = set()
+    for f in glob.glob(os.path.join(base, "*", "*", "local_*.json")):
+        try:
+            with open(f, encoding="utf-8") as h:
+                fiche = json.load(h)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(fiche, dict) or fiche.get("isArchived"):
+            continue
+        for cle in ("cwd", "worktreePath"):
+            if isinstance(fiche.get(cle), str) and fiche[cle]:
+                dossiers.add(os.path.realpath(fiche[cle]))
+    return sorted(dossiers)
+
+
 def _lire_journal(chemin):
     """Début et état d'une session de l'app d'après son journal, ou None : le `timestamp` du premier delta d'outils
     différés, les connecteurs {uuid: outils} et les skills {plugin: nombre} annoncés."""

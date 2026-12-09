@@ -42,6 +42,10 @@ try:  # #683 : une copie du plugin sans annuaire.py ne casse pas le doctor, la l
     import annuaire  # noqa: E402
 except ImportError:
     annuaire = None
+try:  # #746 : la copie unique du gardien, que la ligne « Copies hors de l'app » ne signale jamais
+    import copie_gardien  # noqa: E402
+except ImportError:
+    copie_gardien = None
 
 OK, KO, VOIR = "OK", "KO", "À voir"
 MARQUE = {OK: "✅", KO: "❌", VOIR: "⚠️"}
@@ -1465,6 +1469,7 @@ def travail(main, home=None):
 JOURS_HOOKS = 7
 SEUIL_HOOKS = 10
 MARQUE_ECHEC = '"hook_non_blocking_error"'
+JOURS_COPIES = 3  # #746, choix de BBR du 2026-12-09 : trois jours sans rien qui bouge, ce n'est pas normal
 SCRIPT_DE_HOOK = re.compile(r"([^\s\"'/\\]+)\.(?:cjs|mjs|js|ts|py|sh|rb|pl)\b")
 
 
@@ -1562,6 +1567,88 @@ def hooks_en_echec(main, home, jours=JOURS_HOOKS, seuil=SEUIL_HOOKS, maintenant=
                 commande if len(commande) <= 200 else commande[:200] + "…"),
             "réparer ou retirer ce hook là où il est déclaré (hooks de ~/.claude/settings.json, du .claude/settings.json "
             "du projet, ou du plugin qui le pose) : chaque échec ajoute son erreur au contexte de la session"))
+    return lignes
+
+
+def _taille(chemin):
+    """La place que prend un dossier sur le disque, en octets, par `du -sk` ; None s'il ne répond pas."""
+    r = lancer(["du", "-sk", chemin], timeout=120)
+    try:
+        return int(r.stdout.split()[0]) * 1024 if r and r.returncode == 0 else None
+    except (IndexError, ValueError):
+        return None
+
+
+def _octets(n):
+    """« 3,9 Go », « 512 Mo », « 12 Ko » : une taille lisible, à la française."""
+    for unite, pas in (("Go", 1024 ** 3), ("Mo", 1024 ** 2), ("Ko", 1024)):
+        if n >= pas:
+            v = n / pas
+            return ("%.1f" % v).replace(".", ",") + " " + unite if v < 10 else "%d %s" % (round(v), unite)
+    return "%d Ko" % max(1, round(n / 1024))
+
+
+def _derniere_activite(copie):
+    """L'instant du dernier mouvement d'une copie git, sans parcourir ses fichiers (3 à 4 Go) : son dernier
+    commit, son HEAD, son index et son journal de HEAD (un checkout, un add, un status les touchent), son dossier
+    et ce qu'il contient au premier niveau."""
+    instants = []
+    r = git(copie, "log", "-1", "--format=%ct")
+    if r.returncode == 0 and r.stdout.strip().isdigit():
+        instants.append(int(r.stdout.strip()))
+    r = git(copie, "rev-parse", "--absolute-git-dir")
+    chemins = [copie]
+    if r.returncode == 0:
+        gitdir = r.stdout.strip()
+        chemins += [os.path.join(gitdir, x) for x in ("HEAD", "index", os.path.join("logs", "HEAD"))]
+    try:
+        chemins += [os.path.join(copie, x) for x in os.listdir(copie)]
+    except OSError:
+        pass
+    for c in chemins:
+        try:
+            instants.append(os.lstat(c).st_mtime)
+        except OSError:
+            continue
+    return max(instants) if instants else None
+
+
+def copies_hors_app(main, home, jours=JOURS_COPIES, maintenant=None):
+    """Les copies git du projet faites hors de l'app (#746) : ni sous `.claude/worktrees` (l'app les retire à
+    l'archivage de leur session), ni la copie unique du gardien (`Gardien-<projet>`, réutilisée d'une PR à l'autre).
+    Une ligne « À voir » par copie où aucune session ouverte de l'app ne travaille et où rien n'a bougé depuis
+    `jours` jours, avec sa taille et la commande qui la retire sans perte. Lecture seule : rien ne se supprime."""
+    fin = maintenant or time.time()
+    principal = os.path.realpath(main)
+    r = git(principal, "worktree", "list", "--porcelain")
+    if r.returncode != 0:
+        return []
+    de_l_app = os.path.join(principal, ".claude", "worktrees") + os.sep
+    gardien = copie_gardien.copie_du_gardien(principal) if copie_gardien else None
+    ouvertes = session_app.dossiers_des_sessions_ouvertes(home)
+    lignes = []
+    blocs = [b for b in r.stdout.split("\n\n") if b.strip()]
+    for bloc in blocs:
+        champs = bloc.splitlines()
+        if not champs or not champs[0].startswith("worktree ") or any(c.startswith("prunable") for c in champs):
+            continue
+        copie = os.path.realpath(champs[0][9:].strip())
+        if copie == principal or (copie + os.sep).startswith(de_l_app) or copie == gardien or not os.path.isdir(copie):
+            continue
+        if any(d == copie or d.startswith(copie + os.sep) for d in ouvertes):
+            continue
+        derniere = _derniere_activite(copie)
+        if derniere is None or fin - derniere < jours * 86400:
+            continue
+        taille = _taille(copie)
+        lignes.append(ligne(
+            VOIR, "Copies hors de l'app",
+            "%s : %s, inactive depuis %s, aucune session ouverte n'y travaille" % (
+                copie, _octets(taille) if taille is not None else "taille inconnue",
+                "%d jour%s" % (int((fin - derniere) // 86400), "s" if (fin - derniere) >= 2 * 86400 else "")),
+            "la retirer sans perte : python3 \"%s\" retirer \"%s\" (ses commits orphelins vont dans une branche "
+            "sauvegarde/…, puis git worktree remove sans --force, qui refuse s'il reste du travail non commité)" % (
+                os.path.join(os.path.dirname(os.path.dirname(HERE)), "maestro", "scripts", "copie_gardien.py"), copie)))
     return lignes
 
 
@@ -2036,6 +2123,8 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
         lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
         lignes.append(sec_default(home, gere))
         lignes += hooks_en_echec(principal, home, jours, seuil)
+        if est_git:
+            lignes += copies_hors_app(principal, home)
         lignes.append(nom_utilisateur(home))
         lignes += [l for l in [plugins_du_projet(principal, "projet", est_ios(principal), plugins_effectifs, session),
                                connecteurs_du_projet(principal, home, session)] if l]
@@ -2062,6 +2151,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
     lignes.append(sec_default(home, gere))
     lignes += hooks_en_echec(main, home, jours, seuil)
+    lignes += copies_hors_app(main, home)
     lignes.append(nom_utilisateur(home))
     if est_ios(main):
         lignes.append(skill_ios(requis, plugins, home))
