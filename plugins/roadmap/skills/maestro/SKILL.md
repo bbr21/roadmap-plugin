@@ -70,6 +70,10 @@ rule at the end of a turn that executed (below).
      did the work or that the action follows it: put it to the person before opening anything. A line written in `ROADMAP.md`
      by `Write`, `Edit` or a shell command outside `tasks.py` brings back the hook's reminder in the
      tool's result: reread that line and remove it if it doubles a task.
+     An optimisation task (speed, memory, number of calls, test duration) gets the field `optim:oui`
+     (#739): every code brief (the Mac ▶, the cloud card, `brief_cloud.py`) then
+     adds the four-point frame (ceiling, order-of-magnitude lever, hard invariant, measured proof before
+     and after). Never on another task: its brief stays short.
   3. **Propose the sub-session**: an `own_initiative` card, title `#<id> · <nom>` copied from the
      line as written (§ « The title comes from the written line »), brief
      opened by Mission, Fichiers, Fini quand, carrying the framing's answers and the Maestro clause

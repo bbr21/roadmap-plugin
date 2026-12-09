@@ -56,6 +56,8 @@ export type Task = {
   relance?: string
   /** `lieu:cloud` (#408) : la session de la tâche tourne en cloud ; absent, en local. */
   lieu?: 'cloud'
+  /** `optim:oui` (#739) : une tâche d'optimisation ; son brief reçoit le cadre en quatre points. */
+  optim?: 'oui'
   /** `annulée:oui` (#624) : la tâche close a été annulée, non faite ; les anciennes formes se lisent par `isAbandoned`. */
   annulee?: true
   /** `vérifié:` (#634) : `non` tant que BBR n'a pas essayé la livraison, sinon la date de son « c'est bon ». Sur une ligne close seulement. */
@@ -700,6 +702,7 @@ export function parseRoadmap(text: string, file: string): Task[] {
       else if (k === 'tous' && (RECURRENCES as readonly string[]).includes(v)) task.tous = v as Recurrence
       else if (k === 'skill' && SKILL_RE.test(v)) task.skill = v
       else if (k === 'lieu' && v === 'cloud') task.lieu = v // #408
+      else if (k === 'optim' && v === 'oui') task.optim = v // #739
       else if (k === 'annulée' && v === 'oui') task.annulee = true // #624
       else if (k === 'vérifié' && (v === 'non' || DATE_RE.test(v))) task.verifie = v // #634
       else if (k === 'essai' && v !== '') task.essai = v // #634
@@ -818,7 +821,7 @@ export function passesShown(p: readonly Pass[]): boolean {
 // Le contrôle de la grammaire, plus strict que la lecture : la lecture ignore une ligne qu'elle ne
 // comprend pas, le contrôle la signale. Clés admises : celles que la lecture garde, plus `verrou`
 // (Splitmybill).
-export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */]
+export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'optim' /* #739 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */]
 /** Les clés de la grammaire : une clé déclarée dans `cles` ne peut en reprendre aucune. */
 export const GRAMMAR_KEYS: readonly string[] = KEYS
 export const DECLARED_KEY_RE = /^[a-zà-ÿ][a-zà-ÿ0-9-]*$/
@@ -933,6 +936,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       else if (k === 'tous' && !(RECURRENCES as readonly string[]).includes(v)) say(`tous: vaut ${RECURRENCES.slice(0, -1).join(', ')} ou ${RECURRENCES[RECURRENCES.length - 1]} (« ${v} »)`)
       else if (k === 'skill' && !SKILL_RE.test(v)) say(`skill: vaut un nom de skill, nom ou plugin:nom (« ${v} »)`)
       else if (k === 'lieu' && v !== 'cloud') say(`lieu:${v} : cloud attendu`) // #408
+      else if (k === 'optim' && v !== 'oui') say(`optim:${v} : oui attendu`) // #739
       else if (k === 'annulée' && v !== 'oui') say(`annulée: vaut oui (« ${v} »)`) // #624
       else if (k === 'vérifié' && v !== 'non' && !DATE_RE.test(v)) say(`vérifié:${v} : non ou une date AAAA-MM-JJ attendue (#634)`)
       else if (k === 'vérifié' && v !== 'non' && rules.today !== undefined && v > rules.today) say(`vérifié:${v} : date dans le futur (aujourd'hui : ${rules.today}, heure locale)`)

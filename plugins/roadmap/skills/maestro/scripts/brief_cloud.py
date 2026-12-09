@@ -97,6 +97,19 @@ REGLE_METHODE = (
     "le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
 )
 
+# #739 : le cadre d'une tâche d'optimisation (champ `optim:oui` de la ligne), après la méthode. Même texte que
+# `OPTIM_FRAME_RULE` du panneau.
+REGLE_OPTIM = (
+    "Ta tâche est une optimisation (`optim:oui`, #739) : avant de coder, réécris ta mission en quatre points et montre-la dans ta ligne « Cadrage : », puis en tête de ta spec : le plafond, le gain que la demande vise sans le dire (souvent 10 %) ; le levier, ce qui donnerait un ordre de grandeur (10 à 100 fois), quitte à repenser le tout ; l'invariant dur, ce qui ne doit pas casser ; la preuve, la mesure avant et après, sur la même charge. Vise le levier, pas le plafond, et pars sans attendre de oui."
+)
+OPTIM_OUI = re.compile(r"\|\s*optim:oui\s*(?=[|\]`])")
+
+
+def est_optim(ligne_brute):
+    """La ligne brute porte le champ `optim:oui` (jumelle de `isOptimLine`)."""
+    return OPTIM_OUI.search(ligne_brute) is not None
+
+
 # #537 : le bloc fixe qui ouvre le compte rendu « prête », que Maestro lit sans ouvrir la session. `REGLE_BLOC` est la
 # ligne du brief, mot pour mot celle du panneau (`CLOUD_REPORT_BLOCK_RULE`, hooks/parse.ts). `BLOC` est son gabarit,
 # tel que le définit `reportBlockLines` du plugin et que le citent docs/session-cloud.md et la skill maestro
@@ -539,6 +552,7 @@ def texte_brief(e):
         # #733 : la méthode, dite en entier.
         REGLE_METHODE,
         "",
+        *([REGLE_OPTIM, ""] if est_optim(e["line"]) else []),
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",
         "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (

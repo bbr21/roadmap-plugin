@@ -614,6 +614,64 @@ def skill_ios(requis, plugins, home):
                  "l'installer dans ~/.claude/skills/%s" % nom)
 
 
+def pile_du_projet(main, requis):
+    """La pile que déclare le `package.json` de la racine : {react, base}, comme `projectStack` de
+    hooks/lecture.ts (#737) ; illisible ou absent : ni React ni base."""
+    rel = requis["relecture"]
+    try:
+        with open(os.path.join(main, "package.json"), encoding="utf-8") as f:
+            pkg = json.load(f)
+    except (OSError, ValueError):
+        return {"react": False, "base": False}
+    noms = set()
+    if isinstance(pkg, dict):
+        for cle in ("dependencies", "devDependencies"):
+            if isinstance(pkg.get(cle), dict):
+                noms |= set(pkg[cle])
+    return {"react": any(d in noms for d in rel["react"]), "base": any(d in noms for d in rel["base"])}
+
+
+def skills_de_relecture(main, requis, plugins, home):
+    """Les skills de relecture que le brief et le rappel de fin de tour exigent selon les fichiers changés (#737) :
+    une ligne par skill qui s'applique au projet (React et base selon `pile_du_projet`), OK ou « À voir » avec le
+    geste ; jamais KO, la session les remplace au besoin par une relecture à la main. Une skill d'un plugin que le
+    `.claude/settings.json` du projet coupe (`enabledPlugins`) compte comme absente (cas d'Adbricks Cowork)."""
+    pile = pile_du_projet(main, requis)
+    coupes = {i for i, v in ((ob.reglages_du_projet(main).get("enabledPlugins") or {}).items()) if v is False}
+    out = []
+    for s in requis["relecture"]["skills"]:
+        nom, sujet = s["skill"], "Skill %s" % s["skill"]
+        if s["quand"] != "toujours" and not pile.get(s["quand"]):
+            continue
+        pourquoi = "le brief et le rappel de fin de tour l'exigent sur %s (#737)" % s["sur"]
+        if s.get("integree"):
+            out.append(ligne(OK, sujet, "intégrée à Claude Code"))
+            continue
+        ou = next((d for d in (os.path.join(home, ".claude", "skills"), os.path.join(main, ".claude", "skills"))
+                   if os.path.isfile(os.path.join(d, nom, "SKILL.md"))), None)
+        if ou:
+            out.append(ligne(OK, sujet, "installée (%s)" % ("~/.claude/skills" if ou.startswith(home) else ".claude/skills du projet")))
+            continue
+        if plugins is None:
+            out.append(ligne(VOIR, sujet, "pas vérifié : liste des plugins illisible ; %s" % pourquoi,
+                             "lancer le doctor depuis un terminal où la commande claude marche"))
+            continue
+        porteurs = [p for p in plugins if _nom(p) == nom
+                    or os.path.isfile(os.path.join(p.get("installPath") or "", "skills", nom, "SKILL.md"))]
+        actif = next((p for p in porteurs if p.get("enabled")), None)
+        if actif is not None and actif.get("id") in coupes:
+            out.append(ligne(VOIR, sujet, "coupée par le projet (%s à false) ; %s" % (actif.get("id"), pourquoi),
+                             "retirer \"%s\": false de enabledPlugins dans %s/.claude/settings.json" % (actif.get("id"), main)))
+        elif actif is not None:
+            out.append(ligne(OK, sujet, "installée (%s)" % actif.get("id")))
+        elif porteurs:
+            out.append(ligne(VOIR, sujet, "installée mais éteinte ; %s" % pourquoi,
+                             "claude plugin enable %s" % porteurs[0].get("id")))
+        else:
+            out.append(ligne(VOIR, sujet, "absente ; %s" % pourquoi, s["installer"]))
+    return out
+
+
 def git(dossier, *args):
     """Une lecture gardée (`ob.LECTURES_GARDEES`) ne se lance qu'une fois par diagnostic (#724)."""
     def une_fois():
@@ -2007,6 +2065,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes.append(nom_utilisateur(home))
     if est_ios(main):
         lignes.append(skill_ios(requis, plugins, home))
+    lignes += skills_de_relecture(main, requis, plugins, home)
     lignes += [l for l in [plugins_du_projet(main, "code", est_ios(main), plugins_effectifs, session),
                            connecteurs_du_projet(main, home, session)] if l]
     return {"dossier": main, "lignes": lignes,

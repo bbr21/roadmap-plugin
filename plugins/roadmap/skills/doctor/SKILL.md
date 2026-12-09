@@ -1,6 +1,6 @@
 ---
 name: doctor
-description: "Read-only checklist of a project wired to the roadmap system; first the declared nature, `travail`. With code: tools (git, node, python3, gh signed in), repo on main, pushed, roadmap found and valid, node scripts/check.mjs, roadmap plugin enabled, its fingerprints, Superpowers and the method skills sessions cite, swiftui-pro on an iOS project, no hook failing often. Without code: python3, roadmap, its settings, required fields of open tasks, roadmap plugin, and Superpowers (optional there). On demand: each roadmap line's grammar (`--grammaire`); the cold test, entry and contracts (`--a-froid`). One OK, KO or « À voir » line per item, with its fix. Triggers on « doctor », « lance le doctor sur ce projet », « tout est branché ? », « checklist du projet », « le projet est prêt pour Maestro ? », « pourquoi Maestro ne voit rien », « les lignes de la roadmap sont valides ? », « test à froid ». Not for a Cowork folder, nor for fixing, nor for the content of tasks (audit)."
+description: "Read-only checklist of a project wired to the roadmap system; first the declared nature, `travail`. With code: tools (git, node, python3, gh signed in), repo on main, pushed, roadmap found and valid, node scripts/check.mjs, roadmap plugin enabled, its fingerprints, Superpowers, the method and review skills sessions cite, swiftui-pro on iOS, no hook failing often. Without code: python3, roadmap, its settings, required fields of open tasks, roadmap plugin, and Superpowers (optional there). On demand: each roadmap line's grammar (`--grammaire`); the cold test, entry and contracts (`--a-froid`). One OK, KO or « À voir » line per item, with its fix. Triggers on « doctor », « lance le doctor sur ce projet », « tout est branché ? », « checklist du projet », « le projet est prêt pour Maestro ? », « pourquoi Maestro ne voit rien », « les lignes de la roadmap sont valides ? », « test à froid ». Not for a Cowork folder, nor for fixing, nor for the content of tasks (audit)."
 ---
 
 # Doctor of a project
@@ -39,6 +39,7 @@ published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin
 | Plugins of the project | `claude plugin list --json` run from the project: no enabled plugin of a family that does not serve it (code analysis without code, SwiftUI outside iOS), and none left undecided in the project's `enabledPlugins` (#659); otherwise « À voir » with `onboarding.py plugins <dossier> --appliquer`; nothing without `claude` |
 | Connectors of the project | what the last session of the desktop app opened in the project really loaded (its log, #328), never the rules alone: « À voir » when a connector neither kept (`connecteurs` of `.claude/roadmap.json`) nor denied was loaded, with its tool count and `onboarding.py connecteurs <dossier> --appliquer` (`--garder …` when no list is declared); when a denied one was still loaded (session older than the rule: open a new one; newer: the rule has no effect); when no session can be read (« pas vérifié »). OK otherwise |
 | swiftui-pro skill | only in a Swift project: installed |
+| Review skills | one line per review skill that the brief and the end-of-turn reminder require by changed file (#737): `web-design-guidelines` and `security-review` always, `vercel-react-best-practices` only if the root `package.json` declares React (`react`, `react-dom`, `next`, `preact`), `supabase-postgres-best-practices` only if it declares a database (`pg`, `@prisma/client`, `@supabase/supabase-js`…), as `projectStack` of `hooks/lecture.ts` does. OK when installed (`~/.claude/skills`, the project's `.claude/skills`, or an enabled plugin); `security-review` is built into Claude Code, always OK. « À voir », never KO (the session falls back on a manual review), when missing (with the gesture that adds it), disabled, cut by the project's `.claude/settings.json` (`enabledPlugins` set to `false`: the case of a Cowork folder), or not verified (plugin list unreadable) |
 | Plugin hooks | no `cc-plugin-sec-default`, or the plugin set by the admin in `appendPlugins`; on a Team or Enterprise account, or with managed settings, « À voir » (the plugin goes through its fallbacks) |
 | Failing hooks | no hook fails again and again in the project's recent session logs (#660): the doctor reads the `hook_non_blocking_error` attachments of `~/.claude/projects/<project folder>/*.jsonl` (the project's own folder, its app worktrees `--claude-worktrees-…` and its git worktrees, never a neighbour project), over the last 7 days (`--jours N`), groups them by event and script (copies of one script under different temporary paths count as one hook; an entry copied by a resumed session counts once), and gives one « À voir » line per hook at 10 failures or more (`--seuil N`), worst first: event, hook name, count, date of the last failure, command. It keeps the hook's name, command and date only, never the hook's output nor any message content; a log untouched since the window is not opened. No line when none |
 | User name | `me` in `~/.claude/roadmap-perso.json` holds a name (otherwise « À voir »: Claude says « l'utilisateur ») |
@@ -51,7 +52,7 @@ published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin
 
 ### Without code
 
-In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git optional), the checklist changes: no git repo, no GitHub, no `check.mjs`, no `swiftui-pro`.
+In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git optional), the checklist changes: no git repo, no GitHub, no `check.mjs`, no `swiftui-pro`, no review skills.
 
 | Item | OK when |
 |---|---|
@@ -79,7 +80,7 @@ In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git 
 | Directory | as with code |
 | Method skills | those the Projet brief suggests without requiring them: `brainstorming`, `writing-plans`; a missing one is « À voir » |
 
-The list of what is required is in `references/requis.json` (`projet` for a folder without code). The method
+The list of what is required is in `references/requis.json` (`projet` for a folder without code); `relecture` for the review skills, their install gesture and the React and database packages, which a test keeps equal to `REVIEW_SKILLS`, `REACT_DEPS` and `DB_DEPS` of `hooks/lecture.ts`). The method
 skills there follow those the plugin cites in the sessions' brief (`hooks/parse.ts` of the
 plugin): a plugin test refuses the release if the two lists diverge.
 

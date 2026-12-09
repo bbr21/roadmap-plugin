@@ -4435,7 +4435,7 @@ export function launchBrief(
     '',
     ...goalClause(),
     '',
-    ...(travail === 'projet' ? PROJECT_METHOD : [...CODE_METHOD, ...economyClause(codeModel)]),
+    ...(travail === 'projet' ? PROJECT_METHOD : [...CODE_METHOD, ...(task.optim === 'oui' ? [OPTIM_FRAME_RULE] : []), ...economyClause(codeModel)]),
     ...draftClause(),
     '',
     ...ending,
@@ -8793,6 +8793,16 @@ export const CLOUD_RENDER_RULE =
 export const CLOUD_METHOD_RULE =
   "Ta méthode (#733), la même qu'au Mac, par l'outil Skill : `superpowers:writing-plans` avant la première édition d'un lot de plusieurs fichiers (spec et plan dans `docs/plans/<type>-<slug>/`, jamais `docs/superpowers/`) ; `superpowers:test-driven-development` pour un changement de comportement, le test rouge d'abord ; `superpowers:systematic-debugging` devant un bug ou un test rouge, avant tout correctif ; `superpowers:subagent-driven-development` pour les étapes du plan ; `roadmap:impact` avant ta première édition et sur tout ton diff avant « prête », puis `superpowers:verification-before-completion`, la commande lancée et sa sortie lue ; `superpowers:brainstorming` seulement si la personne est là pour répondre. Avant « prête », la relecture selon les fichiers changés (#737) : un écran web (HTML, CSS, composant React), `web-design-guidelines` ; un composant React ou Next.js, `vercel-react-best-practices` ; la base (SQL, Prisma, migrations), `supabase-postgres-best-practices` ; un accès, une API, une route ou un outil MCP, `security-review` ; une de ces skills absente de ta liste : relis à la main d'après ses règles et dis-le sous « Méthode non suivie ». Une retouche de doc ou d'une ligne s'en passe. Superpowers absent de ta liste de skills (`claude plugin list` : environnement sans le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
 
+// #739, le même texte que brief_cloud.py (REGLE_OPTIM) : le cadre en quatre points d'une tâche d'optimisation, sur une
+// ligne qui porte `optim:oui` seulement.
+export const OPTIM_FRAME_RULE =
+  "Ta tâche est une optimisation (`optim:oui`, #739) : avant de coder, réécris ta mission en quatre points et montre-la dans ta ligne « Cadrage : », puis en tête de ta spec : le plafond, le gain que la demande vise sans le dire (souvent 10 %) ; le levier, ce qui donnerait un ordre de grandeur (10 à 100 fois), quitte à repenser le tout ; l'invariant dur, ce qui ne doit pas casser ; la preuve, la mesure avant et après, sur la même charge. Vise le levier, pas le plafond, et pars sans attendre de oui."
+
+/** La ligne brute porte le champ `optim:oui` (#739), jumelle de `est_optim` de `brief_cloud.py`. */
+export function isOptimLine(line: string): boolean {
+  return /\|\s*optim:oui\s*(?=[|\]`])/.test(line)
+}
+
 // #671, le même texte que brief_cloud.py (REGLE_PLANCHE) : une forme à trouver passe par une planche avant l'écran final.
 export const CLOUD_PLANCHE_RULE =
   "Un choix de forme (graphique, carte, composant, mise en page d'un bloc) : d'abord le cahier des charges en trois lignes, confirmé ; puis une planche de 8 à 20 versions numérotées et titrées, mêmes données, une seule chose qui change, publiée et son lien donné, avant tout essai dans l'écran final ; deux refus sur le même sujet, on s'arrête (#671)."
@@ -8890,6 +8900,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     '',
     // #733 : la méthode, mot pour mot comme brief_cloud.py.
     CLOUD_METHOD_RULE,
+    ...(isOptimLine(o.line) ? ['', OPTIM_FRAME_RULE] : []),
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
     ...(modelLines ? ['', modelLines.para] : []),
     '',

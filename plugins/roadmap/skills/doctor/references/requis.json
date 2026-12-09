@@ -23,6 +23,21 @@
   "ios": {
     "skill": "swiftui-pro"
   },
+  "relecture": {
+    "skills": [
+      {"skill": "web-design-guidelines", "quand": "toujours", "sur": "un écran",
+       "installer": "mkdir -p ~/.claude/skills/web-design-guidelines && curl -fsSL https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/web-design-guidelines/SKILL.md -o ~/.claude/skills/web-design-guidelines/SKILL.md"},
+      {"skill": "vercel-react-best-practices", "quand": "react", "sur": "des composants React",
+       "installer": "claude.ai, Réglages, Plugins : ajouter vercel-react-best-practices au compte"},
+      {"skill": "supabase-postgres-best-practices", "quand": "base", "sur": "la base de données",
+       "installer": "claude.ai, Réglages, Plugins : ajouter supabase-postgres-best-practices au compte"},
+      {"skill": "security-review", "quand": "toujours", "sur": "des accès, une API ou des outils MCP",
+       "integree": true,
+       "installer": "mettre Claude Code à jour : security-review vient avec lui"}
+    ],
+    "react": ["react", "react-dom", "next", "preact"],
+    "base": ["pg", "postgres", "@prisma/client", "prisma", "@supabase/supabase-js", "drizzle-orm", "kysely", "knex", "typeorm", "sequelize", "mysql2"]
+  },
   "projet": {
     "outils": {
       "python3": "brew install python"
