@@ -1118,7 +1118,10 @@ ORDRE = ["id", "nom", "ouvert", "due", "resp", "parent", "après", "attend", "re
 # Ce qu'une proposition ne pose jamais dans `champs` : le numéro, la session, la clôture, et les
 # liens que l'audit écrit lui-même (`parent:` par découpage ou regroupement, `après:` par `apres`).
 CHAMPS_INTERDITS = {"id", "qui", "branche", "verrou", "fait", "parent", "après"}
-CLES_PANNEAU = set(im.CLES_GRAMMAIRE) | {"tous", "relance"}
+# #747 : les clés que check.mjs et le panneau admettent aussi (lieu #408, skill, vérifié et essai #634) ;
+# tools/test_check.py compare les trois listes.
+CLES_PANNEAU = set(im.CLES_GRAMMAIRE) | {"tous", "relance", "lieu", "skill", "vérifié", "essai"}
+SKILL = re.compile(r"^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$")
 # Le nom court choisi à la main (#235) : 40 caractères au plus, comme le contrôle du panneau.
 NON_HERITES = {"id", "ouvert", "parent", "après", "qui", "branche", "verrou", "fait", "ref"}
 # Les clés permises dans proposals.json, par niveau : une faute de frappe perdrait un choix validé.
@@ -1255,6 +1258,16 @@ class _Preparation:
             raise Erreur("%s : prio vaut oui, pas %r (une tâche prioritaire, #300)" % (quoi, val))
         if k == "optim" and val != "oui":
             raise Erreur("%s : optim vaut oui, pas %r (une tâche d'optimisation, #739)" % (quoi, val))
+        # #747 : les mêmes contrôles que check.mjs.
+        if k == "lieu" and val != "cloud":
+            raise Erreur("%s : lieu vaut cloud, pas %r (une tâche en session cloud, #408)" % (quoi, val))
+        if k == "skill" and not SKILL.match(val):
+            raise Erreur("%s : skill:%s, un nom de skill attendu (nom ou plugin:nom)" % (quoi, val))
+        if k == "vérifié" and val != "non":
+            if not im.DATE.match(val):
+                raise Erreur("%s : vérifié vaut non ou une date AAAA-MM-JJ, pas %r (#634)" % (quoi, val))
+            if val > self.jour:
+                raise Erreur("%s : vérifié:%s, date dans le futur (aujourd'hui : %s)" % (quoi, val, self.jour))
         if not val:
             raise Erreur("%s : valeur vide pour %s" % (quoi, k))
         return val

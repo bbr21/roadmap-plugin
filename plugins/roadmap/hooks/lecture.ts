@@ -2683,6 +2683,14 @@ export const CLOUD_REPORT_BLOCK_RULE =
 export const CLOUD_PERSON_BULLET_RULE =
   "La puce « Pour <la personne> » de ton compte rendu ne demande jamais un geste du gardien ou de Maestro (#639) : ni fusion, ni « Ready for review », ni vérification de déploiement, ni publication, ni suppression de branche, ni build ; ces gestes vont dans « Pour Maestro ». Avant tout conseil sur ta PR, relis ses commentaires : une PR que le gardien ou Maestro dit « retenue » ne se propose plus à la fusion, et ton compte rendu dit ce qui la retient."
 
+/** La langue d'une session cloud (#745), dans le brief quand le réglage français est oui : mot pour mot `REGLE_LANGUE` de `brief_cloud.py`. */
+export const CLOUD_LANGUAGE_RULE =
+  "Ta langue (#745) : tu écris en français d'un bout à l'autre, réponses, comptes rendus, commentaires de PR et boîte de fin compris ; une erreur de l'app, d'un outil ou de GitHub en anglais ne change pas ta langue : cite-la telle quelle dans un bloc de code, puis continue en français."
+
+/** Jamais de relais demandé à la personne vers Maestro ou le gardien (#745), dans tout brief cloud : mot pour mot `REGLE_RELAIS` de `brief_cloud.py`. */
+export const CLOUD_RELAY_RULE =
+  "Tes relais (#745) : ne demande jamais à la personne de transmettre, coller ou relayer un message, une PR ou une demande à Maestro ou au gardien : le panneau du Mac lit ta PR dans le dépôt de ce brief et les réveille seul, et ta demande va dans un commentaire de ta PR (« Écrire à Maestro » plus bas). Pour une PR de ce dépôt, ni message prêt à coller, ni carte `confirm_repository_trust`, ni promesse de l'une ou de l'autre."
+
 /** La même règle pour une session du Mac, la personne nommée (#639). */
 export function personBulletRule(who: string = person()): string {
   return `La puce « Pour ${who} » de ton compte rendu ne demande jamais à ${who} un geste du gardien ou de Maestro (#639) : ni fusion, ni « Ready for review », ni vérification de déploiement, ni publication, ni suppression de branche, ni build ; ces gestes vont dans « Pour Maestro ». Avant tout conseil sur ta PR, relis ses commentaires : une PR que le gardien ou Maestro dit « retenue » ne se propose plus à la fusion, et ton compte rendu dit ce qui la retient.`

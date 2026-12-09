@@ -18,6 +18,8 @@ import {
   cloudPrefsOf,
   cloudProjectOf,
   cloudReadyGaps,
+  cloudLanguageRelayGaps,
+  cloudLanguageRelayReminder,
   cloudReadyReminder,
   cloudReviewReminder,
   cloudStepListReminder,
@@ -431,6 +433,8 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   if (typeof last === 'string') {
     const gaps = [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)]
     notes.push(cloudReadyReminder(gaps))
+    // #745 : la langue et le relais, réglage français lu du brief (défaut oui).
+    notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true)))
     // Le document à valider : son lien d'Artifact.
     if (reviewAsked(last) && !hasArtifactLink(last)) notes.push(cloudReviewReminder())
   }

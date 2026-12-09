@@ -5,7 +5,9 @@ import {
   ALL_DATA,
   ARCHIVE_BOX,
   CHANGES_BLOCK_RULE,
+  CLOUD_LANGUAGE_RULE,
   CLOUD_PERSON_BULLET_RULE,
+  CLOUD_RELAY_RULE,
   CLOUD_REPORT_BLOCK_RULE,
   CONCLUSION_MAX,
   DATE_RE,
@@ -7352,6 +7354,53 @@ export function cloudConclusionGap(last: string | undefined): string | undefined
   return "une conclusion ou un « fini » sans le commentaire de PR « ligne close par Maestro » : la ligne n'est close que par lui (#709), la conclusion et `archive_session` ne viennent qu'après"
 }
 
+// #745 : les mots-outils qui disent la langue d'une prose ; « a », « on », « en » et « I » sont ambigus ou trop courts.
+const ENGLISH_WORDS = new Set(['the', 'and', 'is', 'are', 'to', 'of', 'this', 'that', 'with', 'for', 'you', 'your', 'will', 'it', 'was', 'have', 'has', 'be', 'not', 'so', 'could', 'should', 'would', 'please', 'when', 'from'])
+const FRENCH_WORDS = new Set(['le', 'la', 'les', 'et', 'est', 'sont', 'de', 'des', 'du', 'un', 'une', 'pour', 'avec', 'ce', 'cette', 'je', 'tu', 'ton', 'ta', 'pas', 'sur', 'que', 'qui', 'dans', 'au', 'aux', 'mais', 'ou', 'il', 'elle'])
+// Un relais demandé à la personne : un verbe de transmission, puis Maestro ou le gardien, dans la même phrase.
+const RELAY_ASK = /\b(?:transmets|transmettre|transmettez|passe|passer|passez|colle|coller|collez|relaie|relayer|relayez|envoie|envoyer|forward|pass|paste|relay|send|hand)\b[^.\n]{0,80}?\b(?:gardien|guardian|maestro)\b/i
+const TRUST_CARD = /confirm_repository_trust/
+
+/** La prose d'un message, sans blocs de code, code en ligne ni citations : ce qu'a écrit la session elle-même. */
+function ownProse(text: string): string {
+  return text
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ')
+    .split('\n')
+    .filter(l => !/^\s*>(?!\s*\*\*(?:À toi|Une question|Hors de ma tâche))/.test(l))
+    .join('\n')
+}
+
+/**
+ * Ce qui manque à une fin de tour de la VM côté langue et relais (#745) : une prose en anglais quand le réglage français
+ * est oui, une demande à la personne de relayer un message à Maestro ou au gardien, une carte `confirm_repository_trust`
+ * promise ou posée. Vide quand rien ne cloche.
+ */
+export function cloudLanguageRelayGaps(last: string | undefined, francais: boolean): string[] {
+  const text = last ?? ''
+  const gaps: string[] = []
+  if (francais) {
+    const words = ownProse(text).toLowerCase().match(/[a-zà-ÿ']+/g) ?? []
+    const en = words.filter(w => ENGLISH_WORDS.has(w)).length
+    const fr = words.filter(w => FRENCH_WORDS.has(w)).length
+    if (en >= 6 && en > 2 * fr) gaps.push("ta réponse est en anglais alors que ton réglage dit français : une erreur de l'app ou d'un outil en anglais ne change pas ta langue")
+  }
+  const prose = ownProse(text)
+  if (RELAY_ASK.test(prose)) gaps.push('tu demandes à la personne de relayer un message ou ta PR à Maestro ou au gardien : le panneau du Mac lit ta PR et les réveille seul')
+  if (TRUST_CARD.test(text)) gaps.push("tu promets ou poses la carte `confirm_repository_trust` : elle ne sert qu'à une PR d'un autre dépôt que celui de ton brief")
+  return gaps
+}
+
+/** Le rappel de la langue et du relais d'une VM cloud (#745) ; rien sans manque. */
+export function cloudLanguageRelayReminder(gaps: readonly string[]): string | undefined {
+  if (gaps.length === 0) return undefined
+  return [
+    `Plugin roadmap (cloud, #745) : ${gaps.join(' ; ')}.`,
+    "Réécris ton message en français, sans demande de relais : ce que Maestro ou le gardien doit faire va dans un commentaire de ta PR (« attend une réponse : … » si tu ne peux pas avancer sans eux, sinon « Pour Maestro » de ton compte rendu) ; une erreur en anglais se cite dans un bloc de code. Puis finis ton tour.",
+    "Si ta PR vit vraiment dans un autre dépôt que celui de ton brief, dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
 /** Le rappel d'un compte rendu de la VM hors gabarit (#484) ; rien sans manque. */
 export function cloudReadyReminder(gaps: readonly string[]): string | undefined {
   if (gaps.length === 0) return undefined
@@ -8902,6 +8951,10 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     CLOUD_METHOD_RULE,
     ...(isOptimLine(o.line) ? ['', OPTIM_FRAME_RULE] : []),
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
+    // #745 : la langue (français oui) et le relais jamais demandé, mot pour mot comme brief_cloud.py.
+    ...((o.prefs?.francais ?? true) ? ['', CLOUD_LANGUAGE_RULE] : []),
+    '',
+    CLOUD_RELAY_RULE,
     ...(modelLines ? ['', modelLines.para] : []),
     '',
     // #642 : le sous-agent dont la demande de permission attend la personne, mot pour mot comme brief_cloud.py.

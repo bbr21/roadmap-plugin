@@ -140,6 +140,21 @@ REGLE_POUR_PERSONNE = (
     "que le gardien ou Maestro dit « retenue » ne se propose plus à la fusion, et ton compte rendu dit ce qui la retient."
 )
 
+# #745 : la langue (quand le réglage français est oui) et le relais jamais demandé à la personne ; mot pour mot
+# `CLOUD_LANGUAGE_RULE` et `CLOUD_RELAY_RULE` du panneau (hooks/lecture.ts).
+REGLE_LANGUE = (
+    "Ta langue (#745) : tu écris en français d'un bout à l'autre, réponses, comptes rendus, commentaires "
+    "de PR et boîte de fin compris ; une erreur de l'app, d'un outil ou de GitHub en anglais ne change "
+    "pas ta langue : cite-la telle quelle dans un bloc de code, puis continue en français."
+)
+REGLE_RELAIS = (
+    "Tes relais (#745) : ne demande jamais à la personne de transmettre, coller ou relayer un message, "
+    "une PR ou une demande à Maestro ou au gardien : le panneau du Mac lit ta PR dans le dépôt de ce "
+    "brief et les réveille seul, et ta demande va dans un commentaire de ta PR (« Écrire à Maestro » plus "
+    "bas). Pour une PR de ce dépôt, ni message prêt à coller, ni carte `confirm_repository_trust`, ni "
+    "promesse de l'une ou de l'autre."
+)
+
 # #639 (F98) : le titre de la PR, « #N · NOM » ; mot pour mot `cloudPrTitleRule` du panneau.
 REGLE_TITRE_PR = (
     "Titre ta PR « #%(id)s · %(nom)s » (#639) : « # », le numéro de ta tâche, puis son nom ; "
@@ -554,6 +569,10 @@ def texte_brief(e):
         "",
         *([REGLE_OPTIM, ""] if est_optim(e["line"]) else []),
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
+        "",
+        # #745 : la langue et le relais.
+        *([REGLE_LANGUE, ""] if e["prefs"]["francais"] else []),
+        REGLE_RELAIS,
         "",
         "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (
             NOMS_CHARGES[l["charge"]], nom, l["effort"], CONSIGNE_327),
