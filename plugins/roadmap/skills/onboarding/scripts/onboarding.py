@@ -61,7 +61,8 @@ REQUIS_CODE = ["ouvert", "due", "qui", "après"]
 # Les clés de la grammaire : une clé déclarée (`cles`) ne peut en reprendre aucune.
 CLES_GRAMMAIRE = {"id", "nom", "qui", "attend", "resp", "branche", "verrou", "ouvert", "due", "parent", "après", "prio",
                   "feedback", "pj", "livrable", "livré", "fait", "annulée", "spec", "fiche", "src",
-                  "optim"}  # #744 : la tâche d'optimisation (#739), comme check.mjs
+                  "optim",  # #744 : la tâche d'optimisation (#739), comme check.mjs
+                  "tous", "relance", "lieu", "skill", "vérifié", "essai"}  # #748 : comme le panneau (GRAMMAR_KEYS)
 CLE_DECLAREE = re.compile(r"^[a-zà-ÿ][a-zà-ÿ0-9-]*$")
 SECTIONS_CLAUDE_PROJET = ["Où vit quoi", "Selon ce qui arrive", "Règles"]
 # #699 : les projets posés avant l'entrée qui route ont ces cinq sections, et restent conformes.

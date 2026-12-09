@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.352.1 (2026-12-09)** : onboarding : l'onboarding, le doctor et l'importeur refusent une clé déclarée qui reprend une clé de la grammaire du panneau (lieu, skill, vérifié, essai, tous, relance) (#748)
 - **0.352.0 (2026-12-09)** : session cloud : le brief et un rappel de fin de tour imposent le français et interdisent de demander un relais à la personne (#745) ; tasks.py write accepte les clés lieu, skill, vérifié et essai (#747)
 - **0.351.0 (2026-12-09)** : relais des PR cloud : un message retenu par l'app (modes différents) n'est plus compté remis, un message porté et perdu ne réveille plus l'envoyeur et rouvre ses PR ; le Mac refuse un message vers une session cloud sans PR connue (#729)
 - **0.350.0 (2026-12-09)** : tasks : tasks.py write accepte le champ optim:oui sur une ligne, que check.mjs et le panneau admettent déjà ; toute autre valeur est refusée (#744)

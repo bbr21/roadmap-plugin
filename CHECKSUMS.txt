@@ -1,8 +1,8 @@
-# roadmap 0.352.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.352.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-2078c44bd4e072dcdb6b036b4a784d68dad1e9b8ed3334f57c17bec5d33f5cc9  .claude-plugin/plugin.json
-a66f5ad2a8a49efbf6d6a9950791d50ab3212528e06b3b629b2d5eadab288f75  README.md
-2041fda0e649f78dc1344481ff85cd3207ae7370a5ef4a5d25ebb13ac5c4f256  SECURITE.md
+# roadmap 0.352.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.352.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+5464d71b0ed631a3df3b52628543aa17f6b52a0bcf398af21aacbdcdaade2b1c  .claude-plugin/plugin.json
+1e6b6db392a31f3d7e445cb610fdbd3c8cf7eefa08a8a491948766cdee01b343  README.md
+2a12a84cfb090ab56fcb74abe5e21541720092ba72a76d75d90876b10ad739d7  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -100,8 +100,8 @@ c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboard
 9f1a1e0f4cce062285a8559697a429db6365b64a2caefc7d1c731d037e887068  skills/onboarding/references/modeles/scripts/session-start.sh
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json
 7e70f250239a1e3b67925958fc3f9e613583534b00f9b5ca49f5b4fe93458a34  skills/onboarding/references/questions.md
-2264e3ee2c72864453507b847053a56d3e61e65930b1c7b0be49d556055092d4  skills/onboarding/scripts/importer.py
-fee9253bf459681332a600b4fda87a934dcd297e4f23ca66e26731d6a79dca57  skills/onboarding/scripts/onboarding.py
+9d5f6dae849c65f5649d37214108ce1e7548cc4b83ed19e3b3db279dc70b0214  skills/onboarding/scripts/importer.py
+8eb058409ce0e8a2bdabd9dcc1cbbb4dea7fc615ac5fd99129bb78fb99fa1da7  skills/onboarding/scripts/onboarding.py
 190170db904ff2fe0a498d5ab3e048c8b9cb2dafd68c181d0f3b53d5414e81e0  skills/onboarding/scripts/session_app.py
 a2a8a34826389815492240a5d90092c7bc52063074e514879d37cbd3cd3e3d35  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
