@@ -1915,7 +1915,8 @@ export const register: Register = (on, options) => {
     noteScroll(e, result, tick() - t0)
     // #522 : un défilement de la personne est un geste.
     if (e.origin.kind === 'person') gesture($)
-    if (e.origin.kind === 'person' && result.deny === undefined) retireHeldFocus(focusHeld, e.by)
+    // L'heure du moteur (#751), lue seulement quand un élément est tenu : l'horloge du module est figée au banc.
+    if (e.origin.kind === 'person' && result.deny === undefined && focusHeld.held !== undefined && e.by !== 0) retireHeldFocus(focusHeld, e.by, await $.clock.now())
     return result
   })
 
@@ -1924,7 +1925,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return next(e)
     const result = await next(e)
     noteFocus(e, result)
-    if (result.deny === undefined) noteHeldFocus(focusHeld, e.element)
+    if (result.deny === undefined) noteHeldFocus(focusHeld, e.element, e.element === undefined ? undefined : await $.clock.now())
     return result
   })
 

@@ -6306,7 +6306,17 @@ export type HeldFocus = {
   held?: string
   /** Pour chaque clé quittée, le nombre de fois : le suffixe de sa clé dessinée. */
   epochs: Map<string, number>
+  /** L'heure du focus de l'élément tenu, pour la grâce de #751. */
+  heldAt?: number
 }
+
+/**
+ * #751 : un clic sur « Ranger » en haut de la liste ; l'app fait elle-même défiler le panneau jusqu'au menu
+ * qu'elle focalise, et ce défilement arrive relevé comme celui de la personne. Le compter comme un départ
+ * (#154) changeait la clé du menu : l'app le reconstruisait, le menu ouvert se refermait. Un défilement dans
+ * cette grâce après le focus ne retire pas l'élément tenu ; le suivant, après elle, le retire comme avant.
+ */
+export const FOCUS_SCROLL_GRACE_MS = 1000
 
 export function heldFocus(): HeldFocus {
   return { epochs: new Map() }
@@ -6314,16 +6324,22 @@ export function heldFocus(): HeldFocus {
 
 export const focusBase = (key: string) => key.replace(/~\d+$/, '')
 
-/** Un focus de la personne : l'élément qu'elle tient, sous sa clé de base ; aucun, le cadre. */
-export function noteHeldFocus(w: HeldFocus, element: string | undefined): void {
+/** Un focus de la personne : l'élément qu'elle tient, sous sa clé de base ; aucun, le cadre. `at` : son heure (#751). */
+export function noteHeldFocus(w: HeldFocus, element: string | undefined, at?: number): void {
   w.held = element === undefined ? undefined : focusBase(element)
+  w.heldAt = element === undefined ? undefined : at
 }
 
-/** Un défilement de la personne quitte l'élément tenu : sa clé change au dessin suivant. */
-export function retireHeldFocus(w: HeldFocus, by: number): boolean {
+/**
+ * Un défilement de la personne quitte l'élément tenu : sa clé change au dessin suivant. Sauf dans la grâce
+ * qui suit son focus (`now`, #751) : c'est l'app qui amène l'élément à l'écran, pas la personne qui le quitte.
+ */
+export function retireHeldFocus(w: HeldFocus, by: number, now?: number): boolean {
   if (w.held === undefined || by === 0) return false
+  if (now !== undefined && w.heldAt !== undefined && now - w.heldAt < FOCUS_SCROLL_GRACE_MS) return false
   w.epochs.set(w.held, (w.epochs.get(w.held) ?? 0) + 1)
   w.held = undefined
+  w.heldAt = undefined
   return true
 }
 
@@ -6338,6 +6354,7 @@ export function retireActedFocus(w: HeldFocus, element: string): boolean {
   if (w.held !== base) return false
   w.epochs.set(base, (w.epochs.get(base) ?? 0) + 1)
   w.held = undefined
+  w.heldAt = undefined
   return true
 }
 
@@ -6350,7 +6367,10 @@ export function retireActedFocus(w: HeldFocus, element: string): boolean {
 export function retirePressedFocus(w: HeldFocus, element: string): void {
   const base = focusBase(element)
   w.epochs.set(base, (w.epochs.get(base) ?? 0) + 1)
-  if (w.held === base) w.held = undefined
+  if (w.held === base) {
+    w.held = undefined
+    w.heldAt = undefined
+  }
 }
 
 const FOCUSABLE = new Set(['Button', 'Input', 'Select'])
