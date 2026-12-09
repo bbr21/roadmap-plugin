@@ -11098,9 +11098,42 @@ export function roadmapCommits(command: string, cwd: string, home: string): { di
 /** Les fichiers de la roadmap, ceux dont un commit entier peut emporter la ligne d'une autre session (#684). */
 const ROADMAP_FILES = /(^|\/)(ROADMAP\.md|ROADMAP-fait\.md|ROADMAP-bilans\.csv)$/
 
+/** Un chemin dans un dossier de sauvegarde (`sauvegarde-*`, `_to_delete`) : une copie, pas la roadmap (#738). */
+function inBackupDir(path: string): boolean {
+  return path.split('/').slice(0, -1).some(d => d.startsWith('sauvegarde-') || d === '_to_delete')
+}
+
+/**
+ * La tâche d'une ligne `.md` de la roadmap (#738) : le champ `id:N` du dernier bloc `[…]` de la ligne qui
+ * en porte un (champs séparés par `|`). Un `id:` cité dans le texte n'est pas la tâche de la ligne.
+ */
+export function lineTaskId(line: string): string | undefined {
+  let id: string | undefined
+  for (const m of line.matchAll(/\[([^\[\]]*)\]/g)) {
+    for (const field of m[1]!.split('|')) {
+      const f = /^id:(\d+)$/.exec(field.trim())
+      if (f) id = f[1]
+    }
+  }
+  return id
+}
+
+/**
+ * Un commit peut-il emporter un fichier de roadmap (#738) ? L'index : oui. Sinon, un chemin qui est un
+ * fichier de roadmap hors sauvegarde, ou qui peut en contenir un (dossier, `.`, motif).
+ */
+export function roadmapCommitTouches(c: { paths: string[]; staged: boolean }): boolean {
+  if (c.staged) return true
+  return c.paths.some(p => {
+    if (ROADMAP_FILES.test(p)) return !inBackupDir(p)
+    const base = p.replace(/\/+$/, '').split('/').pop() ?? ''
+    return p.endsWith('/') || /[*?[]/.test(p) || base === '.' || base === '..' || !base.includes('.')
+  })
+}
+
 /**
  * Les numéros de tâche que touche un `git diff --unified=0` (#684), dans les seuls fichiers de la
- * roadmap : `id:N` des lignes ajoutées ou retirées d'un `.md`, la colonne `id` du CSV. Uniques, triés.
+ * roadmap : `id:N` (champ de la ligne, `lineTaskId`) des lignes ajoutées ou retirées d'un `.md`, sauvegardes exclues (#738), la colonne `id` du CSV. Uniques, triés.
  */
 export function roadmapDiffIds(diff: string): string[] {
   const ids = new Set<string>()
@@ -11108,15 +11141,17 @@ export function roadmapDiffIds(diff: string): string[] {
   for (const line of diff.split('\n')) {
     if (line.startsWith('diff --git ')) {
       const m = /^diff --git a\/(.*?) b\/(.*)$/.exec(line)
-      const name = m ? [m[2]!, m[1]!].find(n => ROADMAP_FILES.test(n)) : undefined
+      const name = m ? [m[2]!, m[1]!].find(n => ROADMAP_FILES.test(n) && !inBackupDir(n)) : undefined
       file = name === undefined ? undefined : name.endsWith('.csv') ? 'csv' : 'md'
       continue
     }
     if (file === undefined || line.startsWith('+++') || line.startsWith('---')) continue
     if (!line.startsWith('+') && !line.startsWith('-')) continue
     const body = line.slice(1)
-    if (file === 'md') for (const m of body.matchAll(/(?<![\w:-])id:(\d+)\b/g)) ids.add(m[1]!)
-    else {
+    if (file === 'md') {
+      const id = lineTaskId(body)
+      if (id !== undefined) ids.add(id)
+    } else {
       const id = body.split(',')[1]?.trim()
       if (id !== undefined && /^\d+$/.test(id)) ids.add(id)
     }

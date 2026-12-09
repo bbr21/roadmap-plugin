@@ -590,6 +590,7 @@ import {
   isModeRefusal,
   forbiddenGit,
   roadmapCommits,
+  roadmapCommitTouches,
   roadmapDiffIds,
   roadmapCommitText,
   queuedCommand,
@@ -2805,7 +2806,7 @@ export async function guardBash($: EngineInterface, command: unknown): Promise<s
 async function roadmapCommitGuard($: EngineInterface, command: string, cwd: string): Promise<string | undefined> {
   try {
     for (const c of roadmapCommits(command, cwd, (await $.env.get('HOME')) ?? '')) {
-      if (/[$`]/.test(c.dir)) continue
+      if (/[$`]/.test(c.dir) || !roadmapCommitTouches(c)) continue
       const repo = await repoOf($, c.dir)
       if (!repo || repo.top !== repo.main) continue
       const args = c.staged ? ['--cached'] : ['HEAD', '--', ...c.paths]

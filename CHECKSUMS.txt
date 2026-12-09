@@ -1,8 +1,8 @@
-# roadmap 0.346.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.346.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-61e1f59b3c73caab17258931c0c44408eb8837c2a89b8a5ffd260b416e05fa21  .claude-plugin/plugin.json
-3560df709d38f01959572548ad5a37594b1c02a97f60e318cf549ff45591c7d9  README.md
-59bc8a252b817c036ca16aff7f4260862752c97336cfb065648f04ae7cb5c826  SECURITE.md
+# roadmap 0.347.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.347.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+3934389dcda143041c252b0f61a840401446671a8e7a3bdde209d7534cf2de21  .claude-plugin/plugin.json
+dc18a230d0678dea0eb9da6a1b60b9a8dbcbb4fb13d3fe3e92226ce5594824b9  README.md
+01da481220e3c568f44c3c7113e9132c497befbc518ece3d64f7b353cecba573  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -19,7 +19,7 @@ d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.js
 e6df81187f4a15973c57262b55cd9bc91605aa71dd88a621c39515026228957b  hooks/icons.ts
 e009e9489118f54a71efb6db5c85d153c0b59688f553494bed5f49a88f60b01f  hooks/lecture.ts
 a8a655283af9e34600ac0a21b866c0a3cc7b46bab5cb6117a9afb627df66d4d7  hooks/panneau.tsx
-c719a4503de0ad3a8a05e5484d0284471e818e505ef82c80e64352eec1fd9cc2  hooks/parse.ts
+0fd7a6e58c5019669a08d9218d3660e72cff970d1aeb81d87c8e648a5a23dc11  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 52b6b80acb84e20fe38bc8a9116af5078aaf7a925b8a58d9a4061c01e53e9d84  hooks/prise-cloud.ts
 f1382b3a0b3bcb9e067adae7ee5a3ff6c88ef63245ae2e291a44ad22c86c6907  hooks/prise-pr.ts
@@ -28,7 +28,7 @@ f1382b3a0b3bcb9e067adae7ee5a3ff6c88ef63245ae2e291a44ad22c86c6907  hooks/prise-pr
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 b0b4c8646f79a8c8bd3d8de786b8a2d096d4c73416de2977fc26c067339a6a1d  hooks/reveil-cloud.ts
 c3ca17e4ee5c3b65a51e2e54a6e9c046864a1e0ff3b587e61025a1e0f8958de9  hooks/reveil-mission.ts
-7351ef49c7689b8112d2c24a5c3c6a41f158976913ac1ca5efa33186aaa2c73a  hooks/socle.tsx
+feeb2757c4ee307edbf2bae38a30254856985d95c85d4bab0f555ff5ddb26b93  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 adfc4c3214763ed1f9d2178ee3e84cce688d1654f079f1b0a6b2530b8049c265  hooks/titre.ts
 ee3e0d04f7d05c2d22300d69accad8bfedf06ecc1f86452e4537fc20ffe68905  hooks/tokens.ts
@@ -105,8 +105,8 @@ de0044615e712a364d6ec2121784290d76d871c20a89b66e71e918ae8bd90f82  skills/onboard
 190170db904ff2fe0a498d5ab3e048c8b9cb2dafd68c181d0f3b53d5414e81e0  skills/onboarding/scripts/session_app.py
 a2a8a34826389815492240a5d90092c7bc52063074e514879d37cbd3cd3e3d35  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
-e8d3f38235a74dc597f34002e314d8428fd153adf14674e87a282bd047da71e3  skills/tasks/SKILL.md
+401135cdd68886922ed748aabb36b6fda2074a5719708fe821d7271b52965e86  skills/tasks/SKILL.md
 38642a8fc8d07ac264642451b592ca94c1824f86ff46e64a8ff737c2458f098d  skills/tasks/scripts/banc_tasks.py
 2d8f4fbbfdb1057010f8f78a5afaacf9608d8434740881bafae4b52ddf31d3c6  skills/tasks/scripts/cout.py
-21a612d3f2132b2406e3e1ad6b5086c26298be43c8232318520a4e9c9734e5d8  skills/tasks/scripts/tasks.py
+456f2f7f07abe8e29065d2bc6ea9a94a4daeac9a34a3b54736f614ecd80c2962  skills/tasks/scripts/tasks.py
 c334aa228411c63f56f7b72b6e6ab9132744b8a381f985636e1005962695a8b0  types/index.d.ts

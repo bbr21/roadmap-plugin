@@ -504,8 +504,10 @@ Then:
    (« Conforme au format. »).
 2. In a repository: a commit of the lines this write changed only, on `main` in the main checkout
    with code, then push: `python3 <this skill folder>/scripts/tasks.py commit <folder> --ids <the
-   numbers of the report> -m "roadmap: …"` (#684). It commits, in `ROADMAP.md`, `ROADMAP-fait.md` and
-   `ROADMAP-bilans.csv`, only the added or removed lines that carry those numbers, and leaves on disk,
+   numbers of the report> -m "roadmap: …"` (#684). It commits, in the `ROADMAP.md`, `ROADMAP-fait.md` and
+   `ROADMAP-bilans.csv` that sit directly in the roadmap folder (never a `sauvegarde-*/` backup, tracked or
+   not, #738), only the added or removed lines whose own `id:N` field (in the line's `[… | id:N | …]` block,
+   not an `id:` cited in its text, #738) is one of those numbers, and leaves on disk,
    uncommitted, what another session changed and has not committed yet (it names them); with none of
    its lines changed, or another file already staged, it stops and says so. Never `git commit` the
    whole file: it carries the other sessions' changes, and the plugin's guard refuses it as soon as it

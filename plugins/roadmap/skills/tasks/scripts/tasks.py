@@ -2877,7 +2877,8 @@ def migration_prio(ctx):
 
 
 FICHIERS_ROADMAP = ("ROADMAP.md", "ROADMAP-fait.md", "ROADMAP-bilans.csv")
-_ID_LIGNE = re.compile(r"(?<![\w:-])id:(\d+)\b")
+_GROUPE_CROCHETS = re.compile(r"\[([^\[\]]*)\]")
+_CHAMP_ID = re.compile(r"id:(\d+)")
 
 
 def _git(racine, *args, entree=None, ok=(0,)):
@@ -2891,14 +2892,21 @@ def _git(racine, *args, entree=None, ok=(0,)):
 
 
 def _numero_de_ligne(chemin, ligne):
-    """Le ou les numéros de tâche qu'une ligne porte : `id:N` d'une ligne .md, colonne `id` du CSV (#684)."""
+    """Le numéro de tâche qu'une ligne porte : champ `id:N` d'une ligne .md, colonne `id` du CSV (#684)."""
     if chemin.endswith(".csv"):
         try:
             champs = next(csv.reader([ligne.strip("\r\n")]))
         except (csv.Error, StopIteration):
             return set()
         return {champs[1].strip()} if len(champs) > 1 and champs[1].strip().isdigit() else set()
-    return set(_ID_LIGNE.findall(ligne))
+    # le numéro de la ligne est le champ `id:N` de son bloc de champs, le dernier groupe `[…]` qui en porte un ;
+    # un `id:N` cité dans le texte n'en est pas un (#738)
+    for groupe in reversed(_GROUPE_CROCHETS.findall(ligne)):
+        for champ in groupe.split("|"):
+            m = _CHAMP_ID.fullmatch(champ.strip())
+            if m:
+                return {m.group(1)}
+    return set()
 
 
 def _fusion_lignes(chemin, tete, travail, ids):
@@ -2962,7 +2970,14 @@ def commit_lignes(dossier, ids, message):
     else:
         noms = _git(racine, "diff", "HEAD", "--name-only", "-z").stdout
     noms += _git(racine, "ls-files", "--others", "--exclude-standard", "-z").stdout
-    fichiers = sorted({n for n in noms.split("\0") if n and os.path.basename(n) in FICHIERS_ROADMAP})
+    # seuls les fichiers posés directement dans un dossier de roadmap en sont : une sauvegarde, dans un sous-dossier,
+    # suivie ou non, .gitignore ou pas, n'en est jamais une (#738)
+    dossiers = {os.path.realpath(d) for d in (ob.trouver_roadmap(racine), ob.trouver_roadmap(dossier), dossier) if d}
+
+    def dans_la_roadmap(n):
+        return (os.path.basename(n) in FICHIERS_ROADMAP
+                and os.path.realpath(os.path.dirname(os.path.join(racine, n))) in dossiers)
+    fichiers = sorted({n for n in noms.split("\0") if n and dans_la_roadmap(n)})
     indexes = [n for n in _git(racine, "diff", "--cached", "--name-only", "-z").stdout.split("\0")
                if n and os.path.basename(n) not in FICHIERS_ROADMAP]
     if indexes:
