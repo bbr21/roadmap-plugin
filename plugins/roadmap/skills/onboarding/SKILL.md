@@ -171,6 +171,10 @@ the plan, not the whole scoping.
    connector in `permissions.deny` of `.claude/settings.json`: commit both; sessions opened afterwards (once
    merged, for a worktree) no longer get their tools. `--connecteurs <file>` adds the answer of
    `session_connectors_status` when the app's own records cannot be read.
+   **Cloud permission list** (#752): `onboarding.py permissions <folder>` shows the allow / deny rules the
+   project's `.claude/settings.json` lacks and writes nothing. After the person's yes, run it with `--appliquer`:
+   it merges them, keeping every existing rule (the connectors' `mcp__<id>` deny included) and the other keys.
+   Commit it. The deny list applies everywhere, Mac bypass mode included.
 5. Run the doctor (this plugin's `doctor` skill) on the folder, with `--a-froid --grammaire` (#700): the cold test checks that a fresh session finds its way from `CLAUDE.md` to every contract, and the grammar every line. A KO due to the machine
    (Superpowers missing, `gh` not signed in) is reported with its command; a KO due to the project
    is fixed here. Without code, Superpowers missing is only « À voir »: it is optional there.

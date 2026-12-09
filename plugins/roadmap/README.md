@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.354.0 (2026-12-09)** : onboarding : la liste de permissions des sessions cloud (allow et deny) vient d'un modèle, onboarding.py permissions la montre et ne l'écrit qu'au oui ; le doctor signale l'écart (#752)
 - **0.353.1 (2026-12-09)** : panneau : le menu Ranger reste ouvert quand l'app fait défiler le panneau jusqu'à lui, un défilement dans la seconde qui suit un focus ne le fait plus quitter (#751)
 - **0.353.0 (2026-12-09)** : gardien : une seule copie de test, Gardien-<projet>, remise sur la tête de chaque PR (copie_gardien.py preparer) ; retrait d'une copie sans perte (retirer) ; le doctor signale les copies hors de l'app inactives depuis 3 jours (#746)
 - **0.352.1 (2026-12-09)** : onboarding : l'onboarding, le doctor et l'importeur refusent une clé déclarée qui reprend une clé de la grammaire du panneau (lieu, skill, vérifié, essai, tous, relance) (#748)

@@ -21,6 +21,8 @@ reconstitue au besoin la roadmap depuis l'historique du dépôt, et vérifie le 
           [--garder a,b] [--ajouter a,b] [--retirer a,b]   fiches de l'app ; --garder, --ajouter, --retirer ou --appliquer
           [--appliquer] [--connecteurs S.json]             écrivent la liste dans .claude/roadmap.json et les règles
           [--travail code|projet]                          mcp__<id> (tous les comptes) dans .claude/settings.json
+  python3 onboarding.py permissions DOSSIER [--appliquer]  la liste allow / deny des sessions cloud (#752) : ce qu'il manque
+                                                           à .claude/settings.json ; --appliquer l'y fusionne, rien retiré
 
 La roadmap d'un nouveau projet vit dans `roadmap/` (ROADMAP.md, ROADMAP-fait.md, ROADMAP-bilans.csv et
 ROADMAP-REGLES.md, ses règles),
@@ -1000,6 +1002,8 @@ def init(dossier, r, manquants=False, aujourdhui=None):
         if rel.endswith(".sh"):
             os.chmod(chemin, os.stat(chemin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         ecrits.append(rel)
+    if ".claude/settings.json" in ecrits:
+        permissions_du_projet(dossier, appliquer=True)  # le projet neuf porte aussi les règles du dossier principal
     print("Écrits (%d) :" % len(ecrits))
     for rel in ecrits:
         print("  " + rel)
@@ -1251,6 +1255,17 @@ def verifier(dossier):
             ecarts.append(".claude/settings.json : JSON invalide")
         if hooks is not None and "session-start.sh" not in json.dumps(hooks):
             ecarts.append(".claude/settings.json : hook SessionStart vers scripts/session-start.sh absent")
+        if hooks is not None:
+            try:
+                perm = (json.loads(reglages).get("permissions") or {})
+                perm = perm if isinstance(perm, dict) else {}
+                manquent = sum(len([r for r in regles if r not in set(perm.get(cle) or [])])
+                               for cle, regles in zip(("allow", "deny"), permissions_du_modele()))
+            except (ValueError, AttributeError, TypeError):
+                manquent = 0
+            if manquent:
+                ecarts.append(".claude/settings.json : %d règle(s) de la liste des sessions cloud manquent "
+                              "(onboarding.py permissions DOSSIER --appliquer)" % manquent)
     for rel in ("scripts/session-start.sh", "scripts/new-session.sh"):
         p = os.path.join(dossier, rel)
         if os.path.exists(p) and not os.access(p, os.X_OK):
@@ -2179,6 +2194,64 @@ def ecrire_connecteurs(dossier, couper=(), rallumer=()):
     return chemin
 
 
+def permissions_du_modele():
+    """(allow, deny) : la liste des sessions cloud que porte le `.claude/settings.json` du modèle (#752)."""
+    chemin = os.path.join(MODELES, "dot-claude", "settings.json")
+    with open(chemin, encoding="utf-8") as f:
+        perm = json.load(f).get("permissions") or {}
+    return list(perm.get("allow") or []), list(perm.get("deny") or [])
+
+
+def regles_du_dossier_principal(dossier, home=None):
+    """Les règles qui interdisent `git checkout` et `git switch` dans le dossier principal : sa forme `~/…` (si
+    `dossier` est sous `home`) puis son chemin absolu, quatre règles chacune. Pure."""
+    d = os.path.abspath(dossier)
+    home = os.path.abspath(home if home is not None else os.path.expanduser("~"))
+    formes = []
+    if d == home or d.startswith(home.rstrip(os.sep) + os.sep):
+        formes.append("~" + d[len(home):])
+    formes.append(d)
+    return ["Bash(git -C %s %s%s)" % (f, verbe, suite) for f in formes for verbe in ("checkout", "switch")
+            for suite in ("", " *")]
+
+
+def permissions_du_projet(dossier, appliquer=False, home=None):
+    """Ce qu'il manque au `.claude/settings.json` du projet de la liste des sessions cloud (#752) : les règles du
+    modèle et, pour `deny`, celles du dossier principal, dans l'ordre du modèle. Sans `appliquer`, n'écrit rien ;
+    avec, les ajoute à la fin de `allow` et de `deny` sans rien retirer ni réordonner, et garde les autres clés
+    (un fichier qui n'est pas un objet JSON se refuse, rien n'est écrit). Rend un dict JSON."""
+    dossier = os.path.abspath(os.path.expanduser(dossier))
+    chemin = os.path.join(dossier, ".claude", "settings.json")
+    cfg = {}
+    if os.path.exists(chemin):
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except (OSError, ValueError) as e:
+            raise Erreur("%s n'est pas du JSON valide, rien n'est écrit (%s)" % (chemin, e))
+        if not isinstance(cfg, dict):
+            raise Erreur("%s n'est pas un objet JSON, rien n'est écrit" % chemin)
+    perm = cfg.get("permissions") if isinstance(cfg.get("permissions"), dict) else {}
+    allow_m, deny_m = permissions_du_modele()
+    voulues = {"allow": allow_m, "deny": deny_m + regles_du_dossier_principal(dossier, home)}
+    manque = {}
+    for cle, regles in voulues.items():
+        presentes = set(perm.get(cle) or [])
+        manque[cle] = [r for r in regles if r not in presentes]
+    res = {"dossier": dossier, "chemin": chemin, "a_ajouter": manque,
+           "complet": not manque["allow"] and not manque["deny"]}
+    if appliquer and not res["complet"]:
+        for cle in ("allow", "deny"):
+            perm[cle] = list(perm.get(cle) or []) + manque[cle]
+        cfg["permissions"] = perm
+        os.makedirs(os.path.dirname(chemin), exist_ok=True)
+        with open(chemin, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        res["ecrit"] = chemin
+    return res
+
+
 def _norme(nom):
     return " ".join(str(nom).split()).lower()
 
@@ -2367,9 +2440,15 @@ def main(argv=None):
     pc.add_argument("--retirer")
     pc.add_argument("--appliquer", action="store_true")
     pc.add_argument("--home", help=argparse.SUPPRESS)  # pour les tests
+    pg = sub.add_parser("permissions")
+    pg.add_argument("dossier")
+    pg.add_argument("--appliquer", action="store_true")
+    pg.add_argument("--home", help=argparse.SUPPRESS)  # pour les tests
     a = p.parse_args(argv)
     try:
-        if a.cmd == "connecteurs":
+        if a.cmd == "permissions":
+            print(json.dumps(permissions_du_projet(a.dossier, a.appliquer, a.home), ensure_ascii=False, indent=2))
+        elif a.cmd == "connecteurs":
             statut = None
             if a.connecteurs:
                 try:
