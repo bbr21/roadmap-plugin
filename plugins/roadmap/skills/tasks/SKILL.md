@@ -386,7 +386,7 @@ Write `<scratchpad>/operations.json`:
   taken, a session takes it by hand (`qui:<branch>` and `branche:<branch>`).
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
-  update); `parent` and `après` are
+  update, unless its take is dead, below); `parent` and `après` are
   allowed, and checked; a task given a `parent` takes that parent's axis. `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
   is never removed.
   `pj` (attachments, #204) is a field like the others: project file paths (screenshots, PDFs,
@@ -455,8 +455,14 @@ Write `<scratchpad>/operations.json`:
   it also writes `annulée:oui` right after `fait:` (#624), the mark that sets a cancelled task apart from a done one.
 - **pause** (#159): `until` (the resume date), `reason`. `due:` becomes `until`, the label gets
   « (en pause depuis le JJ/MM : <reason>) » (#285), and a task without a parent moves to « Plus tard »; a
-  child stays under its parent. Refused on a line taken by a session and on a parent with an open
-  child.
+  child stays under its parent. Refused on a line taken by a session (unless its take is dead, below) and on a
+  parent with an open child.
+- **A dead take** (#750): `update`, `pause` and `drop` of a line taken by a session (`qui:` and `branche:`) ask
+  GitHub and git about its branch (`ETAT_PRISE`, `_etat_prise`). Every PR of the branch closed without merge, or no
+  PR and the branch neither in the folder nor on origin: the take is dead, the line loses `qui:`, `branche:` and
+  `lieu:` (an open line gets `qui:` back to the person when the project requires it), the result lists it under
+  `prises_levees` and the operation goes on. An open PR, a live branch without PR, a merged PR (mark the line done
+  instead) or GitHub or origin unreachable: still refused, the reason in the message. `done` never asks.
 - **handoff** (#245, « Partial closure » below): `date`, `proof` and the optional `version` (closure signal on the PR, #588) as for `done`, `delivered`
   (what was delivered, added at the end of the closed label: « ; livré : … »), and the follow-up:
   `key`, `label` (only what remains with the third party), `waiting` (the third party: its
@@ -484,7 +490,7 @@ It shows the rendered lines, then the report (step 5), and writes nothing. A ref
 and names the problem: missing required field, undeclared key or value outside its list, unknown
 axis or section, a child's axis other than its parent's, wrong date, third level, `prio:` other than `oui`, `après:` to another parent's child
 or in a loop, a line taken by a session (`qui:` and `branche:`, which can only be rescheduled or
-marked done), a parent with an open child, a communication deliverable not sent yet (#242), the roadmap changed since the context (run `context`
+marked done while its take lives; a dead take is lifted, #750), a parent with an open child, a communication deliverable not sent yet (#242), the roadmap changed since the context (run `context`
 again). Fix the operations, or ask the missing question, and run it again.
 
 Then:

@@ -1901,6 +1901,47 @@ def _poster_signal(dossier, signal):
 POSTER_SIGNAL = _poster_signal
 
 
+def _etat_prise(dossier, branche):
+    """#750 : l'état de la prise d'une ligne (`qui:` et `branche:`) : {"etat": "vivante"|"fusionnee"|"morte"|"inconnue",
+    "raison"}. PR ouverte : vivante ; PR fusionnée : fusionnee (la ligne se coche) ; PR toutes fermées sans fusion :
+    morte ; sans PR, la branche (dossier, puis origin) dit le reste. Au moindre doute (GitHub ou origin injoignable,
+    réponse illisible) : inconnue, et la prise est gardée. Ne lève jamais."""
+    try:
+        prs = []
+        for cible in [None] + _depots_suivis(dossier):
+            code, sortie, err = _gh(dossier, ["pr", "list", "--head", branche, "--state", "all", "--json",
+                                              "number,state,mergedAt", "--limit", "20"] + (["-R", cible] if cible else []))
+            if code != 0:
+                return {"etat": "inconnue", "raison": "GitHub injoignable ou refus de gh (%s) : prise gardée"
+                        % (err or "gh pr list a échoué")}
+            prs += json.loads(sortie or "[]")
+        for pr in prs:
+            if pr.get("state") == "OPEN":
+                return {"etat": "vivante", "raison": "PR %s ouverte" % pr.get("number")}
+        for pr in prs:
+            if pr.get("state") == "MERGED" or pr.get("mergedAt"):
+                return {"etat": "fusionnee", "raison": "PR %s fusionnée : coche la ligne (done)" % pr.get("number")}
+        if prs:
+            return {"etat": "morte", "raison": "PR %s fermée sans fusion" % prs[0].get("number")}
+        r = subprocess.run(["git", "-C", dossier, "rev-parse", "--verify", "--quiet", "refs/heads/%s" % branche],
+                           capture_output=True, text=True, timeout=SIGNAL_TEMPS_MAX)
+        if r.returncode == 0:
+            return {"etat": "vivante", "raison": "branche %s présente dans le dossier, sans PR" % branche}
+        r = subprocess.run(["git", "-C", dossier, "ls-remote", "--exit-code", "--heads", "origin", branche],
+                           capture_output=True, text=True, timeout=SIGNAL_TEMPS_MAX)
+        if r.returncode == 0:
+            return {"etat": "vivante", "raison": "branche %s sur origin, sans PR" % branche}
+        if r.returncode == 2:
+            return {"etat": "morte", "raison": "ni PR ni branche %s" % branche}
+        return {"etat": "inconnue", "raison": "origin injoignable : prise gardée"}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
+        return {"etat": "inconnue", "raison": "état de la prise illisible (%s) : prise gardée" % (e or type(e).__name__)}
+
+
+# Remplaçable en test : un essai ne parle jamais à GitHub.
+ETAT_PRISE = _etat_prise
+
+
 class _Tenue(audit._Preparation):
     """La préparation de l'audit, avec les opérations du quotidien et leurs règles (#125, #158)."""
 
@@ -1916,7 +1957,7 @@ class _Tenue(audit._Preparation):
         self.notes = []
         self.signaux = []  # #588 : les signaux de clôture à poster sur les PR après l'écriture
         self.tenue = {"ajoutees": [], "completees": [], "redatees": [], "cochees": [], "abandonnees": [],
-                      "en_pause": [], "suites": []}
+                      "en_pause": [], "suites": [], "prises_levees": []}
         # Le compte rendu (#232) : une entrée par tâche ajoutée, une par changement d'une tâche ; les
         # clôtures partielles (#245) en une ligne chacune, sous son titre.
         self.compte = {"ajoutees": [], "mises_a_jour": [], "t_attendent": [], "suites": self.tenue["suites"]}
@@ -1970,6 +2011,27 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : %s pas encore parti (%s) : envoie-le d'abord (l'envoi se demande à la personne), puis "
                          "écris en tête du fichier « Statut : envoyé le AAAA-MM-JJ (par où) », la preuve d'envoi"
                          % (quoi, "livrable" if len(attente) == 1 else "livrables", ", ".join(attente)))
+
+    def libre(self, t, quoi, fermer=False):
+        """#750 : une ligne prise (`qui:` et `branche:`) ne se touche pas tant que sa prise vit ; morte (PR fermée sans
+        fusion, ou ni PR ni branche), elle perd `qui:`, `branche:` et `lieu:` et l'opération passe. `fermer` : la ligne
+        va se clore, `qui:` n'est pas remis."""
+        if not (t.get("qui") and t.get("branche")):
+            return
+        branche = t.get("branche")
+        e = ETAT_PRISE(self.dossier_projet, branche)
+        if not isinstance(e, dict) or "etat" not in e:
+            e = {"etat": "inconnue", "raison": "état de la prise illisible : prise gardée"}
+        raison = e.get("raison") or e["etat"]
+        if e["etat"] != "morte":
+            raise Erreur("%s : #%s est prise par une session (qui:%s) : on n'y touche pas (%s)"
+                         % (quoi, t.id, t.get("qui"), raison))
+        t.champs = [(k, v) for k, v in t.champs if k not in ("qui", "branche", "lieu")]
+        t.touche = True
+        if not fermer and "qui" in self.requis and self.me:
+            t.set("qui", self.me[0])
+        self.tenue["prises_levees"].append({"id": t.id, "branche": branche, "raison": raison})
+        self.changer(t, "prise morte levée (%s) : qui:, branche: et lieu: retirés" % raison)
 
     def changer(self, t, change, d_office=False):
         self.compte["mises_a_jour"].append(dict({"id": t.id, "libelle": _court(t.libelle), "change": change},
@@ -2498,7 +2560,7 @@ class _Tenue(audit._Preparation):
     def abandonner(self, op):
         t = self.tache(op.get("id"), "abandon")
         quoi = "abandon de #%s" % t.id
-        self.libre(t, quoi)
+        self.libre(t, quoi, fermer=True)
         raison = audit._propre(op.get("reason"))
         if not raison:
             raise Erreur("%s : la raison manque" % quoi)

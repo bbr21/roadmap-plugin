@@ -120,3 +120,25 @@ export function gardienDeliveryNote(maestroId: string): string {
 export function withoutGardien<T extends { title: string }>(children: readonly T[]): T[] {
   return children.filter(c => !isGardienSession(c.title))
 }
+
+/**
+ * Le rôle d'une session qui lit le réveil cloud (#759) : une session titrée « Gardien … » est le gardien, avec ou sans
+ * parent sur sa fiche et même si son id porte une marque Maestro ; sinon Maestro, par sa marque ; sinon aucun.
+ */
+export function wakeRoleOf(o: { title: string; maestro: boolean }): 'gardien' | 'maestro' | undefined {
+  if (isGardienSession(o.title)) return 'gardien'
+  return o.maestro ? 'maestro' : undefined
+}
+
+/**
+ * La consigne qui suit une fusion faite par le gardien ou par Maestro (#759) : la ligne se clôt dans le même tour, ou la
+ * PR dit pourquoi elle reste ouverte. Sans l'un ni l'autre, la session cloud attend sans fin (PR 936 d'adBricks).
+ */
+export function mergeClosingNote(): string {
+  return [
+    'Plugin roadmap (#759) : cette PR est fusionnée, la ligne de sa tâche reste ouverte tant que personne ne la clôt.',
+    'Dans ce même tour : si la fusion livre la tâche, clos la ligne (skill maestro, § 6 ; `tasks.py write --apply`, qui poste « ligne close par Maestro » sur sa PR).',
+    'Sinon (publication à venir, clôture partielle), écris sur la PR, en une ligne finie par la marque `<!-- roadmap:gardien -->`, pourquoi elle reste ouverte et quand elle se clora.',
+    "Sans l'un ni l'autre, la session cloud attend sans fin une clôture que personne ne fait (PR 936 d'adBricks, ligne #603, restée deux jours sans réponse).",
+  ].join('\n')
+}

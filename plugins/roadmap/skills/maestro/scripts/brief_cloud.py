@@ -77,6 +77,14 @@ REGLE_PLANCHE = (
     "s'arrête (#671)."
 )
 
+# #758 : en cloud, publier un Artifact attend un clic de la personne ; l'ordre des outils et ce clic se disent au brief.
+REGLE_ARTIFACT = (
+    "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se "
+    "renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs "
+    "fichiers, une image). En cloud, chacun attend un clic de la personne, quoi que dise la liste allow du dépôt "
+    "(essai #758) : publie une fois la page prête, pas à chaque retouche."
+)
+
 # #733 : la méthode d'une session de code, la même que `CODE_METHOD` du brief du Mac, dite ici en entier : une tâche cloud
 # code toujours dans un dépôt, quel que soit le `travail:` du projet, et la copie de docs/session-cloud.md d'un autre
 # dépôt peut manquer (#645). Même texte que `CLOUD_METHOD_RULE` du panneau.
@@ -153,6 +161,19 @@ REGLE_RELAIS = (
     "brief et les réveille seul, et ta demande va dans un commentaire de ta PR (« Écrire à Maestro » plus "
     "bas). Pour une PR de ce dépôt, ni message prêt à coller, ni carte `confirm_repository_trust`, ni "
     "promesse de l'une ou de l'autre."
+)
+
+# #757 : une session cloud ne lance ni ne propose jamais de session (#132 étendu au cloud) ; son idée part en finding
+# dans sa PR, Maestro ouvre la ligne et pose la carte. Mot pour mot `CLOUD_LAUNCH_RULE` du panneau (hooks/lecture.ts).
+REGLE_LANCEMENT = (
+    "Tes lancements (#757) : tu ne lances ni ne proposes jamais de session, ni carte `start_session` ni carte "
+    "`spawn_task`, même si la personne te le demande : sous Maestro, une seule génération ; une session lancée "
+    "par toi serait une petite-fille de Maestro, que l'archivage de ta session emporterait. Une idée hors de ta "
+    "tâche s'écrit en ligne de finding dans un commentaire de ta PR (`> **Hors de ma tâche :** finding · idée · "
+    "<lieu> · <ce qui a été vu>`) ; Maestro la relève, ouvre sa ligne et pose la carte, et la nouvelle session "
+    "est sa fille directe. Si la personne te demande « lance … », réponds-lui que tu le transmets à Maestro par "
+    "ta PR, écris le finding et, dans le même commentaire, `Pour Maestro : lancement demandé par <la personne> : "
+    "<l'idée>` : Maestro pose alors la carte sans le lui redemander."
 )
 
 # #639 (F98) : le titre de la PR, « #N · NOM » ; mot pour mot `cloudPrTitleRule` du panneau.
@@ -574,6 +595,9 @@ def texte_brief(e):
         *([REGLE_LANGUE, ""] if e["prefs"]["francais"] else []),
         REGLE_RELAIS,
         "",
+        # #757 : jamais de carte de lancement.
+        REGLE_LANCEMENT,
+        "",
         "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (
             NOMS_CHARGES[l["charge"]], nom, l["effort"], CONSIGNE_327),
         "",
@@ -603,7 +627,7 @@ def texte_brief(e):
         )
     else:
         sortie.append(REGLE_RENDU)
-        sortie += ["", REGLE_PLANCHE]
+        sortie += ["", REGLE_PLANCHE, "", REGLE_ARTIFACT]
     if spec:
         sortie += ["", "Ta spec et ton plan : `%s`" % spec]
     return "\n".join(sortie) + "\n"

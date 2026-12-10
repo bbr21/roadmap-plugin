@@ -78,7 +78,7 @@ from prendre_cloud import branche_cloud
 
 DELAI = 20
 MAX_FILS = 8  # appels `gh` simultanés au plus
-CHAMPS = "number,url,state,isDraft,mergeable,statusCheckRollup,createdAt,comments,author,isCrossRepository"
+CHAMPS = "number,url,state,isDraft,mergeable,statusCheckRollup,createdAt,mergedAt,comments,author,isCrossRepository"
 # ROUGES vient de mots_etat (#509) : une seule liste des contrôles rouges, celle du panneau.
 EN_ATTENTE = {"PENDING", "EXPECTED"}
 LIGNE = re.compile(r"^- \[( |x|X)\] (.*)$")
@@ -340,7 +340,9 @@ def etat_pr(prs):
     """L'état de la PR d'une branche à partir de la sortie JSON de `gh pr list --head B --state all`. Une PR ouverte
     l'emporte, sinon la plus récente ; rend `{"etat", "url", "numero", "depuis", "dit"}`. Sur une PR ouverte, le mot que
     dit la session en tête de son dernier compte rendu, « attend une réponse » ou « bloquée », l'emporte sur l'état des
-    contrôles (#580) ; un commentaire de Maestro n'est pas son compte rendu."""
+    contrôles (#580) ; un commentaire de Maestro n'est pas son compte rendu. #759 : sur une PR fusionnée, le dernier
+    compte rendu posté après la fusion (`mergedAt`) qui dit « attend une réponse » ou « bloquée » donne son mot à l'état
+    (PR 936 d'adBricks : la ligne restait ouverte, la session attendait une clôture)."""
     # Revue de sécurité (#408) : une PR venue d'un fork, même sur le nom de la branche, n'est pas celle de la session.
     prs = [p for p in prs if isinstance(p, dict) and not p.get("isCrossRepository")]
     if not prs:
@@ -368,6 +370,11 @@ def etat_pr(prs):
     commentaires = _comptes_rendus(pr)
     if statut == "OPEN" and commentaires and mot_du_compte_rendu(commentaires[-1].get("body")) in (
             "attend une réponse", "bloquée"):
+        etat = mot_du_compte_rendu(commentaires[-1].get("body"))
+    if (statut == "MERGED" and commentaires and isinstance(pr.get("mergedAt"), str)
+            and isinstance(commentaires[-1].get("createdAt"), str)
+            and commentaires[-1]["createdAt"] > pr["mergedAt"]
+            and mot_du_compte_rendu(commentaires[-1].get("body")) in ("attend une réponse", "bloquée")):
         etat = mot_du_compte_rendu(commentaires[-1].get("body"))
     dit = premiere_phrase(commentaires[-1].get("body")) if commentaires else ""
     # #531 : les findings de ses comptes rendus, comptés une fois chacun ; Maestro les relève (`findings.py`).

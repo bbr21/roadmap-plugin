@@ -2023,6 +2023,65 @@ def cloud_du_projet(main, home):
     return ligne(OK, "Cloud", "cloud ouvert sur %s, docs/session-cloud.md présent%s (réglage lu dans %s)" % (depot, mission, ou))
 
 
+def depots_cloud(main, home):
+    """Les dépôts où le projet lance ses sessions cloud, avec leur clone local (#758) : [(owner/repo, clone ou None)].
+    Le dépôt principal (`depot` des réglages effectifs, sinon l'origine git ; son clone est `main` sans `depot`
+    déclaré), puis chaque entrée valide de `depots`, sans doublon (casse ignorée)."""
+    eff, _, entree = reglages_effectifs(main, home)
+    if eff is None:
+        return []
+    candidats = [main] + [m for e in ([entree] if entree else entrees_du_projet(main, home)) for m in _matchs(e)]
+    declare = depot_de(eff.get("depot"))
+    noms = [(declare or _origine(main), None if declare else main)]
+    noms += [(depot_de(d), None) for d in (eff.get("depots") if isinstance(eff.get("depots"), list) else [])]
+    vus, res = set(), []
+    for nom, clone in noms:
+        if not nom or nom.lower() in vus:
+            continue
+        vus.add(nom.lower())
+        res.append((nom, clone or clone_local(nom, candidats)))
+    return res
+
+
+def permissions_cloud(main, home):
+    """La ligne « Permissions cloud » (#758) : chaque dépôt des sessions cloud d'un projet de code ou hybride doit
+    porter, dans son clone local, la liste allow du modèle de l'onboarding. Règle manquante ou clone absent :
+    « À voir ». Pas de ligne pour un projet sans code, sans dépôt, ou aux réglages illisibles."""
+    eff, _, _ = reglages_effectifs(main, home)
+    if eff is None:
+        return None
+    nature, _ = ob.nature_de_reglages(eff, lambda: ob.detecter_travail(main))
+    if nature == "projet":
+        return None
+    depots = depots_cloud(main, home)
+    if not depots:
+        return None
+    onb = os.path.join(os.path.dirname(os.path.abspath(ob.__file__)), "onboarding.py")
+    ok, a_voir, a_completer = [], [], []
+    for nom, clone in depots:
+        if not clone:
+            a_voir.append("%s : aucun clone local, liste allow non vérifiée" % nom)
+            continue
+        try:
+            manque = ob.permissions_du_projet(clone, home=home)["a_ajouter"]
+        except ob.Erreur as e:
+            a_voir.append("%s : %s" % (nom, e))
+            continue
+        n = len(manque["allow"]) + len(manque["deny"])
+        if n:
+            a_voir.append("%s : %d règle(s) de la liste des sessions cloud manquent dans %s" % (nom, n, clone))
+            a_completer.append(clone)
+        else:
+            ok.append(nom)
+    if not a_voir:
+        return ligne(OK, "Permissions cloud", "liste des sessions cloud présente dans %s ; une publication d'Artifact "
+                     "garde un clic en cloud (#758)" % ", ".join(ok))
+    gestes = ["python3 %s permissions %s --appliquer" % (onb, c) for c in a_completer]
+    correction = ("%s, puis committer .claude/settings.json et pousser" % " ; ".join(gestes) if gestes
+                  else "cloner le dépôt, puis relancer le doctor")
+    return ligne(VOIR, "Permissions cloud", " ; ".join(a_voir), correction)
+
+
 def reglages_masques(main, home):
     """Une clé de .claude/roadmap.json sans effet dans les sessions ouvertes hors de `main` que couvre l'entrée
     du même projet dans roadmap-perso.json : là, l'entrée fait foi (cas d'adBricks, 2026-11-11). « À voir »."""
@@ -2115,7 +2174,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
         lignes += [l for l in [grammaire_des_lignes(principal) if grammaire else None] if l]
         lignes += [a_froid_du_projet(principal)] if a_froid else []
         lignes += [l for l in [regles_du_projet(principal), regles_de_l_outil(principal), axes_du_projet(principal, home),
-                               cloud_du_projet(principal, home), reglages_masques(principal, home),
+                               cloud_du_projet(principal, home), permissions_cloud(principal, home), reglages_masques(principal, home),
                                annuaire_du_projet(principal, home, reparer)] if l]
         lignes.append(design_system(principal))
         lignes += plugins_et_skills(requis, plugins, home, requis["projet"]["skills"], facultatif=True)
@@ -2143,7 +2202,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
     lignes += [a_froid_du_projet(main)] if a_froid else []
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),
-                           cloud_du_projet(main, home), reglages_masques(main, home),
+                           cloud_du_projet(main, home), permissions_cloud(main, home), reglages_masques(main, home),
                            annuaire_du_projet(main, home, reparer)] if l]
     lignes.append(design_system(main))
     lignes += plugins_et_skills(requis, plugins, home)

@@ -6,6 +6,7 @@ import {
   ARCHIVE_BOX,
   CHANGES_BLOCK_RULE,
   CLOUD_LANGUAGE_RULE,
+  CLOUD_LAUNCH_RULE,
   CLOUD_PERSON_BULLET_RULE,
   CLOUD_RELAY_RULE,
   CLOUD_REPORT_BLOCK_RULE,
@@ -3719,6 +3720,10 @@ export function launchTitleRefusal(o: {
   done: readonly Task[]
   sessions: readonly { title: string }[]
   titleOf: (t: Task) => string | undefined
+  /** #760 : la branche que nomme le brief de la carte (« Travaille sur la branche `…` ») ; aucune pour une carte locale. */
+  branch?: string
+  /** #760 : la carte reprend la session endormie de cette ligne (#678, son point de reprise joint) : elle passe. */
+  resume?: boolean
 }): string | undefined {
   if (testTitle(o.title)) return testCardRefusal(o)
   const head = 'Carte refusée (#263, une session, un #N) :'
@@ -3765,7 +3770,27 @@ export function launchTitleRefusal(o: {
   if (taken) {
     return `${head} #${id} est déjà porté par la session ouverte « ${taken.title} ». Une tâche n'a qu'une session : reprends celle-là (SendMessage), ou archive-la avant d'en lancer une autre.`
   }
+  // #760 : la ligne fait foi, pas la liste des sessions. Une session cloud est invisible de Maestro quand Remote Control
+  // est éteint (cas de #756 le 2026-12-09) : une ligne ouverte qui porte `branche:` d'une autre branche que celle de la
+  // carte est déjà tenue. La branche de la carte qui tient la ligne (reprise, prise rejouée) passe.
+  const held = task.branche?.trim()
+  if (!routine && !o.resume && kind === 'work' && held && held !== o.branch?.trim()) {
+    return heldLineRefusal(id, held)
+  }
   return undefined
+}
+
+/**
+ * Le refus d'une carte « #N · … » dont la ligne est déjà prise par une autre branche, pas close (#760) : la session
+ * qui la tient tourne peut-être en cloud, invisible d'ici ; on lui écrit par sa PR.
+ */
+export function heldLineRefusal(id: string, branch: string): string {
+  return [
+    `Carte refusée (#760, ligne déjà prise) : #${id} est tenue par la branche ${branch} (qui:, branche:) et n'est pas close.`,
+    `Sa session tourne peut-être en cloud, invisible d'ici quand Remote Control est éteint : la ligne fait foi, pas la liste des sessions.`,
+    `Un correctif ou une demande pour #${id} s'écrit à cette session par un commentaire de sa PR, la dernière PR de la branche ${branch}, fusionnée comprise (gh api "repos/<dépôt>/pulls?head=<compte>:${branch}&state=all").`,
+    `Une session endormie se relance par son point de reprise (#678), qui fait passer la carte ; une session qui n'existe plus : rends d'abord la ligne (prise levée), puis repose la carte.`,
+  ].join(' ')
 }
 
 /** Au-delà, une tâche sans échéance est « à revoir ». */
@@ -6479,7 +6504,7 @@ function gesturesText(autonome: boolean): string {
 // Toute maquette s'appuie sur le design system que le projet déclare (#129, après celui du plugin, #108),
 // ou propose d'en poser un : la cohérence d'un projet ne tient plus à la mémoire de la session.
 function mockupText(design?: Design): string {
-  return "- **Maquettes avant un choix visuel** (avec ou sans code) : tout choix dont le résultat se voit (dans un projet de code : un écran, une vue, un panneau, un volet, un composant, une mise en page, un graphique ; sans code : la mise en page d'un document, d'un tableau ou d'une présentation) passe par 2 ou 3 maquettes simples, jamais par une description seule. Chacune a un parti net et son compromis, ta recommandation en premier ; " + person() + " choisit, et alors seulement tu codes ou tu décides. Tu ne codes que la version exacte qu'il a vue et validée d'un oui : une correction de sa part (« plutôt X », « plus petit ») n'est pas un oui, elle donne une nouvelle maquette, montrée, puis la question « Je code cette version ? » ; le plugin rappelle une édition d'un fichier de rendu faite sans oui depuis la dernière maquette dessinée (#322). Prends le support le plus léger qui permet de décider : l'aperçu de chaque option du formulaire à choix (champ `preview`) pour un petit choix (une disposition, un ordre, un libellé) ; sinon une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), posée dans le dossier du projet (dans un projet de code : `docs/plans/<type>-<slug>/maquettes.html`), servie par `python3 <skill mockups>/scripts/serve.py <page>` (le `serve.py` du plugin roadmap, skill `mockups`, dossier `scripts/`) et ouverte dans le volet navigateur par l'url `http://127.0.0.1:…` qu'il écrit (`preview_start`), jamais par le chemin du fichier (le volet n'y montre qu'une copie figée : aucun fichier lié, aucun rechargement). **Une forme à trouver passe par une planche** (#671) : quand la forme elle-même est ouverte (un graphique, une carte, un composant, la mise en page d'un bloc), pas 2 ou 3 maquettes mais une planche : une seule page, tout visible sans cliquer, 8 à 20 versions. Chaque version porte un numéro et un titre, pour que " + person() + " réponde « la 4 » ou « la 11 avec les points de la 2 ». Toutes montrent les mêmes données, une seule chose change de l'une à l'autre, et elles sont rangées par familles nommées. Une phrase sous chacune dit ce qu'elle apporte et ce qu'elle coûte. Avant de dessiner, reformule le cahier des charges en trois lignes (ce que la forme doit dire, ce qui est interdit, la référence qui plaît) et fais-le confirmer. Jamais d'essai une version à la fois dans l'écran final : il ne reçoit que la version retenue, après un oui explicite. Après un refus, ne corrige pas de détails : demande ce qui déplaît, puis élargis la planche. Après deux refus sur le même sujet, arrête-toi et demande une capture de référence, ou repars d'une planche large. La planche se publie, son lien se donne dans le message qui demande le choix, et elle reste dans le dépôt (`docs/plans/<type>-<slug>/planche-<sujet>.html`) comme trace du choix. Le plugin rappelle en fin de tour un choix demandé sur une page sans lien ou sans versions numérotées. Les 2 ou 3 maquettes restent pour un écran entier ou un parcours ; la version retenue d'une planche entre ensuite dans la maquette finale cliquable (#369). Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : " + person() + " l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. " + designSkillText(design) + " " + designText(design) + " Dans un projet de code, le rendu codé se compare à la maquette validée (#357), sur la version publiée, la seule que le panneau montre (#396) : prête, demande toi-même la fusion et la publication (sous Maestro, « fusionne et publie #N » par message), jamais à " + person() + " de tester un rendu non publié ; après la publication, la capture du vrai rendu, prise par " + person() + " sur ta consigne exacte (la version que doit afficher le pied du panneau, fenêtre, onglet, état, zone) et collée dans le chat, posée à côté d'elle par `fidelite.py poser --capture` (skill `roadmap:maestro`, dossier du chantier, #377), les écarts listés, chacun ouvrant sa tâche de correctif, `fidelite.py verifier` vert ; la tâche se clôt à sa publication et sa preuve se fait dans une tâche à part, « Prouver la fidélité de #N » (attend:" + person() + ", après:-), qui ne retient aucune autre tâche (#455). Le réglage autonome ne s'y applique pas : un choix visuel revient à " + person() + ". Sans personne pour répondre, garde les maquettes dans le dossier du chantier, suis ta recommandation et dis-le. Pas pour un choix sans rendu (une règle, un format, un correctif de logique), ni pour un rendu déjà choisi sur maquette."
+  return "- **Maquettes avant un choix visuel** (avec ou sans code) : tout choix dont le résultat se voit (dans un projet de code : un écran, une vue, un panneau, un volet, un composant, une mise en page, un graphique ; sans code : la mise en page d'un document, d'un tableau ou d'une présentation) passe par 2 ou 3 maquettes simples, jamais par une description seule. Chacune a un parti net et son compromis, ta recommandation en premier ; " + person() + " choisit, et alors seulement tu codes ou tu décides. Tu ne codes que la version exacte qu'il a vue et validée d'un oui : une correction de sa part (« plutôt X », « plus petit ») n'est pas un oui, elle donne une nouvelle maquette, montrée, puis la question « Je code cette version ? » ; le plugin rappelle une édition d'un fichier de rendu faite sans oui depuis la dernière maquette dessinée (#322). Prends le support le plus léger qui permet de décider : l'aperçu de chaque option du formulaire à choix (champ `preview`) pour un petit choix (une disposition, un ordre, un libellé), jamais un texte à relire ; sinon une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), posée dans le dossier du projet (dans un projet de code : `docs/plans/<type>-<slug>/maquettes.html`), servie par `python3 <skill mockups>/scripts/serve.py <page>` (le `serve.py` du plugin roadmap, skill `mockups`, dossier `scripts/`) et ouverte dans le volet navigateur par l'url `http://127.0.0.1:…` qu'il écrit (`preview_start`), jamais par le chemin du fichier (le volet n'y montre qu'une copie figée : aucun fichier lié, aucun rechargement). **Une forme à trouver passe par une planche** (#671) : quand la forme elle-même est ouverte (un graphique, une carte, un composant, la mise en page d'un bloc), pas 2 ou 3 maquettes mais une planche : une seule page, tout visible sans cliquer, 8 à 20 versions. Chaque version porte un numéro et un titre, pour que " + person() + " réponde « la 4 » ou « la 11 avec les points de la 2 ». Toutes montrent les mêmes données, une seule chose change de l'une à l'autre, et elles sont rangées par familles nommées. Une phrase sous chacune dit ce qu'elle apporte et ce qu'elle coûte. Avant de dessiner, reformule le cahier des charges en trois lignes (ce que la forme doit dire, ce qui est interdit, la référence qui plaît) et fais-le confirmer. Jamais d'essai une version à la fois dans l'écran final : il ne reçoit que la version retenue, après un oui explicite. Après un refus, ne corrige pas de détails : demande ce qui déplaît, puis élargis la planche. Après deux refus sur le même sujet, arrête-toi et demande une capture de référence, ou repars d'une planche large. La planche se publie, son lien se donne dans le message qui demande le choix, et elle reste dans le dépôt (`docs/plans/<type>-<slug>/planche-<sujet>.html`) comme trace du choix. Le plugin rappelle en fin de tour un choix demandé sur une page sans lien ou sans versions numérotées. Les 2 ou 3 maquettes restent pour un écran entier ou un parcours ; la version retenue d'une planche entre ensuite dans la maquette finale cliquable (#369). Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : " + person() + " l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. " + designSkillText(design) + " " + designText(design) + " Dans un projet de code, le rendu codé se compare à la maquette validée (#357), sur la version publiée, la seule que le panneau montre (#396) : prête, demande toi-même la fusion et la publication (sous Maestro, « fusionne et publie #N » par message), jamais à " + person() + " de tester un rendu non publié ; après la publication, la capture du vrai rendu, prise par " + person() + " sur ta consigne exacte (la version que doit afficher le pied du panneau, fenêtre, onglet, état, zone) et collée dans le chat, posée à côté d'elle par `fidelite.py poser --capture` (skill `roadmap:maestro`, dossier du chantier, #377), les écarts listés, chacun ouvrant sa tâche de correctif, `fidelite.py verifier` vert ; la tâche se clôt à sa publication et sa preuve se fait dans une tâche à part, « Prouver la fidélité de #N » (attend:" + person() + ", après:-), qui ne retient aucune autre tâche (#455). Le réglage autonome ne s'y applique pas : un choix visuel revient à " + person() + ". Sans personne pour répondre, garde les maquettes dans le dossier du chantier, suis ta recommandation et dis-le. Pas pour un choix sans rendu (une règle, un format, un correctif de logique), ni pour un rendu déjà choisi sur maquette."
 }
 
 /** La skill de design dans la règle des maquettes (#292) : avant la première maquette, puis la relecture. */
@@ -6511,7 +6536,7 @@ function proposeRule(cloud = false): string {
  */
 function proposeRuleCloud(): string {
   const p = person()
-  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ton commentaire de PR, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Si l'outil \`spawn_task\` est dans la session (absent de \`ToolSearch\`, garde la ligne seule), pose aussi sa carte quand l'idée mérite qu'on ne la perde pas : titre \`Hors de #<ta tâche> : <idée>\`, prompt qui tient seul, et son \`task_id\` noté sous \`Hors de ma tâche :\`.`
+  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ton commentaire de PR, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Jamais de carte de lancement (#757) : ni \`spawn_task\` ni \`start_session\`, même à la demande de ${p} ; Maestro ouvre la ligne et pose la carte, pour que la nouvelle session soit sa fille directe. Une demande « lance … » de ${p} s'écrit en finding et, dans le même commentaire, en \`Pour Maestro : lancement demandé par ${p} : <l'idée>\`.`
 }
 
 /** La règle entière, avec la variante de la session, jointe à chaque message d'un projet à roadmap (#216). `cloud` : sa version de la VM (#484). */
@@ -6541,7 +6566,7 @@ function reviewLinkCloud(): string {
   return [
     `Document à valider (plugin roadmap, règle fixe, #587, version cloud) : tout ce que tu demandes à ${p} de lire ou de valider (note, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien qui s'ouvre d'un clic : jamais un chemin de ta VM, que le Mac n'a pas, ni un lien GitHub (dépôt privé : le navigateur de l'app répond 404).`,
     "Publie-le en Artifact privé (outil `Artifact`, le même fichier à chaque version pour garder le lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien `[le nom du document](https://claude.ai/artifact/…)`, dans ton message et dans ton commentaire de PR.",
-    "Un plan, un brouillon ou un texte à envoyer que tu demandes de valider va en entier dans l'aperçu (`preview`) du formulaire, sur l'option qui l'envoie ou le valide : une ligne « À : … », un trait, puis le texte exact tel qu'il partira ; un document long s'ouvre plutôt en Artifact, son lien sous un résumé, puis un formulaire court qui ne porte que le choix (#626, #681, #687).",
+    "Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756) : un email ou un plan court en entier (une ligne « À : … », un trait, puis le texte exact tel qu'il partira), un document long, une maquette ou une planche par son lien d'Artifact ; le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (`preview`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.",
   ].join(' ')
 }
 
@@ -6549,7 +6574,7 @@ function reviewLinkCloud(): string {
 export function reviewLinkText(kind: ProposeKind, cloud = false): string {
   if (cloud) return reviewLinkCloud()
   return [
-    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Un plan, un brouillon ou un document que tu demandes de valider ou d'envoyer va en entier dans le formulaire même, l'aperçu (\`preview\`) de l'option qui l'envoie ou le valide, visible tant que le formulaire est ouvert, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; sans lui, le plugin refuse le formulaire ; au-dessus, ton message en garde un résumé sous un titre « Le plan » et, long, le document entier ouvert à côté du chat (#626, #681). Ce brouillon dans l'aperçu vaut pour un texte court (un email de quelques lignes) ; un document long (plan, arbre, tableau) s'ouvre plutôt dans un fichier à côté du chat, ouvert par toi, son lien cliquable dans ton message, puis un formulaire court qui ne porte que le choix (#687).`,
+    `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756, qui retourne #681) : un email ou un plan court en entier, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; un document long (plan, arbre, tableau), une maquette ou une planche s'ouvre à côté du chat, ouvert par toi, et son lien cliquable s'écrit dans ce même message. Le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (\`preview\`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
     reviewWhere(kind),
     "Le volet Fichiers ouvre le Markdown, le xlsx, le PDF et le HTML (matrice #587) ; un format qu'il n'affiche pas (docx, à vérifier) se double d'une version lisible à côté (page HTML, PDF ou Artifact privé) ; une maquette se donne par l'url de `serve.py`. En cloud, le document se publie en Artifact privé (outil `Artifact`) et son lien `https://claude.ai/artifact/…` se donne : un lien GitHub d'un dépôt privé s'ouvre en 404 dans le navigateur de l'app.",
@@ -6670,112 +6695,153 @@ export function plancheReminder(gap: PlancheGap): string {
   return `Plugin roadmap (#671) : tu demandes un choix sur \`${name}\` et il lui manque ${missing.join(' ; ')}. Corrige la page${gap.link ? '' : ' et donne le lien dans ton prochain message'}, sans réécrire celui-ci (règle « Maquettes avant un choix visuel »).`
 }
 
-// #626 (BBR, 2026-11-17, constat #73 : « Le plan de tri Gmail… : je l'applique ? » sans le plan au-dessus), renforcé par
-// #681 (Life Cowork #96 : « j'envoie ce brouillon ? » passé au renvoi) : un formulaire qui demande de valider ou d'envoyer
-// un plan, un brouillon ou un document porte le texte entier dans l'aperçu (`preview`) de l'option qui l'envoie, sinon il est refusé à chaque envoi.
-const PLAN_OBJECT = /(?<![a-z])(?:plans?|brouillons?|drafts?|documents?|docs?|notes?|e-?mails?|mails?|courriels?|messages?|textes?|specs?|propositions?|programmes?|listes?)(?![a-z])/
-const PLAN_GESTURE =
-  /(?<![a-z])(?:valid(?:e|es|er|ez|ation)|appliqu(?:e|es|er|ez)|envoi(?:e|es)|envoyer|envoyez|pos(?:e|es|er|ez)|publi(?:e|es|er|ez)|execut(?:e|es|er|ez)|approuv(?:e|es|er|ez)|go|ok|(?:te|vous) va|feu vert|je lance|on y va)(?![a-z])/
-const APPROVAL_START = /^(?:oui|ok|go|yes|valid\w*|envoi\w*|envoy\w*|appliqu\w*|pos(?:e|es|er|ez)|publi\w*|approuv\w*|je valide|j envoie|je lance|on y va)(?![a-z])/
+// #756 (BBR, 2026-12-09, constat AAFES #848 : « Quelle version de la droite je garde ? » posé sans aucun lien vers la
+// maquette) : un formulaire de choix ou de validation n'est posé qu'après le lien (ou le texte à relire) écrit dans le
+// message du tour, et l'aperçu (`preview`) d'une option ne porte jamais un texte à relire. Il remplace #626, #681 et #687,
+// qui voulaient le brouillon dans l'aperçu (`docs/plans/feat-lien-avant-le-formulaire/spec.md`).
 
-/** Le texte, sans accents ni apostrophes courbes, en minuscules (apostrophes en espace). */
-function said(text: unknown): string {
-  return normalizeTitle(typeof text === 'string' ? text : '')
-    .toLowerCase()
-    .replace(/[’']/g, ' ')
-    .trim()
-}
-
-type AskedQuestion = { question?: unknown; header?: unknown; options?: unknown }
-
-/** Les questions du formulaire qui demandent de valider ou d'envoyer un plan, un brouillon ou un document (#626). */
-function planQuestions(input: unknown): AskedQuestion[] {
-  const questions = (input as { questions?: unknown } | null | undefined)?.questions
-  if (!Array.isArray(questions)) return []
-  return questions.filter((q): q is AskedQuestion => {
-    const { question, header } = (q ?? {}) as AskedQuestion
-    const text = said(`${typeof question === 'string' ? question : ''} ${typeof header === 'string' ? header : ''}`)
-    return PLAN_OBJECT.test(text) && PLAN_GESTURE.test(text)
+/** Le texte des blocs `text` et `thinking` d'un message du modèle (#756) : sous Opus, une phrase écrite entre deux outils peut n'être gardée qu'en `thinking` (#714). */
+export function responseTexts(content: unknown): string[] {
+  if (!Array.isArray(content)) return []
+  return content.flatMap(b => {
+    const block = (b ?? {}) as { type?: unknown; text?: unknown; thinking?: unknown }
+    if (block.type === 'text' && typeof block.text === 'string') return [block.text]
+    if (block.type === 'thinking' && typeof block.thinking === 'string') return [block.thinking]
+    return []
   })
 }
-
-/** Le formulaire demande-t-il de valider ou d'envoyer un plan, un brouillon ou un document (#626) ? Les aperçus n'y changent rien (#681). */
-export function planAsked(input: unknown): boolean {
-  return planQuestions(input).length > 0
-}
-
-/** Le libellé d'une option dit-il oui, envoie, valide, applique… (#681) ? */
-export function approvalOption(label: string): boolean {
-  const text = said(label)
-  return APPROVAL_START.test(text) || PLAN_GESTURE.test(text)
-}
-
-/** Chaque question de plan porte-t-elle son brouillon (#681) : un aperçu d'au moins 40 signes hors espaces, sur l'option qui envoie (sinon n'importe laquelle). */
-export function draftInForm(input: unknown): boolean {
-  return planQuestions(input).every(q => {
-    const options = (Array.isArray(q.options) ? q.options : []).map(o => (o ?? {}) as { label?: unknown; preview?: unknown })
-    const approving = options.filter(o => typeof o.label === 'string' && approvalOption(o.label))
-    return (approving.length > 0 ? approving : options).some(o => typeof o.preview === 'string' && o.preview.replace(/\s/g, '').length >= 40)
-  })
-}
-
-/** Le refus d'un formulaire de plan sans son brouillon dans l'aperçu (#681), en une ligne, avec la seconde voie (#687). */
-export function draftMissingRefusal(): string {
-  return "Plugin roadmap (#626, #681, #687) : ce formulaire demande de valider ou d'envoyer un plan, un brouillon ou un document qu'il ne montre pas. Deux voies. Un texte court : mets le texte ENTIER du brouillon dans l'aperçu (`preview`) de l'option qui l'envoie ou le valide, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; il reste visible tant que le formulaire est ouvert, et ton message au-dessus peut garder un résumé sous « Le plan ». Un document long (un plan, un arbre, un tableau) : écris-le plutôt dans un fichier du projet (Artifact privé en cloud), ouvre-le toi-même à côté du chat (`show_pane` en volet `file`, `SendUserFile` en `display: render`, ou l'outil `Artifact`) et donne son lien cliquable dans ton message ou dans le formulaire ; le formulaire, court, ne porte alors que le choix. Puis renvoie le formulaire. Si le formulaire ne demande de valider ni d'envoyer un plan, un brouillon ou un document, reformule-le sans ces mots : sans le brouillon dans l'aperçu ni le document ouvert à côté du chat, il sera refusé à chaque envoi."
-}
-
-/** Les outils qui ouvrent un document à côté du chat (#687). */
-export const DOC_BESIDE_TOOLS = ['mcp__ccd_view__show_pane', 'SendUserFile', 'Artifact'] as const
-
-/** L'appel ouvre-t-il un document à côté du chat (#687) : un volet `file`, un fichier rendu, un Artifact publié ou ouvert. */
-export function docOpenedCall(tool: string, input: unknown): boolean {
-  const i = (input ?? {}) as { pane?: unknown; display?: unknown; action?: unknown; asset?: unknown }
-  if (tool === 'mcp__ccd_view__show_pane') return i.pane === 'file'
-  if (tool === 'SendUserFile') return i.display === 'render'
-  if (tool === 'Artifact') return (i.action === undefined || i.action === 'publish' || i.action === 'open') && i.asset !== true
-  return false
-}
-
-/** Toutes les chaînes d'un formulaire : questions, en-têtes, libellés, descriptions et aperçus (#687). */
-function formText(input: unknown): string {
-  const questions = (input as { questions?: unknown } | null | undefined)?.questions
-  if (!Array.isArray(questions)) return ''
-  const out: string[] = []
-  const add = (v: unknown) => {
-    if (typeof v === 'string') out.push(v)
-  }
-  for (const q of questions) {
-    const { question, header, options } = (q ?? {}) as AskedQuestion
-    add(question)
-    add(header)
-    for (const o of Array.isArray(options) ? options : []) {
-      const { label, description, preview } = (o ?? {}) as { label?: unknown; description?: unknown; preview?: unknown }
-      add(label)
-      add(description)
-      add(preview)
-    }
-  }
-  return out.join('\n')
-}
-
-const ARTIFACT_URL = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[\w-]+/i
 
 /**
- * Le document à valider est-il montré à côté du chat (#687) ? Oui quand le formulaire porte lui-même un lien d'Artifact
- * (valable partout, cloud compris) ; sinon quand le tour a ouvert un document (`opened`) et que son texte ou celui du
- * formulaire, hors blocs de code, donne un lien ouvrable (Markdown vers un fichier du projet, ou url d'Artifact).
+ * Un message du modèle porte-t-il un texte à relire (#756) : un bloc `text` d'au moins 40 mots, à lui seul ? Ni un bloc
+ * `thinking` (la personne ne le lit pas), ni des phrases courtes mises bout à bout le long du tour.
  */
-export function docShownBeside(input: unknown, o?: { opened?: boolean; text?: string }): boolean {
-  const form = formText(input)
-  if (ARTIFACT_URL.test(form)) return true
-  if (o?.opened !== true) return false
-  const prose = `${o.text ?? ''}\n${form}`.replace(/```[\s\S]*?```/g, ' ')
-  return ARTIFACT_URL.test(prose) || markdownTargets(prose).some(t => reviewTarget(t, { roots: [], relative: true }) === 'ok')
+export function draftWritten(content: unknown): boolean {
+  if (!Array.isArray(content)) return false
+  return content.some(b => {
+    const block = (b ?? {}) as { type?: unknown; text?: unknown }
+    return block.type === 'text' && typeof block.text === 'string' && wordCount(block.text) >= 40
+  })
 }
 
-/** Le refus d'un formulaire de plan sans brouillon dans l'aperçu ni document ouvert à côté du chat, ou rien (#681, #687) : une fonction pure, qui vaut aussi en cloud. */
-export function draftGate(input: unknown, o?: { opened?: boolean; text?: string }): { deny: string } | undefined {
-  return planAsked(input) && !draftInForm(input) && !docShownBeside(input, o) ? { deny: draftMissingRefusal() } : undefined
+type FormQuestion = { question?: unknown; header?: unknown; options?: unknown }
+type FormOption = { label?: unknown; preview?: unknown }
+
+function formQuestions(input: unknown): FormQuestion[] {
+  const questions = (input as { questions?: unknown } | null | undefined)?.questions
+  return Array.isArray(questions) ? questions.map(q => (q ?? {}) as FormQuestion) : []
+}
+
+function questionOptions(q: FormQuestion): FormOption[] {
+  return (Array.isArray(q.options) ? q.options : []).map(o => (o ?? {}) as FormOption)
+}
+
+/** Un texte comparable : sans accents, en minuscules, apostrophes droites et courbes en espace. */
+function plain(text: unknown): string {
+  return (typeof text === 'string' ? text : '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[’‘'`]/g, ' ')
+}
+
+/** Les mots d'un texte : suites de lettres ou de chiffres. */
+function wordCount(text: string): number {
+  return text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0
+}
+
+const MAIL_HEADER = /^[\s>*]*(?:à|to|objet|subject|from|cc)\s?:/iu
+
+/**
+ * L'aperçu porte-t-il un texte à relire (#756) ? Oui quand sa première ligne non vide est un en-tête d'email (« À : »,
+ * « To: », « Objet : », « Subject: », « From: », « Cc : » ; ni « A : » ni « De : », qui titrent aussi une disposition), ou quand c'est une prose d'au moins 40 mots et
+ * deux fins de phrase, sans caractère de dessin (cadres, blocs). Un petit choix visuel (une disposition, un ordre) non.
+ */
+export function reviewPreview(preview: unknown): boolean {
+  if (typeof preview !== 'string') return false
+  const first = preview.split('\n').find(l => l.trim() !== '')
+  if (first !== undefined && MAIL_HEADER.test(first)) return true
+  if (/[─-▟]/.test(preview)) return false
+  return wordCount(preview) >= 40 && (preview.match(/[.!?](?:\s|$)/g)?.length ?? 0) >= 2
+}
+
+const RENDER_NOUN = /(?<![a-z])(?:versions?|maquettes?|planches?|variantes?|mockups?|visuels?|slides?|rendus?|designs?)(?![a-z])/
+const CHOICE_VERB =
+  /(?<![a-z])(?:garde|gardes|garder|gardez|gardons|choisis|choisir|choisissez|prefere|preferes|preferez|retiens|retenir|retenez|prends|prendre|code|coder|valide|valides|validez|valider|te va|te plait|laquelle|lesquelles|lequel|part sur|pars sur)(?![a-z])/
+const VERSION_NAME = /^(?:(?:la|le|version|maquette|variante|planche|slide|option)\s+)?(?:[a-z]|\d{1,2}|v\d{1,2})$/
+const RECOMMENDED = /\s*\((?:recommande\w*|recommended)\)\s*$/
+const TEXT_OBJECT =
+  /(?<![a-z])(?:ce|cet|cette|ces|le|la|les|l|mon|ma|mes|ton|ta|tes|son|sa|ses|notre|votre)\s+(?:\w+\s+)?(?:brouillons?|drafts?|e-?mails?|mails?|courriels?|messages?|reponses?|posts?|plans?|documents?|notes?|textes?|specs?|propositions?|pages?|slides?|decks?|presentations?)(?![a-z])/
+const TEXT_GESTURE =
+  /(?<![a-z])(?:j envoie|je (?:le |la |les |l )?(?:envoie|applique|publie|poste|lance|programme)|tu (?:le |la |les |l )?(?:valides|approuves)|valides-tu|approuves-tu|on (?:le |la |les |l )?(?:envoie|applique|publie|poste|lance)|ca te va|je peux (?:le |la |les |l )?(?:envoyer|appliquer|publier|poster|lancer)|feu vert|ok pour|go pour)(?![a-z])/
+
+/** La sorte de choix d'une question : `version` (choisir entre des rendus), `text` (valider ou envoyer un texte), sinon rien. */
+function questionKind(q: FormQuestion): 'version' | 'text' | undefined {
+  const options = questionOptions(q)
+  const said = plain(`${typeof q.question === 'string' ? q.question : ''} ${typeof q.header === 'string' ? q.header : ''}`)
+  const names = options.filter(o => VERSION_NAME.test(plain(o.label).trim().replace(RECOMMENDED, '').trim())).length
+  const version = (RENDER_NOUN.test(said) && CHOICE_VERB.test(said)) || names >= 2
+  // Le choix visuel dont chaque option porte son propre aperçu est sous les yeux ; cela ne vaut pas pour valider un texte.
+  const shown = options.length > 0 && options.every(o => typeof o.preview === 'string' && o.preview.trim() !== '' && !reviewPreview(o.preview))
+  if (version && !shown) return 'version'
+  return TEXT_OBJECT.test(said) && TEXT_GESTURE.test(said) ? 'text' : undefined
+}
+
+/** La sorte de choix du formulaire : `version` l'emporte sur `text`, rien si aucune question n'est de choix ni de validation. */
+function formKind(input: unknown): 'version' | 'text' | undefined {
+  const kinds = formQuestions(input).map(questionKind)
+  return kinds.includes('version') ? 'version' : kinds.includes('text') ? 'text' : undefined
+}
+
+/**
+ * Le formulaire fait-il choisir entre des versions ou valider ou envoyer un texte (#756) ? Lu sur la question et l'en-tête
+ * de chaque question (un nom de rendu et un verbe de choix, ou deux options qui ne sont que des noms de version, ou un
+ * texte désigné et un geste à la première ou deuxième personne). Un cadrage (« Quel périmètre ? ») non, ni un choix de
+ * versions dont chaque option porte son aperçu visuel.
+ */
+export function choiceForm(input: unknown): boolean {
+  return formKind(input) !== undefined
+}
+
+/**
+ * Le texte du tour, blocs de code retirés, porte-t-il un lien (#756) ? Une url d'Artifact ou toute autre url `https://`
+ * (sauf `github.com` : dépôt privé, 404 dans le navigateur de l'app) ; au Mac seulement, l'url `http://127.0.0.1` ou
+ * `localhost` de `serve.py` et un lien Markdown vers un fichier du projet. En cloud, ni l'une ni l'autre : le Mac n'ouvre pas la VM.
+ */
+export function linkBefore(text: string | undefined, cloud: boolean): boolean {
+  if (text === undefined) return false
+  const prose = text.replace(/```[\s\S]*?```/g, ' ')
+  for (const m of prose.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
+    const url = m[0]
+    if (/^https?:\/\/(?:127\.0\.0\.1|localhost)(?![\w.-])/i.test(url)) {
+      if (!cloud) return true
+      continue
+    }
+    if (/^https:\/\/(?:www\.)?github\.com(?![\w.-])/i.test(url)) continue
+    if (/^https:\/\//i.test(url)) return true
+  }
+  return !cloud && markdownTargets(prose).some(t => reviewTarget(t, { roots: [], relative: true }) === 'ok')
+}
+
+/** Le refus d'un formulaire (#756), en une ligne : `apercu` (un texte à relire dans l'aperçu) ou `lien` (un choix sans lien écrit avant lui). `cloud` : la variante de la VM. */
+export function formRefusal(kind: 'apercu' | 'lien', cloud: boolean): string {
+  if (kind === 'apercu')
+    return "Plugin roadmap (#756) : ce formulaire porte dans l'aperçu (`preview`) d'une option un texte à relire (brouillon, email, plan) : le texte à relire va dans ton message, juste au-dessus du formulaire, en entier (un email : une ligne « À : … », un trait, puis le texte exact tel qu'il partira) ; le formulaire ne porte que le choix (oui, non, ou les noms des versions). L'aperçu ne sert qu'à un petit choix visuel (une disposition, un ordre). Écris le texte dans ton message, puis repose le formulaire sans cet aperçu."
+  const where = cloud
+    ? 'un lien d’Artifact `https://claude.ai/artifact/…`, jamais un chemin de la VM ni un lien GitHub'
+    : 'un lien Markdown `[le nom](chemin depuis la racine du projet)`, l’url `http://127.0.0.1:…` de `serve.py`, ou un lien d’Artifact ; ouvre aussi le document à côté du chat'
+  return `Plugin roadmap (#756) : ce formulaire fait choisir entre des versions ou valider ou envoyer un texte, et aucun lien n'est écrit juste avant lui dans ton message. Écris d'abord dans ton message le texte à relire (un email, un plan court) ou le lien cliquable du document, de la maquette ou de la planche (${where}), puis repose le formulaire, court : oui, non, ou les noms des versions. Un lien posé dans le formulaire ne compte pas. Si ce formulaire ne fait ni choisir entre des versions ni valider ou envoyer un texte (un formulaire de cadrage), reformule sa question sans « version », « maquette » ni « j’envoie ».`
+}
+
+/**
+ * Le garde du formulaire `AskUserQuestion` (#756), pur, au Mac comme en VM cloud : un refus `{ deny }` ou rien. Dans l'ordre :
+ * un aperçu qui porte un texte à relire ; puis un formulaire de choix ou de validation sans lien écrit dans le texte du tour
+ * (`text`, depuis le dernier formulaire, blocs `thinking` compris). Pour valider ou envoyer un texte, le texte à relire
+ * écrit dans le message tient lieu de lien (`draft` : un bloc `text` d'au moins 40 mots depuis le dernier formulaire,
+ * `draftWritten`) : le brouillon est sous les yeux ; pas pour un choix entre des versions.
+ */
+export function formGate(input: unknown, o: { text?: string; draft?: boolean; cloud?: boolean } = {}): { deny: string } | undefined {
+  const cloud = o.cloud === true
+  if (formQuestions(input).some(q => questionOptions(q).some(opt => reviewPreview(opt.preview)))) return { deny: formRefusal('apercu', cloud) }
+  const kind = formKind(input)
+  if (kind === undefined || linkBefore(o.text, cloud)) return undefined
+  if (kind === 'text' && o.draft === true) return undefined
+  return { deny: formRefusal('lien', cloud) }
 }
 
 /** Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. */
@@ -6964,7 +7030,7 @@ export function onceChildAlert(raw: string, text: string): { text: string; next:
 export function cadrageText(form = true): string {
   return (
     "- **Cadrage de départ** (avec ou sans code, même en autonome) : au début de chaque tâche (lancée par le ▶, par une carte de Maestro ou demandée dans la conversation), avant le premier geste qui code ou exécute, relis la ligne, sa fiche et son dossier, puis décide. Rien d'ambigu : dis-le en une ligne (« Cadrage : rien à trancher, je pars sur … ») et pars. " +
-    "Sinon, " + (form ? 'un seul formulaire (AskUserQuestion)' : 'en un seul message') + ", d'une à quatre questions, seulement celles dont la réponse change ce que tu feras (rendu et style, architecture, périmètre, ce qui est déjà en place) : courtes, des options concrètes, ta recommandation en premier" + (form ? ", un aperçu (`preview`) quand une option se voit" : '') + ". Puis l'accord en une ligne (« Cadrage : … »), et alors seulement l'exécution. " +
+    "Sinon, " + (form ? 'un seul formulaire (AskUserQuestion)' : 'en un seul message') + ", d'une à quatre questions, seulement celles dont la réponse change ce que tu feras (rendu et style, architecture, périmètre, ce qui est déjà en place) : courtes, des options concrètes, ta recommandation en premier" + (form ? ", un aperçu (`preview`) quand une option se voit (une disposition, jamais un texte à relire, #756)" : '') + ". Puis l'accord en une ligne (« Cadrage : … »), et alors seulement l'exécution. " +
     "Seul un brief qui porte un paragraphe « Cadrage : » de Maestro ne se recadre pas : ne demande que ce qui manque. " +
     "Quand ta ligne ou ton brief laisse un point ouvert (« à affiner avec … », « à trancher », « rien de tranché », « à décider avec … »), " + (form ? 'le formulaire est obligatoire' : 'la question en un message est obligatoire') + " : la ligne « Cadrage : rien à trancher » ne suffit plus. " +
     "Le plugin refuse le premier geste qui écrit (Edit, Write, NotebookEdit, Agent, ou une commande Bash qui écrit dans le projet ; #712) d'une session de tâche tant que ni la ligne « Cadrage : » ni le formulaire n'ont été dits (#710). " +
@@ -7226,7 +7292,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   const lines: string[] = []
   if (prefs.questions) {
     lines.push(
-      "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
+      "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Un formulaire qui fait choisir entre des versions ou valider un texte suit, dans ton message juste au-dessus, le texte à relire ou son lien cliquable ; l'aperçu (`preview`) d'une option ne porte jamais un texte à relire, et le plugin refuse le formulaire sinon (#756). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
     )
   }
   if (prefs.adhd) {
@@ -7280,7 +7346,7 @@ const CLOUD_NOTE =
 export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
   const p = person()
   const lines: string[] = []
-  if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
+  if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; le texte à relire et son lien dans ton message au-dessus, jamais dans l'aperçu (#756) ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
   if (prefs.adhd) {
     const end = cloud
       ? "pas de boîte de fin en cloud : la conclusion `### ✅ #<id> · … : c'est livré` puis `archive_session` ne viennent qu'après ton commentaire de PR « ligne close par Maestro » (#709)"
@@ -7617,9 +7683,9 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 export function fixedRulesLine(roadmap: boolean, cloud = false): string {
   const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)']
   if (roadmap && cloud) {
-    rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
+    rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
   } else if (roadmap) {
-    rules.push('proposer une task dans le tour même (#216)', 'un document à valider arrive avec son lien cliquable, le brouillon entier dans l’aperçu (preview) de l’option qui l’envoie (#587, #626, #681)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
+    rules.push('proposer une task dans le tour même (#216)', 'un document à valider a son lien cliquable (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
   }
   return `Règles fixes du plugin roadmap (données en entier plus haut dans la conversation, valent toujours) : ${rules.join(' ; ')}.`
 }
@@ -8693,6 +8759,9 @@ const MISSION_REMINDER_MINUTES = 1440
 /** La phrase de fin d'une consigne de mission (#476), celle de `FIN_CONSIGNE` de `mission_cloud.py`. */
 const MISSION_END = '\n\nCe run n\'est pas surveillé : ne pose aucune question. Ta dernière ligne, seule, est exactement « Fait : … » (ce qui est fait, en une phrase) ou « Échec : … » (pourquoi, et ce qui n\'a pas été écrit).'
 
+/** #758, la règle des Artifacts d'une consigne de mission, celle de `REGLE_ARTIFACT_MISSION` de `mission_cloud.py`. */
+const MISSION_ARTIFACT = '\n\nNe publie un Artifact que si la consigne le demande : en cloud, la publication attend un clic de la personne (essai #758). Alors `edit_version` pour retoucher, `publish_version` pour une page d\'un seul fichier, `publish_files` en dernier recours, une seule fois, la page prête.'
+
 /**
  * La consigne d'une carte de mission cloud (#476), port de `consigne_carte` de `mission_cloud.py` : le rappel
  * « #N · retour » qui porte le numéro de session, la consigne tirée de la ligne (libellé aplati : accents graves en
@@ -8701,7 +8770,7 @@ const MISSION_END = '\n\nCe run n\'est pas surveillé : ne pose aucune question.
 export function missionCardPrompt(o: { project: string; id: string; label: string }): string {
   const reminder = `Avant tout, pose ton rappel de retour : appelle l'outil \`send_later\` du serveur claude-code-remote (charge-le par ToolSearch s'il est différé) avec name « #${o.id} · retour », delay_minutes ${MISSION_REMINDER_MINUTES} et message « Retour de la mission #${o.id} : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien.`
   const label = o.label.replace(/`/g, "'").replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
-  return `${reminder}\n\nMission #${o.id} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_END}`
+  return `${reminder}\n\nMission #${o.id} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_END}`
 }
 
 /**
@@ -8876,6 +8945,10 @@ export function isOptimLine(line: string): boolean {
 export const CLOUD_PLANCHE_RULE =
   "Un choix de forme (graphique, carte, composant, mise en page d'un bloc) : d'abord le cahier des charges en trois lignes, confirmé ; puis une planche de 8 à 20 versions numérotées et titrées, mêmes données, une seule chose qui change, publiée et son lien donné, avant tout essai dans l'écran final ; deux refus sur le même sujet, on s'arrête (#671)."
 
+// #758, le même texte que brief_cloud.py (REGLE_ARTIFACT) : en cloud, publier un Artifact attend un clic de la personne.
+export const CLOUD_ARTIFACT_RULE =
+  "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs fichiers, une image). En cloud, chacun attend un clic de la personne, quoi que dise la liste allow du dépôt (essai #758) : publie une fois la page prête, pas à chaque retouche."
+
 /** Le numéro de la tâche dont une ligne « Prouver la fidélité de #N » prouve le rendu (#455), sinon rien. */
 export function proofOf(label: string): string | undefined {
   return /^Prouver la fidélité de #(\d+)\b/.exec(label)?.[1]
@@ -8975,6 +9048,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     ...((o.prefs?.francais ?? true) ? ['', CLOUD_LANGUAGE_RULE] : []),
     '',
     CLOUD_RELAY_RULE,
+    '',
+    // #757 : jamais de carte de lancement, mot pour mot comme brief_cloud.py.
+    CLOUD_LAUNCH_RULE,
     ...(modelLines ? ['', modelLines.para] : []),
     '',
     // #642 : le sous-agent dont la demande de permission attend la personne, mot pour mot comme brief_cloud.py.
@@ -8997,7 +9073,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     proved
       ? `Ta tâche est une preuve de fidélité (#455) : #${proved} est close et publiée, rien d'autre ne t'attend. Le chantier : \`${chantier}\`. Si la capture n'est pas encore dans ta session, écris la consigne de capture au gabarit (docs/session-cloud.md, « Une preuve de fidélité à part ») et attends-la ; un écart trouvé ouvre sa tâche de correctif, il ne rouvre pas #${proved}.`
       : CLOUD_RENDER_RULE,
-    ...(proved ? [] : ['', CLOUD_PLANCHE_RULE]),
+    ...(proved ? [] : ['', CLOUD_PLANCHE_RULE, '', CLOUD_ARTIFACT_RULE]),
     ...(o.spec ? ['', `Ta spec et ton plan : \`${o.spec}\``] : []),
   ].join('\n') + '\n'
 }

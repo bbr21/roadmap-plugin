@@ -72,7 +72,10 @@ of the person's reach), publish the same page as a claude.ai Artifact with the `
 `artifact-design` skill first, as that tool asks) and give the person its link: it opens and clicks on the
 Mac and on the phone (trial #404). Republish from the same `file_path` for each new version, so the link stays
 the same; the page file stays committed in the task's folder. The Artifact url, with the option's anchor, is
-what `fidelite.py poser --maquette` takes later.
+what `fidelite.py poser --maquette` takes later. Through the claude-artifacts server (#758): `edit_version` to
+change a published page, `publish_version` for a one-file page, `publish_files` only as a last resort (several
+files, an image). In the cloud each publish waits for one click of the person, whatever the repository's allow
+list says (trial #758): publish once the page is ready, not after every touch.
 
 ## 4. Critique, then review
 

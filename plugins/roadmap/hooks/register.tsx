@@ -35,7 +35,7 @@ import {
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
 import { bindPrRefusal } from './epingle'
-import { gardienBandRow, gardienDeliveryNote, isGardienSession } from './gardien'
+import { gardienBandRow, gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
 import {
@@ -49,9 +49,9 @@ import {
   openingBrand,
   axisOrder,
   proposeTaskText,
-  draftGate,
-  DOC_BESIDE_TOOLS,
-  docOpenedCall,
+  formGate,
+  draftWritten,
+  responseTexts,
   reviewLinkText,
   crossProjectText,
   PANEL_SKILL,
@@ -440,7 +440,8 @@ import {
   setTitlesMemo,
   setToldMaestro,
   setTurnText,
-  setDocBeside,
+  setAskText,
+  setAskDraft,
   cadrageGate,
   noteCadrageBrief,
   noteCadrageReply,
@@ -482,7 +483,8 @@ import {
   trackedSession,
   turnReport,
   turnText,
-  docBeside,
+  askText,
+  askDraft,
   typedRelease,
   unsentAsk,
   updateBandContextAtom,
@@ -1178,21 +1180,17 @@ export const register: Register = (on, options) => {
     if (capture && !fromAgent(e)) capture.mockupModule = Array.isArray(modules) && modules.includes('mockup')
     return next(e)
   })
-  // #687 : un document long s'ouvre à côté du chat par le modèle principal ; le garde du formulaire de plan le sait pour le tour.
-  for (const tool of DOC_BESIDE_TOOLS) {
-    on('tool.call', { tool }, async ($, e, next) => {
-      if (await inCloud($)) return next(e)
-      const ran = await next(e)
-      if (next.origin.plugin === 'engine' && !fromAgent(e) && ran.deny === undefined && ran.isError !== true && docOpenedCall(tool, e)) setDocBeside(true)
-      return ran
-    })
-  }
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
-    if (await inCloud($)) return draftGate(e) ?? cloudAsk($, e, next)
-    // #626, #681 : un plan, un brouillon ou un document à valider se montre dans l'aperçu du formulaire, refusé à chaque envoi sinon.
-    const gate = draftGate(e, { opened: docBeside, text: turnText })
-    if (gate) return gate
+    if (await inCloud($)) return cloudAsk($, e, next)
     if (fromAgent(e)) return next(e)
+    // #756 : un formulaire de choix ou de validation suit le lien (ou le texte à relire) écrit dans le message, et son aperçu ne porte jamais un texte à relire ;
+    // le texte se vide après chaque formulaire du fil principal, refusé ou non : un refus demande d'écrire le lien, puis de reposer.
+    const gate = formGate(e, { text: askText, draft: askDraft, cloud: false })
+    setAskText('')
+    setAskDraft(false)
+    // Le choix tenté compte pour la planche même refusé : son rappel dit ce que le refus ne voit pas, les versions de la page (#671).
+    reportTurn.choice = true
+    if (gate) return gate
     // « T'attendent » passe par ce formulaire (#244).
     reportTurn.asked = true
     if (capture && isMockupCall(ASK_TOOL, e)) {
@@ -1352,7 +1350,7 @@ export const register: Register = (on, options) => {
       const test = maestro && kinds.includes('publication')
         ? await testAfterRelease($, e.command, typeof said === 'string' ? said : (ran.text ?? '')).catch(() => undefined)
         : undefined
-      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...(gardienFor !== undefined ? [gardienDeliveryNote(gardienFor)] : [])] }
+      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...(gardienFor !== undefined ? [gardienDeliveryNote(gardienFor)] : []), ...((maestro || isGardienSession(ownSession?.title ?? '')) && kinds.includes('fusion') ? [mergeClosingNote()] : [])] }
     } catch {
       return ran
     }
@@ -1367,6 +1365,10 @@ export const register: Register = (on, options) => {
       const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
       // Les 60 000 derniers signes suffisent : le lien de la planche se donne juste avant le formulaire.
       if (texts.length > 0) setTurnText([turnText, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000))
+      // #756 : le lien du formulaire se lit aussi dans les blocs `thinking` (sous Opus, l'app y garde une phrase écrite entre deux outils, #714).
+      const said = responseTexts(content)
+      if (said.length > 0) setAskText([askText, ...said].filter(t => t !== '').join('\n\n').slice(-60_000))
+      if (draftWritten(content)) setAskDraft(true)
     }
     return next(e)
   })
@@ -1375,7 +1377,8 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return cloudTurnStart($, e, next)
     if (e.agentId === undefined) {
       setTurnText('')
-      setDocBeside(false)
+      setAskText('')
+      setAskDraft(false)
       setSourceTurn({ reads: 0 })
     }
     if (e.agentId === undefined) {

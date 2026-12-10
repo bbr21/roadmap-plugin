@@ -44,6 +44,10 @@ MODELE = "claude-sonnet-5-5"
 FIN_CONSIGNE = ("\n\nCe run n'est pas surveillé : ne pose aucune question. Ta dernière ligne, seule, est exactement "
                 "« Fait : … » (ce qui est fait, en une phrase) ou « Échec : … » (pourquoi, et ce qui n'a pas été "
                 "écrit).")
+# #758 : en cloud, publier un Artifact attend un clic de la personne ; la consigne de mission le dit avant sa phrase de fin.
+REGLE_ARTIFACT_MISSION = ("\n\nNe publie un Artifact que si la consigne le demande : en cloud, la publication attend un clic de "
+                          "la personne (essai #758). Alors `edit_version` pour retoucher, `publish_version` pour une page "
+                          "d'un seul fichier, `publish_files` en dernier recours, une seule fois, la page prête.")
 RESULT = re.compile(r"^\[[^\]]*\] result: (\S+) is_error=(true|false)\b[^—]*(?:— (.*))?$")
 PHRASE = re.compile(r"(Fait|Échec) : ")
 EVENEMENT = re.compile(r"^\[[^\]]*\] ")
@@ -83,7 +87,7 @@ def consigne_carte(id_tache, consigne):
               "« Retour de la mission #%s : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui "
               "que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien."
               % (id_tache, RAPPEL_MINUTES, id_tache))
-    return rappel + "\n\n" + consigne.strip() + FIN_CONSIGNE
+    return rappel + "\n\n" + consigne.strip() + REGLE_ARTIFACT_MISSION + FIN_CONSIGNE
 
 
 def consigne_de_ligne(id_tache, projet, libelle):

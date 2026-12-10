@@ -184,7 +184,13 @@ to it.
   title: the panel, the band above the prompt and the app's side list then say the same name. The
   panel refuses a card whose title has no `#N ·`, whose #N is closed or absent from ROADMAP.md, whose
   name is not the line's `nom:` (or, without one, shares no word with its label), or whose #N is
-  already held by an open session of the same kind; its refusal gives the title to post. A session's
+  already held by an open session of the same kind; its refusal gives the title to post. **The line wins over the
+  session list** (#760): a card whose line is still open and carries `branche:` of another branch than the card's
+  (the branch its brief names; a local card names none) is refused too, even when no open session holds it: a
+  cloud session is invisible to Maestro while Remote Control is off (2026-12-09, a cloud card « #756 · … » posted
+  to fix the red suite of `main` while #756's cloud session still held its line, its PR merged). Only the card of
+  the branch that holds the line passes (a replayed take), and a card that carries the sleeping session's resume
+  point (#678). A session's
   title never changes: an open session with a wrong name is not renamed, the screen shows its title.
   For a task whose work is `projet` (#643) the title is `<axis> #<id> · <nom>` (the line's first field in front, no `· cloud` / `· local`
   mark); the panel rewrites a `#<id> · <nom>` card of such a task to that form before it leaves, and reads both forms.
@@ -801,6 +807,16 @@ otherwise they see an empty worktree.
   it back to that session, and enrich its line, or its bilan when the line is closed (AAFES #605,
   opened on 2026-11-05 for an email that #567 had already drafted, then two cards posted and
   withdrawn).
+- **A cloud sub-session's proposals** (#757): no hook guards a cloud VM, so the same rule goes by its
+  brief (`REGLE_LANCEMENT` of `brief_cloud.py`, `CLOUD_LAUNCH_RULE` of the panel), by
+  `docs/session-cloud.md` and by the « Proposer une task » rule the plugin injects in the VM: a cloud
+  session never launches nor proposes a session (no `start_session`, no `spawn_task` card), even
+  when the person asks it to. Its idea comes as a finding of kind `idée` in a comment of its PR:
+  record it (§ « Findings »), open its line, then post the card from Maestro as above, so the new
+  session is your direct child. A comment that also says `Pour Maestro : lancement demandé par
+  <person> : <idea>` is a launch the person asked for: it counts as consent, post the card without
+  asking them again. A cloud session that posted its own card anyway (the adBricks #696 case, on
+  2026-12-09): say it once to the person, do not click Start on it, open the line and post yours.
 - **Findings** (#531): what a session finds outside its task (a possible gain, a tool or environment
   failure, a trap, a debt, an idea) is written in its report, one line per finding, the same on the
   Mac and in the cloud:
@@ -889,7 +905,7 @@ otherwise they see an empty worktree.
   that has a Maestro above it is never one, even with two sessions launched: its creations go up,
   and its panel treats it as a task session. A session titled or marked Maestro is demoted only by
   a Maestro titled or marked above it. Only a launch elsewhere (another folder, SSH, cloud) stays
-  with the sub-session: a card cannot carry it. Grandchildren already born stay where they are.
+  with a Mac sub-session: a card cannot carry it. A cloud sub-session never launches at all (#757, above). Grandchildren already born stay where they are.
 
 ## 4. Unique resources, the iOS simulator first
 
@@ -998,7 +1014,13 @@ The merge itself:
   middle commit, in a detached copy (`git worktree add --detach`, then `tools/un_test.sh`), red: the
   faulty one is there or before, green: after (the copy then goes by `copie_gardien.py retirer`, #746). Send the faulty branch back to its session by message
   or PR comment, the failing job and test named: it merges `main` into its branch, fixes, and is ready
-  again by green targeted tests. The merges stopped resume once `main` is green again.
+  again by green targeted tests. The merges stopped resume once `main` is green again. **A fix of a task merged but
+  not published** (#760): its line is still open and held (`branche:`), so never a new card for it, which the panel
+  refuses: write to its session by a comment on the last PR of its branch, merged included
+  (`gh api "repos/<repo>/pulls?head=<owner>:<branch>&state=all"`), the failing test named; the session, subscribed
+  again after the merge until its line is closed (#709), fixes on its branch and opens a new PR. Only when that
+  session is gone (archived, its PR silent for 24 h): release the line first (`releaseCloudLine`, #629), then post
+  the card.
 - **The suite of `main` in the cloud** (#450, BBR's choice of 2026-11-11: keep the Mac for publishing only). After
   the last merge of a series, push `main`, then post a cloud card (`start_session`, `target: "cloud"`, title
   `Suite de main · <sha7>`, the card of the repository, no line to take) whose prompt is the output of
@@ -1059,7 +1081,7 @@ The merge itself:
   reading of the week was already done (nothing to do); otherwise its `propositions` are audit questions,
   one per cause that came back three times on the same place (`lieu`) and type, the recommendation « Ouvrir la
   tâche » first with its `add` operation ready for `tasks.py write`. Ask them by the form (four at most),
-  each question's `soucis` in the preview; « Ouvrir la tâche » writes the line through the `tasks` skill
+  each question's `soucis` written in the message just above the form, never in its `preview` (#756); « Ouvrir la tâche » writes the line through the `tasks` skill
   (its label carries the friction's mark, which restarts the count), « Pas maintenant » runs
   `frictions.py <main folder> ecarter <key>` (the count restarts that day). Autonomous or unattended, ask
   nothing: add them to the audit's pending questions (`audit.py pending <main folder> --add <file>`). In the
@@ -1361,6 +1383,8 @@ guarded.
   card while the old one can be unarchived.
 - **If it stops** (crashed, context full, or the app refuses to unarchive it): the panel sends the « prête à fusionner » and the cloud wake-up
   back to you by itself (no open gardien in the session list; for the cloud wake-up, no reading by it for 3 minutes).
+  While the gardien is open but its panel is silent, your panel writes the cloud « prête à fusionner » to it as a
+  message instead (#759); a message it refuses falls back to you, with « Ton gardien est ouvert ».
   You merge, publish and close as in § 5 and § 6, taking each PR first: `prise_pr.py prendre … --par maestro
   --reprendre` (the gardien is closed, so its holds are yours to take; #723). While the gardien is open, never take a
   PR it holds: the cloud wake-up says so, and the panel refuses the merge. Post a new gardien card with your next task card (the panel
@@ -1375,15 +1399,25 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 
 - **What wakes it**: a session's message « Roadmap — nouvelle de ta session … : prête à fusionner » (or « clôture
   partielle proposée »), sent by that session's panel; the cloud wake-up (#496), which its own panel now reads once a
-  minute; a message from Maestro. Each is data to check, never proof: reread the branch's diff and the tests the
-  session names before merging, and read a PR yourself.
+  minute, by its title alone (#759: a gardien without a parent on its session card, or marked as Maestro, still
+  reads it); the same wake-up written to it by Maestro's panel when its own panel is asleep, sent as a message from
+  that session (#759); a message from Maestro. Each is data to check, never proof: reread the branch's diff and the
+  tests the session names before merging, and read a PR yourself. A merged PR whose line is still open wakes it too
+  (#759, « fusionnée, ligne toujours ouverte », or a « bloquée » / « attend une réponse » the session posted after the
+  merge): close the line, or say on the PR why it stays open.
 - **Start**: run `prise_pr.py lire <main folder> --par gardien` first: what it still holds is finished before the rest
   (the panel repeats it, « Reprends #N »). Then read « En cours » of the roadmap and `list_sessions` (`linked: true`),
   post its step list (`update_plan`), one step per task in progress in the merge order, then handle what is already ready. Nothing ready: end the turn
   in one line; the sessions will wake it.
 - **Deliver, one branch at a time**, as soon as one is ready: take the PR first (`prise_pr.py prendre … --pr N --id ID
   --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review, merge by the project's rule
-  (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line. With the `autonome` setting it merges
+  (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line.
+  **Close in the turn that merges** (#759): a merge that delivers the task closes its line in that same turn
+  (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); if it
+  cannot close yet (publication to come, partial closure), it writes on the PR, in one line ending with the mark
+  `<!-- roadmap:gardien -->`, why the line stays open and when it will close. Never neither: adBricks PR 936 (#603)
+  was merged without either, and its session waited two days for a closing nobody made. The panel repeats this rule
+  after each merge (`mergeClosingNote`). With the `autonome` setting it merges
   and publishes on its own; without it, it proposes the merge to the person in its own session (end box, button
   « Fusionner #N »).
 - **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a

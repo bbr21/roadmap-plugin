@@ -2691,6 +2691,10 @@ export const CLOUD_LANGUAGE_RULE =
 export const CLOUD_RELAY_RULE =
   "Tes relais (#745) : ne demande jamais à la personne de transmettre, coller ou relayer un message, une PR ou une demande à Maestro ou au gardien : le panneau du Mac lit ta PR dans le dépôt de ce brief et les réveille seul, et ta demande va dans un commentaire de ta PR (« Écrire à Maestro » plus bas). Pour une PR de ce dépôt, ni message prêt à coller, ni carte `confirm_repository_trust`, ni promesse de l'une ou de l'autre."
 
+/** Jamais de carte de lancement depuis une session cloud (#757) : son idée part en finding dans sa PR, Maestro ouvre la ligne et pose la carte ; mot pour mot `REGLE_LANCEMENT` de `brief_cloud.py`. */
+export const CLOUD_LAUNCH_RULE =
+  "Tes lancements (#757) : tu ne lances ni ne proposes jamais de session, ni carte `start_session` ni carte `spawn_task`, même si la personne te le demande : sous Maestro, une seule génération ; une session lancée par toi serait une petite-fille de Maestro, que l'archivage de ta session emporterait. Une idée hors de ta tâche s'écrit en ligne de finding dans un commentaire de ta PR (`> **Hors de ma tâche :** finding · idée · <lieu> · <ce qui a été vu>`) ; Maestro la relève, ouvre sa ligne et pose la carte, et la nouvelle session est sa fille directe. Si la personne te demande « lance … », réponds-lui que tu le transmets à Maestro par ta PR, écris le finding et, dans le même commentaire, `Pour Maestro : lancement demandé par <la personne> : <l'idée>` : Maestro pose alors la carte sans le lui redemander."
+
 /** La même règle pour une session du Mac, la personne nommée (#639). */
 export function personBulletRule(who: string = person()): string {
   return `La puce « Pour ${who} » de ton compte rendu ne demande jamais à ${who} un geste du gardien ou de Maestro (#639) : ni fusion, ni « Ready for review », ni vérification de déploiement, ni publication, ni suppression de branche, ni build ; ces gestes vont dans « Pour Maestro ». Avant tout conseil sur ta PR, relis ses commentaires : une PR que le gardien ou Maestro dit « retenue » ne se propose plus à la fusion, et ton compte rendu dit ce qui la retient.`

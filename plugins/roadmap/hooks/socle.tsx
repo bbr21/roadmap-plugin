@@ -96,10 +96,13 @@ import {
   cloudWakeAdopts,
   cloudWakeDue,
   cloudWakes,
+  goesToGardienEvent,
   mergeRepoPrs,
+  needsMergedPrs,
   readyPrs,
   relayPrompt,
   relayRoot,
+  wakeKey,
   wakePrompt,
   wakeStateOf,
 } from './reveil-cloud'
@@ -128,7 +131,7 @@ import {
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
-import { gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, withoutGardien } from './gardien'
+import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
@@ -1555,10 +1558,10 @@ function designNote(c: Capture): string | undefined {
 
 /**
  * Le rappel de la planche (#671) : une page de maquettes écrite par le fil principal et un formulaire à choix posé dans
- * le même tour (`reportTurn.asked`), puis `plancheGap` sur le texte du tour (`turnText`, plus le dernier message) et la page.
+ * le même tour (`reportTurn.choice` : refusé faute de lien par `formGate`, il compte aussi, #756), puis `plancheGap` sur le texte du tour (`turnText`, plus le dernier message) et la page.
  */
 async function plancheNote($: EngineInterface, c: Capture, last: string | undefined): Promise<string | undefined> {
-  if (c.mockupPage === undefined || !reportTurn.asked) return undefined
+  if (c.mockupPage === undefined || !reportTurn.choice) return undefined
   let html: string | undefined
   try {
     html = await $.fs.read(c.mockupPage)
@@ -1566,7 +1569,7 @@ async function plancheNote($: EngineInterface, c: Capture, last: string | undefi
     html = undefined
   }
   const text = [turnText, last].filter(t => t !== undefined && t !== '').join('\n\n')
-  const gap = plancheGap({ page: c.mockupPage, html, text, asked: reportTurn.asked })
+  const gap = plancheGap({ page: c.mockupPage, html, text, asked: reportTurn.choice })
   return gap === undefined ? undefined : plancheReminder(gap)
 }
 
@@ -1681,8 +1684,9 @@ export function noteBox(e: unknown): void {
  * `ROADMAP-questions.json` au début du tour et celles qu'a imprimées `tasks.py write`, le formulaire
  * posé, la boîte déjà refusée, et le compte rendu déjà remis au modèle.
  */
-type ReportTurn = { changes: TaskChange[]; touched: boolean; questionsAtTurn?: string; fromTasks: Waiting[]; asked: boolean; refused: boolean; given: string }
-export const freshReport = (): ReportTurn => ({ changes: [], touched: false, fromTasks: [], asked: false, refused: false, given: '' })
+/** `choice` : un formulaire tenté par le fil principal, refusé par `formGate` ou non, pour le rappel de la planche (#671, #756) ; `asked` : posé à Bertrand. */
+type ReportTurn = { changes: TaskChange[]; touched: boolean; questionsAtTurn?: string; fromTasks: Waiting[]; asked: boolean; choice: boolean; refused: boolean; given: string }
+export const freshReport = (): ReportTurn => ({ changes: [], touched: false, fromTasks: [], asked: false, choice: false, refused: false, given: '' })
 export let reportTurn: ReportTurn = freshReport()
 /** Écrit `reportTurn` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setReportTurn(v: typeof reportTurn): typeof reportTurn {
@@ -1696,11 +1700,17 @@ export function setTurnText(v: typeof turnText): typeof turnText {
   return (turnText = v)
 }
 
-// #687 : le tour a ouvert un document à côté du chat (show_pane en volet file, SendUserFile en render, Artifact).
-export let docBeside = false
-/** Écrit `docBeside` depuis un autre module : un import ne s'écrit pas (#646). */
-export function setDocBeside(v: boolean): boolean {
-  return (docBeside = v)
+// #756 : le texte (blocs `text` et `thinking`) que le modèle principal a écrit depuis le dernier formulaire : le lien que le garde du formulaire cherche.
+export let askText = ''
+/** Écrit `askText` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setAskText(v: string): string {
+  return (askText = v)
+}
+// #756 : depuis le dernier formulaire, le modèle principal a-t-il écrit un texte à relire (un bloc `text` d'au moins 40 mots, `draftWritten`) ?
+export let askDraft = false
+/** Écrit `askDraft` depuis un autre module : un import ne s'écrit pas (#646). */
+export function setAskDraft(v: boolean): boolean {
+  return (askDraft = v)
 }
 
 // #710 : le cadrage de départ d'une session de tâche : le brief du premier message, le cadrage dit ou non, les refus faits.
@@ -7777,6 +7787,8 @@ let cloudWaking = false
 let cloudWakeMarks: { at: number; ids: Record<string, number> } | undefined
 /** Le message de réveil en attente d'envoi, avec son rappel « une fois remis » (#721). */
 let wakeOutbox: { text: string; onSent?: () => Promise<void> | void } | undefined
+/** #759 : un envoi de réveil est parti et n'est ni accepté ni refusé : la boîte ne reçoit rien d'autre d'ici là. */
+let wakeInFlight = false
 
 /**
  * Envoie le réveil en attente, une seule fois : depuis le dessin du panneau, ou le secours. #721 : le rappel `onSent`
@@ -7786,16 +7798,22 @@ export function sendWake($: EngineInterface, text?: string): void {
   if (wakeOutbox === undefined || (text !== undefined && wakeOutbox.text !== text)) return
   const out = wakeOutbox
   wakeOutbox = undefined
+  // #759 : l'app retient l'envoi d'une session occupée (formulaire, tour en cours) sans l'accepter ni le refuser ; tant
+  // que la promesse est en suspens, aucun autre réveil ne part chez cette session (`wakeInFlight`).
+  wakeInFlight = true
   void $.prompt
     .submit({ text: out.text })
     .then(async () => {
+      wakeInFlight = false
       try {
         await out.onSent?.()
       } catch {
         // marque non écrite : la PR revient à la minute suivante
       }
     })
-    .catch(() => undefined)
+    .catch(() => {
+      wakeInFlight = false
+    })
 }
 
 function queueWake($: EngineInterface, text: string, onSent?: () => Promise<void> | void): void {
@@ -8175,9 +8193,11 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
   cloudWaking = true
   try {
     // #528 : le gardien lit les PR à la place de Maestro, qui ne les reprend que s'il se tait.
-    const gardienOfMaestro = (await isMaestroHere($)) ? undefined : await gardienHere($)
-    const role: WakeRole | undefined = gardienOfMaestro !== undefined ? 'gardien' : (await isMaestroHere($)) ? 'maestro' : undefined
+    // #759 : le rôle se décide par le titre (`wakeRoleOf`) : un gardien sans parent sur sa fiche, ou marqué Maestro, lit
+    // quand même en gardien. L'id de Maestro qu'on lui nomme vient de sa fiche, s'il en a un.
+    const role: WakeRole | undefined = wakeRoleOf({ title: ownSession.title, maestro: await isMaestroHere($) })
     if (role === undefined) return
+    const gardienOfMaestro = role === 'gardien' ? await gardienHere($) : undefined
     const now = await $.clock.now()
     // Une horloge revenue en arrière (veille, réglage) ne fige pas la garde.
     if (now < cloudWakeNextAt && cloudWakeNextAt - now <= CLOUD_WAKE_EVERY_MS) return
@@ -8208,9 +8228,13 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const remind = role === 'maestro' && (due || now - (remindReadAt || remindLoadedAt) >= CLOUD_REMIND_EVERY_MS)
     if (!due && !remind) return
     const all = (o: unknown) => (typeof o === 'object' && o !== null && !Array.isArray(o) ? { ...(o as Record<string, unknown>) } : {})
-    if (due) await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role } } as unknown as StoreValue)
-    const read = await readOpenCloudPrs($, root, projectSettings(source))
+    // #759 : `who` dit quelle session lisait, pour le prochain réveil manqué.
+    const who = ownSession.id !== undefined ? { who: ownSession.id } : {}
+    if (due) await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role, ...who } } as unknown as StoreValue)
+    let read = await readOpenCloudPrs($, root, projectSettings(source))
     if (read === undefined) return
+    // #759 : une ligne cloud prise sans PR ouverte peut avoir sa PR fusionnée : elles se lisent alors aussi.
+    if (due && needsMergedPrs(tasks, read.prs)) read = (await readOpenCloudPrs($, root, projectSettings(source), true)) ?? read
     const { prs, main: repo } = read
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     let events: WakeEvent[] = []
@@ -8226,10 +8250,32 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
           // un rappel raté : la minute suivante réessaie
         }
       }
+      // #759 : chez Maestro, un gardien ouvert reçoit par message ses réveils (prête, PR fusionnée à clore) sans attendre
+      // un tour de Maestro, qui peut être dans un formulaire : remis, ils sont vus tout de suite ; refusé ou retenu, ils
+      // restent dans le réveil de Maestro.
+      const toGardien = role === 'maestro' ? events.filter(goesToGardienEvent) : []
+      if (toGardien.length > 0 && ownSession.id !== undefined) {
+        const rows = (await readListRows($)).rows
+        const gardien = gardienBandRow(rows, ownSession.id, { match: source.match })
+        if (gardien !== undefined) {
+          const keys = toGardien.map(wakeKey)
+          const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
+          const ran = await sendTracked($, gardien.sessionId, wakePrompt(toGardien, 'gardien', ownSession.id, [], { prises, gardienOpen: true }), { kind: 'relay', root, prs: keys }).catch(() => undefined)
+          // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis.
+          if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
+            const after = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
+            const cur = wakeStateOf(after, root)
+            const marks: Record<string, string> = {}
+            for (const k of keys) if (woke.seen[k] !== undefined) marks[k] = woke.seen[k]
+            await storeSet($, CLOUD_WAKE_KEY, { ...all(after), [root]: { ...cur, seen: { ...cur.seen, ...marks } } } as unknown as StoreValue)
+            events = events.filter(e => !goesToGardienEvent(e))
+          }
+        }
+      }
       // #721 : sans événement, rien à remettre, les marques s'écrivent tout de suite ; avec, elles attendent l'envoi.
       if (events.length === 0) {
         const again = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-        await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role } } as unknown as StoreValue)
+        await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role, ...who } } as unknown as StoreValue)
       } else {
         onSent = async () => {
           const after = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
@@ -8246,6 +8292,8 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       remindKnown = readyPrs(tasks, prs, now, held)
     }
     if (events.length === 0 && reminders.length === 0) return
+    // #759 : un réveil est déjà parti et attend sa remise (formulaire, tour en cours) : un second ne ferait que se doubler.
+    if (wakeInFlight) return
     // #723 : chaque prête dit qui la tient ; chez Maestro, un gardien ouvert lui fait écrire la prête au gardien au lieu
     // de la fusionner. La liste des sessions ne se lit qu'ici, quand un réveil part.
     const gardienOpen = await gardienOpenFor($, role)
@@ -8286,10 +8334,10 @@ async function checkHoldResume($: EngineInterface): Promise<void> {
   if (resuming || !knownSource || !ownSession) return
   resuming = true
   try {
-    const maestro = await isMaestroHere($)
-    const gardienFor = maestro ? undefined : await gardienHere($)
-    const role: WakeRole | undefined = gardienFor !== undefined ? 'gardien' : maestro ? 'maestro' : undefined
-    if (role === undefined) return
+    // #759 : même décision de rôle que le réveil cloud (`wakeRoleOf`) ; un envoi encore en suspens n'en reçoit pas un second.
+    const role: WakeRole | undefined = wakeRoleOf({ title: ownSession.title, maestro: await isMaestroHere($) })
+    if (role === undefined || wakeInFlight) return
+    const gardienFor = role === 'gardien' ? await gardienHere($) : undefined
     const now = await $.clock.now()
     if (now < resumeNextAt && resumeNextAt - now <= CLOUD_WAKE_EVERY_MS) return
     resumeNextAt = now + CLOUD_WAKE_EVERY_MS
@@ -8505,7 +8553,8 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
     const launch = await taskLaunch($, source, task)
     const brief = { ...(await briefOf($, source, task, shortTitle, extra, kind, routineClosed)), launch, travail: taskWork(source, task) }
     // #263 : le titre vient de la ligne, mais une session ouverte (endormie, le ▶ revenu) peut déjà porter son #N.
-    const titleRefused = await launchRefusal($, { title: brief.title })
+    // #760 : en cloud, la branche que nommera le brief : la ligne déjà prise par elle ne refuse pas sa carte.
+    const titleRefused = await launchRefusal($, { title: brief.title, ...(layerKind === 'cloud' ? { branch: cloudBranchOf(task) } : {}) })
     if (titleRefused !== undefined) return void (await fail(titleRefused))
     // #324 : chez Maestro, plus de place ou le Mac chargé, la tâche entre dans la file ; la relève rejouera ce ▶.
     const dose = kind === 'routine' ? {} : await doseLaunch($, task.id, { title: brief.title, launch: { shortTitle, ...(extra.trim() ? { extra } : {}), ...(kind ? { kind } : {}), ...(target === 'cloud' ? { target } : {}) } })
@@ -8754,7 +8803,10 @@ export async function launchRefusal($: EngineInterface, e: unknown): Promise<str
     if (![...open, ...closed].some(t => t.id !== undefined)) return undefined
     const titles = await loadTitles($)
     const sessions = openProjectSessions((await readListRows($)).rows, source.match)
-    return launchTitleRefusal({ title: card.title, open, done: closed, sessions, titleOf: t => cachedTitle(t, titles) })
+    // #760 : la branche du brief, pour ne pas refuser la carte de la branche qui tient déjà la ligne.
+    const branch = typeof card.branch === 'string' ? card.branch : briefBranchOf(card.prompt)
+    const resume = typeof card.prompt === 'string' && card.prompt.includes(RESUME_MARK)
+    return launchTitleRefusal({ title: card.title, open, done: closed, sessions, titleOf: t => cachedTitle(t, titles), ...(branch !== undefined ? { branch } : {}), ...(resume ? { resume } : {}) })
   } catch {
     return undefined
   }
@@ -9990,11 +10042,16 @@ async function cloudReposOf($: EngineInterface, root: string, depot?: string, de
  * #722 : les PR ouvertes du dépôt principal et de chaque dépôt de `depots`, en une liste (`mergeRepoPrs`), pour le
  * réveil de Maestro et son relais. `undefined` : pas de dépôt, ou le principal illisible.
  */
-async function readOpenCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }): Promise<{ prs: unknown[]; main: string } | undefined> {
+async function readOpenCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }, withMerged = false): Promise<{ prs: unknown[]; main: string } | undefined> {
   const repos = await cloudReposOf($, root, settings.depot, settings.depots)
   if (repos.length === 0) return undefined
   const lists = await Promise.all(
-    repos.map(async repo => ({ repo, prs: await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS]) })),
+    repos.map(async repo => {
+      const open = await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS])
+      // #759 : les PR fusionnées (30 dernières) s'ajoutent à la liste du dépôt ; une lecture illisible n'en ajoute pas.
+      const merged = withMerged && Array.isArray(open) ? await runGh($, ['pr', 'list', '-R', repo, '--state', 'merged', '--limit', '30', '--json', CLOUD_WAKE_PR_FIELDS]) : undefined
+      return { repo, prs: Array.isArray(open) && Array.isArray(merged) ? [...open, ...merged] : open }
+    }),
   )
   const prs = mergeRepoPrs(lists)
   return prs === undefined ? undefined : { prs, main: repos[0] }

@@ -221,8 +221,8 @@ parent per subject, with its children:
 - **Look for duplicates inside each group**: two tasks of one subject that say the same thing under
   two names (« kill switch par catégorie d'écriture » and « bouton Tout arrêter ») → a merge with
   its reason, even when `doublons_possibles` missed the pair.
-- Validate one question per proposed parent (step 5), the preview listing the parent's name and
-  each child's label, then the merges.
+- Validate one question per proposed parent (step 5), the message above the form listing the parent's
+  name and each child's label (never the form's `preview`, #756), then the merges.
 
 **Other gaps** (`sans_resp`, `a_relancer`, `parent_introuvable`): one value per task, taken from
 the text, in `values`. A parent whose children are all done goes in `closures`. Dates are not
@@ -286,13 +286,17 @@ answer in writing, and their answer corrects the proposal:
 
 1. Pending questions (step 2), in priority order.
 2. **Inheritance**, one question: « Les sous-tâches reprennent de leur mère : fiche, projet, dept ? ».
-3. **One bundle per question**: the preview shows the parent and its children, one line each with
-   `due:`, `resp:`, `attend:` and its `après:`. « Découper ainsi (recommandé) », « Laisser tel quel ».
-4. **One question per merge and per group**, both labels in the preview.
+3. **One bundle per question**: the message just above the form shows the parent and its children, one
+   line each with `due:`, `resp:`, `attend:` and its `après:`. « Découper ainsi (recommandé) », « Laisser tel quel ».
+4. **One question per merge and per group**, both labels in the message above the form.
 5. **Dependencies** outside bundles, by group; the **other gaps** and the **conformity lacks** (step 1)
    that no earlier question settled, one question per type.
 6. **The per-task questions** (step 4), in the survey's order.
-7. **The frictions** (step 4), each question's `soucis` in its preview.
+7. **The frictions** (step 4), each question's `soucis` in the message above the form.
+
+What the person reviews (a bundle, labels, `soucis`) is written in the message, just above the form;
+the form carries only the choice, never a text to review in an option's `preview`: the plugin refuses
+such a form (#756).
 
 On a large roadmap (more than 40 bundles or 60 tasks), offer a scope first (an axis, a flat axis
 to group, the longest bundles, the late tasks); the scope the person names wins. Drop from the JSON what is refused,

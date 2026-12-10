@@ -40,7 +40,7 @@ that codes or executes, the session rereads the line, its fiche and its folder, 
 Nothing ambiguous: it says so in one line and goes. Otherwise one AskUserQuestion form of one to
 four short questions, only those whose answer changes what it will do (rendering and style,
 architecture, scope, what is already in place), the recommendation first, a `preview` when an
-option is visual; then the agreement in one line, and only then the work. A brief that already
+option is visual (a layout, never a text to review: that goes in the message, #756); then the agreement in one line, and only then the work. A brief that already
 carries a framing (Maestro's) is not framed again: only what is missing is asked. It is not a
 setting and holds with `autonome` on: the setting only applies after it.
 
