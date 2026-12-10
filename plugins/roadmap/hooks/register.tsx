@@ -208,6 +208,7 @@ import {
   endOfTurnBlock,
   ensurePane,
   focusHeld,
+  settingsFocusHeld,
   forceBar,
   forgetGit,
   forgetGiven,
@@ -1623,6 +1624,8 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     // Le bouton cliqué dans le panneau quitte le focus au dessin suivant (#228).
     if (e.plugin === 'roadmap' && e.component === 'Pane' && e.requestId === PANE && e.surface === 'desktop' && !ghostPressed) retireActedFocus(focusHeld, e.element)
+    // Dans le volet Réglages aussi : un On / Off cliqué ne ramène plus la fenêtre vers lui (#767).
+    if (e.plugin === 'roadmap' && e.component === 'Pane' && e.requestId === SETTINGS_PANE && e.surface === 'desktop') retireActedFocus(settingsFocusHeld, e.element)
     return result
   })
 
@@ -1929,6 +1932,30 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) => drawSettings($, e, await paletteOf($), await settingsProject($)))
+  // #767 : le volet Réglages, redessiné à chaque cran, faisait remonter la fenêtre jusqu'à l'élément tenu (un On / Off
+  // du haut) que l'app refocalise sans `preventScroll`. Les mêmes gardes que le panneau (#154, #228, #751), à part.
+  on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) =>
+    retireFocusKeys(await drawSettings($, e, await paletteOf($), await settingsProject($)), settingsFocusHeld.epochs),
+  )
+  on('ui.scroll', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    const result = await next(e)
+    if (e.origin.kind === 'person' && result.deny === undefined && settingsFocusHeld.held !== undefined && e.by !== 0) {
+      retireHeldFocus(settingsFocusHeld, e.by, await $.clock.now())
+    }
+    return result
+  })
+  on('ui.focus', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    const result = await next(e)
+    if (result.deny === undefined) noteHeldFocus(settingsFocusHeld, e.element, e.element === undefined ? undefined : await $.clock.now())
+    return result
+  })
+  on('ui.select', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    const result = await next(e)
+    if (e.surface === 'desktop') retireActedFocus(settingsFocusHeld, e.element)
+    return result
+  })
   on('ui.render', { component: 'Pane', requestId: CONTROL_PANE }, async ($, e) => drawControl($, e, await paletteOf($), controlDeps($)))
 }

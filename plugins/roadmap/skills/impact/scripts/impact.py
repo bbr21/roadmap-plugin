@@ -28,6 +28,11 @@ the tests that also import or name that file (the others counted in `unreached`)
 under `tests/` is code. Each list is sorted tests first, then code; docs (`docs/`, `.md`) are only
 counted; the code list is cut at 15, never the tests.
 
+Two links no name gives (#762): a tool hook (`on('tool.call', { tool: X }, …)`) whose body the diff touches, or
+that names a changed symbol its file imports or declares, gives the tests that fire that tool (`hooks`); a test
+literal of 24 characters or more, with a space, found in the removed lines of a changed file and held by no other
+non-test file, names its test (`texts`): it still expects the old text.
+
 A project can declare tests that no name links to its files (#418: the render fingerprints of the
 roadmap panel, hit by any change of a render file, even one that only adds an `alt`), in
 `.claude/roadmap.json`: `"impact": [{"fichiers": ["glob", …], "tests": ["path", …], "pourquoi": "…"}]`.
@@ -41,7 +46,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}]}.
+JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -496,6 +501,183 @@ def symbol_entry(name, paths, origins, texts, reach):
     return dict(name=name, **e)
 
 
+# #762, F215 : a sentence a test cites word for word (`toContain('…')`). Shorter, or without a space, it is a word or
+# an identifier, already covered by the symbols: left out, so that #668's noise does not come back.
+MIN_TEXT = 24
+TEST_LITERAL = re.compile(r"'((?:[^'\\\n]|\\.){%d,})'|\"((?:[^\"\\\n]|\\.){%d,})\"|`((?:[^`\\$]|\\.|\$(?!\{))+)`"
+                          % (MIN_TEXT, MIN_TEXT))
+
+
+def removed_lines(repo, base, path):
+    """The lines a modified (or deleted) file lost against base, joined."""
+    out = []
+    for row in run_git(repo, "diff", "-U0", "--no-ext-diff", base, "--", path).splitlines():
+        if row.startswith("-") and not row.startswith("---"):
+            out.append(row[1:])
+    return "\n".join(out)
+
+
+def cited_texts(repo, base, files, texts):
+    """[{test, path, text}] (#762, F215): a test that cites word for word a sentence the change removed from a file
+    (`roadmap-lecture-lancement.test.tsx` and the old line of the fixed rules in `parse.ts`, found by a grep alone).
+    Only a sentence that no non-test file still holds: a text kept or moved elsewhere breaks nothing."""
+    gone = {}
+    for f in files:
+        if is_test(f):
+            continue
+        lost = removed_lines(repo, base, f)
+        if lost:
+            gone[f] = lost
+    if not gone:
+        return []
+    kept = "\n".join(t for p, t in texts.items() if not is_test(p) and (not is_doc(p) or p in gone))
+    found = []
+    for p in sorted(texts):
+        if not is_test(p) or is_doc(p):
+            continue
+        seen = set()
+        for m in TEST_LITERAL.finditer(texts[p]):
+            lit = next(g for g in m.groups() if g is not None)
+            if len(lit) < MIN_TEXT or " " not in lit.strip():
+                continue
+            for f, lost in gone.items():
+                if f not in seen and lit in lost and lit not in kept:
+                    seen.add(f)
+                    found.append(dict(test=p, path=f, text=lit))
+    return found
+
+
+# #762, F218 and F219: a tool hook (`on('tool.call', { tool: X }, …)`) is reached by every test that fires that tool,
+# without naming the file nor the function it runs. Hooks without a tool filter (`turn.start`, `prompt.submit`) are
+# reached by nearly every test: left to the whole suite.
+HOOK_TOOL = re.compile(r"""^(\s*)on\(\s*['"]tool\.call['"]\s*,\s*\{\s*tool:\s*(?:'([^']+)'|"([^"]+)"|([A-Za-z_$][\w$]*))""")
+
+
+def hook_spans(lines):
+    """[(first, last, key)] of the tool hooks of a file, 0-based and inclusive; key is the literal or the constant."""
+    spans = []
+    for i, line in enumerate(lines):
+        m = HOOK_TOOL.match(line)
+        if not m:
+            continue
+        ind = len(m.group(1))
+        j = i + 1
+        while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > ind):
+            j += 1
+        spans.append((i, min(j, len(lines) - 1), m.group(2) or m.group(3) or m.group(4)))
+    return spans
+
+
+def tool_key(raw, texts, literal):
+    """The tool name of a hook: the literal, or the string a constant of that name holds in a code file."""
+    if literal:
+        return raw
+    rx = re.compile(r"\b(?:const|let|var)\s+%s\s*(?::\s*[\w.]+\s*)?=\s*['\"]([^'\"\n]+)['\"]" % re.escape(raw))
+    for p, t in texts.items():
+        if not is_test(p) and raw in t:
+            m = rx.search(t)
+            if m:
+                return m.group(1)
+    return None
+
+
+def hook_files(texts):
+    """{path: (lines, [(first, last, key)])} of the code files that register a tool hook."""
+    out = {}
+    for p, t in texts.items():
+        if is_test(p) or not is_code(p) or "tool.call" not in t:
+            continue
+        lines = code_lines(p, t)
+        spans = hook_spans(lines)
+        if spans:
+            out[p] = (lines, spans)
+    return out
+
+
+def changed_hooks(repo, base, files):
+    """[(path, raw key, literal)] of the tool hooks whose body a modified file's hunks touch (#762, F218: a guard
+    added in the AskUserQuestion hook of register.tsx, a function too big to give a symbol)."""
+    out = []
+    for f in files:
+        if is_test(f) or not is_code(f):
+            continue
+        try:
+            old = code_lines(f, run_git(repo, "show", "%s:%s" % (base, f)))
+        except GitError:
+            old = []
+        new = code_lines(f, read_text(os.path.join(repo, f)) or "")
+        old_spans, new_spans = hook_spans(old), hook_spans(new)
+        if not old_spans and not new_spans:
+            continue
+        for row in run_git(repo, "diff", "-U0", "--no-ext-diff", base, "--", f).splitlines():
+            m = HUNK.match(row)
+            if not m:
+                continue
+            a, b, c, d = int(m.group(1)), int(m.group(2) or 1), int(m.group(3)), int(m.group(4) or 1)
+            for spans, lo, n in ((old_spans, a, b), (new_spans, c, d)):
+                for first, last, key in spans:
+                    if any(first <= k - 1 <= last for k in range(lo, lo + n)) and (f, key) not in [(x, y) for x, y, _ in out]:
+                        out.append((f, key, (old if spans is old_spans else new)[first]))
+    return [(f, key, bool(re.search(r"tool:\s*['\"]", head))) for f, key, head in out]
+
+
+IMPORT_BLOCK = re.compile(r"^\s*import\s+(?:type\s+)?(?:[\w$]+\s*,\s*)?\{([^}]*)\}\s*from", re.M)
+PY_IMPORT = re.compile(r"^from\s+\S+\s+import\s+\(?([^)\n]*(?:\n[^)\n]*)*?)\)?$", re.M)
+
+
+def module_names(lines):
+    """The names a file knows at module level: its own column-0 declarations and what it imports by name. A word of a
+    hook body outside them is a local (`const said = …` in the Bash hook, PR 301 replayed), not the changed symbol."""
+    known = {n for line in lines if line and not line[0].isspace() for n in names_on_line(line)}
+    text = "\n".join(lines)
+    for m in IMPORT_BLOCK.finditer(text):
+        for part in m.group(1).split(","):
+            bits = part.replace("type ", " ").split()
+            if bits:
+                known.add(bits[-1])
+    for m in PY_IMPORT.finditer(text):
+        known |= {p.split()[-1] for p in m.group(1).split(",") if p.split()}
+    return known
+
+
+def reached_hooks(names, texts, changed=()):
+    """[{key, via, tests}] (#762): the tool hooks a change reaches, its own body changed (`via` the file) or calling a
+    changed symbol by name (`via` the symbol; F219: `launchRefusal`, called by the start_session hook), and the tests
+    that fire that tool (its name quoted, or its constant named)."""
+    hooks = {}
+
+    def add(raw, literal, via):
+        key = tool_key(raw, texts, literal)
+        if key is None:
+            return
+        h = hooks.setdefault(key, {"key": key, "via": [], "consts": set()})
+        if not literal:
+            h["consts"].add(raw)
+        if via not in h["via"]:
+            h["via"].append(via)
+
+    for f, raw, literal in changed:
+        add(raw, literal, f)
+    if names:
+        word = re.compile(r"\b(%s)\b" % "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)))
+        for p, (lines, spans) in sorted(hook_files(texts).items()):
+            known = module_names(lines)
+            for first, last, raw in spans:
+                body = "\n".join(lines[first:last + 1])
+                for n in dict.fromkeys(word.findall(body)):
+                    if n not in known:
+                        continue
+                    add(raw, bool(re.search(r"tool:\s*['\"]", lines[first])), n)
+    out = []
+    for h in hooks.values():
+        quoted = re.compile(r"""['"`]%s['"`]""" % re.escape(h["key"]))
+        named = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(c) for c in h["consts"])) if h["consts"] else None
+        tests = sorted(p for p, t in texts.items() if is_test(p) and not is_doc(p)
+                       and (quoted.search(t) or (named is not None and named.search(t))))
+        out.append(dict(key=h["key"], via=h["via"], tests=tests))
+    return out
+
+
 def impact(repo, base="HEAD", files=None, symbols=None):
     planned = files is not None or symbols is not None
     files = list(files or []) if planned else changed_files(repo, base)
@@ -513,18 +695,26 @@ def impact(repo, base="HEAD", files=None, symbols=None):
         "cut": len(found) - len(names),
         "files": [file_entry(f, texts, rules, per_file.get(f, ())) for f in files],
         "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach) for n in names],
+        "texts": [] if planned else cited_texts(repo, base, files, texts),
+        "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
     }
     heavy = heavy_tests(repo)
-    named = {t for e in result["files"] + result["symbols"] for t in e["tests"]}
+    named = {t for e in reached(result) for t in e["tests"]}
     result["heavy"] = {p: heavy[p] for p in sorted(named) if p in heavy}
     result["ranked"] = ranked(result)
     return result
 
 
+def reached(result):
+    """Every entry that names tests: files, symbols, tool hooks, and each cited text as its own entry (#762)."""
+    return (result["files"] + result["symbols"] + result.get("hooks", [])
+            + [{"tests": [t["test"]]} for t in result.get("texts", [])])
+
+
 def ranked(result):
-    """The tests hit by the most changed files and symbols, most hit first: the ones to read first."""
+    """The tests hit by the most changed files, symbols, hooks and texts, most hit first: the ones to read first."""
     count = {}
-    for e in result["files"] + result["symbols"]:
+    for e in reached(result):
         for t in e["tests"]:
             count[t] = count.get(t, 0) + 1
     order = sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))
@@ -587,6 +777,16 @@ def render(result):
         out += ["", "Symboles changés, et ce qui les nomme :"]
         for s in result["symbols"]:
             out += block("- `%s`" % s["name"], s, heavy)
+    if result.get("hooks"):
+        out += ["", "Hooks d'outil atteints, et les tests qui déclenchent leur outil (#762) :"]
+        for h in result["hooks"]:
+            via = ", ".join("`%s`" % v for v in h["via"])
+            out += block("- outil `%s` (par %s)" % (h["key"], via), dict(h, code=[], docs=0), heavy)
+    if result.get("texts"):
+        out += ["", "Textes retirés que des tests citent encore (#762) : chacun attend l'ancien texte, à mettre à jour."]
+        for t in result["texts"]:
+            short = t["text"] if len(t["text"]) <= 90 else t["text"][:87] + "…"
+            out.append("- %s cite « %s », retiré de `%s`" % (shown_path(t["test"], heavy), short, t["path"]))
     if heavy:
         out += ["", "Tests lourds (plus d'une minute, .claude/roadmap.json, lourds) : %s. Lance-les en dernier, "
                 "avec tes autres tests ciblés, par la file des tests (#448)."

@@ -59,6 +59,19 @@ found none of them; a systematic text scan found all three. Comparison:
   left out. Swift, Kotlin and other languages without file imports keep every test that names it.
 - Only real test files are tests (`*.test.*`, `test_*`, `*_test.*`, `*Tests.swift`, `__tests__/`); a
   helper under `tests/` is listed as code.
+- **« Hooks d'outil atteints »** (JSON: `hooks`, `[{key, via, tests}]`, #762): a tool hook
+  (`on('tool.call', { tool: X }, …)`, X a literal or a constant resolved to its string) is reached
+  by every test that fires that tool, without naming the file or the function it runs. It is listed
+  when the diff touches its body (`via` the file: a guard added before `reportTurn.asked = true` in
+  the AskUserQuestion hook, F218), or when its body names a changed symbol that its file imports or
+  declares (`via` the symbol: `launchRefusal` in the start_session hook, F219; a local of the same
+  name does not count). Its tests are those that quote the tool's name or name its constant. Hooks
+  without a tool filter (`turn.start`, `prompt.submit`) reach nearly every test: left to the suite.
+- **« Textes retirés que des tests citent encore »** (JSON: `texts`, `[{test, path, text}]`, #762):
+  a test that cites word for word (a literal of 24 characters or more, with a space) a sentence
+  the diff removed from a file, and that no other non-test file still holds: it expects the old text
+  (F215: the old line of the fixed rules in `parse.ts`, cited by `roadmap-lecture-lancement.test.tsx`).
+  Only with `--base` (it reads the diff).
 
 **Tests the project declares** (#418): a test can reach a file without any name linking them, as
 the panel's render fingerprints (`rendu.test.tsx`) reach every render file of `hooks/` by drawing
@@ -95,4 +108,5 @@ through intermediate calls is caught there, and a red `main` goes back to the ta
 ## What it does not do
 
 No call graph (a test reaching the change through an intermediate function is covered by the whole
-suite), no index, no network, no write.
+suite; the only hop it follows is a tool hook that names the changed symbol), no index, no network,
+no write.

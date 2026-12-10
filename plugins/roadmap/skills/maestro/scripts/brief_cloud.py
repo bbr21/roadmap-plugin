@@ -78,11 +78,15 @@ REGLE_PLANCHE = (
 )
 
 # #758 : en cloud, publier un Artifact attend un clic de la personne ; l'ordre des outils et ce clic se disent au brief.
+# #765 : ce clic vient d'une garde du moteur (source « MCP server policy »), pas de la liste allow ; ses cas, ici.
 REGLE_ARTIFACT = (
     "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se "
     "renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs "
-    "fichiers, une image). En cloud, chacun attend un clic de la personne, quoi que dise la liste allow du dépôt "
-    "(essai #758) : publie une fois la page prête, pas à chaque retouche."
+    "fichiers, une image). En cloud, chacun attend un clic de la personne (« Allow once » seul) : une garde du "
+    "moteur, que la liste allow du dépôt ne lève pas (#765), le retient toujours depuis un sous-agent, et dans tout "
+    "tour qui n'a pas été ouvert par un message tapé par la personne dans ta session ; seule une retouche d'une "
+    "page qui existe déjà passe sans clic dans un tour ouvert par elle. Publie toi-même, jamais par un sous-agent, "
+    "une fois la page prête, pas à chaque retouche."
 )
 
 # #733 : la méthode d'une session de code, la même que `CODE_METHOD` du brief du Mac, dite ici en entier : une tâche cloud
@@ -293,6 +297,8 @@ REGLE_CLOTURE = (
     "la fin (conclusion, dernier commentaire, puis `archive_session` sur toi-même ; docs/session-cloud.md, « La fin "
     "d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
     "dernier commentaire et arrête-toi."
+    " Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression "
+    "demande un clic à la personne et retient ta session ; un rappel encore posé se laisse."
 )
 
 

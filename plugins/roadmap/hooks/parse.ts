@@ -2421,7 +2421,8 @@ export const PROPOSAL_OPTIONS = ['model', 'effort', 'source_branch', 'branch_nam
 
 /**
  * Les champs qui lancent une session ailleurs (autre dossier, SSH, cloud, préréglage) : l'app ne les
- * prend qu'en `user_asked`, jamais sur une carte. Un tel lancement reste chez la sous-session (#132).
+ * prend qu'en `user_asked`, jamais sur une carte. Sous Maestro, un tel lancement n'est pas posé (#764,
+ * qui ferme l'exception de #132) : il ferait une petite-fille de Maestro ; son idée part en finding.
  */
 export const ELSEWHERE_OPTIONS = ['cwd', 'target', 'host', 'environment', 'preset', 'repository'] as const
 
@@ -2655,6 +2656,19 @@ export function proposalSentNote(maestro: string, title: string, via: 'message' 
   }
   const where = `Carte non posée ici : la proposition « ${title} » est transmise à Maestro (« ${maestro} ») ${how}, car ${person()} pilote par Maestro et ne regarde pas ce transcript.`
   return `${where} Maestro ouvre sa ligne et la propose à ${person()}. Ne la repose pas, sous aucune forme ; dis seulement, en une ligne de ton compte rendu, que tu l'as remontée à Maestro.`
+}
+
+/**
+ * Un lancement « ailleurs » (cloud, SSH, autre dossier) demandé sous Maestro (#764, finding F210 de
+ * #757) : une carte de Maestro ne le porte pas, et lancé ici il ferait une petite-fille de Maestro, que
+ * le cadrage de Bertrand du 2026-12-09 exclut. Son idée part en finding, comme en cloud (#757) ; une
+ * demande de la personne se dit aussi à Maestro, qui pose la carte sans la lui redemander.
+ */
+export function proposalElsewhereNote(maestro: string, title: string, initiation: MaestroProposal['initiation'] = 'own_initiative'): string {
+  const asked = initiation === 'user_asked'
+    ? ` Et, juste dessous : \`Pour Maestro : lancement demandé par ${person()} : ${title} (ailleurs : cloud, SSH ou autre dossier)\` ; dis à ${person()}, en une ligne, que tu le transmets à Maestro.`
+    : ''
+  return `Lancement non fait ici : la session « ${title} », lancée ailleurs (cloud, SSH ou autre dossier), serait ta fille, une petite-fille de Maestro (« ${maestro} »), et une session enfant ne lance jamais (#764). Ne le relance pas, sous aucune forme, ni carte ni spawn_task. Écris l'idée dans ton compte rendu, une ligne : \`> **Hors de ma tâche :** finding · idée · <lieu> · ${title}\` ; Maestro la relève, ouvre sa ligne et pose la carte, et la session sera sa fille directe.${asked}`
 }
 
 /**
@@ -8991,7 +9005,7 @@ export const CLOUD_PLANCHE_RULE =
 
 // #758, le même texte que brief_cloud.py (REGLE_ARTIFACT) : en cloud, publier un Artifact attend un clic de la personne.
 export const CLOUD_ARTIFACT_RULE =
-  "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs fichiers, une image). En cloud, chacun attend un clic de la personne, quoi que dise la liste allow du dépôt (essai #758) : publie une fois la page prête, pas à chaque retouche."
+  "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs fichiers, une image). En cloud, chacun attend un clic de la personne (« Allow once » seul) : une garde du moteur, que la liste allow du dépôt ne lève pas (#765), le retient toujours depuis un sous-agent, et dans tout tour qui n'a pas été ouvert par un message tapé par la personne dans ta session ; seule une retouche d'une page qui existe déjà passe sans clic dans un tour ouvert par elle. Publie toi-même, jamais par un sous-agent, une fois la page prête, pas à chaque retouche."
 
 /** Le numéro de la tâche dont une ligne « Prouver la fidélité de #N » prouve le rendu (#455), sinon rien. */
 export function proofOf(label: string): string | undefined {
@@ -12592,7 +12606,7 @@ export const CLOUD_CADRAGE_RULE = 'Ton cadrage de départ (#303, #710), avant to
  * (« désabonnée, issue finale ») n'est pas la fin ; la session se réabonne et pose un rappel qui relit sa PR.
  */
 export function cloudCloseRule(id: string): string {
-  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « #${id} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin (conclusion, dernier commentaire, puis \`archive_session\` sur toi-même ; docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi.`
+  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « #${id} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin (conclusion, dernier commentaire, puis \`archive_session\` sur toi-même ; docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi. Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression demande un clic à la personne et retient ta session ; un rappel encore posé se laisse.`
 }
 
 /**

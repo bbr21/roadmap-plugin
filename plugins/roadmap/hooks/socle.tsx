@@ -564,6 +564,7 @@ import {
   PROPOSAL_OPTIONS,
   ELSEWHERE_OPTIONS,
   proposalRetryNote,
+  proposalElsewhereNote,
   FINDING_LINE_MAX,
   findingLines,
   findingReminder,
@@ -849,6 +850,8 @@ export function pressKey(id: string): string {
 export const zones = zoneWatch()
 // L'élément du panneau que la personne tient, et ceux qu'un défilement a fait quitter (#154).
 export const focusHeld = heldFocus()
+// Celui du volet Réglages, à part : ses clés ne sont pas celles du panneau (#767).
+export const settingsFocusHeld = heldFocus()
 /** Les clés des boutons sans encre d'une ligne (sa case, son titre) sur le bureau, relevées au dessin (#351). */
 export const ghostPressKeys = new Set<string>()
 // Où se pose chaque masque de coin, en cellules depuis les bords de la Box.
@@ -3999,7 +4002,8 @@ export async function startFromCard($: EngineInterface, source: Source, id: stri
  * lui (#132, 2026-10-30) : toute création de session que le modèle demande dans un descendant de
  * Maestro, carte `own_initiative`, `offer` ou lancement `user_asked`, part à son Maestro racine
  * (`maestroParentOf`), qui pose la carte : la session créée est sa fille directe. Un lancement ailleurs
- * (`ELSEWHERE_OPTIONS` : autre dossier, SSH, cloud) reste ici, l'app ne le prenant qu'en `user_asked`. Elle part par message
+ * (`ELSEWHERE_OPTIONS` : autre dossier, SSH, cloud) n'est pas posé (#764) : une carte de Maestro ne le
+ * porterait pas, et son idée part en finding (`proposalElsewhereNote`). Elle part par message
  * (il se réveille et la lit dans son transcript) ; un message refusé la garde dans le store, et Maestro
  * la reçoit à son prochain tour. Une `offer` sans brief ou une carte `fork` revient à la sous-session,
  * à reposer en `own_initiative` `fresh` : le brief s'écrit là où est le contexte. Le modèle lit, à la
@@ -4019,13 +4023,14 @@ export async function forwardProposal(
   if (origin !== 'engine' || card.proposal_id !== undefined) return pass()
   if (initiation !== 'own_initiative' && initiation !== 'user_asked' && initiation !== 'offer') return pass()
   if (typeof card.title !== 'string') return pass()
-  // Un lancement ailleurs ne tient que dans un user_asked : une carte de Maestro ne le porterait pas.
-  if (ELSEWHERE_OPTIONS.some(k => card[k] !== undefined)) return pass()
   const found = await rootMaestroAndSelf($)
   const maestro = found?.maestro
   const self = found?.self
   if (!maestro || typeof self?.sessionId !== 'string') return pass()
   const name = maestro.title || 'Maestro'
+  // Un lancement ailleurs : une carte de Maestro ne le porterait pas, et lancé ici il ferait une
+  // petite-fille de Maestro (#764) ; son idée part en finding.
+  if (ELSEWHERE_OPTIONS.some(k => card[k] !== undefined)) return { deny: proposalElsewhereNote(name, card.title, initiation) }
   if (card.context === 'fork') return { deny: proposalRetryNote(name, 'fork', initiation) }
   if (typeof card.prompt !== 'string' || card.prompt === '') {
     return initiation === 'offer' ? { deny: proposalRetryNote(name, 'offer', initiation) } : pass()
@@ -8435,8 +8440,10 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return
     if (!(await mine())) return
-    const prs = (await readOpenCloudPrs($, root, projectSettings(source)))?.prs
+    let prs = (await readOpenCloudPrs($, root, projectSettings(source)))?.prs
     if (prs === undefined) return
+    // #763 : comme le réveil (#759), une ligne cloud prise sans PR ouverte fait lire aussi les PR fusionnées.
+    if (needsMergedPrs(tasks, prs)) prs = (await readOpenCloudPrs($, root, projectSettings(source), true))?.prs ?? prs
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const woke = cloudWakes(tasks, prs, before.seen, now, held)
     if (!(await mine())) return

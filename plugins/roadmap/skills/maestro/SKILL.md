@@ -911,8 +911,11 @@ otherwise they see an empty worktree.
   mark, otherwise the highest one that has launched at least two sessions still open. A session
   that has a Maestro above it is never one, even with two sessions launched: its creations go up,
   and its panel treats it as a task session. A session titled or marked Maestro is demoted only by
-  a Maestro titled or marked above it. Only a launch elsewhere (another folder, SSH, cloud) stays
-  with a Mac sub-session: a card cannot carry it. A cloud sub-session never launches at all (#757, above). Grandchildren already born stay where they are.
+  a Maestro titled or marked above it. A launch elsewhere (another folder, SSH, cloud) asked in a
+  Mac sub-session is not posted either (#764, closing the #132 exception): a card cannot carry it,
+  so the panel refuses it and the sub-session writes it as an `idée` finding, with `Pour Maestro :
+  lancement demandé par <person> : <idea>` when the person asked; handle it as a cloud sub-session's
+  proposal (above). A cloud sub-session never launches at all (#757, above). Grandchildren already born stay where they are.
 
 ## 4. Unique resources, the iOS simulator first
 
