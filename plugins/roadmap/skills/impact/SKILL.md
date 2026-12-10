@@ -67,6 +67,15 @@ found none of them; a systematic text scan found all three. Comparison:
   declares (`via` the symbol: `launchRefusal` in the start_session hook, F219; a local of the same
   name does not count). Its tests are those that quote the tool's name or name its constant. Hooks
   without a tool filter (`turn.start`, `prompt.submit`) reach nearly every test: left to the suite.
+- **« dont qui lisent le fichier par un chemin bâti »** (JSON: `read_by`, #768): a Python test that reads
+  a file through a path it builds, never writing the file's name (`glob.glob(os.path.join(PLUGIN, "hooks",
+  "*.ts*"))` in `tools/test_neutre.py`, `os.path.join(PLUGIN, "skills", skill, "SKILL.md")` in
+  `tools/test_langue.py`, with `PLUGIN` imported from a neighbour test: both missed on the diff of #769, and
+  the publication was refused). Its `os.path.join` calls are read with `ast`: names through their assignments,
+  loops over string lists and `from neighbour import NAME`; `__file__` anchors the path in the repository; an
+  unknown part inside the path is `*`. A path not anchored on `__file__` (a temporary folder), a folder
+  without a glob, or a path ending on an unknown name names nothing. Never left out by `imports_only`.
+  `pathlib` paths and JS tests (`join(__dirname, …)`) are not read.
 - **« Textes retirés que des tests citent encore »** (JSON: `texts`, `[{test, path, text}]`, #762):
   a test that cites word for word (a literal of 24 characters or more, with a space) a sentence
   the diff removed from a file, and that no other non-test file still holds: it expects the old text

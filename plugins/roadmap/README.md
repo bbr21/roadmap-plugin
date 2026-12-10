@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.357.2 (2026-12-10)** : impact : la carte d'impact nomme les tests Python qui lisent un fichier par un chemin bâti morceau par morceau (#768)
 - **0.357.1 (2026-12-10)** : maestro : le gardien archive d'office la session d'une tâche livrée (#769)
 - **0.357.0 (2026-12-10)** : carte d'impact : hooks d'outil et textes retirés (#762) ; relais cloud des PR fusionnées (#763) ; enfant du Mac sans lancement ailleurs (#764) ; permissions réelles en cloud (#765) ; volet Réglages stable (#767)
 - **0.356.0 (2026-12-10)** : rien hors de la PR : la session cloud qui fusionne ou dit un fait pour Maestro doit le poster sur sa PR, sinon elle reprend son tour ; réveil cloud sur tout commentaire après fusion ; au Mac, les lignes « Pour Maestro » rejoignent la nouvelle du panneau (#761)

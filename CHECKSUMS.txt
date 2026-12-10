@@ -1,8 +1,8 @@
-# roadmap 0.357.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.357.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-7c1294b4af75aa3f8306436dcc8fec7340d887955c97eb600fd42ccc28f6f15f  .claude-plugin/plugin.json
-54d7b0fb13e269699822909138dfc41fee062e1e661285219248d6117c4556f0  README.md
-a3fe65674522da6fce78911dd90e2da0cd96c1a28edca54822e90a2b2591d89b  SECURITE.md
+# roadmap 0.357.2 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.357.2) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+fd0bfcc70b4cddc0d4ef4f07cd411b3b8d0112ffbf49267a9abc76ac476ea8a4  .claude-plugin/plugin.json
+57226188d89f5ce74d880f43b5d0f1fb2cebecde1117767d6fc0c54c75f0836a  README.md
+eb427250409d7e5ae84c1cd49ef6765c1da9102193813ba8c439cd5ffc834366  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -39,8 +39,8 @@ be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at
 9fc81c32814d28928942ac000e8b36060650ad408765358a99152657e5560b4c  skills/doctor/SKILL.md
 d94bfe7797c9bdb62dc457a2f1085e6d878b095d6c69cc488ccea4491389de04  skills/doctor/references/requis.json
 2f8f1080e4bd8fa498d285fc187633bcff795063ec0acde017d332d1feaa7251  skills/doctor/scripts/doctor.py
-c122f95062602485b5f368cc5d4b7efa4fb90c4bff0059569917cae31b6372a4  skills/impact/SKILL.md
-9b69b150b2fef92759a7615751570b97aca8064eea39f2214bf4030a99b1ea38  skills/impact/scripts/impact.py
+adb4567b648db2fd0e483103d811c556f0d101a42c9c34baa004f07ab461432e  skills/impact/SKILL.md
+9c9ecda01e7c8a19ca768a336cf57199b9c91bf8f13292de484a72c7c85ec69d  skills/impact/scripts/impact.py
 cbba473f4d3102cfd8d9f7512771f6c8d31dfeafb2506237f481b9f2cbd04081  skills/maestro/SKILL.md
 525466e64c2194b8845c348757ff2097385e5297260c7eb2a559653f9c47fa90  skills/maestro/references/consigne-capture.md
 47fae48bb912e9aeca32c75b7da696979ddbc7761e2fc85945ff9c24abeaa937  skills/maestro/scripts/annuaire.py

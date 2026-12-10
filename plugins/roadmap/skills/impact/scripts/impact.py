@@ -33,6 +33,13 @@ that names a changed symbol its file imports or declares, gives the tests that f
 literal of 24 characters or more, with a space, found in the removed lines of a changed file and held by no other
 non-test file, names its test (`texts`): it still expects the old text.
 
+A Python test that reads a file through a path it builds (#768: `os.path.join(PLUGIN, "hooks", "*.ts*")` in
+`glob.glob`, with `PLUGIN` built from `__file__` or imported from a neighbour test) never writes the file's name:
+its `os.path.join` calls are read with `ast` (names resolved through assignments, loops over string lists and
+`from neighbour import NAME`; `__file__` anchors the path in the repository, any unknown part is `*`), and the
+test is named for every changed file the resulting pattern matches (`read_by`). A path that is not anchored on
+`__file__` (a temporary folder) or that names a folder without a glob names nothing.
+
 A project can declare tests that no name links to its files (#418: the render fingerprints of the
 roadmap panel, hit by any change of a render file, even one that only adds an `alt`), in
 `.claude/roadmap.json`: `"impact": [{"fichiers": ["glob", …], "tests": ["path", …], "pourquoi": "…"}]`.
@@ -46,13 +53,15 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
+JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
+import ast
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -456,26 +465,182 @@ def declared_tests(path, rules):
     return found
 
 
-def file_entry(path, texts, rules, symbols=()):
+MAX_CANDIDATES = 32
+MAX_DEPTH = 24
+# An unknown part of a built path (a parameter, `self.d`): `*` inside the path, but a path that ends on it names a
+# whole folder (`os.path.join(ROOT, "hooks", name)` in a helper), so it names nothing.
+UNKNOWN = "\x00"
+PATH_FUNCS = ("dirname", "abspath", "realpath", "normpath")
+
+
+def import_map(tree, folder, texts):
+    """{alias: (module path, original name)} for `from M import NAME`, where `M.py` sits in `folder` of `texts`."""
+    found = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module and "." not in node.module:
+            mod = posixpath.join(folder, node.module + ".py")
+            if mod in texts:
+                for a in node.names:
+                    found[a.asname or a.name] = (mod, a.name)
+    return found
+
+
+def module_env(path, texts, cache):
+    """(assignments, loop strings, imports) of one Python module: every `NAME = expr` of any scope, every
+    `for NAME in ["a", "b"]` (comprehensions too), every `from neighbour import NAME`; None if it does not parse."""
+    if path in cache:
+        return cache[path]
+    cache[path] = None
+    try:
+        tree = ast.parse(texts[path])
+    except (SyntaxError, ValueError):
+        return None
+    assigns = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    assigns.setdefault(t.id, []).append(node.value)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assigns.setdefault(node.target.id, []).append(node.value)
+
+    def strings(it):
+        if isinstance(it, ast.Name):
+            for v in assigns.get(it.id, []):
+                got = strings(v) if not isinstance(v, ast.Name) else None
+                if got:
+                    return got
+            return None
+        if isinstance(it, (ast.List, ast.Tuple)) and it.elts and all(
+                isinstance(x, ast.Constant) and isinstance(x.value, str) for x in it.elts):
+            return [x.value for x in it.elts]
+        return None
+
+    loops = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.comprehension)) and isinstance(node.target, ast.Name):
+            got = strings(node.iter)
+            if got:
+                loops.setdefault(node.target.id, []).extend(got)
+    cache[path] = (tree, assigns, loops, import_map(tree, posixpath.dirname(path), texts))
+    return cache[path]
+
+
+def is_os_path(node, names):
+    """`os.path.X` or `path.X` with X in `names`."""
+    if not isinstance(node, ast.Attribute) or node.attr not in names:
+        return False
+    v = node.value
+    return (isinstance(v, ast.Attribute) and v.attr == "path") or (isinstance(v, ast.Name) and v.id == "path")
+
+
+def eval_path(node, mod, texts, cache, depth=0, seen=()):
+    """The values of a path expression of module `mod`: a list of ("abs", repo-relative path, glob chars allowed),
+    ("lit", piece) or None (unknown), 32 at most."""
+    env = module_env(mod, texts, cache)
+    if env is None or depth > MAX_DEPTH:
+        return [None]
+    _, assigns, loops, imports = env
+    if isinstance(node, ast.Constant):
+        return [("lit", node.value)] if isinstance(node.value, str) else [None]
+    if isinstance(node, ast.Name):
+        if node.id == "__file__":
+            return [("abs", mod)]
+        out = [("lit", v) for v in loops.get(node.id, [])]
+        key = (mod, node.id)
+        if key in seen:
+            return [None]
+        for v in assigns.get(node.id, []):
+            out += eval_path(v, mod, texts, cache, depth + 1, seen + (key,))
+        if node.id not in assigns and node.id in imports and len(seen) < 3:
+            src, name = imports[node.id]
+            out += eval_path(ast.Name(id=name), src, texts, cache, depth + 1, seen + (key,))
+        return (out or [None])[:MAX_CANDIDATES]
+    if isinstance(node, ast.Call):
+        f = node.func
+        if is_os_path(f, PATH_FUNCS) and node.args:
+            out = []
+            for v in eval_path(node.args[0], mod, texts, cache, depth + 1, seen):
+                if v is None or v[0] != "abs":
+                    out.append(None)
+                elif f.attr == "dirname":
+                    out.append(("abs", posixpath.dirname(v[1])))
+                else:
+                    out.append(("abs", posixpath.normpath(v[1]) if v[1] else ""))
+            return out[:MAX_CANDIDATES]
+        if is_os_path(f, ("join",)) and node.args:
+            combos = eval_path(node.args[0], mod, texts, cache, depth + 1, seen)
+            combos = [c[1] if c and c[0] == "abs" else None for c in combos]
+            for arg in node.args[1:]:
+                vals = eval_path(arg, mod, texts, cache, depth + 1, seen)
+                parts = [v[1] if v and v[0] == "lit" else UNKNOWN for v in vals]
+                combos = [None if c is None else posixpath.join(c, x) for c in combos for x in parts][:MAX_CANDIDATES]
+            return [("abs", c) if c is not None else None for c in combos][:MAX_CANDIDATES]
+        if isinstance(f, ast.Attribute) and f.attr == "glob" and isinstance(f.value, ast.Name) \
+                and f.value.id == "glob" and node.args:
+            return eval_path(node.args[0], mod, texts, cache, depth + 1, seen)
+    return [None]
+
+
+def path_readers(texts):
+    """{test path: [repo-relative patterns]} for every Python test that builds a path with `os.path.join` (#768).
+    A pattern is anchored on `__file__`; a temporary folder, `..` out of the repository, the repository root
+    itself or a path that ends on an unknown name gives none."""
+    readers = {}
+    cache = {}
+    for path, text in texts.items():
+        if not (path.endswith(".py") and is_test(path) and not is_doc(path) and "path.join" in text):
+            continue
+        env = module_env(path, texts, cache)
+        if env is None:
+            continue
+        found = []
+        for node in ast.walk(env[0]):
+            if isinstance(node, ast.Call) and is_os_path(node.func, ("join",)):
+                for v in eval_path(node, path, texts, cache):
+                    if v is None or v[0] != "abs":
+                        continue
+                    pat = posixpath.normpath(v[1]) if v[1] else ""
+                    if pat.endswith(UNKNOWN):
+                        continue
+                    pat = pat.replace(UNKNOWN, "*")
+                    if (not pat or pat == "." or pat.startswith("..") or pat.startswith("/")
+                            or not re.sub(r"[*?\[\]/]", "", pat) or pat in found):
+                        continue
+                    found.append(pat)
+        if found:
+            readers[path] = found
+    return readers
+
+
+def read_by(path, readers):
+    """The tests with a built path that matches `path` (a pattern without glob chars matches only that path)."""
+    return sorted(t for t, pats in readers.items()
+                  if t != path and any(fnmatch.fnmatchcase(path, p) for p in pats))
+
+
+def file_entry(path, texts, rules, symbols=(), readers=None):
     """The tests, code and docs that cite `path`. For a modified file with changed `symbols`, an importer that
     neither cites the file by name, nor is declared, nor names one of the symbols is left out of `tests` and
-    counted in `imports_only` (#668): the whole suite replays it on main (#448)."""
+    counted in `imports_only` (#668): the whole suite replays it on main (#448). A test that reads the file by a
+    built path (`read_by`, #768) is kept like a declared one."""
     hits = citers(path, texts)
     declared = declared_tests(path, rules)
+    read = read_by(path, readers or {})
     imports_only = 0
     if symbols:
         word = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in sorted(symbols, key=len, reverse=True)))
         kept = []
         for p, named in hits:
-            if named or is_doc(p) or not is_test(p) or p in declared or word.search(texts[p]):
+            if named or is_doc(p) or not is_test(p) or p in declared or p in read or word.search(texts[p]):
                 kept.append((p, named))
             else:
                 imports_only += 1
         hits = kept
     e = sort_hits([p for p, _ in hits])
-    extra = set(declared) | ({path} if is_test(path) and not is_doc(path) else set())
+    extra = set(declared) | set(read) | ({path} if is_test(path) and not is_doc(path) else set())
     e["tests"] = sorted(set(e["tests"]) | extra)
-    return dict(path=path, declared=declared, imports_only=imports_only, **e)
+    return dict(path=path, declared=declared, read_by=read, imports_only=imports_only, **e)
 
 
 # Languages where a name of another file is only reachable by importing that file (or reading it by name).
@@ -689,11 +854,12 @@ def impact(repo, base="HEAD", files=None, symbols=None):
     texts = corpus(repo)
     by_name = users(names, texts)
     rules = project_rules(repo)
+    readers = path_readers(texts)
     reach = {}
     result = {
         "base": None if planned else base,
         "cut": len(found) - len(names),
-        "files": [file_entry(f, texts, rules, per_file.get(f, ())) for f in files],
+        "files": [file_entry(f, texts, rules, per_file.get(f, ()), readers) for f in files],
         "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach) for n in names],
         "texts": [] if planned else cited_texts(repo, base, files, texts),
         "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
@@ -743,6 +909,8 @@ def block(title, entry, heavy=()):
     lines += listing("Tests", entry["tests"], heavy=heavy)
     if entry.get("declared"):
         lines += listing("dont par règle du projet (.claude/roadmap.json, impact)", entry["declared"], heavy=heavy)
+    if entry.get("read_by"):
+        lines += listing("dont qui lisent le fichier par un chemin bâti (#768)", entry["read_by"], heavy=heavy)
     if entry.get("imports_only"):
         lines.append("  - Importent le fichier sans nommer un symbole changé : %d, rejoués par la suite de main (#448)"
                      % entry["imports_only"])
