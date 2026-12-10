@@ -23,7 +23,7 @@ full on 26/10/2026; a single name, Maestro, since 29/10/2026 (#112).
 | Launches one session per task | Rename itself, or take a task for itself |
 | Reads the reports, unblocks | Merge two branches at the same time |
 | Hands out unique resources | Leave two sessions on a unique resource |
-| Chooses the merge order, merges | Archive a session without the person's click, or offer to archive itself (#617) |
+| Chooses the merge order, merges | Archive a session without the person's click (except a delivered task's session, § 6, #669, #769), or offer to archive itself (#617) |
 | Ticks the lines with their bilan | Merge a branch it has not reviewed |
 
 **With a gardien open (#528, § 7)**, the last three rows of the left column (choosing the merge order and merging,
@@ -979,7 +979,8 @@ The merge itself:
   plugin release, a deployment, a push of `main`), without waiting or asking: the setting is the
   person's standing authorisation to merge and publish. It then says in one line what it did.
   « Relue » means the diff read by Maestro, which did not write it. Launching a session and
-  archiving always keep the person's click.
+  archiving always keep the person's click, except the session of a delivered task, archived
+  without asking (§ 6, « Archived once delivered », #769).
 - **One branch at a time**, on an up-to-date `main`, by the project's merge rule (projects set up
   by onboarding: « Finir un chantier »). Never two merges at the same time.
 - **A branch with a PR is merged by GitHub** (#428): the branch pushed, its last PR run green on its
@@ -1168,6 +1169,18 @@ The merge itself:
   (`docs/session-cloud.md`, « La fin d'une tâche »). Only these: a pinned session, one still running, one whose line
   was closed on an earlier day, keep the person's click (the « Finies » band); Maestro and the gardien stay open
   until the person says otherwise (#617, below).
+- **Archived once delivered** (#769, the person's decision of 2026-12-10, « a rule at all times »): whoever delivers (the gardien, or you without one) archives the session of a task, without asking, as soon
+  as its PR is merged and its publication or deployment verified, after `prise_pr.py lacher` and the delivery line
+  to Maestro, and says it in that line (« #N livrée X.Y.Z : …, session archivée »). A line left open after the
+  merge (proof in production, `attend:BBR`) does not hold it back: the line is closed later, the session is not
+  needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not
+  merged, Maestro, the gardien itself (#617), and a session whose last message still awaits the person (#674: its
+  question would be lost; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
+  session is often archived already at the merge, before the publication: nothing to do. A publication held back
+  (red suite of `main`, `serie_main.py` naming the task) reopens the faulty session first (`unarchive_session`),
+  then sends it back (#767 on 2026-12-10). A cloud session archives itself on the closure comment (#709); its line
+  left open, archive it by the id its PR carries, as the band does (#435), or tell Maestro if the app refuses. The
+  panel repeats this rule to the gardien after each delivery (`gardienDeliveryNote`).
 - **Finished sessions outside the family** (#522): a session of the project titled « #N · … » whose line
   is closed, stopped, neither archived nor pinned, and not in Maestro's « En session » block (launched by an
   earlier Maestro, by the panel's ▶, by hand) shows in the panel's « Finies » band, in every session, with
@@ -1442,10 +1455,14 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   `sauvegarde/…`, then `git worktree remove` without `--force` (refused, code 3, while work is not committed). Never
   `rm -rf` a copy, never `--force`. On 2026-12-09 fifteen `Gardien-<PR>` copies of 3 to 4 GB each had left the Mac
   with 5 GB free; the doctor now lists any copy outside the app idle for 3 days (« Copies hors de l'app »).
-- **The closed task's session is archived in the closing turn** (#669, § 6 « Archived at the closing »): the panel
-  does it after your `tasks.py write --apply`; when the result asks you to, call `archive_session` for the ids it
-  gives, in that same turn, and say it in your line to Maestro (« #N livrée X.Y.Z : …, session archivée »). Your own
-  session and Maestro's stay open, and you never offer to archive them (#617).
+- **The delivered task's session is archived, without asking** (#669, #769, § 6 « Archived at the closing » and
+  « Archived once delivered »): the panel does it after your `tasks.py write --apply`; when the result asks you to,
+  call `archive_session` for the ids it gives, in that same turn. A line left open after the merge does not hold it
+  back: once its PR is merged and its publication or deployment verified, after `prise_pr.py lacher` and your line to
+  Maestro, call `archive_session` on the task's session yourself, and say it in that line (« #N livrée X.Y.Z : …,
+  session archivée »). Never a PR not merged, nor a session whose last message awaits the person (#674); a publication held back reopens the faulty session
+  (`unarchive_session`) before sending it back. Your own session and Maestro's stay open, and you never offer to
+  archive them (#617).
 - **Never tied to a PR** (#617): the app archives a session when a PR tied to it closes, and the gardien closes all of
   them (Roadmap 2026-11-14, Splitmybill 2026-11-22, adBricks 2026-11-25: archived in the middle of its work). It never
   calls `bind_pr` (the panel refuses it), nor turns on Auto-fix on a PR. Before each merge, `get_status` (`self`): a PR

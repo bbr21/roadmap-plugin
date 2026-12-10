@@ -1,8 +1,8 @@
-# roadmap 0.357.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.357.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-9c632a887408795802309b3125c9c585d5823c828969a5fb5971e5d715b46d21  .claude-plugin/plugin.json
-1b2a81e286e089d182ca7a38a78de4347d445b32fe0de275b9d62a0f7e205092  README.md
-7a3df023b3132f1c41503fa15357ade4f49b4dca84cd0fd78c1006081a4664f9  SECURITE.md
+# roadmap 0.357.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.357.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+7c1294b4af75aa3f8306436dcc8fec7340d887955c97eb600fd42ccc28f6f15f  .claude-plugin/plugin.json
+54d7b0fb13e269699822909138dfc41fee062e1e661285219248d6117c4556f0  README.md
+a3fe65674522da6fce78911dd90e2da0cd96c1a28edca54822e90a2b2591d89b  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -14,7 +14,7 @@ ca1afafd86fb83cf47c72fcfd760072089ff1c55d4c36c193902e47ab339cf17  hooks/courrier
 d785bf3560d83bdd05a63c7d4d8e05f0e79032d59cdfdb10bd18a58526771816  hooks/depart.ts
 24387c7ebf678c8c7ed5c9cee4be7aa908712c43d03f08c0106f5342c16f823f  hooks/donut-hit.tsx
 71496aee3a5b78996b0a189653e2cb8c129c95cd5e045494c9928750b7c90dc4  hooks/epingle.ts
-02f37092a7254aa49104564ecbf135bbaa8765b31baea84c3966af7b8b2afadb  hooks/gardien.ts
+042eeaf2d6fca71389062fabaa9f899ff455298ea53b2dde91208e9667028b76  hooks/gardien.ts
 d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.json
 e6df81187f4a15973c57262b55cd9bc91605aa71dd88a621c39515026228957b  hooks/icons.ts
 45703f5bc303a2d8ecffd37e993293e63f2baa9870283f2ab88a5e4cbdb53334  hooks/lecture.ts
@@ -41,7 +41,7 @@ d94bfe7797c9bdb62dc457a2f1085e6d878b095d6c69cc488ccea4491389de04  skills/doctor/
 2f8f1080e4bd8fa498d285fc187633bcff795063ec0acde017d332d1feaa7251  skills/doctor/scripts/doctor.py
 c122f95062602485b5f368cc5d4b7efa4fb90c4bff0059569917cae31b6372a4  skills/impact/SKILL.md
 9b69b150b2fef92759a7615751570b97aca8064eea39f2214bf4030a99b1ea38  skills/impact/scripts/impact.py
-23fc9cf2d8468fae60cb24aad1761eb38b44dbc87f3ae4c6aedc243ac75d470b  skills/maestro/SKILL.md
+cbba473f4d3102cfd8d9f7512771f6c8d31dfeafb2506237f481b9f2cbd04081  skills/maestro/SKILL.md
 525466e64c2194b8845c348757ff2097385e5297260c7eb2a559653f9c47fa90  skills/maestro/references/consigne-capture.md
 47fae48bb912e9aeca32c75b7da696979ddbc7761e2fc85945ff9c24abeaa937  skills/maestro/scripts/annuaire.py
 6312f4f723104411590b6a30dd8239b5808b31650a30bb32e3ea01277da25c84  skills/maestro/scripts/brief_cloud.py

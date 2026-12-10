@@ -4,6 +4,7 @@
 // Fonctions pures : `register.tsx` lit la liste des sessions et envoie les messages. Le gardien se reconnaît à son
 // titre et à la liste des sessions, sans clé de store : un gardien archivé rend seul la main à Maestro.
 
+import { person } from './lecture'
 import { sessionTitleId, type ChildWake } from './parse'
 
 /** Le premier mot du titre, « Gardien », que ne suit ni lettre, ni chiffre, ni souligné. */
@@ -110,7 +111,11 @@ export function gardienReminder(o: { maestro: boolean; code: boolean; cardTitle:
 
 /** Après une fusion ou une publication faite par le gardien : sa ligne à Maestro, la seule nouvelle qu'il lui doit. */
 export function gardienDeliveryNote(maestroId: string): string {
-  return `Tu es le gardien (#528) : la ligne close, écris à Maestro (SendMessage, ${maestroId}) une seule ligne par tâche, « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »). Rien d'autre ne lui est dit.`
+  return [
+    `Tu es le gardien (#528) : la ligne close, écris à Maestro (SendMessage, ${maestroId}) une seule ligne par tâche, « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »). Rien d'autre ne lui est dit.`,
+    // #769 : décision de la personne du 2026-12-10 (docs/decisions.md).
+    `Puis, sa PR fusionnée et sa publication ou son déploiement vérifiés, après \`prise_pr.py lacher\` et ta ligne à Maestro, archive la session de la tâche (\`archive_session\` avec son id), sans demander, même si sa ligne reste ouverte (preuve en prod), et ajoute « session archivée » à ta ligne (#769). Déjà archivée par l'app à la fusion : rien à faire. Jamais Maestro ni toi, ni une PR non fusionnée, ni une session dont le dernier message attend encore ${person()} (#674 : sa question se perdrait ; dis-le à Maestro). Une publication retenue (suite rouge) rouvre la session fautive (\`unarchive_session\`) avant de la lui renvoyer.`,
+  ].join('\n')
 }
 
 /**
