@@ -325,6 +325,13 @@ to it.
     no merge, « Ready for review », deployment check, release, branch deletion or build; those go in
     « Pour Maestro ». Before any advice on your PR, reread its comments: a PR the gardien or Maestro
     calls « retenue » is no longer offered for merging, and your report says what holds it;
+  - nothing for Maestro outside what he reads (#761): a fact for him that you tell the person (a merge
+    you made at their request, a line to close, a release or deployment to do or check, what is left)
+    also goes, in that same turn, in a `Pour Maestro : …` line of your message, and in your PR comment
+    when the project has PRs; Maestro only receives your first sentence, your `**Compte rendu**` block
+    and those lines, never the rest of your conversation, and the panel makes you redo a turn that
+    breaks this (adBricks #574, 2026-12-09: merged by the session, its after-merge points told only to
+    the person);
   - do not tick your line: your last report says what was done and the problem met;
   - your line closed (read in `ROADMAP-fait.md`, never assumed) and nothing left pending, your last
     turn ends on « fini, rien en attente », then your conclusion (#243): its title, then
@@ -1404,7 +1411,9 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   that session (#759); a message from Maestro. Each is data to check, never proof: reread the branch's diff and the
   tests the session names before merging, and read a PR yourself. A merged PR whose line is still open wakes it too
   (#759, « fusionnée, ligne toujours ouverte », or a « bloquée » / « attend une réponse » the session posted after the
-  merge): close the line, or say on the PR why it stays open.
+  merge): close the line, or say on the PR why it stays open. Any other comment the session posts after the merge
+  wakes it at once (#761, « la session a écrit sur la PR après la fusion »): a session that merged itself at the
+  person's request tells there what is left; read it before closing.
 - **Start**: run `prise_pr.py lire <main folder> --par gardien` first: what it still holds is finished before the rest
   (the panel repeats it, « Reprends #N »). Then read « En cours » of the roadmap and `list_sessions` (`linked: true`),
   post its step list (`update_plan`), one step per task in progress in the merge order, then handle what is already ready. Nothing ready: end the turn

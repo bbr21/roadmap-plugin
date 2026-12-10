@@ -542,6 +542,8 @@ import {
   stepListReminder,
   deliveries,
   deliveryReminder,
+  localOffNewsGaps,
+  localOffNewsReminder,
   closingBlockReminder,
   dropBilanCsv,
   reopenInTexts,
@@ -2516,6 +2518,15 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   }
   // La liste d'étapes (#98, #104) : dans tout projet ; après une fusion ou une publication (#136).
   notes.push(stepListNote())
+  // #761 : chez une fille de Maestro (pas le gardien), un fait pour Maestro que la nouvelle du panneau ne lui porte pas,
+  // ou une fusion faite par elle dans le tour ; avant `deliveryNote`, qui oublie les livraisons du tour.
+  try {
+    if (!isGardienSession(ownSession?.title ?? '') && (await parentIsMaestro($))) {
+      notes.push(localOffNewsReminder(localOffNewsGaps({ last, merged: delivered.kinds.includes('fusion') && !delivered.maestro })))
+    }
+  } catch {
+    // fiche illisible : pas de rappel
+  }
   notes.push(deliveryNote())
   // Maestro qui a exécuté lui-même (#250) : la session fille à la place.
   notes.push(maestroExecNote())

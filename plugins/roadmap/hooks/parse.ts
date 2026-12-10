@@ -7,6 +7,7 @@ import {
   CHANGES_BLOCK_RULE,
   CLOUD_LANGUAGE_RULE,
   CLOUD_LAUNCH_RULE,
+  CLOUD_OFF_PR_RULE,
   CLOUD_PERSON_BULLET_RULE,
   CLOUD_RELAY_RULE,
   CLOUD_REPORT_BLOCK_RULE,
@@ -96,6 +97,7 @@ import type {
   Bilan,
   ChildStep,
   ChildWake,
+  MaestroFact,
   CloudPr,
   Design,
   DesignEntry,
@@ -7502,6 +7504,48 @@ export function cloudReviewReminder(): string {
   return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (outil \`Artifact\`, le même fichier à chaque version pour garder le lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message et dans ton commentaire de PR : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
 }
 
+/** Les mots d'un fait pour Maestro (#761), dans un rappel. */
+const MAESTRO_FACT_WORDS: Record<MaestroFact, string> = {
+  fusion: 'la fusion de ta PR, faite par toi dans ce tour',
+  ligne: 'une ligne de roadmap à clore',
+  'mise en ligne': 'une mise en ligne ou une publication à faire ou à vérifier',
+  reste: 'un reste à faire',
+  'pour maestro': 'une demande « Pour Maestro »',
+}
+
+/** Les faits manquants, en mots, joints par « ; ». */
+export function maestroFactWords(gaps: readonly MaestroFact[]): string {
+  return gaps.map(g => MAESTRO_FACT_WORDS[g]).join(' ; ')
+}
+
+/**
+ * Le rappel de la VM (#761) : la fin de tour d'une session de tâche dit à la personne des faits pour Maestro qu'aucun
+ * commentaire de sa PR posté dans le tour ne dit, ou elle a fusionné sans commentaire après la fusion. Rien sans manque.
+ */
+export function cloudOffPrReminder(gaps: readonly MaestroFact[]): string | undefined {
+  if (gaps.length === 0) return undefined
+  return [
+    `Plugin roadmap (cloud, #761) : ton message dit des faits pour Maestro qui ne sont pas sur ta PR : ${maestroFactWords(gaps)}. Maestro ne lit pas ta conversation, seulement ta PR (cas du 2026-12-09 : la session adBricks #574 a fusionné sa PR 904 puis n'a dit ce qui restait qu'à la personne).`,
+    gaps.includes('fusion')
+      ? `Poste maintenant sur ta PR, après la fusion, un commentaire qui commence par « attend une réponse : clôture de la ligne #N par Maestro, PR fusionnée par moi à la demande de ${person()} » et finit par \`Pour Maestro : …\` avec tout ce qui reste (ligne, mise en ligne, suite) ; il réveille Maestro ou le gardien. Texte dans un fichier, puis \`gh pr comment <numéro> --body-file <fichier>\`. Puis finis ton tour.`
+      : "Poste maintenant sur ta PR un commentaire qui les dit, sous `Pour Maestro : …` (« attend une réponse : … » en tête si tu ne peux pas avancer sans lui) : texte dans un fichier, puis `gh pr comment <numéro> --body-file <fichier>`. Puis finis ton tour.",
+    "Si ces faits sont déjà sur ta PR, ou ne concernent pas Maestro (un fait d'une autre tâche cité en passant), dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
+/**
+ * Le rappel du Mac (#761), chez une fille de Maestro : sa fin de tour dit des faits pour Maestro que la nouvelle du
+ * panneau ne lui porte pas (elle n'a que la première phrase, le bloc « Compte rendu » et les lignes « Pour Maestro »).
+ */
+export function localOffNewsReminder(gaps: readonly MaestroFact[]): string | undefined {
+  if (gaps.length === 0) return undefined
+  return [
+    `Plugin roadmap (#761) : ton message dit des faits pour Maestro qu'il ne recevra pas : ${maestroFactWords(gaps)}. Le panneau ne lui porte que ta première phrase, ton bloc \`**Compte rendu**\` et tes lignes \`Pour Maestro : …\` ; le reste de ton message, il ne le lit pas.`,
+    "Ajoute à la fin de ton message une ligne `Pour Maestro : …` qui les dit (fusion faite par toi, ligne à clore, mise en ligne, suite), puis finis ton tour.",
+    "Si ces faits ne concernent pas Maestro (un fait d'une autre tâche cité en passant), dis-le en une ligne et termine.",
+  ].join('\n')
+}
+
 /** Un message donne-t-il un lien d'Artifact (`https://claude.ai/artifact/…`) ? */
 export function hasArtifactLink(text: string): boolean {
   return /https:\/\/claude\.ai\/(?:code\/)?artifact\//i.test(text)
@@ -9051,6 +9095,9 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     '',
     // #757 : jamais de carte de lancement, mot pour mot comme brief_cloud.py.
     CLOUD_LAUNCH_RULE,
+    '',
+    // #761 : rien hors de la PR, mot pour mot comme brief_cloud.py.
+    CLOUD_OFF_PR_RULE,
     ...(modelLines ? ['', modelLines.para] : []),
     '',
     // #642 : le sous-agent dont la demande de permission attend la personne, mot pour mot comme brief_cloud.py.

@@ -173,8 +173,9 @@ export function relayPrompt(events: readonly WakeEvent[], role: WakeRole, maestr
 /**
  * `repo` (#722) : le dépôt `owner/repo` de la PR, posé seulement quand ce n'est pas le dépôt principal du projet.
  * `merged` (#759) : l'événement d'une PR fusionnée dont la ligne reste ouverte ; jamais posé sur celui d'une PR ouverte.
+ * `after` (#761) : sur une PR fusionnée, la session a écrit après la fusion un commentaire sans mot d'état.
  */
-export type WakeEvent = { id: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true }
+export type WakeEvent = { id: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true }
 
 type RawPr = {
   headRefName?: unknown
@@ -374,14 +375,16 @@ export function cloudWakes(
     if (found) {
       const { last, at } = found
       nextSeen[n] = at
-      const word = wakeWordOf(last.body)
-      // Sur une PR fusionnée, seul un mot posé après la fusion qui attend la personne ou bloque compte.
-      const speaks = isMerged ? (word === 'waiting' || word === 'blocked') && Date.parse(at) > mergedAt : !!word
-      if (word && speaks && seen[n] !== at && !(seen[n] === undefined && !(now - Date.parse(at) < CLOUD_WAKE_FRESH_MS))) {
+      const said = wakeWordOf(last.body)
+      // Sur une PR fusionnée, tout commentaire posté après la fusion parle (#761), sauf une « prête » (#759) : sans mot
+      // d'état, il réveille en « fusionnée », marqué `after` (la session dit ce qui suit la fusion).
+      const afterMerge = isMerged && Date.parse(at) > mergedAt
+      const word: WakeWord | undefined = isMerged ? (afterMerge && said !== 'ready' ? (said ?? 'merged') : undefined) : said
+      if (word && seen[n] !== at && !(seen[n] === undefined && !(now - Date.parse(at) < CLOUD_WAKE_FRESH_MS))) {
         // #639 : les gestes que la puce de la personne demande au gardien, en libellés fixes (jamais le texte du commentaire).
         const block = parseReportBlock(typeof last.body === 'string' ? last.body : '')
         const asks = block ? personAsks(block) : []
-        events.push({ ...base, word, said: firstSentence(last.body), ...(asks.length > 0 ? { asks } : {}), ...(isMerged ? { merged: true as const } : {}) })
+        events.push({ ...base, word, said: firstSentence(last.body), ...(asks.length > 0 ? { asks } : {}), ...(isMerged ? { merged: true as const } : {}), ...(word === 'merged' ? { after: true as const } : {}) })
         woke = true
       }
     }
@@ -491,6 +494,7 @@ export function wakePrompt(
     e =>
       `#${e.id} ${PHRASES[e.word]}, ${prText(e.pr, e.repo)}` +
       (e.merged && e.word !== 'merged' ? ' (PR fusionnée, ligne ouverte)' : '') +
+      (e.after ? ' (la session a écrit sur la PR après la fusion : lis ce commentaire)' : '') +
       (e.asks?.length ? ` ; sa puce « Pour ${person()} » demande à ${person()} un geste qui te revient (${e.asks.join(', ')}, #639) : corrige-la par un commentaire de la PR avant que ${person()} ne le fasse` : '') +
       (hold && e.word === 'ready' ? holdNote(e.pr, hold.prises, role, hold.gardienOpen) : ''),
   )

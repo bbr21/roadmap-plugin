@@ -176,6 +176,19 @@ REGLE_LANCEMENT = (
     "<l'idée>` : Maestro pose alors la carte sans le lui redemander."
 )
 
+# #761 : tout fait pour Maestro dit à la personne part aussi sur la PR ; une fusion faite à la demande de la personne est
+# suivie du commentaire qui réveille. Mot pour mot `CLOUD_OFF_PR_RULE` du panneau (hooks/lecture.ts).
+REGLE_HORS_PR = (
+    "Rien hors de ta PR (#761) : tout fait pour Maestro que tu dis à la personne (une fusion faite, une ligne à "
+    "clore, une mise en ligne ou une publication à faire ou à vérifier, un reste à faire) part aussi, dans le même "
+    "tour, en commentaire de ta PR : Maestro ne lit pas ta conversation. La fusion revient au gardien ; si la "
+    "personne te demande de fusionner toi-même, fais-le, puis poste aussitôt sur ta PR un commentaire qui commence "
+    "par « attend une réponse : clôture de la ligne #N par Maestro, PR fusionnée par moi à la demande de <la "
+    "personne> » et finit par `Pour Maestro : …` avec tout ce qui reste ; ce commentaire réveille Maestro ou le "
+    "gardien. Le plugin de la VM relit chaque fin de tour et fait reprendre celle qui dit un tel fait sans l'avoir "
+    "posté."
+)
+
 # #639 (F98) : le titre de la PR, « #N · NOM » ; mot pour mot `cloudPrTitleRule` du panneau.
 REGLE_TITRE_PR = (
     "Titre ta PR « #%(id)s · %(nom)s » (#639) : « # », le numéro de ta tâche, puis son nom ; "
@@ -597,6 +610,9 @@ def texte_brief(e):
         "",
         # #757 : jamais de carte de lancement.
         REGLE_LANCEMENT,
+        "",
+        # #761 : rien hors de la PR.
+        REGLE_HORS_PR,
         "",
         "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (
             NOMS_CHARGES[l["charge"]], nom, l["effort"], CONSIGNE_327),

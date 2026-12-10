@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.356.0 (2026-12-10)** : rien hors de la PR : la session cloud qui fusionne ou dit un fait pour Maestro doit le poster sur sa PR, sinon elle reprend son tour ; réveil cloud sur tout commentaire après fusion ; au Mac, les lignes « Pour Maestro » rejoignent la nouvelle du panneau (#761)
 - **0.355.0 (2026-12-10)** : formulaires : le texte et son lien dans le message, le formulaire ne porte que le choix (#756) ; cloud sans carte de lancement ni clic de publication (#757, #758) ; carte refusée sur ligne prise (#760) ; réveil cloud sans perte (#759) ; prise morte levée (#750)
 - **0.354.2 (2026-12-09)** : cartes du chat : la mémoire de l'avant (written-before) n'est plus écrite à chaque tour, son code mort retiré (#755)
 - **0.354.1 (2026-12-09)** : cartes du chat : la mère et la nouvelle tâche en bleu pâle, l'annulée au bandeau rouge, plus de carte « Tâche mise à jour » (#753)

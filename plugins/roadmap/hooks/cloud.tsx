@@ -20,6 +20,7 @@ import {
   cloudReadyGaps,
   cloudLanguageRelayGaps,
   cloudLanguageRelayReminder,
+  cloudOffPrReminder,
   cloudReadyReminder,
   cloudReviewReminder,
   cloudStepListReminder,
@@ -42,11 +43,13 @@ import {
   projectStack,
   reviewNeeds,
   reviewSkillOf,
+  offPrGaps,
   optimizationTableReminder,
   parseProjectConfig,
   plancheGap,
   plancheReminder,
   postsPrComment,
+  prCommentBody,
   proposeTaskText,
   readsSource,
   responseTexts,
@@ -100,13 +103,17 @@ type CloudTurn = {
   edited: Set<string>
   agentCalls: number
   prComment: boolean
+  /** #761 : la PR fusionnée par la session dans ce tour, un commentaire posté depuis, et le corps de chaque commentaire du tour (illisible : `undefined`). */
+  merged: boolean
+  postedAfterMerge: boolean
+  posted: (string | undefined)[]
   asked: boolean
   text: string
   askText: string
   askDraft: boolean
   mockup?: { what: string; page: string }
 }
-const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, asked: false, text: '', askText: '', askDraft: false })
+const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, merged: false, postedAfterMerge: false, posted: [], asked: false, text: '', askText: '', askDraft: false })
 let turn: CloudTurn = freshTurn()
 
 function knownOf(value: unknown): CloudKnown | undefined {
@@ -288,9 +295,33 @@ export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>
   const result = await next(e)
   if (own && result.deny === undefined && result.isError !== true) {
     if (readsSource(tool as string, true)) turn.reads += 1
-    if (postsPrComment(tool as string, e as { command?: unknown })) turn.prComment = true
+    if (postsPrComment(tool as string, e as { command?: unknown })) {
+      turn.prComment = true
+      turn.postedAfterMerge = true
+      turn.posted.push(await postedBody($, tool as string, e as { command?: unknown; body?: unknown }))
+    }
+    // #761 : une fusion de PR faite par la session elle-même (gh pr merge, ou l'outil GitHub).
+    const command = (e as { command?: unknown }).command
+    if ((tool === 'Bash' && typeof command === 'string' && /\bgh\b[^|;&\n]*\bpr\s+merge\b/.test(command)) || /^mcp__.*merge_pull_request$/.test(tool as string)) {
+      turn.merged = true
+      turn.postedAfterMerge = false
+    }
   }
   return result
+}
+
+/** Le corps d'un commentaire de PR posté (#761) : son texte, ou son fichier lu ; illisible, `undefined`. */
+async function postedBody($: EngineInterface, tool: string, input: { command?: unknown; body?: unknown }): Promise<string | undefined> {
+  const body = prCommentBody(tool, input)
+  if (body === undefined) return undefined
+  if ('text' in body) return body.text
+  try {
+    const root = await $.session.root()
+    const read = await $.fs.read(body.file.startsWith('/') ? body.file : `${root}/${body.file}`)
+    return typeof read === 'string' ? read : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** Un fichier édité par le fil principal : de quoi le rappel de déléguer et celui de design. */
@@ -438,6 +469,12 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     }
   } catch {
     // git illisible : pas de rappel de délégation
+  }
+  // #761 : un fait pour Maestro dit dans le message sans être sur la PR, ou une fusion sans commentaire après elle ;
+  // dans une session de tâche seulement, quel que soit le nombre d'outils du tour.
+  await learn($, undefined).catch(() => undefined)
+  if (known?.project !== undefined) {
+    notes.push(cloudOffPrReminder(offPrGaps({ last, posted: turn.posted, merged: turn.merged, postedAfterMerge: turn.postedAfterMerge })))
   }
   const worked = turn.tools >= STEP_LIST_MIN_TOOLS
   // La liste d'étapes, avec les outils de la VM.
