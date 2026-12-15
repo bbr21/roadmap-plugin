@@ -1037,12 +1037,6 @@ export const register: Register = (on, options) => {
       // #383 : Maestro a essayé de lancer la tâche de sa relève ; un refus de l'app se règle par `settleQueued`.
       const tried = (e as { title?: unknown }).title
       if (releaseTurn && typeof tried === 'string' && sessionTitleId(tried) === releaseTurn.id) releaseTurn.tried = true
-      // #465 : la carte part au lieu de la reco de sa ligne, sinon elle se refuse avec l'appel juste.
-      const misplaced = await recoCardRefusal($, e)
-      if (misplaced !== undefined) {
-        titleRefused = true
-        return { deny: misplaced }
-      }
       const refusal = await launchRefusal($, e)
       if (refusal !== undefined) {
         titleRefused = true
@@ -1050,6 +1044,13 @@ export const register: Register = (on, options) => {
         const title = (e as { title?: unknown }).title
         if (ownSession?.id && typeof title === 'string') await settleQueued($, ownSession.id, title, { deny: refusal }).catch(() => undefined)
         return { deny: refusal }
+      }
+      // #465 : la carte part au lieu de la reco de sa ligne, sinon elle se refuse avec l'appel juste. Après le
+      // titre et la ligne prise (#772) : la reco d'une ligne tenue faisait reposer en cloud le reste d'une PR fusionnée (#716).
+      const misplaced = await recoCardRefusal($, e)
+      if (misplaced !== undefined) {
+        titleRefused = true
+        return { deny: misplaced }
       }
       // #324 : chez Maestro, la carte ne part que s'il reste une place ; sinon elle entre dans la file.
       const cardTitle = (e as { title?: unknown }).title

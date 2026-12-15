@@ -190,7 +190,9 @@ to it.
   cloud session is invisible to Maestro while Remote Control is off (2026-12-09, a cloud card « #756 · … » posted
   to fix the red suite of `main` while #756's cloud session still held its line, its PR merged). Only the card of
   the branch that holds the line passes (a replayed take), and a card that carries the sleeping session's resume
-  point (#678). A session's
+  point (#678). This refusal is said before the target's (#465, #772). Its PR merged, what is left to do has no card
+  under that number: close the line by `handoff` with `missing`, then post the card of the leftover's line (§ 6,
+  « What is left after the merge »). A session's
   title never changes: an open session with a wrong name is not renamed, the screen shows its title.
   For a task whose work is `projet` (#643) the title is `<axis> #<id> · <nom>` (the line's first field in front, no `· cloud` / `· local`
   mark); the panel rewrites a `#<id> · <nom>` card of such a task to that form before it leaves, and reads both forms.
@@ -434,7 +436,7 @@ target in the card's options. **The plugin enforces it** (#465): in any project,
 `start_session` card titled `#N · …` whose target contradicts the recommendation of line N (a Mac card, no `target`,
 for a task recommended in the cloud, or the reverse) is refused by the plugin's `start_session` hook, and the refusal
 gives the right call (`target`, title, branch and `brief_cloud.py`). Post it again that way, never on the other
-target. A project with no reachable repository (no `depot`, no GitHub `origin`) never gets the cloud reco, in `reco_cloud.py` as in the panel's guard (#614). And when the person launches a task from the fiche on one target while a card of the same task still waits
+target. The recommendation reads the line's words: a leftover to do on the Mac says « au Mac » in its label (#772). A project with no reachable repository (no `depot`, no GitHub `origin`) never gets the cloud reco, in `reco_cloud.py` as in the panel's guard (#614). And when the person launches a task from the fiche on one target while a card of the same task still waits
 for Start on the other, the panel withdraws that card (`dismiss_task`) and launches anyway: an old card never holds a
 departure back. In the panel, the task's fiche carries a Local | Cloud switch set on the recommendation,
 then « Lancer »: on a cloud choice the panel itself posts the cloud card (the same brief as `brief_cloud.py`, twins
@@ -1086,6 +1088,23 @@ The merge itself:
   journal (#460, `ROADMAP-bilans.csv` of Roadmap once `tools/ranger_bilans.py --apply` ran) the
   bilan is required with its `type` (`code`, `doc`, `rendu`, `sans-code`), the cause from the closed
   list of the `tasks` skill (never « autre »); `lieu` comes from the line's `lieu:cloud`.
+- **What is left after the merge has its own line** (#772, the person's decision of 2026-12-15, « que ce blocage
+  n'arrive plus »): a line never stays open for a leftover of its merged PR. In the turn that merges, close it: `done`
+  when nothing is left, else `handoff` with `missing`, which closes it and opens the leftover's line in the same write;
+  a second leftover is one more `add`. The kind of leftover decides the rest:
+  - **A proof** (a bench on the Mac, a look at the deployed version): `holds: false`, the linked tasks (`après:`) are
+    free at once. A failed proof opens a correction task of its own; the closed line stays closed.
+  - **A step the follow-up depends on** (a migration, a script to run once): no `holds`, the `après:` of the linked
+    tasks move to the leftover's line.
+  - **The person's step or yes**: `waiting` with their name, which sets `attend:`.
+  - **Work on the Mac**: its label says « au Mac »; Maestro posts its card, local, under its own number. The gardien
+    posts none: its delivery line names it (« reste en #M, au Mac : pose sa carte »).
+
+  Only a publication still to come keeps the line open (it closes there, #634). Cases of origin, adBricks on
+  2026-12-15: #716 (PR 1028 merged, a bench left to run on the Mac: the cloud card refused by its own recommendation,
+  the Mac card refused because the line was held) and #556 (PR 992 merged, a migration left: nobody told for two
+  days). As long as a merged line stays open, the panel says it again 2 h, 4 h, 8 h… after the merge, or after the last
+  word of Maestro or the gardien on the PR (`cloudWakes`): a word puts the reminder off, only the closing ends it.
 - **The weekly reading of frictions** (#462): once a week, Maestro reads the bilans for frictions that come
   back, so the person does not have to notice them. On its first turn of the day it runs
   `python3 "<audit skill folder>/scripts/frictions.py" <main folder> hebdo --json`: `due` false says the
@@ -1171,8 +1190,8 @@ The merge itself:
   until the person says otherwise (#617, below).
 - **Archived once delivered** (#769, the person's decision of 2026-12-10, « a rule at all times »): whoever delivers (the gardien, or you without one) archives the session of a task, without asking, as soon
   as its PR is merged and its publication or deployment verified, after `prise_pr.py lacher` and the delivery line
-  to Maestro, and says it in that line (« #N livrée X.Y.Z : …, session archivée »). A line left open after the
-  merge (proof in production, `attend:BBR`) does not hold it back: the line is closed later, the session is not
+  to Maestro, and says it in that line (« #N livrée X.Y.Z : …, session archivée »). A line still open after the
+  merge (an older one, kept for its proof before #772) does not hold it back: the line is closed later, the session is not
   needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not
   merged, Maestro, the gardien itself (#617), and a session whose last message still awaits the person (#674: its
   question would be lost; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
@@ -1438,11 +1457,12 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review, merge by the project's rule
   (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line.
   **Close in the turn that merges** (#759): a merge that delivers the task closes its line in that same turn
-  (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); if it
-  cannot close yet (publication to come, partial closure), it writes on the PR, in one line ending with the mark
-  `<!-- roadmap:gardien -->`, why the line stays open and when it will close. Never neither: adBricks PR 936 (#603)
-  was merged without either, and its session waited two days for a closing nobody made. The panel repeats this rule
-  after each merge (`mergeClosingNote`). With the `autonome` setting it merges
+  (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); something
+  left to do (a proof on the Mac, a migration, the person's yes) goes to its own line by `handoff` with `missing`,
+  never a reason to keep this one open (§ 6, « What is left after the merge », #772). Only a publication to come keeps
+  it open: write on the PR, in one line ending with the mark `<!-- roadmap:gardien -->`, when it will close. Never
+  neither: adBricks PR 936 (#603) was merged without either, and its session waited two days for a closing nobody
+  made. The panel repeats this rule after each merge (`mergeClosingNote`), then 2 h, 4 h, 8 h… while the line is open. With the `autonome` setting it merges
   and publishes on its own; without it, it proposes the merge to the person in its own session (end box, button
   « Fusionner #N »).
 - **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a
@@ -1475,11 +1495,12 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   publication, answer a session's question to the person, speak to the person except for a need of theirs (a secret,
   a merge click without `autonome`).
 - **What needs a new line or a card after a delivery** (the proof of a render, #455; an example for the cloud judge,
-  #461) is Maestro's: say it in the delivery line. A published task is closed by the gardien at its publication
+  #461) is Maestro's: say it in the delivery line. One exception (#772): the leftover's line, which `handoff` opens as
+  it closes the delivered one, is yours to write; its card stays Maestro's. A published task is closed by the gardien at its publication
   (#634: `done` with `version` and `check`, `vérifié:non`), no test card; a « Test validé : #N » that reaches it
   becomes `verify`, and a failed try is a correction task for Maestro to open.
 - **A cloud « bloquée » or « attend une réponse »** in its wake-up is Maestro's (a fallback on the Mac is a launch):
-  one line to Maestro, no answer of its own.
+  one line to Maestro, no answer of its own. On a merged PR it is the gardien's: close the line (#772).
 - **It is quiet**: nothing to the person on a turn woken by a session; its step list shows where things stand.
 
 ### Without code

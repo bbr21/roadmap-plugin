@@ -471,8 +471,10 @@ Write `<scratchpad>/operations.json`:
   (#487, what remains to be redone: the « à relancer » variant, no third party needed), `waiting`,
   `src` and `label` become optional (`label` defaults to « Relancer : <missing> »; `missing`
   defaults to the bilan's `manque`); `proof` and `delivered` stay required. A `waiting` that is a
-  third party still puts `attend:` (and `src:`) on the follow-up; absent, or one of our names, the
-  follow-up has no `attend:`. The closed label ends « ; à relancer : <missing> en #B ; livré : … ».
+  third party still puts `attend:` (and `src:`) on the follow-up; one of our names too (#772: the
+  person's gesture then shows in what waits on them); absent, the follow-up has no `attend:`.
+  **`holds`** (#772, only with `missing`): `false` for a proof still to be made (the lines that were `après:` the
+  closed task stay so, hence free), `true` (the default) for a gesture they depend on, such as a migration. The closed label ends « ; à relancer : <missing> en #B ; livré : … ».
   In one write: the task
   moves to `ROADMAP-fait.md` with its bilan row (« Faite : <proof> ; suite chez <tiers> en #B »),
   the follow-up opens in its place (same parent, same axis, `après:` the closed task, same
@@ -579,7 +581,7 @@ what is done and open, in the same turn, a follow-up that carries only the wait 
   person absent, a tool unavailable), no third party is waiting but the task is not done either.
   Close in part with `handoff` and `missing`: the done part closes (« ; à relancer : <missing>
   en #B ; livré : … »), the follow-up « Relancer : <missing> » opens in its place, without
-  `attend:` unless a third party is named. The line printed is « #A close en partie, à relancer
+  `attend:` unless `waiting` names a third party or the person. The line printed is « #A close en partie, à relancer
   en #B : <missing> ».
 
 ## What gets asked, and nothing else

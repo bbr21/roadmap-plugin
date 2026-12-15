@@ -65,7 +65,7 @@ OPS = {
     "drop": {"op", "id", "reason", "bilan"},
     "pause": {"op", "id", "until", "reason"},
     "handoff": {"op", "id", "date", "proof", "delivered", "key", "label", "waiting", "src", "fields", "bilan",
-                "missing", "version"},
+                "missing", "version", "holds"},
 }
 # Le bilan d'une clôture (#262), au contrat de `cowork.py roadmap close --bilan-b64` : ses colonnes, les
 # valeurs admises du journal par défaut, la borne d'une ligne de conclusion.
@@ -2476,8 +2476,17 @@ class _Tenue(audit._Preparation):
                 raise Erreur("%s : %s manque" % (quoi, ce))
         self.refuser_sans_envoi(t, quoi)
         self.refuser_sans_releve(t, quoi, dits["proof"])
+        # `holds` (#772) : un geste dont la suite dépend retient les tâches liées, une preuve (false) n'en retient aucune.
+        retient = op.get("holds", True)
+        if not isinstance(retient, bool):
+            raise Erreur("%s : holds vaut true ou false" % quoi)
+        if "holds" in op and not manque:
+            raise Erreur("%s : holds ne va qu'avec missing (ce qui reste à faire chez nous)" % quoi)
         tiers = dits["waiting"]
+        a_nous = ""
         if manque and not est_un_tiers(tiers, self.me):
+            # #772 : un geste de la personne se voit dans ce qui l'attend ; une tâche ou « - » ne pose rien.
+            a_nous = "" if re.match(r"^(-|(id:|#)\d+)?$", qui_attend(tiers)) else tiers
             tiers = ""
         elif not est_un_tiers(tiers, self.me):
             raise Erreur("%s : attend:%s n'est pas un tiers (ni %s, ni une tâche) : coche la tâche (done) ou "
@@ -2489,8 +2498,8 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
         champs = {k: self.champ_propose(k, v, quoi, INTERDITS_SUITE) for k, v in (op.get("fields") or {}).items()}
-        if tiers:
-            champs["attend"] = tiers
+        if tiers or a_nous:
+            champs["attend"] = tiers or a_nous
             if dits["src"]:
                 champs["src"] = dits["src"]
         if t.get("fiche"):
@@ -2533,7 +2542,8 @@ class _Tenue(audit._Preparation):
                                          **({"manque": manque} if manque else {})))
         self.compte["ajoutees"].append({"id": suite.id, "libelle": _court(suite.libelle),
                                         "parent": p if p != "-" else None, "due": suite.get("due")})
-        self.remplacer_renvois(t.id, suite)
+        if retient:
+            self.remplacer_renvois(t.id, suite)
 
     def remplacer_renvois(self, ancien, suite):
         """Dans les lignes ouvertes, `parent:`, `après:` et « #ancien » du libellé et de la note mènent à la suite."""

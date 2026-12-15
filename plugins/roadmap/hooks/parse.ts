@@ -3806,6 +3806,7 @@ export function heldLineRefusal(id: string, branch: string): string {
     `Sa session tourne peut-être en cloud, invisible d'ici quand Remote Control est éteint : la ligne fait foi, pas la liste des sessions.`,
     `Un correctif ou une demande pour #${id} s'écrit à cette session par un commentaire de sa PR, la dernière PR de la branche ${branch}, fusionnée comprise (gh api "repos/<dépôt>/pulls?head=<compte>:${branch}&state=all").`,
     `Une session endormie se relance par son point de reprise (#678), qui fait passer la carte ; une session qui n'existe plus : rends d'abord la ligne (prise levée), puis repose la carte.`,
+    `Sa PR est fusionnée et il reste un geste ou une preuve (#772) : jamais une carte sur cette ligne ; clos-la par \`handoff\` avec \`missing\` (skill tasks), qui ouvre la ligne du reste, puis pose la carte de cette ligne-là.`,
   ].join(' ')
 }
 

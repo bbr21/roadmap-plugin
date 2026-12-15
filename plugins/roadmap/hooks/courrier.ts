@@ -192,16 +192,41 @@ export function heldByMode(text: string): boolean {
 const RELAY_READ_MS = 300_000
 
 /**
- * Le relais d'un réveil de PR est perdu (#729) : ses PR redeviennent à lire (retirées de `seen`) et la prise se libère
- * (`at` assez loin pour que `relayRoot` la redonne tout de suite). Quelqu'un a lu depuis (`at` après l'envoi) : l'état
- * reste tel quel.
+ * Le relais d'un réveil de PR est perdu (#729) : ses PR redeviennent à lire et la prise se libère (`at` assez loin pour
+ * que `relayRoot` la redonne tout de suite). #772 : leur date vue se vide au lieu de partir, sinon un commentaire de plus
+ * de 12 h passerait pour une première vue et se tairait ; et quelqu'un qui a lu depuis (`at` après l'envoi) garde sa
+ * prise, mais les PR se rouvrent quand même : il les a trouvées notées vues, il n'a pas reçu le message (PR 992).
  */
 export function relayReopen<S extends { at: number; seen: Record<string, string>; by?: unknown; token?: unknown }>(state: S, prs: string[], sentAt: number): S {
-  if (state.at > sentAt) return state
-  const seen = { ...state.seen }
-  for (const n of prs) delete seen[n]
+  const seen = reopenSeen(state.seen, prs)
+  if (state.at > sentAt) return { ...state, seen }
   const { by: _by, token: _token, ...rest } = state
   return { ...rest, seen, at: Math.max(1, sentAt - RELAY_READ_MS) } as unknown as S
+}
+
+/** Les PR d'un relais perdu redeviennent à lire : leur date vue se vide. */
+export function reopenSeen(seen: Record<string, string>, prs: readonly string[]): Record<string, string> {
+  return prs.length === 0 ? seen : { ...seen, ...Object.fromEntries(prs.map(n => [n, ''])) }
+}
+
+/** Passé ce délai, le relais suivi par une autre session est orphelin : elle l'aurait déjà tranché, elle dort ou n'est plus (#772). */
+export const ORPHAN_RELAY_MS = LOST_MAIL_MAX_MS + 10 * 60_000
+
+/**
+ * Les relais de `root` qu'une session suivait et n'a jamais tranchés (#772, PR 992 d'adBricks : endormie douze minutes
+ * après son envoi refusé) : `prs`, leurs PR à rouvrir ; `kept`, le reste de son suivi. Un renvoi garde ses 30 min.
+ */
+export function orphanRelays(mails: unknown, root: string, now: number): { kept: LostMail[]; prs: string[] } {
+  const prs: string[] = []
+  const kept = (Array.isArray(mails) ? (mails as LostMail[]) : []).filter(m => {
+    const carried = m?.carried
+    if (carried?.kind !== 'relay' || carried.root !== root || !Array.isArray(carried.prs)) return true
+    const last = m.resentAt !== undefined ? m.resentAt + LOST_MAIL_AFTER_RESEND_MS : 0
+    if (!(now - m.sentAt >= ORPHAN_RELAY_MS && now >= last)) return true
+    prs.push(...carried.prs)
+    return false
+  })
+  return { kept, prs: [...new Set(prs)] }
 }
 
 /**

@@ -53,7 +53,7 @@ import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { NATIVE_KEY, keepNative } from './cartes'
 import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
-import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, relayReopen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
+import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
 import {
   CARD_DEADLINE_MS,
@@ -97,8 +97,8 @@ import {
   cloudWakeDue,
   cloudWakes,
   goesToGardienEvent,
+  mergedBranches,
   mergeRepoPrs,
-  needsMergedPrs,
   readyPrs,
   relayPrompt,
   relayRoot,
@@ -8142,6 +8142,40 @@ async function reopenRelay($: EngineInterface, carried: { root: string; prs: str
   relayNextAt = (await $.clock.now()) + RELAY_REFUSED_MS
 }
 
+/** Le prochain passage sur les relais orphelins, par projet : toutes les 10 min au plus, la liste des clés se relit. */
+const orphansNextAt = new Map<string, number>()
+const ORPHANS_EVERY_MS = 10 * 60_000
+
+/**
+ * #772 : les relais de ce projet qu'une session endormie ne suit plus (`orphanRelays`), repris par qui lit ses PR. `prs` :
+ * à rouvrir dans ce qu'il a vu ; `drop` les retire du suivi, une fois ce vu écrit. Il ne lève jamais.
+ */
+async function takeOrphans($: EngineInterface, root: string, now: number): Promise<{ prs: string[]; drop: () => Promise<void> }> {
+  const none = { prs: [], drop: async () => undefined }
+  const next = orphansNextAt.get(root) ?? 0
+  if (now < next && next - now <= ORPHANS_EVERY_MS) return none
+  orphansNextAt.set(root, now + ORPHANS_EVERY_MS)
+  try {
+    const mine = lostMailKey()
+    const found: { key: string; kept: LostMail[]; prs: string[] }[] = []
+    for (const key of await $.store.keys()) {
+      // Le sien se tranche par `checkLostMail`, qui le garde aussi en mémoire.
+      if (!key.startsWith(`${LOST_MAIL_KEY}:`) || key === mine) continue
+      const { kept, prs } = orphanRelays(await storeGet($, key), root, now)
+      if (prs.length > 0) found.push({ key, kept, prs })
+    }
+    if (found.length === 0) return none
+    return {
+      prs: [...new Set(found.flatMap(f => f.prs))],
+      drop: async () => {
+        for (const f of found) await (f.kept.length === 0 ? storeDelete($, f.key) : storeSet($, f.key, f.kept as never)).catch(() => undefined)
+      },
+    }
+  } catch {
+    return none // le passage suivant reprend
+  }
+}
+
 /** Un pas de la minuterie : les messages suivis de cette session, toutes les 30 s au plus (il ne lève jamais). */
 async function checkLostMail($: EngineInterface): Promise<void> {
   if (lostMailBusy || lostMailKey() === undefined) return
@@ -8237,7 +8271,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     }
     if (!remindLoadedAt) remindLoadedAt = now
     const stored = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-    const state = wakeStateOf(stored, root)
+    let state = wakeStateOf(stored, root)
     // Une autre session du projet a pris cette minute ; derrière un gardien qui lit, Maestro attend (#528) : il ne lit
     // alors que pour le rappel (#621), toutes les 10 minutes au plus.
     const due = cloudWakeDue(state, now, role)
@@ -8246,11 +8280,17 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const all = (o: unknown) => (typeof o === 'object' && o !== null && !Array.isArray(o) ? { ...(o as Record<string, unknown>) } : {})
     // #759 : `who` dit quelle session lisait, pour le prochain réveil manqué.
     const who = ownSession.id !== undefined ? { who: ownSession.id } : {}
-    if (due) await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role, ...who } } as unknown as StoreValue)
+    if (due) {
+      const orphans = await takeOrphans($, root, now)
+      state = { ...state, seen: reopenSeen(state.seen, orphans.prs) }
+      await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role, ...who } } as unknown as StoreValue)
+      await orphans.drop()
+    }
     let read = await readOpenCloudPrs($, root, projectSettings(source))
     if (read === undefined) return
     // #759 : une ligne cloud prise sans PR ouverte peut avoir sa PR fusionnée : elles se lisent alors aussi.
-    if (due && needsMergedPrs(tasks, read.prs)) read = (await readOpenCloudPrs($, root, projectSettings(source), true)) ?? read
+    const merged = due ? mergedBranches(tasks, read.prs) : []
+    if (merged.length > 0) read = (await readOpenCloudPrs($, root, projectSettings(source), merged)) ?? read
     const { prs, main: repo } = read
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     let events: WakeEvent[] = []
@@ -8421,8 +8461,11 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
       const all = await storeGet($, CLOUD_WAKE_KEY)
       await storeSet($, CLOUD_WAKE_KEY, { ...(all as Record<string, unknown>), [root]: state } as unknown as StoreValue)
     }
-    const before = wakeStateOf(stored, root)
+    const orphans = await takeOrphans($, root, now)
+    const last = wakeStateOf(stored, root)
+    const before = { ...last, seen: reopenSeen(last.seen, orphans.prs) }
     await save({ at: now, seen: before.seen, by: 'relais', token: me })
+    await orphans.drop()
     // Ma prise tient-elle encore ? Une autre session, ou le gardien revenu, a pu la reprendre.
     const mine = async () => {
       const s = wakeStateOf(await storeGet($, CLOUD_WAKE_KEY), root)
@@ -8443,7 +8486,8 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     let prs = (await readOpenCloudPrs($, root, projectSettings(source)))?.prs
     if (prs === undefined) return
     // #763 : comme le réveil (#759), une ligne cloud prise sans PR ouverte fait lire aussi les PR fusionnées.
-    if (needsMergedPrs(tasks, prs)) prs = (await readOpenCloudPrs($, root, projectSettings(source), true))?.prs ?? prs
+    const merged = mergedBranches(tasks, prs)
+    if (merged.length > 0) prs = (await readOpenCloudPrs($, root, projectSettings(source), merged))?.prs ?? prs
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const woke = cloudWakes(tasks, prs, before.seen, now, held)
     if (!(await mine())) return
@@ -10060,15 +10104,16 @@ async function cloudReposOf($: EngineInterface, root: string, depot?: string, de
  * #722 : les PR ouvertes du dépôt principal et de chaque dépôt de `depots`, en une liste (`mergeRepoPrs`), pour le
  * réveil de Maestro et son relais. `undefined` : pas de dépôt, ou le principal illisible.
  */
-async function readOpenCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }, withMerged = false): Promise<{ prs: unknown[]; main: string } | undefined> {
+async function readOpenCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }, branches: readonly string[] = []): Promise<{ prs: unknown[]; main: string } | undefined> {
   const repos = await cloudReposOf($, root, settings.depot, settings.depots)
   if (repos.length === 0) return undefined
   const lists = await Promise.all(
     repos.map(async repo => {
       const open = await runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '100', '--json', CLOUD_WAKE_PR_FIELDS])
-      // #759 : les PR fusionnées (30 dernières) s'ajoutent à la liste du dépôt ; une lecture illisible n'en ajoute pas.
-      const merged = withMerged && Array.isArray(open) ? await runGh($, ['pr', 'list', '-R', repo, '--state', 'merged', '--limit', '30', '--json', CLOUD_WAKE_PR_FIELDS]) : undefined
-      return { repo, prs: Array.isArray(open) && Array.isArray(merged) ? [...open, ...merged] : open }
+      if (!Array.isArray(open)) return { repo, prs: open }
+      // #759, #772 : les PR fusionnées de chaque branche de `mergedBranches` s'ajoutent à la liste du dépôt ; une lecture illisible n'en ajoute pas.
+      const merged = await Promise.all(branches.map(branch => runGh($, ['pr', 'list', '-R', repo, '--head', branch, '--state', 'merged', '--limit', '3', '--json', CLOUD_WAKE_PR_FIELDS])))
+      return { repo, prs: [...open, ...merged.flatMap(m => (Array.isArray(m) ? m : []))] }
     }),
   )
   const prs = mergeRepoPrs(lists)
