@@ -260,7 +260,8 @@ def paragraphe_modele(charge):
 # première ligne reste celle de #496, la seule que lit le panneau ; les findings n'y sont qu'en compte et en commande.
 REGLE_BLOC_DE_FIN = (
     "Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message "
-    "de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui : `#%s prête à fusionner, PR "
+    "de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui, sinon, dans ton message de "
+    "fin, le récap simple (#778) : `#%s prête à fusionner, PR "
     "<numéro>` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis `Findings : <n> à "
     "relever (findings.py relever --pr <numéro>)` ou `Findings : aucun` ; puis `Pour Maestro : <ce qui lui revient>` "
     "ou `Pour Maestro : rien`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur "

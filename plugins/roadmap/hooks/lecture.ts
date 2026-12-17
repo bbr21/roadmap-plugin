@@ -131,7 +131,10 @@ export type Source = {
   subjects: string[]
   /** Les réglages bruts de `.claude/roadmap.json` (#76) ; `projectSettings` les résout. `mode` force le travail (#176). */
   mode?: Mode
-  /** Le travail déduit du dossier de la session (#176, `workOf`), posé par le panneau ; la nature déclarée l'emporte. */
+  /**
+   * Le travail déduit du dossier de la session (#176, `workOf`), posé par le panneau ; la nature déclarée l'emporte,
+   * sauf pour une tâche sans clé `travail:` d'un projet « projet », que le dossier tranche (#777, `taskWork`).
+   */
   travail?: Travail
   /** La nature déclarée par `travail` de roadmap.json (#482) : `code`, `projet` ou `hybride` ; une autre valeur s'ignore. */
   nature?: Nature
@@ -283,13 +286,22 @@ export function natureOf(source: Source): Nature {
 }
 
 /**
- * Le travail d'une tâche (#482), la seule règle : `code` ou `projet` pour ces natures ; `hybride` : la clé de ligne
- * `travail` (déclarée dans `cles`) dit `projet`, et tout le reste est du code.
+ * Le travail d'une tâche (#482), la seule règle : `code` pour cette nature ; `hybride` : la clé de ligne `travail`
+ * (déclarée dans `cles`) dit `projet`, et tout le reste est du code. `projet` (#777, la règle de la carte de Maestro,
+ * `mission_de_ligne` de reco_cloud.py, #776) : sans tâche, le projet ; pour une tâche, la clé de ligne `travail:code` ou
+ * `travail:projet` tranche, sinon le dossier détecté (`Source.travail`, que le panneau pose) : un dossier de code donne
+ * du code, donc une carte cloud à branche ; sans détection, le projet. Le ▶ et la carte donnent ainsi la même branche.
  */
 export function taskWork(source: Source, task?: Pick<Task, 'extra'>): Travail {
   const nature = natureOf(source)
+  const line = task?.extra?.travail?.[0]
+  if (nature === 'projet') {
+    if (!task) return 'projet'
+    if (line === 'code' || line === 'projet') return line
+    return source.travail === 'code' ? 'code' : 'projet'
+  }
   if (nature !== 'hybride') return nature
-  return task?.extra?.travail?.[0] === 'projet' ? 'projet' : 'code'
+  return line === 'projet' ? 'projet' : 'code'
 }
 
 /** Le travail que le réglage impose à tout le dossier (nature déclarée sauf hybride, `mode`, `cloud: "missions"`) ; rien quand le dossier décide. */

@@ -2849,7 +2849,7 @@ const workSeen = new Map<string, { travail: Travail; at: number }>()
  * dossier. Un git lent ou en échec garde la valeur gardée, sinon `code`, le défaut d'avant : un git
  * qui tarde ne retire pas son worktree à une session de code.
  */
-async function detectWork($: EngineInterface, dir: string): Promise<Travail> {
+async function detectWork($: EngineInterface, dir: string, fallback: Travail = 'code'): Promise<Travail> {
   const seen = workSeen.get(dir)
   try {
     const now = await $.clock.now()
@@ -2859,7 +2859,7 @@ async function detectWork($: EngineInterface, dir: string): Promise<Travail> {
     workSeen.set(dir, { travail, at: now })
     return travail
   } catch {
-    return seen?.travail ?? 'code'
+    return seen?.travail ?? fallback
   }
 }
 
@@ -3055,6 +3055,9 @@ function parseProjectConfigSafe(text: string | undefined, base: string, defaults
  * roadmap (adBricks : la roadmap dans Adbricks Cowork, le code dans Work/Adbricks). `mode` l'emporte.
  */
 async function withWork($: EngineInterface, source: Source, dir: string): Promise<Source> {
+  // #777 : un projet « projet » se détecte aussi, sa tâche sans clé `travail:` suivant le dossier (`taskWork`) ; un git
+  // qui lève n'en fait pas du code.
+  if (natureOf(source) === 'projet') return { ...source, travail: await detectWork($, dir, 'projet') }
   return source.mode || source.nature ? source : { ...source, travail: await detectWork($, dir) }
 }
 
@@ -8315,14 +8318,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // qui y parle encore le lit, sinon elle redit sa question chaque heure (#740 d'adBricks).
       // Leur PR fusionnée se cherche dans les dernières fusions de chaque dépôt, lues à part (une lecture par dépôt,
       // jamais une par close) : elles ne nourrissent que ce filet, pas le rattachement des lignes ouvertes.
-      const recentMerged = closed.length > 0 ? await readRecentMergedPrs($, root, projectSettings(source)) : []
-      for (const c of closedSignalsDue(closed, [...prs, ...recentMerged], now)) {
-        try {
-          await runGh($, ['api', '-X', 'POST', `repos/${c.repo ?? repo}/issues/${c.pr}/comments`, '-f', `body=${c.body}`])
-        } catch {
-          // un envoi raté : la minute suivante réessaie
-        }
-      }
+      await postClosedSignals($, root, source, closed, prs, repo, now)
       // #759 : chez Maestro, un gardien ouvert reçoit par message ses réveils (prête, PR fusionnée à clore) sans attendre
       // un tour de Maestro, qui peut être dans un formulaire : remis, ils sont vus tout de suite ; refusé ou retenu, ils
       // restent dans le réveil de Maestro.
@@ -8493,18 +8489,26 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     const dir = `${directory}/${projectKey(root.replace(/\/+$/, ''))}`
     const entry = parseEntry(await readOr($, `${dir}/projet.json`))
     const maestro = parseMaestroEntry(await readOr($, `${dir}/maestro.json`))
-    if (!entry || !maestro) return
-    const targets = relayTarget((await readListRows($)).rows, maestro.session).filter(t => t.id !== me)
-    if (targets.length === 0) return
+    if (!entry) return
+    const targets = maestro ? relayTarget((await readListRows($)).rows, maestro.session).filter(t => t.id !== me) : []
     const source = await relaySource($, entry)
+    // #777 (finding F229) : le signal de clôture tardif (#776) ne partait que du réveil de Maestro ou du gardien ; eux
+    // fermés ou endormis, la session cloud redisait sa question chaque heure. Les closes récentes se lisent ici aussi, et
+    // seules elles font lire les PR quand personne n'est là pour recevoir un réveil.
+    const doneParsed = await loadParsed($, files(source).done, 'ROADMAP-fait.md')
+    const closed: ClosedTask[] = typeof doneParsed === 'string' ? [] : doneParsed.filter(t => isRecentClosed(t, now))
+    if (targets.length === 0 && closed.length === 0) return
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return
     if (!(await mine())) return
-    let prs = (await readOpenCloudPrs($, root, projectSettings(source)))?.prs
-    if (prs === undefined) return
+    const read = await readOpenCloudPrs($, root, projectSettings(source))
+    if (read === undefined) return
+    let prs = read.prs
     // #763 : comme le réveil (#759), une ligne cloud prise sans PR ouverte fait lire aussi les PR fusionnées.
     const merged = mergedBranches(tasks, prs)
     if (merged.length > 0) prs = (await readOpenCloudPrs($, root, projectSettings(source), merged))?.prs ?? prs
+    await postClosedSignals($, root, source, closed, prs, read.main, now)
+    if (targets.length === 0 || !maestro) return
     const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const woke = cloudWakes(tasks, prs, before.seen, now, held)
     if (!(await mine())) return
@@ -10135,6 +10139,27 @@ async function readOpenCloudPrs($: EngineInterface, root: string, settings: { de
   )
   const prs = mergeRepoPrs(lists)
   return prs === undefined ? undefined : { prs, main: repos[0] }
+}
+
+/**
+ * #776 : le signal de clôture que `tasks.py` n'a pas posé (ligne close sans PR trouvée alors) : la session cloud qui y
+ * parle encore le lit, sinon elle redit sa question chaque heure (#740 d'adBricks). Leur PR fusionnée se cherche dans
+ * les dernières fusions de chaque dépôt, lues à part (une lecture par dépôt, jamais une par close) : elles ne nourrissent
+ * que ce filet, pas le rattachement des lignes ouvertes. #777 : le réveil de Maestro et le relais d'une autre session
+ * (`checkCloudRelay`) passent par lui ; un signal posté se relit sur la PR, et `closedSignalsDue` ne le redonne pas.
+ */
+async function postClosedSignals($: EngineInterface, root: string, source: Source, closed: readonly ClosedTask[], prs: readonly unknown[], repo: string | undefined, now: number): Promise<void> {
+  if (closed.length === 0) return
+  const recentMerged = await readRecentMergedPrs($, root, projectSettings(source))
+  for (const c of closedSignalsDue(closed, [...prs, ...recentMerged], now)) {
+    const target = c.repo ?? repo
+    if (!target) continue
+    try {
+      await runGh($, ['api', '-X', 'POST', `repos/${target}/issues/${c.pr}/comments`, '-f', `body=${c.body}`])
+    } catch {
+      // un envoi raté : le regard suivant réessaie
+    }
+  }
 }
 
 /** #776 : les 30 dernières PR fusionnées de chaque dépôt suivi, en une liste (`mergeRepoPrs`) ; illisible : aucune. */

@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.358.4 (2026-12-17)** : maestro : une tâche d'un projet « projet » suit son dossier, la clôture tardive part même sans Maestro ; mode ADHD : récap simple en fin de long message (#777, #778)
 - **0.358.3 (2026-12-17)** : tasks : références GitHub gardées au handoff, signal de clôture limité aux PR du projet (#775)
 - **0.358.2 (2026-12-17)** : maestro : la clôture d'une ligne prévient toujours la session cloud, la carte d'une tâche de code suit sa nature (#776)
 - **0.358.1 (2026-12-16)** : maestro : une PR qui reprend le reste d'une tâche close se fusionne quand on la tient (#773)
