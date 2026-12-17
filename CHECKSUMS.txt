@@ -1,8 +1,8 @@
-# roadmap 0.358.2 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.358.2) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-db9b6fc2bc55157ca5046fdbc400f0d6f270c767674121a89cedf94bca132df1  .claude-plugin/plugin.json
-27a31c945bc05bcd78e03e72e38fce06435b363192c4e66fe86abbca061d3dfc  README.md
-2a064869af6e1178c1724628934af55ae0201033a45d7368cc0e7c1b075910c9  SECURITE.md
+# roadmap 0.358.3 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.358.3) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+0fed155f10fd567134e8cfd48782a630cc843b39134942169b638f9198a10622  .claude-plugin/plugin.json
+6aa0aa5587191f622d56aa46129180acd1e6d963d8891ecc2edb2e03cf4e7ac0  README.md
+be1d97946362e5b04caad4ad9eee8938c92799c7925951850afeb7d9493eea88  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -106,8 +106,8 @@ d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboard
 177dd66917acd9c11e0b9f283ed1624e7b517272dd27f6ae7011e693107526a8  skills/onboarding/scripts/session_app.py
 bf1e05bfc2f992bce74acca8d9c8f42094e933bbf98a93f82fac55b61169ab52  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md
-def52f8770f98b161b2571861bf0aba75e47862a00ac5007e7af9ba347209fad  skills/tasks/SKILL.md
+184ae0a0e49a46b1a5c1c8027c8d55783265dfbd270066f28e3a48f52831c327  skills/tasks/SKILL.md
 38642a8fc8d07ac264642451b592ca94c1824f86ff46e64a8ff737c2458f098d  skills/tasks/scripts/banc_tasks.py
 2d8f4fbbfdb1057010f8f78a5afaacf9608d8434740881bafae4b52ddf31d3c6  skills/tasks/scripts/cout.py
-6b4443be039055be0076a6ea76a282da4552d27b2c8670bf1fc24949a3c3b24f  skills/tasks/scripts/tasks.py
+109340ad3486125f8ea874f7d49b7f9ebd34372eca667d027e8748841ed10816  skills/tasks/scripts/tasks.py
 c334aa228411c63f56f7b72b6e6ab9132744b8a381f985636e1005962695a8b0  types/index.d.ts

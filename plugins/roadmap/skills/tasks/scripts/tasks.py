@@ -1890,6 +1890,32 @@ def _depot_principal(dossier):
     return "%s/%s" % (m.group(1), m.group(2)) if m else None
 
 
+def _depot_origin(dossier):
+    """#775 : le `owner/repo` GitHub de l'adresse `origin` du git de DOSSIER (un projet qui ne déclare pas `depot`,
+    Roadmap lui-même), None sans git, sans origin ou hors GitHub. Ne lève jamais."""
+    try:
+        r = subprocess.run(["git", "-C", dossier, "remote", "get-url", "origin"], capture_output=True, text=True,
+                           timeout=SIGNAL_TEMPS_MAX)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.match(r"^(?:git@github\.com:|(?:ssh://git@|https?://|git://)(?:[^@/]+@)?github\.com[:/])"
+                 r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*?)(?:\.git)?/?$", (r.stdout or "").strip())
+    return "%s/%s" % (m.group(1), m.group(2)) if r.returncode == 0 and m else None
+
+
+def _cibles(dossier):
+    """#775 : les dépôts où chercher une PR, dans l'ordre : le principal (`-R` de `depot` s'il est déclaré, sinon le
+    dépôt du dossier, None), puis ceux de `depots` (#722). `-R` dès que `depot` est déclaré : `gh` lancé dans un dossier
+    sans git (Adbricks Cowork) répond sinon « not a git repository »."""
+    return [_depot_principal(dossier)] + _depots_suivis(dossier)
+
+
+def _du_depot(prs):
+    """#775 : les PR du dépôt lui-même (pas d'un fork), ouvertes ou fusionnées ; jamais une PR fermée sans fusion."""
+    return [x for x in prs if isinstance(x, dict) and not x.get("isCrossRepository")
+            and (x.get("state") in ("OPEN", "MERGED") or x.get("mergedAt"))]
+
+
 def _titre_porte(titre, ident):
     """#776 : le titre de PR porte le numéro ident, par la règle de `cloudTitleId` (hooks/parse.ts) : « #N » ou « [#N »
     en tête non suivi d'un chiffre ou d'une lettre, « N · » en tête, « (#N) » ou « (id:N) » en fin."""
@@ -1908,20 +1934,24 @@ def _poster_signal(dossier, signal):
     `sans_pr` et sa raison, que la sortie dit. Ne lève jamais : la roadmap est déjà écrite."""
     pr = signal.get("pr")
     depot = signal.get("depot") if pr is not None else None  # #722 : la PR nommée dans un dépôt suivi
-    visee = ["-R", depot] if depot else []  # `-R <repo>` d'un dépôt secondaire (#722), vide pour le principal
+    principal = None
     try:
+        principal = _depot_principal(dossier)
+        # `-R <repo>` d'un dépôt secondaire (#722), du principal déclaré (#775), vide sinon
+        visee = ["-R", depot or principal] if (depot or principal) else []
         if pr is None:
             ident = signal.get("id")
             branche = signal.get("branche")
             if not branche and not (signal.get("titre") or ident):
                 return {"etat": "sans_pr", "pr": None, "raison": "aucune PR connue"}
-            cibles = [None] + _depots_suivis(dossier)
+            cibles = _cibles(dossier)
             for cible in cibles if branche else []:
-                code, sortie, err = _gh(dossier, ["pr", "list", "--head", branche, "--state", "all",
-                                                  "--json", "number", "--limit", "1"] + (["-R", cible] if cible else []))
+                code, sortie, err = _gh(dossier, ["pr", "list", "--head", branche, "--state", "all", "--json",
+                                                  "number,state,mergedAt,isCrossRepository", "--limit", "20"]
+                                        + (["-R", cible] if cible else []))
                 if code != 0:
                     return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
-                trouvees = json.loads(sortie or "[]")
+                trouvees = _du_depot(json.loads(sortie or "[]"))  # #775 : ni fork, ni fermée sans fusion
                 if trouvees:
                     pr, depot = int(trouvees[0]["number"]), cible
                     visee = ["-R", cible] if cible else []
@@ -1929,11 +1959,11 @@ def _poster_signal(dossier, signal):
             if pr is None and ident:
                 for cible in cibles:
                     code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search", "#%s in:title" % ident,
-                                                      "--json", "number,title,createdAt", "--limit", "20"]
-                                            + (["-R", cible] if cible else []))
+                                                      "--json", "number,title,createdAt,state,mergedAt,isCrossRepository",
+                                                      "--limit", "20"] + (["-R", cible] if cible else []))
                     if code != 0:
                         return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
-                    bonnes = [x for x in json.loads(sortie or "[]") if _titre_porte(x.get("title"), ident)]
+                    bonnes = [x for x in _du_depot(json.loads(sortie or "[]")) if _titre_porte(x.get("title"), ident)]
                     if bonnes:
                         pr, depot = int(max(bonnes, key=lambda x: x.get("createdAt") or "")["number"]), cible
                         visee = ["-R", cible] if cible else []
@@ -1943,6 +1973,8 @@ def _poster_signal(dossier, signal):
                     return {"etat": "sans_pr", "pr": None,
                             "raison": "aucune PR trouvée pour #%s (ni branche, ni titre « #%s »)" % (ident, ident)}
                 return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s" % branche}
+        if depot and principal and depot.lower() == principal.lower():
+            depot = None  # #775 : le principal déclaré ne se dit pas comme un dépôt secondaire
         suite = {"depot": depot} if depot else {}
         code, sortie, err = _gh(dossier, ["pr", "view", str(pr), "--json", "comments"] + visee)
         if code != 0:
@@ -1970,7 +2002,7 @@ def _etat_prise(dossier, branche):
     réponse illisible) : inconnue, et la prise est gardée. Ne lève jamais."""
     try:
         prs = []
-        for cible in [None] + _depots_suivis(dossier):
+        for cible in _cibles(dossier):  # #775 : `-R` du principal déclaré, même sans git
             code, sortie, err = _gh(dossier, ["pr", "list", "--head", branche, "--state", "all", "--json",
                                               "number,state,mergedAt", "--limit", "20"] + (["-R", cible] if cible else []))
             if code != 0:
@@ -2391,8 +2423,18 @@ class _Tenue(audit._Preparation):
         except (ValueError, TypeError):
             pass
         dite, depot_dit = _pr_de_preuve(preuve)
+        principal, ignore = None, None
+        if depot_dit:
+            # #775 : un « owner/repo#N » ne vaut que pour le dépôt principal (`depot`, sinon l'adresse d'origin) ou un
+            # dépôt de `depots` ; tout autre dépôt est ignoré avec son numéro, et la sortie le dit.
+            d = self.dossier_projet
+            principal = (_depot_principal(d) or _depot_origin(d)) if d else None
+            admis = [x.lower() for x in ([principal] if principal else []) + (_depots_suivis(d) if d else [])]
+            if depot_dit.lower() not in admis:
+                ignore, dite, depot_dit = "%s#%s" % (depot_dit, dite), None, None
         nomme = (depot_dit or _depot_nomme(self.dossier_projet, preuve)) if dite and self.dossier_projet else depot_dit
-        principal = _depot_principal(self.dossier_projet) if nomme and self.dossier_projet else None
+        if nomme and not principal and self.dossier_projet:
+            principal = _depot_principal(self.dossier_projet)
         ailleurs = bool(nomme) and not (principal and nomme.lower() == principal.lower())
         # #776 : la PR la plus récente de la tâche. Une preuve qui nomme un dépôt suivi l'emporte (le registre ne dit
         # pas le dépôt de ses PR) ; sinon le plus grand numéro du registre et de la preuve (cas #740 : trace 1004 au
@@ -2405,6 +2447,8 @@ class _Tenue(audit._Preparation):
             signal["titre"] = True  # #776 : la PR se cherche par le titre « #N »
         if ailleurs:
             signal["depot"] = nomme  # #722 : « PR 3 de cowork-plugins » ; #776 : « PR owner/repo#3 »
+        if ignore:
+            signal["ignore"] = ignore  # #775 : dépôt étranger au projet
         self.signaux.append(signal)
 
     def poser_livre(self, t, op, date, preuve, quoi):
@@ -2614,8 +2658,9 @@ class _Tenue(audit._Preparation):
             self.remplacer_renvois(t.id, suite)
 
     def remplacer_renvois(self, ancien, suite):
-        """Dans les lignes ouvertes, `parent:`, `après:` et « #ancien » du libellé et de la note mènent à la suite."""
-        motif = re.compile(r"#%s(?!\d)" % ancien)
+        """Dans les lignes ouvertes, `parent:`, `après:` et « #ancien » du libellé et de la note mènent à la suite.
+        #775 : une référence GitHub « repo#ancien » ou « owner/repo#ancien » (le « # » collé à un nom) reste intacte."""
+        motif = re.compile(r"(?<![\w.-])#%s(?!\d)" % ancien)
         for o in self.ouvertes():
             if o is suite:
                 continue
@@ -2913,6 +2958,9 @@ def _lignes_signaux(signaux):
     """#588 : ce que la sortie dit de chaque signal de clôture."""
     lignes = []
     for s in signaux:
+        if s.get("ignore"):  # #775
+            lignes.append("Signal de clôture : %s de la preuve ignoré, dépôt étranger au projet (ni `depot` ni `depots`) : "
+                          "la PR se cherche par la branche, puis par le titre « #%s »" % (s["ignore"], s.get("id")))
         n = s.get("pr")
         de = " de %s" % s["depot"] if s.get("depot") else ""  # #722 : la PR d'un dépôt secondaire
         quoi = "la PR %s%s" % (n, de) if n else "sa PR"
