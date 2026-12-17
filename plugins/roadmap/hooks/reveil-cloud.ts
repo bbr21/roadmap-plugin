@@ -8,7 +8,7 @@
 // à 2 h, 4 h, 8 h… tant que la ligne est ouverte ; un mot de Maestro ou du gardien repousse le rappel sans l'éteindre.
 
 import { holdNote, resumeHead, type PrHold } from './prise-pr'
-import { cloudAdopted, parseReportBlock, person, personAsks, type Task } from './parse'
+import { cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, type Task } from './parse'
 
 /** La clé du store où vit l'état du réveil, par racine de projet. */
 export const CLOUD_WAKE_KEY = 'cloud-wake'
@@ -587,6 +587,84 @@ export function cadrageMissing(
     if (own.some(c => hasCadrageLine(c.body) || wakeWordOf(c.body) === 'waiting')) continue
     if (all.some(c => cadrageReminderSent(c.body))) continue
     out.push({ id: t.id as string, title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) })
+  }
+  return out
+}
+
+// --- Le signal de clôture tardif (#776) --------------------------------------------------------------------------------
+
+/** Une ligne close ne reçoit son signal tardif que dans les 7 jours qui suivent sa clôture. */
+export const CLOSED_SIGNAL_DAYS = 7
+
+/** Une tâche close lue dans `ROADMAP-fait.md` : de quoi trouver sa PR et dire quand et avec quelle version elle a été close. */
+export type ClosedTask = Pick<Task, 'id' | 'done' | 'branche' | 'nom' | 'label' | 'fait' | 'livre'>
+
+/** Une close récente (#776) : `fait` de 7 jours au plus avant `now` (jour UTC), avec son id. */
+export function isRecentClosed(t: ClosedTask, now: number): boolean {
+  if (!t.done || !t.id) return false
+  const day = /^(\d{4}-\d{2}-\d{2})/.exec(t.fait ?? '')?.[1]
+  const at = day ? Date.parse(day) : NaN
+  return Number.isFinite(at) && Math.floor(now / 86_400_000) - Math.floor(at / 86_400_000) <= CLOSED_SIGNAL_DAYS
+}
+
+/** La branche d'une close : celle écrite sur sa ligne, sinon celle que le brief lui a donnée. */
+function closedBranchOf(t: ClosedTask): string {
+  return t.branche || cloudBranchOf(t as Task)
+}
+
+/** La PR d'une close (#776), hors fork, ouverte ou fusionnée : sa branche écrite, celle du brief, ou le « #N » du titre. */
+function isClosedPr(t: ClosedTask, p: RawPr & { title?: unknown }): boolean {
+  return (
+    !!p &&
+    typeof p === 'object' &&
+    typeof p.number === 'number' &&
+    !p.isCrossRepository &&
+    (p.state === 'OPEN' || p.state === 'MERGED') &&
+    (p.headRefName === t.branche || p.headRefName === closedBranchOf(t) || cloudTitleId(p.title) === t.id)
+  )
+}
+
+/**
+ * #776 : la garde du réveil, sur la liste légère des PR (`readCloudPrs`, sans commentaires) : une close récente a-t-elle
+ * une PR remuée depuis moins de 12 h (`updatedAt`, qu'un commentaire avance) ? Sinon rien de plus ne se lit pour elle.
+ */
+export function closedSignalMaybe(closed: readonly ClosedTask[], prs: unknown, now: number): boolean {
+  const list = prList(prs)
+  if (!list) return false
+  return closed.some(
+    t =>
+      isRecentClosed(t, now) &&
+      list.some(p => isClosedPr(t, p as RawPr & { title?: unknown }) && now - Date.parse(String((p as { updatedAt?: unknown }).updatedAt ?? '')) < CLOUD_WAKE_FRESH_MS),
+  )
+}
+
+/** Ce commentaire est-il déjà le signal « ligne close par Maestro » (quel qu'en soit l'auteur) ? */
+function closedSignalSent(body: unknown): boolean {
+  return /^ligne close par maestro\b/.test(plain(headLine(body)))
+}
+
+/**
+ * #776 (cas #740 d'adBricks, 2026-12-16) : les signaux de clôture que le panneau poste lui-même quand `tasks.py` ne
+ * l'a pas fait. Pour chaque ligne close depuis 7 jours au plus, sa PR (jamais un fork, ouverte ou fusionnée, la plus
+ * récente) : la branche écrite de la ligne, sinon celle du brief (`cloudBranchOf`), sinon le « #N » du titre. Elle
+ * reçoit le signal seulement si la session y parle encore (dernier commentaire de son auteur hors Maestro de moins de
+ * 12 h) et qu'aucun commentaire n'est déjà un signal. Le corps est celui de `_poster_signal` de tasks.py : « ligne
+ * close par Maestro le <fait>, version <X.Y.Z>|sans version » puis la marque Maestro. Pure : le panneau l'envoie.
+ */
+export function closedSignalsDue(closed: readonly ClosedTask[], prs: unknown, now: number): { id: string; pr: number; repo?: string; body: string }[] {
+  const list = prList(prs)
+  if (!list) return []
+  const out: { id: string; pr: number; repo?: string; body: string }[] = []
+  for (const t of closed.filter(c => isRecentClosed(c, now))) {
+    const mine = list.filter(p => isClosedPr(t, p as RawPr & { title?: unknown })) as (RawPr & { number: number })[]
+    if (!mine.length) continue
+    const found = mine.reduce((a, b) => (String(b.createdAt ?? '') > String(a.createdAt ?? '') ? b : a))
+    const own = ownCommentOf(found)
+    if (!own || !(now - Date.parse(own.at) < CLOUD_WAKE_FRESH_MS)) continue
+    if (Array.isArray(found.comments) && (found.comments as OwnComment[]).some(c => c && closedSignalSent(c.body))) continue
+    const version = [...(t.livre ?? [])].reverse().find(p => p.version)?.version
+    const day = /^(\d{4}-\d{2}-\d{2})/.exec(t.fait ?? '')?.[1] ?? ''
+    out.push({ id: t.id as string, pr: found.number, ...repoOf(found), body: `ligne close par Maestro le ${day}, ${version ? `version ${version}` : 'sans version'} ${MAESTRO_MARK}` })
   }
   return out
 }

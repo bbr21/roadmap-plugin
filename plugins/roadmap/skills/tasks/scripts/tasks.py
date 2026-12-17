@@ -13,7 +13,9 @@ python3 tasks.py commit FOLDER --ids 448[,450] -m "…"   (#684 : committe les s
 `write` finit par le compte rendu (#232), en lignes de journal depuis #261 : une puce par tâche, son glyphe devant.
 Une clôture (`done`, `handoff`) d'une ligne cloud ou à PR poste, après l'écriture, « ligne close par Maestro le …, version X.Y.Z »
 sur sa PR (`POSTER_SIGNAL`, #588) ; jamais bloquant, jamais en essai à blanc ; pas reposté quand un commentaire
-s'ouvre déjà sur cette phrase, une simple citation ne comptant pas (`_est_signal`, #719).
+s'ouvre déjà sur cette phrase, une simple citation ne comptant pas (`_est_signal`, #719). Toute clôture le dit (#776) : la PR
+vient du registre des findings, puis de la preuve (« PR 147 », « PR owner/repo#147 »), puis de la branche, puis du titre
+« #N » ; aucune PR trouvée s'écrit dans la sortie, jamais en silence.
 
 Le chrono d'un `write` sur une roadmap de la taille des plus grosses : `banc_tasks.py` (#649,
 docs/plans/feat-tasks-py-write-plus-rapide/note.md).
@@ -1857,20 +1859,65 @@ def _depot_nomme(dossier, preuve):
     return None
 
 
+# #776 : « owner/repo#147 » (avec ou sans « PR » devant) ; « PR 147 », « PR #147 », « PR n° 147 ».
+_PR_DEPOT = re.compile(r"(?<![\w./-])([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)#(\d+)")
+_PR_SEULE = re.compile(r"\bPR\s*(?:n°\s*)?#?(\d+)")
+
+
+def _pr_de_preuve(preuve):
+    """#776 : (numéro, « owner/repo » ou None) de la PR que la preuve nomme ; (None, None) sinon. « owner/repo#147 »
+    l'emporte (le dépôt va avec), puis « PR 147 »."""
+    m = _PR_DEPOT.search(preuve or "")
+    if m:
+        return int(m.group(2)), m.group(1)
+    m = _PR_SEULE.search(preuve or "")
+    return (int(m.group(1)), None) if m else (None, None)
+
+
+def _depot_principal(dossier):
+    """#776 : le `owner/repo` de `depot` de DOSSIER/.claude/roadmap.json (adresse GitHub comprise), None si absent ou
+    illisible."""
+    try:
+        with open(os.path.join(dossier, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            v = json.load(f).get("depot")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    m = re.match(r"^(?:git@github\.com:|(?:ssh://git@|https?://|git://)github\.com[:/])?"
+                 r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*?)(?:\.git)?/?$", v)
+    return "%s/%s" % (m.group(1), m.group(2)) if m else None
+
+
+def _titre_porte(titre, ident):
+    """#776 : le titre de PR porte le numéro ident, par la règle de `cloudTitleId` (hooks/parse.ts) : « #N » ou « [#N »
+    en tête non suivi d'un chiffre ou d'une lettre, « N · » en tête, « (#N) » ou « (id:N) » en fin."""
+    if not isinstance(titre, str) or not re.fullmatch(r"[1-9]\d*", str(ident)):
+        return False
+    n = re.escape(str(ident))
+    return any(re.search(motif, titre) for motif in (
+        r"^\s*\[?#%s(?![\d\w])" % n, r"^\s*%s\s*·" % n, r"\(#%s\)\s*$" % n, r"\(id:%s\)\s*$" % n))
+
+
 def _poster_signal(dossier, signal):
     """#588 : poste le signal de clôture sur la PR et rend {"etat": "poste"|"deja"|"echec"|"sans_pr", "pr", "raison"}.
     Sans `pr` connue, la PR de la branche se cherche sur le dépôt du dossier puis sur chaque dépôt de `depots` (#722) ;
-    trouvée dans un secondaire, le résultat porte `"depot"` et `gh` la vise par `-R`. Ne lève jamais : la roadmap est
-    déjà écrite."""
+    trouvée dans un secondaire, le résultat porte `"depot"` et `gh` la vise par `-R`. #776 : sans PR par la branche (ou
+    sans branche), dernier recours, la PR dont le titre porte « #<id> » (la plus récente, même ordre des dépôts) ; aucune :
+    `sans_pr` et sa raison, que la sortie dit. Ne lève jamais : la roadmap est déjà écrite."""
     pr = signal.get("pr")
     depot = signal.get("depot") if pr is not None else None  # #722 : la PR nommée dans un dépôt suivi
     visee = ["-R", depot] if depot else []  # `-R <repo>` d'un dépôt secondaire (#722), vide pour le principal
     try:
         if pr is None:
-            if not signal.get("branche"):
+            ident = signal.get("id")
+            branche = signal.get("branche")
+            if not branche and not (signal.get("titre") or ident):
                 return {"etat": "sans_pr", "pr": None, "raison": "aucune PR connue"}
-            for cible in [None] + _depots_suivis(dossier):
-                code, sortie, err = _gh(dossier, ["pr", "list", "--head", signal["branche"], "--state", "all",
+            cibles = [None] + _depots_suivis(dossier)
+            for cible in cibles if branche else []:
+                code, sortie, err = _gh(dossier, ["pr", "list", "--head", branche, "--state", "all",
                                                   "--json", "number", "--limit", "1"] + (["-R", cible] if cible else []))
                 if code != 0:
                     return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
@@ -1879,8 +1926,23 @@ def _poster_signal(dossier, signal):
                     pr, depot = int(trouvees[0]["number"]), cible
                     visee = ["-R", cible] if cible else []
                     break
+            if pr is None and ident:
+                for cible in cibles:
+                    code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search", "#%s in:title" % ident,
+                                                      "--json", "number,title,createdAt", "--limit", "20"]
+                                            + (["-R", cible] if cible else []))
+                    if code != 0:
+                        return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
+                    bonnes = [x for x in json.loads(sortie or "[]") if _titre_porte(x.get("title"), ident)]
+                    if bonnes:
+                        pr, depot = int(max(bonnes, key=lambda x: x.get("createdAt") or "")["number"]), cible
+                        visee = ["-R", cible] if cible else []
+                        break
             if pr is None:
-                return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s" % signal["branche"]}
+                if ident:
+                    return {"etat": "sans_pr", "pr": None,
+                            "raison": "aucune PR trouvée pour #%s (ni branche, ni titre « #%s »)" % (ident, ident)}
+                return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s" % branche}
         suite = {"depot": depot} if depot else {}
         code, sortie, err = _gh(dossier, ["pr", "view", str(pr), "--json", "comments"] + visee)
         if code != 0:
@@ -2315,12 +2377,12 @@ class _Tenue(audit._Preparation):
 
     def noter_signal(self, t, op, date, preuve):
         """#588 : la clôture de cette ligne (elle seule, pas sa mère close avec son dernier enfant) laisse un signal à
-        poster sur sa PR, si elle est cloud, a une branche ou nomme une PR dans sa preuve."""
-        dite = re.search(r"\bPR\s*(?:n°\s*)?#?(\d+)", preuve or "")
+        poster sur sa PR. #776 : toujours, et jamais en silence. La PR est la plus récente du registre des findings
+        et de la preuve (« PR 147 », « PR owner/repo#147 », « owner/repo#147 »,
+        le dépôt nommé suivant le signal s'il n'est pas le principal), sinon elle est `None` : `_poster_signal` la
+        cherche par la branche, puis par le titre « #N »."""
         cloud = t.get("lieu") == "cloud"
         branche = t.get("branche") or ""
-        if not (cloud or branche or dite):
-            return
         traces = []
         try:
             registre = json.loads(audit._lire_fichier(os.path.join(self.dossier_roadmap, REGISTRE_FINDINGS)) or "[]")
@@ -2328,15 +2390,21 @@ class _Tenue(audit._Preparation):
                       and str(e.get("de")) == t.id]
         except (ValueError, TypeError):
             pass
-        finies = [e for e in traces if e.get("etat") in PR_FINIE]
-        pr = (finies or traces)[-1]["pr"] if traces else int(dite.group(1)) if dite else None
+        dite, depot_dit = _pr_de_preuve(preuve)
+        nomme = (depot_dit or _depot_nomme(self.dossier_projet, preuve)) if dite and self.dossier_projet else depot_dit
+        principal = _depot_principal(self.dossier_projet) if nomme and self.dossier_projet else None
+        ailleurs = bool(nomme) and not (principal and nomme.lower() == principal.lower())
+        # #776 : la PR la plus récente de la tâche. Une preuve qui nomme un dépôt suivi l'emporte (le registre ne dit
+        # pas le dépôt de ses PR) ; sinon le plus grand numéro du registre et de la preuve (cas #740 : trace 1004 au
+        # registre, la session attendait sur la 1005 que nommait la preuve).
+        pr = dite if ailleurs else max([e["pr"] for e in traces] + ([dite] if dite else []), default=None)
         version = audit._propre(op.get("version")) or (re.search(r"\b\d+\.\d+\.\d+\b", preuve or "") or [None])[0]
         texte = "%s le %s, %s" % (SIGNAL_PHRASE, str(date)[:10], "version %s" % version if version else "sans version")
         signal = {"id": t.id, "pr": pr, "branche": branche, "texte": texte, "cloud": cloud}
-        if not traces and dite and self.dossier_projet:
-            nomme = _depot_nomme(self.dossier_projet, preuve)  # #722 : « PR 3 de cowork-plugins »
-            if nomme:
-                signal["depot"] = nomme
+        if pr is None and not branche:
+            signal["titre"] = True  # #776 : la PR se cherche par le titre « #N »
+        if ailleurs:
+            signal["depot"] = nomme  # #722 : « PR 3 de cowork-plugins » ; #776 : « PR owner/repo#3 »
         self.signaux.append(signal)
 
     def poser_livre(self, t, op, date, preuve, quoi):
@@ -2827,8 +2895,8 @@ def ecrire(dossier, chemin_ops, appliquer=False, maintenant=None, en_json=False)
 
 
 def _poster_les_signaux(dossier, signaux):
-    """#588 : poste chaque signal par `POSTER_SIGNAL`, sans jamais lever (la roadmap est écrite). Une ligne qui n'est
-    pas cloud et dont la PR n'existe pas ne dit rien."""
+    """#588 : poste chaque signal par `POSTER_SIGNAL`, sans jamais lever (la roadmap est écrite). #776 : un `sans_pr`
+    se dit toujours, cloud ou non."""
     rendus = []
     for signal in signaux:
         res = {}
@@ -2837,8 +2905,6 @@ def _poster_les_signaux(dossier, signaux):
             etat, pr, raison = res["etat"], res.get("pr") or signal.get("pr"), res.get("raison") or ""
         except Exception as e:  # noqa: BLE001 : un envoi raté ne défait pas l'écriture
             etat, pr, raison = "echec", signal.get("pr"), "%s" % (e or type(e).__name__)
-        if etat == "sans_pr" and not signal.get("cloud"):
-            continue
         rendus.append(dict(signal, etat=etat, pr=pr, raison=raison, **({"depot": res["depot"]} if res.get("depot") else {})))
     return rendus
 
@@ -2858,6 +2924,11 @@ def _lignes_signaux(signaux):
             lignes.append("Signal de clôture posté sur la PR %s%s : %s" % (n, de, s["texte"]))
         elif s["etat"] == "deja":
             lignes.append("Signal de clôture déjà sur la PR %s%s, pas reposté" % (n, de))
+        elif s["etat"] == "sans_pr":  # #776
+            lignes.append("Signal de clôture : %s : la session cloud, s'il y en a une, n'est pas prévenue ; trouve sa PR "
+                          "(gh pr list --state all --search \"#%s in:title\") et lance `%s`"
+                          % (s.get("raison") or "aucune PR trouvée pour #%s" % s.get("id"), s.get("id"),
+                             commande))
         else:
             trouver = "" if n else " (la PR : gh pr list --head %s --state all)" % (s.get("branche") or "<branche>")
             lignes.append("Signal de clôture NON posté (%s) : lance `%s`%s"

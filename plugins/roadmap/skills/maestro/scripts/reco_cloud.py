@@ -23,9 +23,11 @@ Avec `--carte` (#458), la carte que Maestro pose, en JSON : `target` « cloud »
 (#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « #ID · <nom:> · cloud » (ou
 « · local »), coupé à 58 signes comme `targetTitle` du panneau ; `branche`, celle que nommeront le brief
 (`brief_cloud.py --branche`) et la prise (`prendre_cloud.py`) pour une carte cloud, sinon null ; `mission`, vrai pour
-une carte cloud dont le travail est « projet » (#476, #508) : la nature que déclare `travail` dans
+une carte cloud dont le travail est « projet » (#476, #508, #776) : la nature que déclare `travail` dans
 DEPOT/.claude/roadmap.json (anciennes formes `cloud: "missions"` puis `mode`, sinon la détection du dossier ; même
-règle que `nature_du_projet` d'onboarding.py), et pour un projet hybride la clé de ligne `travail:projet`. Le brief
+règle que `nature_du_projet` d'onboarding.py) : « code » jamais, « hybride » si la clé de ligne `travail` vaut
+`projet` ; « projet » : la clé de ligne `travail:code` ou `travail:projet` tranche, sans clé la mission ne vaut que
+si le dossier n'a pas de code (`detecter_travail`), un dossier de code donnant une carte à branche (#776). Le brief
 vient alors de `mission_cloud.py carte`, la ligne se prend en `qui` « mission » et `lieu:cloud`, sans branche, et
 `qui` le dit ; `reco`, `besoins`, `raison` et `par`. Le hook `start_session` du panneau refuse une carte de Maestro dont le lieu contredit cette reco
 (#465) : c'est cette carte qui passe.
@@ -226,10 +228,19 @@ def nature_du_depot(depot):
 
 
 def mission_de_ligne(depot, ligne):
-    """La ligne part-elle en mission (#508) ? Son travail est « projet » : la nature du projet, ou pour un hybride
-    la clé `travail` de la ligne (`onboarding.travail_de_ligne`, jumelle de `taskWork` du panneau)."""
+    """La ligne part-elle en mission (#508, #776) ? Selon la nature du projet :
+    « code » : jamais ; « hybride » : si la clé de ligne `travail` vaut `projet` ;
+    « projet » : la clé de ligne `travail:code` → non, `travail:projet` → oui ; sans clé, oui seulement si le dossier
+    n'a pas de code (`onboarding.detecter_travail`) : un projet déclaré « projet » dont le dossier contient du code
+    donne une carte à branche, prise au départ (cas adBricks #740 : la session avait codé et ouvert une PR sur une
+    mission sans branche, la ligne n'était jamais prise)."""
     valeur = (ligne["cles"].get("travail") or "").split(",")[0].strip()
-    return onboarding.travail_de_ligne(nature_du_depot(depot), valeur or None) == "projet"
+    nature = nature_du_depot(depot)
+    if nature == "projet":
+        if valeur in ("code", "projet"):
+            return valeur == "projet"
+        return onboarding.detecter_travail(depot)[0] == "projet"
+    return onboarding.travail_de_ligne(nature, valeur or None) == "projet"
 
 
 def nom_sans_axe(axe, nom):

@@ -579,7 +579,7 @@ otherwise they see an empty worktree.
   instruction; never a brief written by Claude, a settings block or `permission_mode`; once posted, the plugin keeps
   the card and takes the line `qui:mission | lieu:cloud` at the app's start message, and its answer says so. `reco_cloud.py <dossier> <id> --carte` knows the
   setting: its card says `"mission": true`, `"qui": "mission"` and no `branche`, so the brief comes from
-  `mission_cloud.py carte`, never from `brief_cloud.py`. The panel's #465 guard does not hold such a project's cards.
+  `mission_cloud.py carte`, never from `brief_cloud.py`. The panel's #465 guard does not hold such a project's cards. #776 (adBricks #740, a code task with a PR launched as a mission, never taken): in a `projet` project, a line `travail:code`, or with no such key a project folder that holds code, gets a code card with its `branche` (taken at departure by `prendre_cloud.py`); only `travail:projet`, or a folder without code, goes as a mission.
   A project without code is advised like any other (#482, #510): by its needs, `reco_cloud.py` and the panel alike;
   a cloud advice there means a mission.
 - **Follow**: the card answers only « started », with no session number. `RemoteTrigger list` then

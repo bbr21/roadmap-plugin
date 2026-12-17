@@ -106,6 +106,7 @@ import {
   wakePrompt,
   wakeStateOf,
 } from './reveil-cloud'
+import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
@@ -8265,9 +8266,13 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // ligne cloud prise, rien n'est lu ici.
     // #722 : avec des dépôts suivis (`depots`), la garde ne lit pas la bande, qui ne connaît que le principal : une PR
     // de cowork-plugins rattachée par son seul titre (#695) ne réveillait personne ; la lecture se fait plus bas.
+    // #776 : les lignes closes depuis 7 jours au plus (`ROADMAP-fait.md`, lecture gardée par date et taille) peuvent
+    // encore attendre leur signal de clôture : leur présence garde le filet éveillé quand rien d'autre ne l'est.
+    const doneParsed = await loadParsed($, files(source).done, 'ROADMAP-fait.md')
+    const closed: ClosedTask[] = typeof doneParsed === 'string' ? [] : doneParsed.filter(t => isRecentClosed(t, now))
     if (!projectSettings(source).depots?.length && !tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) {
       const known = await readCloudPrs($, root, projectSettings(source).depot)
-      if (!cloudWakeAdopts(tasks, known, now)) return
+      if (!cloudWakeAdopts(tasks, known, now) && !closedSignalMaybe(closed, known, now)) return
     }
     if (!remindLoadedAt) remindLoadedAt = now
     const stored = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
@@ -8304,6 +8309,18 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
           await runGh($, ['api', '-X', 'POST', `repos/${m.repo ?? repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id)}`])
         } catch {
           // un rappel raté : la minute suivante réessaie
+        }
+      }
+      // #776 : le signal de clôture que `tasks.py` n'a pas posé (ligne close sans PR trouvée alors) : la session cloud
+      // qui y parle encore le lit, sinon elle redit sa question chaque heure (#740 d'adBricks).
+      // Leur PR fusionnée se cherche dans les dernières fusions de chaque dépôt, lues à part (une lecture par dépôt,
+      // jamais une par close) : elles ne nourrissent que ce filet, pas le rattachement des lignes ouvertes.
+      const recentMerged = closed.length > 0 ? await readRecentMergedPrs($, root, projectSettings(source)) : []
+      for (const c of closedSignalsDue(closed, [...prs, ...recentMerged], now)) {
+        try {
+          await runGh($, ['api', '-X', 'POST', `repos/${c.repo ?? repo}/issues/${c.pr}/comments`, '-f', `body=${c.body}`])
+        } catch {
+          // un envoi raté : la minute suivante réessaie
         }
       }
       // #759 : chez Maestro, un gardien ouvert reçoit par message ses réveils (prête, PR fusionnée à clore) sans attendre
@@ -10118,6 +10135,13 @@ async function readOpenCloudPrs($: EngineInterface, root: string, settings: { de
   )
   const prs = mergeRepoPrs(lists)
   return prs === undefined ? undefined : { prs, main: repos[0] }
+}
+
+/** #776 : les 30 dernières PR fusionnées de chaque dépôt suivi, en une liste (`mergeRepoPrs`) ; illisible : aucune. */
+async function readRecentMergedPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }): Promise<unknown[]> {
+  const repos = await cloudReposOf($, root, settings.depot, settings.depots)
+  const lists = await Promise.all(repos.map(async repo => ({ repo, prs: await runGh($, ['pr', 'list', '-R', repo, '--state', 'merged', '--limit', '30', '--json', CLOUD_WAKE_PR_FIELDS]) })))
+  return mergeRepoPrs(lists) ?? []
 }
 
 /** `gh pr list` du dépôt d'origine de `root` ; `undefined` si `git` ou `gh` manquent, ne sont pas connectés ou lèvent. */
