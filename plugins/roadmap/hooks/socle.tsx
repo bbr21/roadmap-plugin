@@ -10343,8 +10343,9 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return undefined
     const root = source.root ?? source.dir
-    const prises = livePrises(await loadPrises($, root), openTaskIds(tasks))
-    return mergeHoldRefusal({ prs, me, prises, otherOpen, gardienOpen, script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
+    // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
+    const prises = await loadPrises($, root)
+    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
   } catch {
     return undefined
   }

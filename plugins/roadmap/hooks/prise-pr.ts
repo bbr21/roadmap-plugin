@@ -121,12 +121,16 @@ export function prMergeNumbers(command: unknown): number[] {
 
 /**
  * Le refus d'un `gh pr merge` quand la PR n'est pas tenue par la session qui fusionne (#723), ou `undefined`.
- * `prises` est déjà filtrée par `livePrises`. Maestro sans gardien ouvert fusionne comme avant.
+ * `prises` est le fichier entier, sans `livePrises` (#773) : la prise d'une PR qui reprend le reste d'une tâche close
+ * compte encore. Sa propre prise passe, ligne close ou non ; celle de l'autre sur une ligne close (`openIds` ne la
+ * porte pas) est un reste, que le refus nomme avec la commande qui la reprend. Maestro sans gardien ouvert fusionne
+ * comme avant.
  */
 export function mergeHoldRefusal(o: {
   prs: readonly number[]
   me: HoldRole
   prises: Record<string, PrHold>
+  openIds: ReadonlySet<string>
   otherOpen: boolean
   gardienOpen: boolean
   script: string
@@ -139,6 +143,9 @@ export function mergeHoldRefusal(o: {
   for (const pr of o.prs) {
     const h = o.prises[String(pr)]
     if (h && h.par === o.me) continue
+    if (h && !o.openIds.has(h.id)) {
+      return `Refusé (#723) : la PR ${pr} est tenue par ${nameOf(other)} pour #${h.id} depuis ${h.depuis} (étape ${h.etape}), mais la ligne #${h.id} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+    }
     if (h && o.otherOpen) {
       const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
       return `Refusé (#723) : la PR ${pr} (#${h.id}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
