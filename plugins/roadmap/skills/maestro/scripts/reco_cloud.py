@@ -236,11 +236,10 @@ def mission_de_ligne(depot, ligne):
     mission sans branche, la ligne n'était jamais prise)."""
     valeur = (ligne["cles"].get("travail") or "").split(",")[0].strip()
     nature = nature_du_depot(depot)
-    if nature == "projet":
-        if valeur in ("code", "projet"):
-            return valeur == "projet"
-        return onboarding.detecter_travail(depot)[0] == "projet"
-    return onboarding.travail_de_ligne(nature, valeur or None) == "projet"
+    # #780 : la règle vit dans `travail_de_ligne`, la jumelle de `taskWork` ; la détection ne part que si la ligne
+    # d'un projet « projet » ne tranche pas.
+    return onboarding.travail_de_ligne(nature, valeur or None,
+                                       lambda: onboarding.detecter_travail(depot)[0]) == "projet"
 
 
 def nom_sans_axe(axe, nom):

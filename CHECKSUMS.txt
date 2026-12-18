@@ -1,8 +1,8 @@
-# roadmap 0.358.4 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.358.4) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-26d578b3cc75eedc95404dfeb2e3d7331abf885738e3c061516f946c9a874167  .claude-plugin/plugin.json
-920dfe00ab75d6c95781028d0e0886b57c915eacde31832e1ff3a6e5e9caf9d3  README.md
-2b2108d6d4975b1e62eaa1a5c4ba71746242f32d8ef4701c01b8aa02bd3ee724  SECURITE.md
+# roadmap 0.358.5 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.358.5) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+37a70a3878cf02c8bb440b8254646a7b6fe3e82ff55a6b4a96318958d2c9a8a2  .claude-plugin/plugin.json
+c1ecaae66cf54253dfc0e2a20d6d63b529d4b7e9d2fd2c4c8b1a40d83cb891b7  README.md
+64993d5afdb58362ca67ecff090ed2dd308b70eaba6f8678c04411605b66efc9  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -55,7 +55,7 @@ e7ff3f6c9dea4b2cc7fc63262a41ada4d0d45e57719ca4e781eee639c38dbe6b  skills/maestro
 ae15ee9dbf187aaf600d7041c2d0308ee1743a7cef5ac7748f537a5fc0d83f6d  skills/maestro/scripts/ordre_filles.py
 a77eb3f1e9022041160f201a263bcf44f8725c69d7540c0d29bb8b1b5423c27a  skills/maestro/scripts/prendre_cloud.py
 56753b7a69114381f59f8bb97b02f641004c393780164b60a7f496551683db6b  skills/maestro/scripts/prise_pr.py
-5c30e6d7b5f3a36343d187f42d319dfa045990a01a1ac60638f547a2df3b21ad  skills/maestro/scripts/reco_cloud.py
+2848f8910992a1986ffaf3ed39a45f07ceeb9841cbf28ad7fea1007fc13a420f  skills/maestro/scripts/reco_cloud.py
 5a2577f15a450457d62f755a96d0fd4538a8bdd87ff105a89394bce6552bc4e2  skills/maestro/scripts/repli_mac.py
 74d834a993b9ed2e1ff01c63caa36d991c14f54615cb10d1a97883a180116025  skills/maestro/scripts/serie_main.py
 85d39f9326776e83ab76ea74bc71228e0ed035bf2367e7b2badfcc8a00b63cd8  skills/maestro/scripts/suite_cloud.py
@@ -102,7 +102,7 @@ c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboard
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json
 7e70f250239a1e3b67925958fc3f9e613583534b00f9b5ca49f5b4fe93458a34  skills/onboarding/references/questions.md
 9d5f6dae849c65f5649d37214108ce1e7548cc4b83ed19e3b3db279dc70b0214  skills/onboarding/scripts/importer.py
-1bbd559104d6c96198b1d35971e73938f71e0e877fb9511c048c08cb86401cdb  skills/onboarding/scripts/onboarding.py
+9998b20d2e836992b117f60153aaccc8bc038354e45d57d23eb3ba3d60de97bd  skills/onboarding/scripts/onboarding.py
 177dd66917acd9c11e0b9f283ed1624e7b517272dd27f6ae7011e693107526a8  skills/onboarding/scripts/session_app.py
 bf1e05bfc2f992bce74acca8d9c8f42094e933bbf98a93f82fac55b61169ab52  skills/reglages-session/SKILL.md
 baca9d712adf547a3ab84d0604f06ee17090746146de6573e75cad12f47d6f6a  skills/roadmap-panel/SKILL.md

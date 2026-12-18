@@ -1097,14 +1097,23 @@ def nature_du_projet(dossier):
     return nature_de_reglages(_reglages_du_dossier(dossier), lambda: detecter_travail(dossier))
 
 
-def travail_de_ligne(nature, valeur_cle):
-    """Le travail d'une ligne (#508), jumelle de `taskWork` du panneau : `code` ou `projet` pour ces natures ;
-    hybride : `projet` si la valeur de la clé `travail` de la ligne (une valeur, ou la liste) est `projet`,
-    sinon `code`."""
-    if nature != "hybride":
-        return "projet" if nature == "projet" else "code"
+def travail_de_ligne(nature, valeur_cle, dossier=None):
+    """Le travail d'une ligne (#508), jumelle de `taskWork` du panneau. VALEUR_CLE : la clé `travail` de la ligne
+    (une valeur, ou la liste). DOSSIER : le travail détecté du dossier (`detecter_travail`), une valeur ou une
+    fonction sans argument, appelée seulement quand la ligne ne tranche pas.
+    « code » : `code`. « hybride » : `projet` si la clé vaut `projet`, sinon `code`. « projet » (#777, #780, la règle
+    de la carte de Maestro, `mission_de_ligne` de reco_cloud.py) : la clé `code` ou `projet` tranche, sinon le dossier
+    détecté (`code` donne du code, donc une carte à branche), sinon `projet`."""
     if isinstance(valeur_cle, (list, tuple)):
         valeur_cle = valeur_cle[0] if valeur_cle else None
+    if nature == "projet":
+        if valeur_cle in ("code", "projet"):
+            return valeur_cle
+        if callable(dossier):
+            dossier = dossier()
+        return "code" if dossier == "code" else "projet"
+    if nature != "hybride":
+        return "code"
     return "projet" if valeur_cle == "projet" else "code"
 
 

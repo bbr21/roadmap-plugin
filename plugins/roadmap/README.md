@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.358.5 (2026-12-18)** : onboarding : la jumelle Python de taskWork suit la clé de ligne puis le dossier pour un projet « projet » (#780)
 - **0.358.4 (2026-12-17)** : maestro : une tâche d'un projet « projet » suit son dossier, la clôture tardive part même sans Maestro ; mode ADHD : récap simple en fin de long message (#777, #778)
 - **0.358.3 (2026-12-17)** : tasks : références GitHub gardées au handoff, signal de clôture limité aux PR du projet (#775)
 - **0.358.2 (2026-12-17)** : maestro : la clôture d'une ligne prévient toujours la session cloud, la carte d'une tâche de code suit sa nature (#776)
