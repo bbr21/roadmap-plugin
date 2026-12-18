@@ -98,6 +98,8 @@ import {
   cloudWakes,
   goesToGardienEvent,
   mergedBranches,
+  closureAskPrs,
+  mergedTalkMaybe,
   mergeRepoPrs,
   readyPrs,
   relayPrompt,
@@ -8300,11 +8302,20 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const merged = due ? mergedBranches(tasks, read.prs) : []
     if (merged.length > 0) read = (await readOpenCloudPrs($, root, projectSettings(source), merged)) ?? read
     const { prs, main: repo } = read
-    const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+    // #776, #782 : les dernières fusions de chaque dépôt, lues une fois par tour : le filet de clôture, et la PR fusionnée
+    // qui demande la clôture d'une ligne jamais prise (cas #738 d'adBricks), que `mergedBranches` ne lit pas.
+    // Elles ne se lisent que pour une close récente ou une PR fusionnée remuée depuis 12 h (`mergedTalkMaybe`, sur la liste
+    // légère gardée 60 s) : sinon la lecture des PR reste à une par minute.
+    const recentMerged =
+      due && (closed.length > 0 || mergedTalkMaybe(tasks, await readCloudPrs($, root, projectSettings(source).depot), now))
+        ? await readRecentMergedPrs($, root, projectSettings(source))
+        : []
+    const wakePrs = withClosureAsks(prs, recentMerged)
+    const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     let events: WakeEvent[] = []
     let onSent: (() => Promise<void>) | undefined
     if (due) {
-      const woke = cloudWakes(tasks, prs, state.seen, now, held)
+      const woke = cloudWakes(tasks, wakePrs, state.seen, now, held)
       events = woke.events
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
@@ -8318,7 +8329,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // qui y parle encore le lit, sinon elle redit sa question chaque heure (#740 d'adBricks).
       // Leur PR fusionnée se cherche dans les dernières fusions de chaque dépôt, lues à part (une lecture par dépôt,
       // jamais une par close) : elles ne nourrissent que ce filet, pas le rattachement des lignes ouvertes.
-      await postClosedSignals($, root, source, closed, prs, repo, now)
+      await postClosedSignals($, closed, prs, recentMerged, repo, now)
       // #759 : chez Maestro, un gardien ouvert reçoit par message ses réveils (prête, PR fusionnée à clore) sans attendre
       // un tour de Maestro, qui peut être dans un formulaire : remis, ils sont vus tout de suite ; refusé ou retenu, ils
       // restent dans le réveil de Maestro.
@@ -8507,10 +8518,14 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     // #763 : comme le réveil (#759), une ligne cloud prise sans PR ouverte fait lire aussi les PR fusionnées.
     const merged = mergedBranches(tasks, prs)
     if (merged.length > 0) prs = (await readOpenCloudPrs($, root, projectSettings(source), merged))?.prs ?? prs
-    await postClosedSignals($, root, source, closed, prs, read.main, now)
+    // #782 : les dernières fusions, lues une fois et seulement pour une close récente (le coût du relais d'avant, #716) :
+    // le filet de clôture, et la PR fusionnée qui demande une clôture ; une ouverte qui la demande est déjà dans `prs`.
+    const recentMerged = closed.length > 0 ? await readRecentMergedPrs($, root, projectSettings(source)) : []
+    await postClosedSignals($, closed, prs, recentMerged, read.main, now)
     if (targets.length === 0 || !maestro) return
-    const held = cloudWakeAdopts(tasks, prs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
-    const woke = cloudWakes(tasks, prs, before.seen, now, held)
+    const wakePrs = withClosureAsks(prs, recentMerged)
+    const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+    const woke = cloudWakes(tasks, wakePrs, before.seen, now, held)
     if (!(await mine())) return
     if (woke.events.length > 0) {
       let told = false
@@ -10148,9 +10163,8 @@ async function readOpenCloudPrs($: EngineInterface, root: string, settings: { de
  * que ce filet, pas le rattachement des lignes ouvertes. #777 : le réveil de Maestro et le relais d'une autre session
  * (`checkCloudRelay`) passent par lui ; un signal posté se relit sur la PR, et `closedSignalsDue` ne le redonne pas.
  */
-async function postClosedSignals($: EngineInterface, root: string, source: Source, closed: readonly ClosedTask[], prs: readonly unknown[], repo: string | undefined, now: number): Promise<void> {
+async function postClosedSignals($: EngineInterface, closed: readonly ClosedTask[], prs: readonly unknown[], recentMerged: readonly unknown[], repo: string | undefined, now: number): Promise<void> {
   if (closed.length === 0) return
-  const recentMerged = await readRecentMergedPrs($, root, projectSettings(source))
   for (const c of closedSignalsDue(closed, [...prs, ...recentMerged], now)) {
     const target = c.repo ?? repo
     if (!target) continue
@@ -10160,6 +10174,18 @@ async function postClosedSignals($: EngineInterface, root: string, source: Sourc
       // un envoi raté : le regard suivant réessaie
     }
   }
+}
+
+/** La clé d'une PR lue (#782) : son dépôt s'il est secondaire, et son numéro ; pour ne pas compter deux fois une PR. */
+function cloudPrKey(p: unknown): string {
+  const o = (p && typeof p === 'object' ? p : {}) as { repo?: unknown; number?: unknown }
+  return `${typeof o.repo === 'string' ? o.repo : ''}#${String(o.number)}`
+}
+
+/** #782 : les PR lues, plus les fusionnées récentes qui demandent la clôture d'une ligne (`closureAskPrs`), sans doublon. */
+function withClosureAsks(prs: readonly unknown[], recentMerged: readonly unknown[]): unknown[] {
+  const known = new Set(prs.map(cloudPrKey))
+  return [...prs, ...closureAskPrs(recentMerged).filter(p => !known.has(cloudPrKey(p)))]
 }
 
 /** #776 : les 30 dernières PR fusionnées de chaque dépôt suivi, en une liste (`mergeRepoPrs`) ; illisible : aucune. */

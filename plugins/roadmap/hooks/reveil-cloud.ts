@@ -8,7 +8,7 @@
 // à 2 h, 4 h, 8 h… tant que la ligne est ouverte ; un mot de Maestro ou du gardien repousse le rappel sans l'éteindre.
 
 import { holdNote, resumeHead, type PrHold } from './prise-pr'
-import { cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, type Task } from './parse'
+import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, type Task } from './parse'
 
 /** La clé du store où vit l'état du réveil, par racine de projet. */
 export const CLOUD_WAKE_KEY = 'cloud-wake'
@@ -194,9 +194,83 @@ type RawPr = {
 
 type WakeTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label'>
 
-/** Une PR « #N » rattacherait-elle une tâche ouverte non prise ? `register.tsx` ne lit alors l'index des sessions du Mac (`held`) que dans ce cas. */
+/** Une PR « #N » (ou qui demande la clôture d'une ligne, #782) rattacherait-elle une tâche ouverte non prise ? `register.tsx` ne lit alors l'index des sessions du Mac (`held`) que dans ce cas. */
 export function cloudWakeAdopts(tasks: readonly WakeTask[], prs: unknown, now: number): boolean {
-  return cloudAdopted(tasks.filter(t => !t.done) as Task[], prs, now).size > 0
+  if (cloudAdopted(tasks.filter(t => !t.done) as Task[], prs, now).size > 0) return true
+  const list = prList(prs)
+  return !!list && closureAsks(tasks, list, now, new Set()).size > 0
+}
+
+/**
+ * #782 (cas #738 d'adBricks, 2026-12-17) : le numéro de la ligne dont un commentaire demande la clôture, « attend une
+ * réponse : clôture de la ligne #N » (la forme que donne le brief, #761). Il faut le mot « attend une réponse »
+ * (`wakeWordOf`) et la demande sur la première ligne du commentaire, sans accents ni majuscules ; « #N » sans chiffres
+ * (le gabarit) ne compte pas. `undefined` sinon. Jumelle de `id_cloture_demandee` de suivi_cloud.py.
+ */
+export function closureAskId(body: unknown): string | undefined {
+  if (wakeWordOf(body) !== 'waiting') return undefined
+  return /(?:^|[^a-z])cloture de la ligne #([1-9]\d*)(?!\d)/.exec(plain(headLine(body)))?.[1]
+}
+
+/**
+ * #782 : les tâches ouvertes non prises (sans `branche:`, ni tenues par une session du Mac) dont une PR demande la
+ * clôture par le dernier commentaire de son auteur hors Maestro (`closureAskId`), quels que soient son titre et sa
+ * branche (la PR 1003 d'adBricks, titrée « #667 · … », demandait la clôture de #738, jamais prise). Mêmes exclusions
+ * que `cloudAdopted` (fork, branche qu'une ligne porte déjà) ; ouverte, ou demande de 7 jours au plus. L'ouverte
+ * l'emporte, sinon la demande la plus récente. Rend, par id, la branche de la PR.
+ */
+function closureAsks(tasks: readonly WakeTask[], list: readonly RawPr[], now: number, held: ReadonlySet<string>): Map<string, string> {
+  const taken = new Set(tasks.flatMap(t => (t.branche ? [t.branche] : [])))
+  const free = new Set(tasks.flatMap(t => (!t.done && t.id !== undefined && !t.branche && !held.has(t.id) ? [t.id] : [])))
+  const best = new Map<string, { head: string; rank: readonly [number, number] }>()
+  for (const p of list) {
+    if (!p || typeof p !== 'object' || p.isCrossRepository === true || typeof p.number !== 'number') continue
+    const head = p.headRefName
+    if (typeof head !== 'string' || head === '' || taken.has(head)) continue
+    const own = ownCommentOf(p as RawPr & { number: number })
+    const id = own ? closureAskId(own.last.body) : undefined
+    if (!own || id === undefined || !free.has(id)) continue
+    const open = p.state === 'OPEN'
+    const at = Date.parse(own.at)
+    if (!open && !(Number.isFinite(at) && now - at <= CLOUD_ADOPT_MS)) continue
+    const rank = [open ? 1 : 0, Number.isFinite(at) ? at : -Infinity] as const
+    const prev = best.get(id)
+    if (!prev || rank[0] > prev.rank[0] || (rank[0] === prev.rank[0] && rank[1] > prev.rank[1])) best.set(id, { head, rank })
+  }
+  return new Map([...best].map(([id, b]) => [id, b.head]))
+}
+
+/**
+ * #782 : la garde légère du réveil, sur la liste des PR que tient le panneau (`readCloudPrs`, sans commentaires, gardée
+ * 60 s) : une PR fusionnée (hors fork), remuée depuis moins de 12 h (`updatedAt`, qu'un commentaire avance), sur une
+ * branche qu'aucune ligne ne porte, peut demander la clôture d'une ligne jamais prise. Sinon les dernières fusions ne
+ * se lisent que pour le filet de clôture (#776) : la lecture des PR reste à une par minute.
+ */
+export function mergedTalkMaybe(tasks: readonly WakeTask[], prs: unknown, now: number): boolean {
+  const taken = new Set(tasks.flatMap(t => (t.branche ? [t.branche] : [])))
+  return (prList(prs) ?? []).some(
+    p =>
+      !!p &&
+      typeof p === 'object' &&
+      p.state === 'MERGED' &&
+      p.isCrossRepository !== true &&
+      typeof p.headRefName === 'string' &&
+      !taken.has(p.headRefName) &&
+      now - Date.parse(String((p as { updatedAt?: unknown }).updatedAt ?? '')) < CLOUD_WAKE_FRESH_MS,
+  )
+}
+
+/**
+ * #782 : parmi des PR (les dernières fusionnées du dépôt, `readRecentMergedPrs`), celles dont le dernier commentaire de
+ * l'auteur demande la clôture d'une ligne : le réveil les ajoute à sa lecture, une PR fusionnée n'y étant lue que pour
+ * une ligne déjà prise (`mergedBranches`). Illisible : aucune.
+ */
+export function closureAskPrs(prs: unknown): unknown[] {
+  return (prList(prs) ?? []).filter(p => {
+    if (!p || typeof p !== 'object' || typeof p.number !== 'number') return false
+    const own = ownCommentOf(p as RawPr & { number: number })
+    return own !== undefined && closureAskId(own.last.body) !== undefined
+  })
 }
 
 type OwnComment = { author?: { login?: unknown }; body?: unknown; createdAt?: unknown }
@@ -248,6 +322,8 @@ function prText(pr: number, repo?: string): string {
 /** Les tâches avec leur rattachement par le titre ou la branche (`cloudAdopted`) : celles-là prennent `lieu:cloud` et la branche de leur PR. */
 function attachedTasks(tasks: readonly WakeTask[], list: unknown[], now: number, held: ReadonlySet<string>): WakeTask[] {
   const adopted = cloudAdopted(tasks.filter(t => !t.done) as Task[], list, now, held)
+  // #782 : la PR qui demande la clôture d'une ligne s'y rattache aussi ; le titre ou la branche l'emportent.
+  for (const [id, head] of closureAsks(tasks, list as RawPr[], now, held)) if (!adopted.has(id)) adopted.set(id, head)
   return tasks.map(t => (t.id !== undefined && adopted.has(t.id) ? { ...t, lieu: 'cloud' as const, branche: adopted.get(t.id) } : t))
 }
 
@@ -612,7 +688,7 @@ function closedBranchOf(t: ClosedTask): string {
   return t.branche || cloudBranchOf(t as Task)
 }
 
-/** La PR d'une close (#776), hors fork, ouverte ou fusionnée : sa branche écrite, celle du brief, ou le « #N » du titre. */
+/** La PR d'une close (#776), hors fork, ouverte ou fusionnée : sa branche écrite, celle du brief, le « #N » du titre ou, #782, la clôture de cette ligne demandée par son dernier commentaire. */
 function isClosedPr(t: ClosedTask, p: RawPr & { title?: unknown }): boolean {
   return (
     !!p &&
@@ -620,7 +696,7 @@ function isClosedPr(t: ClosedTask, p: RawPr & { title?: unknown }): boolean {
     typeof p.number === 'number' &&
     !p.isCrossRepository &&
     (p.state === 'OPEN' || p.state === 'MERGED') &&
-    (p.headRefName === t.branche || p.headRefName === closedBranchOf(t) || cloudTitleId(p.title) === t.id)
+    (p.headRefName === t.branche || p.headRefName === closedBranchOf(t) || cloudTitleId(p.title) === t.id || closureAskId(ownCommentOf(p as RawPr & { number: number })?.last.body) === t.id)
   )
 }
 

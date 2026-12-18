@@ -2050,6 +2050,7 @@ class _Tenue(audit._Preparation):
         self.sections = ctx.get("sections") or []
         self.notes = []
         self.signaux = []  # #588 : les signaux de clôture à poster sur les PR après l'écriture
+        self.conclusions = []  # #779 : la conclusion très simple de chaque clôture, que Maestro dit
         self.tenue = {"ajoutees": [], "completees": [], "redatees": [], "cochees": [], "abandonnees": [],
                       "en_pause": [], "suites": [], "prises_levees": []}
         # Le compte rendu (#232) : une entrée par tâche ajoutée, une par changement d'une tâche ; les
@@ -2451,6 +2452,15 @@ class _Tenue(audit._Preparation):
             signal["ignore"] = ignore  # #775 : dépôt étranger au projet
         self.signaux.append(signal)
 
+    def noter_conclusion(self, t, op, date):
+        """#779 : la conclusion très simple de cette clôture, au format du récap simple (#778). La session de la tâche
+        s'archive seule (#669, #769) et se tait souvent après la clôture : sa conclusion vit chez Maestro, qui la dit."""
+        signal = self.signaux[-1] if self.signaux and self.signaux[-1].get("id") == t.id else {}
+        version = (signal.get("texte") or "").partition("version ")[2] or audit._propre(op.get("version"))
+        self.conclusions.append({"id": t.id, "nom": t.get("nom") or _court(t.libelle), "date": str(date)[:10],
+                                 "version": version or None, "pr": signal.get("pr"),
+                                 "essai": audit._propre(op.get("check")) or None})
+
     def poser_livre(self, t, op, date, preuve, quoi):
         """#692 : `done` avec `version` sur une ligne tenue (`qui:` et `branche:`, qu'update ne touche pas) ajoute
         `X.Y.Z@AAAA-MM-JJ[#PR]` à son `livré:`, comme `add_delivery` de release.py ; une version déjà notée reste seule.
@@ -2547,6 +2557,7 @@ class _Tenue(audit._Preparation):
         self.poser_livre(t, op, date, preuve, quoi)
         self.fermer_tache(t, date, "", "Faite : %s" % preuve, bilan=bilan, extra=self.etiquette_verifiee(t, op, quoi))
         self.noter_signal(t, op, date, preuve)
+        self.noter_conclusion(t, op, date)
         self.tenue["cochees"].append(t.id)
         self.changer(t, "cochée le %s : %s" % (_jj_mm(date), preuve))
         p = _sans_parent(t)
@@ -2893,7 +2904,7 @@ def preparer(ctx, props, maintenant=None):
         fichiers[chemin_bilans] = bilans
     fichiers = {p: t for p, t in fichiers.items() if audit._lire_fichier(p) != t}
     bilan = dict(prep.tenue, ids_crees=prep.bilan["ids_crees"], notes=prep.notes, comptes=prep.bilan.get("comptes"),
-                 questions=du_lot, versees=versees, signaux=[dict(x, etat="a_poster") for x in prep.signaux],
+                 questions=du_lot, versees=versees, signaux=[dict(x, etat="a_poster") for x in prep.signaux], conclusions=list(prep.conclusions),
                  compte_rendu=dict(prep.compte, grain=grain_de(ctx)["message"]) if grain_de(ctx)["erreurs"]
                  else prep.compte, jour=prep.jour,
                  lignes={os.path.basename(p): audit.lignes_changees(audit._lire_fichier(p), t) for p, t in fichiers.items()})
@@ -2984,6 +2995,26 @@ def _lignes_signaux(signaux):
     return lignes
 
 
+def _lignes_conclusions(conclusions, ecrit):
+    """#779 : la conclusion très simple de chaque ligne close, au format du récap simple (#778) : une réponse en gras,
+    trois puces de mots, une phrase de ce qui reste. Maestro la dit, la dernière chose de son message, en remplaçant
+    les deux premières puces par ce que la tâche change, en mots de tous les jours (le compte rendu de sa session)."""
+    lignes = []
+    for c in conclusions:
+        etat = "c'est livré en %s" % c["version"] if c.get("version") else "c'est fait"
+        pr = ", sa PR %s fusionnée" % c["pr"] if c.get("pr") else ""
+        reste = "Il reste à essayer : %s." % _plat(c["essai"]).rstrip(".") if c.get("essai") else "Rien ne reste à faire."
+        lignes += ["", "Conclusion à dire%s (#779), en récap simple, la dernière chose de ton message (la session de #%s "
+                       "s'archive seule) ; remplace les deux premières puces par ce que la tâche change, en mots de tous "
+                       "les jours :" % ("" if ecrit else " à l'écriture", c["id"]),
+                   "**#%s · %s : %s.**" % (c["id"], _plat(c["nom"]), etat),
+                   "- <ce que la tâche change, en mots de tous les jours>",
+                   "- <ce que ça change pour la personne>",
+                   "- La ligne est close le %s%s." % (_jj_mm(c["date"]), pr),
+                   reste]
+    return lignes
+
+
 def _plat(texte):
     return str(texte).replace("\n", " ")
 
@@ -3040,6 +3071,8 @@ def afficher(bilan, decl, en_json=False):
     else:
         print("Essai à blanc : rien n'est écrit. Relance avec --apply pour écrire.")
     for ligne in _lignes_signaux(bilan.get("signaux") or []):
+        print(ligne)
+    for ligne in _lignes_conclusions(bilan.get("conclusions") or [], bilan["ecrit"]):
         print(ligne)
     if bilan.get("questions"):
         print()

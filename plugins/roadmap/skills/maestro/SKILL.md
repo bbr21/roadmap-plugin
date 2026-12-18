@@ -1088,6 +1088,15 @@ The merge itself:
   journal (#460, `ROADMAP-bilans.csv` of Roadmap once `tools/ranger_bilans.py --apply` ran) the
   bilan is required with its `type` (`code`, `doc`, `rendu`, `sans-code`), the cause from the closed
   list of the `tasks` skill (never « autre »); `lieu` comes from the line's `lieu:cloud`.
+- **The closing's simple conclusion** (#779, the person's decision of 2026-12-17): the task's session archives on
+  its own (#669, #769) and is often silent after the closing (2026-12-17: 64 of 171 closed tasks had their
+  conclusion in their session; seven cloud sessions archived without one), so its conclusion lives here. For each
+  closed line, the `tasks.py write --apply` output prints « Conclusion à dire (#779) »: a bold answer, three
+  bullets, one sentence of what is left, the format of the simple recap (#778). Say it in the same turn, the last
+  thing of your message (one per closed line, in the order of the closings): keep the bold answer, the third
+  bullet and the last sentence as printed, and replace the first two bullets by what the task changes and what it
+  changes for the person, in everyday words, taken from the session's last report. No table, no ids beyond the
+  « #N » of the answer. Nothing else repeats it: the session, if it still speaks, writes its own.
 - **What is left after the merge has its own line** (#772, the person's decision of 2026-12-15, « que ce blocage
   n'arrive plus »): a line never stays open for a leftover of its merged PR. In the turn that merges, close it: `done`
   when nothing is left, else `handoff` with `missing`, which closes it and opens the leftover's line in the same write;

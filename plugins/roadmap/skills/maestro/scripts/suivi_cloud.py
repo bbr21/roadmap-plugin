@@ -26,6 +26,10 @@ la PR ou mot du compte rendu, contrôles rouges ou en cours exceptés) dont le d
 porte `pret_depuis` (la date ISO de ce commentaire, None sinon) et le texte dit « prête depuis 3 h » (heures sous
 48 h, puis « depuis 2 j ») ; le « maintenant » s'injecte (`suivre(maintenant=)`, `ligne_texte(t, maintenant)`).
 
+#782 (cas #738 d'adBricks, 2026-12-17) : une PR dont le dernier compte rendu de son auteur dit « attend une réponse :
+clôture de la ligne #N » rattache la tâche N ouverte et non prise, quels que soient son titre et sa branche
+(`id_cloture_demandee`) ; ouverte, ou demande de 7 jours au plus. La PR 1003, titrée « #667 · … », a attendu 24 h.
+
 #678 (sommeil d'une session qui attend) : une PR « attend une réponse » depuis plus d'une heure se dit « en sommeil
 possible (point de reprise : oui) » ou « … : non) » ; le JSON porte `sommeil: True` et `reprise` (le bloc
 `**Point de reprise**` du compte rendu, lu par `point_de_reprise`, s'y trouve ou non).
@@ -93,7 +97,8 @@ TITRE_ID_FIN = re.compile(r"\(id:([1-9]\d*)\)\s*$")
 LIGNE_ETAT = re.compile(r"^#\d+\s+(prete a fusionner|bloquee|attend une reponse)\s*,\s*pr\s+\d+$")
 MOTS_ETAT = {"prete a fusionner": "prête", "bloquee": "bloquée", "attend une reponse": "attend une réponse"}
 PRETE_APRES_S = 2 * 3600  # une prête plus vieille que ça dit son âge (#621)
-CHAMPS_TITRES = "headRefName,title,state,createdAt,isCrossRepository"
+# #782 : `comments` et `author` pour la clôture qu'une PR demande (`id_cloture_demandee`).
+CHAMPS_TITRES = "headRefName,title,state,createdAt,isCrossRepository,number,comments,author"
 CHAMPS_OUVERTES = "number,url,title,headRefName,state,isDraft,createdAt,comments,author,isCrossRepository"
 ADOPTION_S = 7 * 24 * 3600
 SOMMEIL_APRES = 3600  # une PR « attend une réponse » depuis plus d'une heure peut s'endormir (#678)
@@ -178,7 +183,8 @@ def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
     nom, branche de la PR. Pas une PR d'un fork, ni celle d'une branche qu'une ligne porte déjà ; l'ouverte l'emporte, sinon
     la plus récente ; une close de plus de 7 jours ne rattache plus. `tenues` : les numéros des tâches qu'une session
     du Mac porte (`tenues_mac`), qu'aucune PR ne rattache (#573 : les correctifs de #510, ouverts par sa session du Mac
-    archivée, la listaient en session cloud). Même règle que `cloudAdopted` du panneau."""
+    archivée, la listaient en session cloud). #782 : ou par la clôture que demande son dernier compte rendu
+    (`id_cloture_demandee`). Même règle que `cloudAdopted` du panneau, et `closureAsks` de reveil-cloud.ts."""
     libres, prises, par_branche = {}, set(), {}
     for brut in texte_roadmap.splitlines():
         ligne = lire_ligne(brut)
@@ -197,22 +203,35 @@ def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
         if ident not in tenues:
             libres[ident] = c.get("nom") or ligne["libelle"]
             par_branche.setdefault(branche_cloud(libres[ident], ident), ident)
-    meilleure = {}
+    meilleure, demandees = {}, {}
     for p in prs if isinstance(prs, list) else []:
         if not isinstance(p, dict) or p.get("isCrossRepository"):
             continue
-        ident, tete = titre_id(p.get("title")), p.get("headRefName")
+        tete = p.get("headRefName")
+        ouverte = p.get("state") == "OPEN"
+        # #782 : la PR dont le dernier compte rendu demande la clôture d'une ligne libre s'y rattache, quels que soient son
+        # titre et sa branche (PR 1003 d'adBricks, titrée #667, pour #738) ; ouverte, ou demande de 7 jours au plus.
+        comptes = _comptes_rendus(p)
+        demande = id_cloture_demandee(comptes[-1].get("body")) if comptes else None
+        if demande in libres and isinstance(tete, str) and tete and tete not in prises:
+            quand = _date(comptes[-1].get("createdAt"))
+            if ouverte or (quand is not None and maintenant - quand <= ADOPTION_S):
+                rang = (1 if ouverte else 0, quand if quand is not None else float("-inf"))
+                if demande not in demandees or rang > demandees[demande][0]:
+                    demandees[demande] = (rang, tete)
+        ident = titre_id(p.get("title"))
         if ident not in libres and isinstance(tete, str):
             ident = par_branche.get(tete)
         if ident not in libres or not isinstance(tete, str) or not tete or tete in prises:
             continue
         quand = _date(p.get("createdAt"))
-        ouverte = p.get("state") == "OPEN"
         if not ouverte and (quand is None or maintenant - quand > ADOPTION_S):
             continue
         rang = (1 if ouverte else 0, quand if quand is not None else float("-inf"))
         if ident not in meilleure or rang > meilleure[ident][0]:
             meilleure[ident] = (rang, tete)
+    for ident, choix in demandees.items():  # le titre ou la branche l'emportent
+        meilleure.setdefault(ident, choix)
     return [{"id": i, "nom": libres[i], "branche": meilleure[i][1], "rattachee": True} for i in sorted(meilleure)]
 
 
@@ -293,6 +312,20 @@ def mot_du_compte_rendu(corps):
         if m:
             trouve = MOTS_ETAT[m.group(1)]
     return trouve
+
+
+CLOTURE_DEMANDEE = re.compile(r"(?:^|[^a-z])cloture de la ligne #([1-9]\d*)(?!\d)")
+
+
+def id_cloture_demandee(corps):
+    """#782 (cas #738 d'adBricks, 2026-12-17) : le numéro de la ligne dont un commentaire demande la clôture, « attend une
+    réponse : clôture de la ligne #N » (la forme que donne le brief, #761). Il faut le mot « attend une réponse »
+    (`mot_du_compte_rendu`) et la demande sur la première ligne, sans accents ni majuscules ; « #N » sans chiffres (le
+    gabarit) ne compte pas. None sinon. Jumelle de `closureAskId` de hooks/reveil-cloud.ts."""
+    if mot_du_compte_rendu(corps) != "attend une réponse":
+        return None
+    m = CLOTURE_DEMANDEE.search(_tete(corps))
+    return int(m.group(1)) if m else None
 
 
 def point_de_reprise(corps):

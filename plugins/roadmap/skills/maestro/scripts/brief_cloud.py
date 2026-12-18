@@ -295,8 +295,10 @@ REGLE_CLOTURE = (
     "… » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (`subscribe_pr_activity`, qui accepte une PR "
     "fusionnée), puis pose un rappel `send_later` de 15 min nommé « #%s · clôture ». À chaque rappel, relis les "
     "commentaires de ta PR (`gh api repos/<dépôt>/issues/<PR>/comments`) : le commentaire de clôture trouvé, fais "
-    "la fin (conclusion, dernier commentaire, puis `archive_session` sur toi-même ; docs/session-cloud.md, « La fin "
-    "d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
+    "la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel `send_later` d'une "
+    "minute nommé « #%s · archivage », puis ta conclusion, la dernière chose du tour, après ton dernier outil (un "
+    "texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour "
+    "suivant, `archive_session` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
     "dernier commentaire et arrête-toi."
     " Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression "
     "demande un clic à la personne et retient ta session ; un rappel encore posé se laisse."
@@ -304,7 +306,7 @@ REGLE_CLOTURE = (
 
 
 def regle_cloture(ident):
-    return REGLE_CLOTURE % ident
+    return REGLE_CLOTURE % (ident, ident)
 
 
 # #693, #720 : la PR est la voie vers Maestro, la seule qui arrive toujours : une demande d'action s'écrit en commentaire
