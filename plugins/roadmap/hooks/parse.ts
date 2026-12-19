@@ -3852,6 +3852,34 @@ export function lotPills(task: Task, me: readonly string[]): Pill[] {
   return pills
 }
 
+/** Sans tour en cours depuis ce temps, la session d'une task à lots est arrêtée : elle a manqué son réveil horaire (posé à la 17e minute, #774 lot B2). */
+export const RESUME_LOTS_MS = 70 * 60_000
+
+/**
+ * La task à lots dont la session s'est arrêtée (#774, lot B2), ou `undefined`. Ouverte, avec des lots à faire, pas
+ * `lieu:cloud` (une session cloud se suit par sa PR), et : sa session suivie est ouverte, sans tour en cours et sans
+ * activité depuis `RESUME_LOTS_MS` ; ou la ligne est tenue (`branche:` ou `qui:`) sans aucune session suivie. Une session
+ * qui tourne, ou dont l'état est inconnu, n'est jamais arrêtée. `since` : l'instant de sa dernière activité (absent
+ * quand la session a disparu) ; `letter` : `ficheLetter` (le premier lot pas fait de la fiche), sinon la lettre du compte.
+ */
+export function stoppedLotsTask(
+  task: Task,
+  session: { running?: boolean | undefined; lastActivity?: number | undefined } | undefined,
+  now: number,
+  ficheLetter?: string | undefined,
+): { since?: number; letter: string } | undefined {
+  if (task.done || !task.lots || task.lots.done >= task.lots.total || task.lieu === 'cloud') return undefined
+  const letter = ficheLetter ?? String.fromCharCode(65 + task.lots.done)
+  if (session === undefined) return task.branche !== undefined || task.qui !== undefined ? { letter } : undefined
+  if (session.running !== false || session.lastActivity === undefined || now - session.lastActivity < RESUME_LOTS_MS) return undefined
+  return { since: session.lastActivity, letter }
+}
+
+/** Le message de reprise d'une task à lots arrêtée (#774, lot B2) : envoyé à sa session, ou ajouté au brief d'une neuve. */
+export function resumeLotsText(task: Task, letter: string): string {
+  return `Reprends ${task.id ? `#${task.id} ` : ''}au lot ${letter} : relis le plan (spec:) et la fiche « Lots », repars au premier lot pas fait, rien ne se refait.`
+}
+
 /** Les pastilles d'une ligne de la vue liste : sans le tiers attendu (#145, la liste était trop chargée) ; la fiche le garde. */
 export function listPills(task: Task, today: string, me: readonly string[]): Pill[] {
   return rowPills(task, today, me).filter(p => p.kind !== 'wait' && p.kind !== 'waitAging' && p.kind !== 'waitOld')

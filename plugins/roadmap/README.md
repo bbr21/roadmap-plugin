@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.361.0 (2026-12-18)** : maestro : une task à lots arrêtée dit « arrêtée » et propose « Reprendre », sur sa ligne et dans sa fiche (#774, lot B2)
 - **0.360.0 (2026-12-18)** : maestro : un thème n'a plus de bouton de lancement et les textes disent thème et task (#774, lot C) ; publication plus rapide, tests Python en parallèle (#789)
 - **0.359.0 (2026-12-18)** : maestro : les tasks à lots, clé lots:, lot-done, pastilles du panneau, consigne au brief, session épinglée et close au dernier lot (#774)
 - **0.358.6 (2026-12-18)** : tasks : chaque clôture imprime la conclusion simple que Maestro dit, la fin d'une session cloud se fait en deux tours ; maestro : une PR qui demande la clôture d'une ligne s'y relie malgré son titre (#779, #782)

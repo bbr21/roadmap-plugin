@@ -654,6 +654,7 @@ import {
   cadrageSaid,
   BAND_HIDDEN_KEY,
   bandTab,
+  resumeLotsText,
 } from './parse'
 import type {
   Account,
@@ -5123,6 +5124,10 @@ let sessionMatches = new Map<string, LiveEntry>()
 export const runningBySession = new Map<string, boolean>()
 /** La dernière activité de chaque session listée (ms) : depuis quand une session qui ne tourne pas attend Bertrand. */
 const lastActivityBySession = new Map<string, number>()
+/** La dernière activité de la session (ms), lue de la dernière liste ; absente si elle n'y était pas (#774, lot B2). */
+export function lastActivityOf(sessionId: string): number | undefined {
+  return lastActivityBySession.get(sessionId)
+}
 /** La session qui a lancé chaque session listée (`startedBy`) : Maestro ne compte que les siennes (#121). */
 const startedBySession = new Map<string, string>()
 /** Les sessions ouvertes (non archivées) de la dernière relecture : le parent d'une session suivie est-il encore là (#121) ? */
@@ -8648,8 +8653,29 @@ export function setLaunchExtra(v: typeof launchExtra): typeof launchExtra {
   return (launchExtra = v)
 }
 
-export async function launchSession($: EngineInterface, source: Source, task: Task, shortTitle: string, extra = '', kind = '', routineClosed = false): Promise<void> {
-  await launchTask($, source, task, shortTitle, 'mac', extra, kind, routineClosed)
+export async function launchSession($: EngineInterface, source: Source, task: Task, shortTitle: string, extra = '', kind = '', routineClosed = false, resumeLots = false): Promise<void> {
+  await launchTask($, source, task, shortTitle, 'mac', extra, kind, routineClosed, resumeLots)
+}
+
+/**
+ * « Reprendre » une task à lots arrêtée (#774, lot B2). Sa session existe : elle reçoit `resumeLotsText` (suivi comme
+ * tout envoi du panneau, #718) puis s'ouvre ; un envoi refusé le dit dans la note du panneau et n'ouvre rien. Elle a
+ * disparu : une session neuve part comme au ▶, ce texte en plus dans son brief.
+ */
+export async function resumeLotsTask($: EngineInterface, source: Source, task: Task, shortTitle: string, session: LiveEntry | undefined, letter: string): Promise<void> {
+  const text = resumeLotsText(task, letter)
+  if (session?.sessionId === undefined) return await launchSession($, source, task, shortTitle, text, '', false, true)
+  try {
+    const ran = await sendTracked($, session.sessionId, text)
+    if (ran.deny !== undefined || ran.isError) {
+      await setView($, () => ({ launchNote: `Reprise impossible : ${(ran.deny ?? ran.text ?? 'message refusé').replace(/\s+/g, ' ').trim()}` }))
+      return
+    }
+  } catch (error) {
+    await setView($, () => ({ launchNote: `Reprise impossible : ${error instanceof Error ? error.message : String(error)}` }))
+    return
+  }
+  await openSession($, session)
 }
 
 /**
@@ -8659,7 +8685,7 @@ export async function launchSession($: EngineInterface, source: Source, task: Ta
  * carte posée dans son délai, le repli par Claude (#248, #512, #515), « Nothing was proposed » sous Remote Control
  * (#452), puis la suite de la pose. La couche (`launchLayer`) ne choisit que la carte, son repli et cette suite.
  */
-async function launchTask($: EngineInterface, source: Source, task: Task, shortTitle: string, target: Sessions, extra = '', kind = '', routineClosed = false): Promise<void> {
+async function launchTask($: EngineInterface, source: Source, task: Task, shortTitle: string, target: Sessions, extra = '', kind = '', routineClosed = false, resumeLots = false): Promise<void> {
   // `check` : le bouton « Vérifier », une session qui contrôle la tâche sans la faire.
   const key = taskKey(task)
   const layerKind = launchLayer(source, task, target)
@@ -8676,7 +8702,9 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
     const brief = { ...(await briefOf($, source, task, shortTitle, extra, kind, routineClosed)), launch, travail: taskWork(source, task) }
     // #263 : le titre vient de la ligne, mais une session ouverte (endormie, le ▶ revenu) peut déjà porter son #N.
     // #760 : en cloud, la branche que nommera le brief : la ligne déjà prise par elle ne refuse pas sa carte.
-    const titleRefused = await launchRefusal($, { title: brief.title, ...(layerKind === 'cloud' ? { branch: cloudBranchOf(task) } : {}) })
+    // #774 (lot B2) : « Reprendre » une task à lots dont la session a disparu relance la branche qui tient déjà la ligne : #760 ne la refuse pas.
+    const refusalBranch = layerKind === 'cloud' ? cloudBranchOf(task) : resumeLots ? task.branche : undefined
+    const titleRefused = await launchRefusal($, { title: brief.title, ...(refusalBranch !== undefined ? { branch: refusalBranch } : {}) })
     if (titleRefused !== undefined) return void (await fail(titleRefused))
     // #324 : chez Maestro, plus de place ou le Mac chargé, la tâche entre dans la file ; la relève rejouera ce ▶.
     const dose = kind === 'routine' ? {} : await doseLaunch($, task.id, { title: brief.title, launch: { shortTitle, ...(extra.trim() ? { extra } : {}), ...(kind ? { kind } : {}), ...(target === 'cloud' ? { target } : {}) } })

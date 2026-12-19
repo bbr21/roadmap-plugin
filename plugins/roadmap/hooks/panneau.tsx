@@ -207,6 +207,7 @@ import {
   whyOf,
   listPills,
   lotPills,
+  stoppedLotsTask,
   sortTasks,
   hashLabel,
   keyPart,
@@ -441,6 +442,8 @@ import {
   readDraft,
   readFicheDocs,
   readFicheLots,
+  lastActivityOf,
+  resumeLotsTask,
   readFocusFacts,
   readLinks,
   readLiveVersionAtom,
@@ -710,6 +713,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     return found && found.state === 'open' ? found : undefined
   }
   const isLive = (t: Task) => liveOf(t) !== undefined
+  // Une task à lots dont la session s'est arrêtée (#774, lot B2, `stoppedLotsTask`) : « arrêtée » et « Reprendre » sur sa ligne.
+  const lotsStopped = (t: Task, letter?: string) => {
+    if (!t.lots) return undefined
+    const found = liveOf(t)
+    // Sans session suivie, « arrêtée » attend que la liste des sessions soit lue : au démarrage du panneau, elle est vide.
+    if (!found && runningBySession.size === 0) return undefined
+    const sid = found?.entry.sessionId
+    return stoppedLotsTask(t, found ? { running: sid !== undefined ? runningBySession.get(sid) : undefined, lastActivity: sid !== undefined ? lastActivityOf(sid) : undefined } : undefined, now, letter)
+  }
   // Les notes d'étapes des tâches en session (#143) : la mini-barre et la carte de leur ligne.
   // Avec « Fusionner » ajoutée dans un dossier à git (#191).
   const rowSteps = new Map<string, ChildStatus>()
@@ -2227,6 +2239,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       if (current.done) return null
       // Dans sa propre session, « Ouvrir la session » n'a pas de sens (#336) : la bande d'état suffit.
       if (live && inSession) return null
+      // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée : sa note, puis « Reprendre au lot X », qui
+      // l'emporte sur « Ouvrir la session » et sur « Lancer ». Lancée de nouveau (session disparue), la fiche reprend son cours.
+      const stoppedLots = launched.includes(taskKey(current)) ? undefined : lotsStopped(current, ficheLots?.lots.find(l => !l.done)?.letter)
+      if (stoppedLots) {
+        const resume = () => void resumeLotsTask($, source, current, s.titre, live?.entry, stoppedLots.letter)
+        return (
+          <Box key="top-action" flexDirection="column" gap={SPACE.block} paddingX={SPACE.indent}>
+            <Text size="footnote" color={palette.text2} wrap="wrap">
+              {stoppedLots.since !== undefined ? `Session arrêtée depuis ${durationLabel(now - stoppedLots.since)}, au lot ${stoppedLots.letter}.` : `Session arrêtée, au lot ${stoppedLots.letter}.`}
+            </Text>
+            <Box flexDirection="row">{primary('resume-lots', playIcon(palette.bg, 14), `Reprendre au lot ${stoppedLots.letter}`, resume, { bg: palette.live, fg: palette.bg, around: palette.bg })}</Box>
+          </Box>
+        )
+      }
       if (live) {
         // La durée et la roue montent dans la tête du carton (#341, B1).
         const openIt = () => void openSession($, live.entry)
@@ -4527,6 +4553,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Un thème (#447) n'a rien à livrer seul : il n'a pas de ▶ (#774), ses tasks se lancent une à une.
     const motherRow = head !== undefined || isMother(t, allTasks)
     const playable = !t.done && !held && !ghost && !inSession && !locked && !launched.includes(taskKey(t)) && !motherRow
+    // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée dit « arrêtée » en orange et, à la place du ▶, « Reprendre » en bleu.
+    const stopped = block === undefined && !inLiveBlock && !motherRow && !ghost && !t.done ? lotsStopped(t) : undefined
     const parts = rowParts(t, { tree: tree !== undefined, ghost, inSession, locked, open: head?.open === true, head: head !== undefined, ...(child?.parent ? { parent: child.parent } : {}) })
     // En session, la ligne tient dans la largeur (#177, #248 de Splitmybill) : une pastille qui ne laisse
     // pas sa place au titre part, avant que la colonne de session ne soit poussée hors du panneau. Ses
@@ -4708,7 +4736,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {/* En session : la roue ou la main qui t'attend, la barre et le compte (#143, #145), chez Maestro
             aussi, dans son bloc « En cours », sans arbre (#160). */}
         {(inSession || locked) && due}
-        {inSession && (inLiveBlock ? blockColumns(t, block) : sessionColumn(t, block))}
+        {inSession && !stopped && (inLiveBlock ? blockColumns(t, block) : sessionColumn(t, block))}
+        {stopped && (
+          <Box key={`stopped:${t.key}`} flexShrink={0} flexDirection="row" alignItems="center">
+            <Text size="caption" color={palette.blockOn}>arrêtée</Text>
+          </Box>
+        )}
         {/* Le cadenas dit ce qu'il attend (#125) : « après » et le numéro de sa prérequise, ou « parent après » celui qu'attend son parent. */}
         {locked && pre && (
           <Box key={`lock:${t.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
@@ -4759,8 +4792,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {/* Dans le bloc « En cours », pas de colonne du ▶ : la main, la barre et la durée finissent au bord droit de
             la carte (retour de test de #385), pour toutes ses lignes, celles d'un autre Maestro comprises (0.251.0). */}
         {!inLiveBlock && (
-          <Box key={`p:${t.key}`} width={3} flexShrink={0} flexDirection="row" justifyContent="center">
-            {playable && (
+          <Box key={`p:${t.key}`} {...(stopped ? {} : { width: 3 })} flexShrink={0} flexDirection="row" justifyContent="center">
+            {/* « Reprendre » a la taille de son mot, pour cette ligne seulement : un bouton de l'app, sans zone de clic. */}
+            {stopped && !launched.includes(taskKey(t)) && (
+              <Button key={`resume:${t.key}`} plain onPress={() => void resumeLotsTask($, source, t, s.titre, liveOf(t)?.entry, stopped.letter)}>
+                <Text color={palette.live}>Reprendre</Text>
+              </Button>
+            )}
+            {!stopped && playable && (
               <Button key={`play:${t.key}`} plain dimColor onPress={() => void (isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
                 {/* Une routine due (#280, maquette A) : le ▶ bleu, son clic la coche et la redate. */}
                 {!head && routineDue(t, today) ? <Text color={palette.live}>▶</Text> : '▶'}
