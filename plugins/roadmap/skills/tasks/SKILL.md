@@ -463,7 +463,9 @@ Write `<scratchpad>/operations.json`:
   without a « Lots » section, letter absent from it, lot already ticked.
   The sheet's section is a Markdown heading `Lots` (any level `#` to `######`) up to the next heading. A lot line is
   `- [ ] C · Name`, or `- [x] C · Name — fini quand : <done when>` (box `x` or `X`, one capital letter, « · », the name,
-  the « — fini quand : … » part optional); nothing else counts as a lot. An optional line
+  the « — fini quand : … » part optional); nothing else counts as a lot. An optional « — après : A, C » part, before or
+  after « fini quand » (`après : -` for none), says which lots it waits for (#793): one such part in the section puts
+  the task in parallel lots, launched lot by lot by Maestro (skill `maestro`, `lots_paralleles.py`). An optional line
   `À toi · lot C : <what waits for the person>` (at most one) says the gesture that waits for them; the sheet is the
   source for the list, `lots:` is only the count. The current lot is the first one not ticked.
 - **drop**: `reason`, `bilan`; the reason goes into the label after « ; », then « (abandonné) » at

@@ -111,14 +111,15 @@ export function gardienReminder(o: { maestro: boolean; code: boolean; cardTitle:
 
 /**
  * La règle des lots (#774), pour le gardien : la ligne d'une tâche à lots (`lots:` faits/total) ne se clôt ni ne
- * s'archive avant son dernier lot.
+ * s'archive avant son dernier lot. En lots parallèles (#793), chaque lot a sa session : compté, elle s'archive, et
+ * Maestro lance les lots devenus prêts, deux au plus.
  */
 const LOTS_DELIVERY_RULE =
-  "Lots (#774) : si la ligne de la PR porte `lots:` et que le lot fusionné n'est pas le dernier (faits + 1 < total), compte-le par `lot-done` (skill tasks, la lettre du lot) et n'archive pas la session de la tâche avant le dernier lot (exception à #769) ; préviens-la par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. Au dernier lot, la règle #769 qui suit s'applique."
+  "Lots (#774) : si la ligne de la PR porte `lots:` et que le lot fusionné n'est pas le dernier (faits + 1 < total), compte-le par `lot-done` (skill tasks, la lettre du lot) et n'archive pas la session de la tâche avant le dernier lot (exception à #769) ; préviens-la par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. En lots parallèles (#793 : la section « Lots » de la fiche dit `après :`), chaque lot a sa session, titrée « #N · lot X · … » : après `lot-done`, poste sur la PR du lot « lot X compté par Maestro le AAAA-MM-JJ, version X.Y.Z, lots:<faits>/<total> », archive la session de ce lot (elle n'a mené que lui), puis écris à Maestro les lots devenus prêts (`lots_paralleles.py prets <dossier> <id>`, skill maestro), qu'il lance, deux au plus. Au dernier lot, la règle #769 qui suit s'applique."
 
-/** La même règle, dans la consigne qui suit une fusion (#774). */
+/** La même règle, dans la consigne qui suit une fusion (#774, #793). */
 const LOTS_MERGE_RULE =
-  "Lots (#774) : si la ligne porte `lots:` et que ce lot n'est pas le dernier (faits + 1 < total), le geste est `lot-done` (skill tasks, la lettre du lot fusionné), ni `done` ni `handoff` : la ligne reste ouverte, la session de la tâche n'est pas archivée, et tu préviens la session par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. Au dernier lot, la règle ci-dessus s'applique."
+  "Lots (#774) : si la ligne porte `lots:` et que ce lot n'est pas le dernier (faits + 1 < total), le geste est `lot-done` (skill tasks, la lettre du lot fusionné), ni `done` ni `handoff` : la ligne reste ouverte, la session de la tâche n'est pas archivée, et tu préviens la session par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. En lots parallèles (#793 : la section « Lots » de la fiche dit `après :`), chaque lot a sa session, titrée « #N · lot X · … » : après `lot-done`, poste sur la PR du lot « lot X compté par Maestro le AAAA-MM-JJ, version X.Y.Z, lots:<faits>/<total> », archive la session de ce lot (elle n'a mené que lui), puis écris à Maestro les lots devenus prêts (`lots_paralleles.py prets <dossier> <id>`, skill maestro), qu'il lance, deux au plus. Au dernier lot, la règle ci-dessus s'applique."
 
 /** Après une fusion ou une publication faite par le gardien : sa ligne à Maestro, la seule nouvelle qu'il lui doit. */
 export function gardienDeliveryNote(maestroId: string): string {

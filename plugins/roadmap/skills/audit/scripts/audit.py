@@ -688,25 +688,61 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
 _TITRE_LOTS = re.compile(r"^#{1,6}\s+Lots\s*#*\s*$")
 _TITRE_MD = re.compile(r"^#{1,6}\s")
 _LIGNE_LOT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+?)(?:\s+—\s+fini quand\s*:\s*(.+?))?\s*$")
+_LIGNE_A_TOI = re.compile(r"^\s*À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+?)\s*$")
 # « lot B de #20 », « lot B de id:20 » (la lettre en majuscule, le reste insensible à la casse), ou « lot B » seul.
 _LOT_DE = re.compile(r"(?i:\blot)\s+([A-Z])\b(?:\s+(?i:de)\s+(?:#|(?i:id\s*:\s*))(\d+))?")
 
 
-def _lots_de_fiche(texte):
-    """Les lots de la section « Lots » d'une fiche : [{lettre, nom, fini_quand, coche}], None sans section.
-    Même grammaire que `tasks.lots_de_fiche` (recopiée : tasks importe audit)."""
-    lots, dedans, trouvee = [], False, False
-    for ligne in (texte or "").split("\n"):
+# #793 : `— après : A, C` (ou `-` : aucun prérequis), avant ou après `— fini quand`, tel un morceau de nom ou de critère.
+_APRES_LOT = re.compile(r"\s*—\s+après\s*:\s*(-|[A-Z](?:[,\s]+[A-Z])*)\s*(?=—|$)")
+
+
+def _separer_apres(texte):
+    """(texte sans la partie `— après : …`, lettres) : `["B", "C"]`, `[]` pour `après : -`, None si la partie est absente."""
+    if texte is None:
+        return None, None
+    m = _APRES_LOT.search(texte)
+    if not m:
+        return texte, None
+    reste = (texte[:m.start()] + (" " if texte[m.end():].strip() else "") + texte[m.end():]).strip()
+    return reste, ([] if m.group(1) == "-" else re.findall(r"[A-Z]", m.group(1)))
+
+
+def lots_de_fiche(texte):
+    """#774 : la section « Lots » d'une fiche (un titre Markdown `Lots`, tout niveau, jusqu'au titre suivant) :
+    {"lots": [{lettre, nom, fini_quand ou None, apres, coche, ligne (1 = première ligne du texte)}], "a_toi":
+    {lettre, texte} ou None}. Seule une ligne `- [ ] C · Nom` (avec `— fini quand : …` et `— après : A, C` facultatifs,
+    dans l'ordre qu'on veut) est un lot. `apres` : liste de lettres, `[]` pour `après : -` (aucun prérequis), None
+    quand la partie est absente (#793) ; elle ne reste ni dans `nom` ni dans `fini_quand`. Sans section :
+    None. Fonction pure, sans disque. La seule grammaire des lots en Python : `tasks.lots_de_fiche` la reprend (F239)."""
+    lots, a_toi, dedans = [], None, False
+    trouvee = False
+    for n, ligne in enumerate((texte or "").split("\n"), 1):
         if _TITRE_LOTS.match(ligne):
             dedans = trouvee = True
-        elif dedans and _TITRE_MD.match(ligne):
+            continue
+        if dedans and _TITRE_MD.match(ligne):
             break
-        elif dedans:
-            m = _LIGNE_LOT.match(ligne)
-            if m:
-                lots.append({"lettre": m.group(2), "nom": m.group(3), "fini_quand": m.group(4) or None,
-                             "coche": m.group(1) in "xX"})
-    return lots if trouvee else None
+        if not dedans:
+            continue
+        m = _LIGNE_LOT.match(ligne)
+        if m:
+            nom, apres = _separer_apres(m.group(3))
+            fini, apres_fini = _separer_apres(m.group(4))
+            lots.append({"lettre": m.group(2), "nom": nom, "fini_quand": fini or None,
+                         "apres": apres if apres is not None else apres_fini,
+                         "coche": m.group(1) in "xX", "ligne": n})
+            continue
+        m = _LIGNE_A_TOI.match(ligne)
+        if m and a_toi is None:
+            a_toi = {"lettre": m.group(1), "texte": m.group(2)}
+    return {"lots": lots, "a_toi": a_toi} if trouvee else None
+
+
+def _lots_de_fiche(texte):
+    """Les seuls lots de `lots_de_fiche` : [{lettre, nom, fini_quand, coche, ligne}], None sans section."""
+    lu = lots_de_fiche(texte)
+    return None if lu is None else lu["lots"]
 
 
 def _fiche_du_projet(dossier, rdir, chemin):

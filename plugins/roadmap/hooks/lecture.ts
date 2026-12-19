@@ -842,11 +842,21 @@ export function lotsOf(v: string): { done: number; total: number } | undefined {
 }
 
 /** Un lot de la section « Lots » d'une fiche (#774). */
-export type FicheLot = { letter: string; name: string; doneWhen?: string; done: boolean }
+export type FicheLot = { letter: string; name: string; doneWhen?: string; after?: string[]; done: boolean }
+
+/** #793 : sépare `— après : A, C` (ou `-` : aucun prérequis) d'un morceau de ligne de lot ; `after` absent si la partie l'est. */
+function splitAfter(text: string | undefined): { rest: string | undefined; after?: string[] } {
+  if (text === undefined) return { rest: undefined }
+  const m = /\s*—\s+après\s*:\s*(-|[A-Z](?:[,\s]+[A-Z])*)\s*(?=—|$)/.exec(text)
+  if (!m) return { rest: text }
+  const tail = text.slice(m.index + m[0].length)
+  const rest = (text.slice(0, m.index) + (tail.trim() ? ' ' : '') + tail).trim()
+  return { rest, after: m[1] === '-' ? [] : (m[1] as string).match(/[A-Z]/g) ?? [] }
+}
 
 /**
  * La section « Lots » du texte d'une fiche (#774) : le titre Markdown `Lots` (tout niveau) jusqu'au titre
- * suivant. Une ligne de lot : `- [ ] C · Historique`, avec `— fini quand : …` en plus s'il y en a un ; au plus
+ * suivant. Une ligne de lot : `- [ ] C · Historique`, avec `— fini quand : …` et `— après : A, C` (`-` : aucun prérequis, #793) en plus s'il y en a ; au plus
  * une ligne `À toi · lot C : …`, le geste qui attend la personne. Sans section ni lot, rien.
  */
 export function parseLots(text: string): { lots: FicheLot[]; toi?: { letter: string; text: string } } | undefined {
@@ -860,8 +870,10 @@ export function parseLots(text: string): { lots: FicheLot[]; toi?: { letter: str
     if (/^#{1,6}\s/.test(line)) break
     const lot = /^[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+)$/.exec(line)
     if (lot) {
-      const [name, doneWhen] = (lot[3] as string).split(/\s+—\s+fini quand\s*:\s*/, 2)
-      lots.push({ letter: lot[2] as string, name: (name as string).trim(), ...(doneWhen?.trim() ? { doneWhen: doneWhen.trim() } : {}), done: lot[1] !== ' ' })
+      const [rawName, rawWhen] = (lot[3] as string).split(/\s+—\s+fini quand\s*:\s*/, 2)
+      const n = splitAfter(rawName), w = splitAfter(rawWhen)
+      const after = n.after ?? w.after
+      lots.push({ letter: lot[2] as string, name: (n.rest as string).trim(), ...(w.rest?.trim() ? { doneWhen: w.rest.trim() } : {}), ...(after ? { after } : {}), done: lot[1] !== ' ' })
       continue
     }
     const gesture = /^À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+)$/.exec(line)

@@ -5,7 +5,12 @@ plan de la spec cite des chemins) et Fini quand, `---`, la ligne recopiée, la b
 `docs/session-cloud.md` par leur chemin (skill maestro, « Mode cloud », #408), et les réglages de session de la
 personne pour ce projet (#449), que la VM ne reçoit pas du plugin.
 
-  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER]
+  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER] [--lot LETTRE]
+
+#793 : `--lot X` brief la session d'un lot d'une task en lots parallèles (`lots_paralleles.py`) : sa branche est celle
+du lot (`<branche de la task>-lot-x`, que le panneau ne prend jamais pour la ligne), sa mission et sa PR disent le lot,
+et la consigne du lot remplace celle d'une task menée d'un seul tenant. `--branche` reste la branche de la TASK, pour une
+ligne pas encore prise. Refus (code 2) d'une task sans `après :`, d'une lettre absente ou déjà cochée.
 
 #458 : Maestro pose sa carte cloud avant la prise, qui n'a lieu qu'au départ de la session (`prendre_cloud.py`) :
 une ligne pas encore prise (sans `branche:`) se brief avec `--branche`, la branche que la prise posera ; la ligne
@@ -51,6 +56,7 @@ import os
 import re
 import sys
 
+import lots_paralleles
 import prendre_cloud
 import reco_cloud
 import suivi_cloud
@@ -121,10 +127,18 @@ def est_optim(ligne_brute):
     """La ligne brute porte le champ `optim:oui` (jumelle de `isOptimLine`)."""
     return OPTIM_OUI.search(ligne_brute) is not None
 
+# #793 : la fin de `REGLE_LOTS`, mot pour mot celle de `LOTS_RULE` du panneau.
+PHRASE_PARALLELE = (
+    " Si la section « Lots » de ta fiche dit de quel lot dépend chacun (`— après : A`), la task est en lots parallèles "
+    "(#793) : Maestro lance une session par lot, deux au plus ; tu ne mènes que le premier lot prêt, sans épingle ni "
+    "réveil horaire, et tu laisses les suivants à Maestro."
+)
+
 # #774 : la consigne d'une task à lots (champ `lots:<n>/<n>` de la ligne), après le cadre d'optimisation. Même texte
 # que `LOTS_RULE` du panneau.
 REGLE_LOTS = (
     "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, épingle ta session, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
+    + PHRASE_PARALLELE
 )
 LOTS_CHAMP = re.compile(r"\|\s*lots:\d+/\d+\s*(?=[|\]`])")
 
@@ -524,18 +538,24 @@ def ligne_reglages(prefs, illisible=False, qui=None):
             + CONSIGNE_REGLAGES)
 
 
-def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None):
-    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso))
+def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
+               lot=None):
+    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso, lot))
 
 
 NOMS_COURTS = {"opus": "Opus 5.5", "sonnet": "Sonnet 5.5"}
 
 
-def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None):
+def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
+                 lot=None):
     """Ce que le brief dit de la ligne #ident de DEPOT, lu une fois : l'entrée de `texte_brief`, la même que celle de
-    `cloudBriefText` du panneau (#510, jumelles : `tests/jumelles-cas.ts`)."""
+    `cloudBriefText` du panneau (#510, jumelles : `tests/jumelles-cas.ts`). `lot` (#793) : la lettre d'un lot d'une task
+    en lots parallèles ; `branch` est alors celle du lot, et `lot` porte ce que le brief en dit."""
     rel, ligne, prise = trouver_ligne(depot, ident, branche, aujourdhui)
     c = ligne["cles"]
+    infos_lot = None
+    if lot:
+        infos_lot = _infos_lot(depot, ident, lot, c["branche"], ligne["libelle"])
     charge = reco_cloud.charge_de_ligne(depot, ident, ligne["libelle"])
     modele, effort = reco_cloud.modele(charge)
     prefs, illisible = reglages(depot, fichier_reglages, maison)
@@ -548,6 +568,9 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
         **({"who": qui} if qui else {}),
         "launch": {"charge": charge, "model": "sonnet" if "sonnet" in modele else "opus", "effort": effort},
     }
+    if infos_lot:
+        entree["branch"] = infos_lot["branche"]
+        entree["lot"] = infos_lot
     if c.get("spec"):
         entree["spec"] = c["spec"]
     repo = suivi_cloud.depot_github(depot)
@@ -560,10 +583,45 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
     return entree
 
 
+def _infos_lot(depot, ident, lettre, branche_task, libelle):
+    """Ce que le brief dit du lot `lettre` (ErreurLigne si la task ne s'y prête pas, #793)."""
+    lettre = lettre.upper()
+    try:
+        task = lots_paralleles.lire_task(depot, ident)
+    except lots_paralleles.ErreurLots as e:
+        raise ErreurLigne(str(e))
+    lots = task["lots"]
+    if not lots_paralleles.en_parallele(lots):
+        raise ErreurLigne("#%s : task pas en lots parallèles (aucun `après :` dans sa fiche)" % ident)
+    trouve = next((l for l in lots if l["lettre"] == lettre), None)
+    if trouve is None:
+        raise ErreurLigne("#%s : lot %s absent de la section « Lots »" % (ident, lettre))
+    if trouve["coche"]:
+        raise ErreurLigne("#%s : lot %s déjà coché" % (ident, lettre))
+    branche = lots_paralleles.branche_lot(branche_task, lettre)
+    return {
+        "lettre": lettre, "nom": trouve["nom"], "fini": trouve["fini_quand"] or "", "apres": trouve["apres"] or [],
+        "branche": branche,
+        "consigne": lots_paralleles.consigne_lot(ident, task["nom_task"], trouve, branche),
+    }
+
+
+# #793 : la phrase de départ d'une session de lot : la branche est celle du lot, qui ne prend jamais la ligne.
+REGLE_DEPART_LOT = (
+    "Pousse cette branche dans ta première minute, avant tout autre geste qui dure : `git commit --allow-empty -m "
+    "\"Départ de la session cloud\"` puis `git push -u origin %(branche)s`."
+)
+
+
 def texte_brief(e):
     """Le brief d'une session cloud d'après son entrée (`entree_brief`), mot pour mot celui de `cloudBriefText`."""
     ident, branche, spec, repo = e["id"], e["branch"], e.get("spec"), e.get("depot")
-    sortie = ["Mission : %s (tâche #%s de %s)." % (e["label"].rstrip("."), ident, e["project"])]
+    lot = e.get("lot")
+    if lot:
+        sortie = ["Mission : %s — lot %s · %s (tâche #%s de %s)." % (e["label"].rstrip("."), lot["lettre"], lot["nom"],
+                                                                      ident, e["project"])]
+    else:
+        sortie = ["Mission : %s (tâche #%s de %s)." % (e["label"].rstrip("."), ident, e["project"])]
     if e["files"]:
         sortie.append("Fichiers : " + ", ".join(e["files"]))
     # #444 : une roadmap hors du dépôt de code (`depot` de roadmap.json) : les tests sont ceux du dépôt, et la
@@ -594,6 +652,8 @@ def texte_brief(e):
             "`data-ecart=\"tache\"` et son numéro, la tâche proposée sous « Hors de ma tâche : »), la page et sa "
             "capture committées, %s" % (rendu, chantier, tests)
         )
+    elif lot:
+        livre = "le lot %s de la ligne #%s est livré, %s" % (lot["lettre"], ident, tests)
     else:
         livre = "ce que dit la ligne #%s est livré, %s" % (ident, tests)
     l = e["launch"]
@@ -609,9 +669,11 @@ def texte_brief(e):
         "",
         "> " + e["line"],
         "",
-        "Travaille sur la branche `%s`, partie de `origin/main`." % branche,
-        REGLE_DEPART % {"branche": branche},
-        regle_titre_pr(ident, nom_de_ligne(e["line"], e["label"])),
+        # #793 : la branche d'un lot ne se dit jamais « Travaille sur la branche `…` », que le panneau lit pour la ligne.
+        "Travaille sur la branche de ton lot, `%s`, partie de `origin/main`." % branche if lot
+        else "Travaille sur la branche `%s`, partie de `origin/main`." % branche,
+        (REGLE_DEPART_LOT if lot else REGLE_DEPART) % {"branche": branche},
+        regle_titre_pr(ident, nom_de_ligne(e["line"], e["label"]) + (" · lot %s" % lot["lettre"] if lot else "")),
         "",
         "Tes règles : lis `docs/session-cloud.md` à la racine du dépôt avant tout geste ; elles remplacent les "
         "règles du Mac de CLAUDE.md.",
@@ -623,7 +685,7 @@ def texte_brief(e):
         REGLE_METHODE,
         "",
         *([REGLE_OPTIM, ""] if est_optim(e["line"]) else []),
-        *([REGLE_LOTS, ""] if est_lots(e["line"]) else []),
+        *([lot["consigne"], ""] if lot else [REGLE_LOTS, ""] if est_lots(e["line"]) else []),
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",
         # #745 : la langue et le relais.
@@ -677,6 +739,7 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("--branche", help="la branche de la session, pour une ligne pas encore prise (#458)")
     p.add_argument("--reglages", help="fichier des réglages de session (défaut : %s)" % FICHIER_REGLAGES)
+    p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
     a = p.parse_args(argv)
     try:
         ident = int(a.id)
@@ -684,7 +747,7 @@ def main(argv=None):
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2
     try:
-        brief = construire(a.depot, ident, a.reglages, branche=a.branche)
+        brief = construire(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot)
     except (ErreurLigne, suivi_cloud.ErreurDepot) as e:
         print("brief_cloud : %s" % e, file=sys.stderr)
         return 2

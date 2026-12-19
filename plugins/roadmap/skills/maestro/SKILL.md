@@ -374,6 +374,26 @@ to it.
   `#<id> · <nom>`, as the panel's ▶), and each next wave when what it waits for is merged (after the merge, § 5). A
   task in session is not launched again; a task that waits for a task outside the theme waits for it. Say « thème »
   and « task » to the person, never « mère » or « fille ».
+- **Parallel lots of a task** (#793, the person's choices of 2026-12-19): a task with lots is in parallel lots when
+  the « Lots » section of its fiche says what each lot waits for (`- [ ] B · Nom — après : A`, `après : -` for none).
+  Without any `après :`, nothing changes: one session leads every lot (#774, `LOTS_RULE`). In parallel lots, you
+  launch the lots, never a session of the task, and nobody else does (#757: a session never launches):
+  - **Which ones**: `python3 "<skill folder>/scripts/lots_paralleles.py" prets <main folder> <id> --en-cours <letters
+    of the lot sessions still open>` gives the ready lots (not ticked, every prerequisite ticked, i.e. merged, not in
+    session), **two at most per task** in session at once (`--plafond`, default 2), each with its title, its branch
+    and its errors (a prerequisite letter absent from the section: that lot is never ready, fix the fiche with the
+    `tasks` skill).
+  - **One card per ready lot**, titled `#<id> · lot <X> · <lot name>` (the `titre` it gives), its branch
+    `<task branch>-lot-<x>`. Cloud: the prompt is `brief_cloud.py <main folder> <id> --lot <X>` (add `--branche
+    <task branch>` while the line is not taken). Mac: the line's usual brief, plus the paragraph of
+    `lots_paralleles.py consigne <main folder> <id> <X>`, and the lot's branch in the worktree.
+  - **The take**: the line is taken once, by the **task** branch (`prendre_cloud.py <main folder> <id> <task branch>`
+    at the app's « started » message of the first lot; a lot branch never takes it, and the lot brief names its branch
+    so that the panel does not watch it). It stays taken until the last lot.
+  - **Next lots**: each merged lot is counted by the gardien (`lot-done`, § 7), which archives that lot's session and
+    writes you the lots now ready; launch them the same way. The line closes at the last lot, by the usual close.
+  - A ▶ clicked on such a task anyway: its session leads only the first ready lot (`LOTS_RULE` says so); the next
+    ones are yours.
 
 ## 2 bis. Cloud mode (#408)
 
@@ -1203,7 +1223,7 @@ The merge itself:
   merge (an older one, kept for its proof before #772) does not hold it back: the line is closed later, the session is not
   needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not
   merged, Maestro, the gardien itself (#617), a session whose task has `lots:` and a lot still to merge (#774: it is
-  not archived before the last lot), and a session whose last message still awaits the person (#674: its
+  not archived before the last lot; a lot session of parallel lots, #793, is archived once its lot is counted), and a session whose last message still awaits the person (#674: its
   question would be lost; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
   session is often archived already at the merge, before the publication: nothing to do. A publication held back
   (red suite of `main`, `serie_main.py` naming the task) reopens the faulty session first (`unarchive_session`),
@@ -1470,7 +1490,10 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   with `lot-done` (skill tasks, `{"op": "lot-done", "id": "N", "letter": "C"}`, the merged lot's letter), not `done` or
   `handoff`: the line stays open and the task's session is not archived (exception to #769). Warn that session with a
   comment on its PR (and `SendMessage` if it is local), naming the merged lot, the version and the count. At the last lot,
-  the rule below applies.
+  the rule below applies. **Parallel lots** (#793, the fiche says `après :`, § 2): each lot has its own session,
+  titled `#N · lot X · …`; after `lot-done`, post « lot X compté par Maestro le AAAA-MM-JJ, version X.Y.Z,
+  lots:<done>/<total> » on that lot's PR, archive that lot's session (it led only this lot), then write Maestro the
+  lots now ready (`lots_paralleles.py prets <main folder> <id>`), which it launches, two at most.
   **Close in the turn that merges** (#759): a merge that delivers the task closes its line in that same turn
   (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); something
   left to do (a proof on the Mac, a migration, the person's yes) goes to its own line by `handoff` with `missing`,

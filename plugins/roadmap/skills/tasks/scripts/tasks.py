@@ -2866,36 +2866,8 @@ class _Tenue(audit._Preparation):
         return "\n".join(sortie)
 
 
-_TITRE_MD = re.compile(r"^#{1,6}\s")
-_TITRE_LOTS = re.compile(r"^#{1,6}\s+Lots\s*#*\s*$")
-_LIGNE_LOT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+?)(?:\s+—\s+fini quand\s*:\s*(.+?))?\s*$")
-_LIGNE_A_TOI = re.compile(r"^\s*À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+?)\s*$")
-
-
-def lots_de_fiche(texte):
-    """#774 : la section « Lots » d'une fiche (un titre Markdown `Lots`, tout niveau, jusqu'au titre suivant) :
-    {"lots": [{lettre, nom, fini_quand ou None, coche, ligne (1 = première ligne du texte)}], "a_toi": {lettre,
-    texte} ou None}. Seule une ligne `- [ ] C · Nom` (avec `— fini quand : …` facultatif) est un lot. Sans section :
-    None. Fonction pure, sans disque."""
-    lots, a_toi, dedans = [], None, False
-    trouvee = False
-    for n, ligne in enumerate((texte or "").split("\n"), 1):
-        if _TITRE_LOTS.match(ligne):
-            dedans = trouvee = True
-            continue
-        if dedans and _TITRE_MD.match(ligne):
-            break
-        if not dedans:
-            continue
-        m = _LIGNE_LOT.match(ligne)
-        if m:
-            lots.append({"lettre": m.group(2), "nom": m.group(3), "fini_quand": m.group(4) or None,
-                         "coche": m.group(1) in "xX", "ligne": n})
-            continue
-        m = _LIGNE_A_TOI.match(ligne)
-        if m and a_toi is None:
-            a_toi = {"lettre": m.group(1), "texte": m.group(2)}
-    return {"lots": lots, "a_toi": a_toi} if trouvee else None
+# #774 : la grammaire de la section « Lots » vit dans audit (F239), seule.
+lots_de_fiche = audit.lots_de_fiche
 
 
 def _verifier_operation(op):
