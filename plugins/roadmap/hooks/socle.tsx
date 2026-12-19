@@ -6993,7 +6993,7 @@ async function startEntry($: EngineInterface, ownId: string, head: GlobalQueued,
   const found = await releaseBrief($, head, at.source, at.open)
   const brief = found && at.away ? { ...found, cwd: head.project } : found
   // Relecture de sécurité (#374) : seule une tâche ouverte de la roadmap part seule, carte comprise.
-  if (!brief) throw new Error('tâche introuvable dans la roadmap')
+  if (!brief) throw new Error('task introuvable dans la roadmap')
   const text = releasePrompt({ ...brief, ...(mineCard ? { card: true } : {}) })
   doseAllowed.set(head.id, now + PLACE_IDLE_MS)
   await reserveCard($, brief.title)
@@ -7023,7 +7023,7 @@ async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, 
   const at = await entrySource($, head, ctx)
   if (!at) throw new Error(`projet introuvable : ${head.project}`)
   const brief = await releaseBrief($, head, at.source, at.open)
-  if (!brief) throw new Error('tâche introuvable dans la roadmap')
+  if (!brief) throw new Error('task introuvable dans la roadmap')
   const optional: [field: string, value: unknown, note: string][] = []
   if (brief.bypass) optional.push(['permission_mode', BYPASS_MODE, `en ${BYPASS_MODE}`])
   if (brief.effort) optional.push(['effort', brief.effort, `avec effort ${brief.effort}`])
@@ -8695,7 +8695,7 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
   // Un refus net de l'app ou une panne : rien n'est parti, le bouton redevient cliquable.
   const fail = (why: string) => setView($, v => ({ launched: v.launched.filter(k => k !== key), launchNote: `${failPrefix}${why}` }))
   try {
-    if (layerKind !== 'mac' && !task.id) return void (await fail('la tâche n\'a pas de numéro (id:)'))
+    if (layerKind !== 'mac' && !task.id) return void (await fail('la task n\'a pas de numéro (id:)'))
     const projet = taskWork(source, task) === 'projet'
     // #490 : le modèle et l'effort de la tâche partent avec le brief, jusqu'à la carte que pose Claude en repli.
     const launch = await taskLaunch($, source, task)
@@ -9714,7 +9714,7 @@ export async function archiveClosedSessions($: EngineInterface, ids: readonly st
     if (all.length === 0) return []
     const refused: { title: string; why: string; sessionId?: string }[] = all
       .filter(s => rendu.has(s.id))
-      .map(s => ({ title: s.title, why: 'tâche de rendu, elle donne la consigne de capture après la publication (#455)' }))
+      .map(s => ({ title: s.title, why: 'task de rendu, elle donne la consigne de capture après la publication (#455)' }))
     // #674 : une session dont le dernier message attend encore la personne reste ouverte (le repère de sa fin de tour).
     const waiting = new Map<string, string>()
     for (const s of all) {
@@ -10841,7 +10841,7 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
     await setView($, () => ({ cancelAsk: '', cancelNote: out.note ?? '', ...(settled ? {} : { selected: out.id ? `id:${out.id}` : '' }) }))
     await update($, retryAtom, v => v + 1)
     try {
-      $.ui.toast(`${out.id ? `#${out.id} ` : 'Tâche '}${kind === 'abandon' ? 'annulée' : 'faite'}${out.note ? ` : ${out.note}` : ''}`)
+      $.ui.toast(`${out.id ? `#${out.id} ` : 'Task '}${kind === 'abandon' ? 'annulée' : 'faite'}${out.note ? ` : ${out.note}` : ''}`)
     } catch {
       // pas de toast sur cette surface : le détail le montre
     }
@@ -10859,7 +10859,7 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
 async function reopenTask($: EngineInterface, source: Source, task: Task): Promise<{ id?: string; note?: string } | { error: string }> {
   await afterBackgroundWrites()
   if (await coworkPyFor($, source)) {
-    return { error: `cowork.py ne sait pas rouvrir une tâche : demande-le à Claude (« rouvre #${task.id ?? ''} »). Rien n'a été écrit.` }
+    return { error: `cowork.py ne sait pas rouvrir une task : demande-le à Claude (« rouvre #${task.id ?? ''} »). Rien n'a été écrit.` }
   }
   const day = (task.fait ?? '').slice(0, 10)
   const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
@@ -11453,7 +11453,7 @@ async function saveEdit(
     // Les sous-tâches emmenées par le nouvel axe de leur mère (#190), une ligne à la fois.
     for (const child of out.cascade ?? []) {
       const sub = await writeLine(child.label, child.line)
-      if (sub.exitCode !== 0) return { error: `Axe changé, mais cowork.py a refusé la sous-tâche « ${clip(child.label, 60)} » : ${lastLine(sub.stderr || sub.stdout)}` }
+      if (sub.exitCode !== 0) return { error: `Axe changé, mais cowork.py a refusé la sous-task « ${clip(child.label, 60)} » : ${lastLine(sub.stderr || sub.stdout)}` }
     }
     return { ...(task.id ? { id: task.id } : {}), warnings: out.warnings }
   }
@@ -11583,7 +11583,7 @@ export async function setVerified($: EngineInterface, source: Source, ids: reado
     knownSource = undefined
     await setView($, v => ({ verifyPick: (v.verifyPick ?? []).filter(id => !ids.includes(id)) }))
   }
-  await afterCheck($, 'error' in out ? out : { note: out.note ?? '', id: ids.length === 1 ? ids[0] as string : `${ids.length} tâches` }, on ? 'vérifiée' : 'repassée non vérifiée')
+  await afterCheck($, 'error' in out ? out : { note: out.note ?? '', id: ids.length === 1 ? ids[0] as string : `${ids.length} tasks` }, on ? 'vérifiée' : 'repassée non vérifiée')
 }
 
 /**
@@ -11766,7 +11766,7 @@ export async function confirmField($: EngineInterface, source: Source, task: Tas
         await setView($, () => ({ editOpen: '', editSaved: spec.field, editNote: note, editField: '', ...(out.id ? { selected: `id:${out.id}` } : {}) }))
       }
       await update($, retryAtom, v => v + 1)
-      sayToast($, out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Tâche '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
+      sayToast($, out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
     }
     const caught = (err: unknown) => ({ error: `Enregistrement impossible : ${err instanceof Error ? err.message : String(err)}` })
     if (!first || !first.changed || route.via === 'claude') {
@@ -11810,7 +11810,7 @@ export async function togglePriority($: EngineInterface, source: Source, task: T
     }))
     if (!('error' in out)) await update($, retryAtom, v => v + 1)
     try {
-      $.ui.toast('error' in out ? out.error : out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Tâche '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
+      $.ui.toast('error' in out ? out.error : out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
     } catch {
       // pas de toast sur cette surface : la ligne redessinée le montre
     }
@@ -12734,7 +12734,7 @@ function welcomeTree(
     })
     const width = Number(/width="(\d+)"/.exec(source)?.[1] ?? 475)
     const height = Number(/height="(\d+)"/.exec(source)?.[1] ?? 80)
-    return <Svg source={source} alt={`Tâches ${mode === 'done' ? 'faites' : 'ajoutées'} par jour sur un an : ${a.total[mode]}`} width={width} height={height} isInteractive />
+    return <Svg source={source} alt={`Tasks ${mode === 'done' ? 'faites' : 'ajoutées'} par jour sur un an : ${a.total[mode]}`} width={width} height={height} isInteractive />
   }
   // Le texte du bouton, la grille et sa ligne du bas partent du même bord (#335) : la marge du fond du choisi.
   const inset = a && Client ? { paddingLeft: SPACE.indent } : {}
@@ -13050,7 +13050,7 @@ export function brandTree(
           {words.meta.map(m => pill(m, palette.sel, palette.text2))}
         </Box>
       )}
-      {stations && Svg && <Svg source={stations.source} alt={words.stations?.here ?? 'Étapes de la tâche'} width={stations.width} height={stations.height} />}
+      {stations && Svg && <Svg source={stations.source} alt={words.stations?.here ?? 'Étapes de la task'} width={stations.width} height={stations.height} />}
     </Box>
   )
 }

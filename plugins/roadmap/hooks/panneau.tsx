@@ -999,7 +999,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const closeAll = () =>
       void startUndo($, source, [taskKey(current), ...openTasks.filter(t => t.parent === current.id && t.id !== current.id).map(taskKey)], 'famille', taskKey(current))
     // Dans sa session : le dossier, la branche et son écart, lus hors de la roadmap.
-    setPaneStage('la fiche de la tâche')
+    setPaneStage('la fiche de la task')
     // Son dossier (Spec, Plan, Maquettes) et le récap de fin de sa session (#144), dans les deux contextes.
     const ficheSource = inSession && ownBrand ? ownBrand.data.source : source
     const noteForLinks = current.done ? livreOfNote(current.note).rest : current.note
@@ -1319,7 +1319,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {after.map((d, i) => field(i === 0 ? 'Ensuite' : '', link(d), `Ensuite:${d.key}`))}
           {allTasks
             .filter(x => x !== current && current.id !== undefined && x.parent === current.id)
-            .map((x, i) => field(i === 0 ? 'Sous-tâches' : '', link(x), `Sous-tâches:${x.key}`))}
+            .map((x, i) => field(i === 0 ? 'Sous-tasks' : '', link(x), `Sous-tâches:${x.key}`))}
         </Box>
       )
     }
@@ -1365,7 +1365,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box paddingX="sm" minWidth={0}><Text size="caption" color={palette.text2} wrap="wrap">{`« why ${current.id} » envoyé : la carte arrive ici dès que Claude a répondu.`}</Text></Box>
           </Box>
         )
-      const label = keptWhy ? "La ligne a changé · Refaire l'explication" : 'Expliquer cette tâche'
+      const label = keptWhy ? "La ligne a changé · Refaire l'explication" : 'Expliquer cette task'
       return (
         <Box key="why-ask-row" paddingX={SPACE.indent}>
           <Box paddingX="sm" flexDirection="row" minWidth={0}>
@@ -2895,7 +2895,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Text size="caption" color={palette.text2} wrap="wrap">
           {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
         </Text>
-        {(live || launched.includes(taskKey(current))) && <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette tâche : elle peut encore l'écrire.</Text>}
+        {(live || launched.includes(taskKey(current))) && <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>}
         {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
         {closeKind === 'done' && unsentNow !== undefined && cancelNote !== unsentNow && <Text size="caption" color={palette.lateOn} wrap="wrap">{unsentNow}</Text>}
         {closeKind === 'abandon' && Input && (
@@ -2949,7 +2949,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     setCancelReason('')
                     void setView($, () => ({ cancelAsk: taskKey(current), closeKind: kind, cancelNote: '' }))
                   }
-                  const label = kind === 'done' ? 'Marquer faite' : 'Annuler la tâche'
+                  const label = kind === 'done' ? 'Marquer faite' : 'Annuler la task'
                   // Deux boutons dessinés (#343) : « Marquer faite » plein, coche `ok` ; « Annuler la tâche » au filet.
                   // Même forme (#352, maquette A3) : chacun son filet (celui du plein à la couleur de son fond), sans la
                   // marge d'office d'une Box à filet, sur le même étai de 28 px.
@@ -3152,7 +3152,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                               key={kind === 'done' ? 'done' : 'cancel'}
                               plain
                               dimColor
-                              label={kind === 'done' ? 'Marquer faite' : 'Annuler la tâche'}
+                              label={kind === 'done' ? 'Marquer faite' : 'Annuler la task'}
                               onPress={() => {
                                 setCancelReason('')
                                 void setView($, () => ({ cancelAsk: taskKey(current), closeKind: kind, cancelNote: '' }))
@@ -3174,7 +3174,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                           {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
                         </Text>
                         {(live || launched.includes(taskKey(current))) && (
-                          <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette tâche : elle peut encore l'écrire.</Text>
+                          <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
                         )}
                         {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
                         {closeKind === 'done' && unsentNow !== undefined && cancelNote !== unsentNow && (
@@ -3313,7 +3313,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                         key={kind === 'done' ? 'done' : 'cancel'}
                         plain
                         dimColor
-                        label={kind === 'done' ? 'Marquer faite' : 'Annuler la tâche'}
+                        label={kind === 'done' ? 'Marquer faite' : 'Annuler la task'}
                         onPress={() => {
                           setCancelReason('')
                           void setView($, () => ({ cancelAsk: taskKey(current), closeKind: kind, cancelNote: '' }))
@@ -3335,7 +3335,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
                   </Text>
                   {(live || launched.includes(taskKey(current))) && (
-                    <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette tâche : elle peut encore l'écrire.</Text>
+                    <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
                   )}
                   {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
                   {closeKind === 'done' && unsentNow !== undefined && cancelNote !== unsentNow && (
@@ -3411,7 +3411,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 })()}
               {allTasks
                 .filter(x => x !== current && current.id !== undefined && x.parent === current.id)
-                .map((x, i) => field(i === 0 ? 'Sous-tâches' : '', link(x), `Sous-tâches:${x.key}`))}
+                .map((x, i) => field(i === 0 ? 'Sous-tasks' : '', link(x), `Sous-tâches:${x.key}`))}
           </Box>
           ),
         ),
@@ -3598,7 +3598,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {(live || launched.includes(editKey) || (source.ecriture && !bilanData.viaCowork)) && (
           <Box key="edit-notes" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent}>
             {(live || launched.includes(editKey)) && (
-              <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette tâche : elle peut encore l'écrire.</Text>
+              <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
             )}
             {source.ecriture && !bilanData.viaCowork && <Text size="caption" color={palette.text2} wrap="wrap">{entrustedNote(source.ecriture)}</Text>}
           </Box>
@@ -4863,7 +4863,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // #596 : une mère et ses filles se disent d'un trait, et ce que la mère ferme sans qu'on l'ait demandé se nomme.
     const family = batchFamily(allTasks, asking)
     const held = heldKids(allTasks, asking, me)
-    const question = family ? `${familySay(family.mother, family.kids)} ?` : one ? `${one.id ? `#${one.id}` : `« ${clip(one.label, 30)} »`} faite ?` : `${n} tâches faites ?`
+    const question = family ? `${familySay(family.mother, family.kids)} ?` : one ? `${one.id ? `#${one.id}` : `« ${clip(one.label, 30)} »`} faite ?` : `${n} tasks faites ?`
     const okLabel = n === 1 ? '✓ Faite' : '✓ Faites'
     // #556 : rien ne s'écrit avant la fin du sursis de 10 s, que « Annuler » de l'encart coupe.
     const ok = () => void startUndo($, source, asking, 'lot')
@@ -5021,7 +5021,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 key={`more:${keyPart(id)}`}
                 plain
                 dimColor
-                label={shownRows === 0 ? `Voir les ${rest} tâches` : `Voir les ${rest} autres`}
+                label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
                 onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
               />
             </Box>
@@ -5065,7 +5065,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     key={`more:${keyPart(id)}`}
                     plain
                     dimColor
-                    label={shownRows === 0 ? `Voir les ${rest} tâches` : `Voir les ${rest} autres`}
+                    label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
                     onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
                   />
                 </Box>
@@ -5139,7 +5139,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   key={`more:${keyPart(id)}`}
                   plain
                   dimColor
-                  label={shownRows === 0 ? `Voir les ${rest} tâches` : `Voir les ${rest} autres`}
+                  label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
                   onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
                 />
               </Box>
@@ -5446,7 +5446,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box key="verify-view" flexDirection="column" gap={SPACE.tight}>
         <Box key="verify-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} {...(n > 0 ? { backgroundColor: palette.liveTint } : {})}>
           <Box flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text weight="semibold" color={n > 0 ? palette.text : palette.text2} wrap="truncate-end">{n > 0 ? `${n} choisie${n > 1 ? 's' : ''}` : 'Choisis les tâches essayées'}</Text>
+            <Text weight="semibold" color={n > 0 ? palette.text : palette.text2} wrap="truncate-end">{n > 0 ? `${n} choisie${n > 1 ? 's' : ''}` : 'Choisis les tasks essayées'}</Text>
           </Box>
           <Button key="verify-all" plain dimColor label="Tout choisir" onPress={all} />
           {n > 0 && <Button key="verify-batch" variant="primary" label="Marquer vérifiées" onPress={run} />}
@@ -6010,9 +6010,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
       {titleNote !== '' && <Text color={palette.text2}>{titleNote}</Text>}
       {scanNote !== '' && <Text color={palette.text2}>{scanNote}</Text>}
-      {searching && foundCount === 0 && <Text color={palette.text2}>Aucune tâche ne correspond.</Text>}
+      {searching && foundCount === 0 && <Text color={palette.text2}>Aucune task ne correspond.</Text>}
       {!searching && !showDone && shown.length === 0 && (
-        <Text color={palette.text2}>{attend === 'today' ? "Rien d'urgent aujourd'hui." : attend === 'tomorrow' ? 'Rien de prévu demain.' : 'Aucune tâche ouverte pour ce filtre.'}</Text>
+        <Text color={palette.text2}>{attend === 'today' ? "Rien d'urgent aujourd'hui." : attend === 'tomorrow' ? 'Rien de prévu demain.' : 'Aucune task ouverte pour ce filtre.'}</Text>
       )}
 
       {verifyView()}

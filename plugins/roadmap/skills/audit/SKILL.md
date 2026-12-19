@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The single audit of a roadmap-plugin project's roadmap, with or without code: structure (split bundles into a theme and dated tasks, après: dependencies, groupings, duplicates, gaps), every project rule read, every open task checked (fields, source, theme, dependencies, grain), then one question per late or undated task and per misplaced priority, (reschedule, done, pause, drop), and closing on proof where the project says (preuves). Writes through the tasks skill. Also runs unattended: only what is clear is written, the rest waits in ROADMAP-questions.json. Triggers on « audite ma roadmap », « fais le ménage dans ma roadmap », « nettoie ma roadmap », « fais le doctor de ma roadmap », « découpe mes tâches », « cherche les doublons », « regroupe mes tâches par sujet », « qu'est-ce qui est en retard », « vérifie mes tâches selon les règles », and at the end of onboarding. Not for the project's structure (doctor), importing a roadmap (onboarding), nor adding or marking done one named task (tasks)."
+description: "Audits a roadmap-plugin project's roadmap, with or without code: structure (bundles split into a theme and tasks, après: links, groupings, duplicates, gaps, lines made lots of one task, a waited-on lot made a task), every rule read, every open task checked, one question per late or undated task and misplaced priority, done on proof (preuves). Writes through the tasks skill; unattended, only what is clear is written, the rest waits in ROADMAP-questions.json. Triggers on « audite ma roadmap », « fais le ménage dans ma roadmap », « nettoie ma roadmap », « fais le doctor de ma roadmap », « découpe mes tâches », « cherche les doublons », « regroupe mes tâches par sujet », « regroupe ma roadmap en thème, task, lot », « fais-en les lots d'une task », « qu'est-ce qui est en retard », « vérifie mes tâches selon les règles », and at the end of onboarding. Not for the project's structure (doctor), importing a roadmap (onboarding), nor one named task (tasks)."
 ---
 
 # Audit the roadmap
@@ -40,6 +40,14 @@ its next open task: never propose one (a `due:` set on it stays the subject's fi
 Priority is yes or no (`prio:oui`, #300), on any task, a task under a theme included, and is never proposed where
 there is none (#130).
 
+**Lots** (#774, #792): a task may carry **lots**, pieces of one result named by a letter (A, B, C…), led by one
+session one after the other. They are not lines: they are listed in the « Lots » section of the task's fiche
+(`fiche:`, one `- [ ] B · Nom — fini quand : …` per lot, ticked at each merge), and the line only counts them
+(`lots:<ticked>/<total>`). **Task or lot?** Same goal and same « fini quand »: lots of one task. If one could want one
+without the other: two tasks. A task that needs only one lot of another is the sign that this lot is a task of its own.
+The audit proposes the three moves, never writes them without an answer: lines become the lots of one task, tasks go
+under a theme (`groups`), a lot waited on elsewhere gets its line back.
+
 The script is `scripts/audit.py`, run from this skill's folder (the path given when the skill
 loads). It reads the grammar through the `onboarding` skill's importer; answers are written by
 the `tasks` skill's `tasks.py`. With code both read and write the roadmap of the main
@@ -68,8 +76,8 @@ an open task is never `sans_due`), `doublons_possibles` (pairs with close words 
 threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and the other's words
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
 (the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
-`frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), and `noms_confondus`
-(#598, below).
+`frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
+(#598, below), and `lots_possibles` and `lots_attendus` (#792, step 3, « Lots »).
 
 **Rules and conformity** (#567):
 
@@ -149,9 +157,15 @@ Claude reads **all** the tasks of the survey, not only the computed pairs, and w
   "merges": [{"keep": "12", "drop": "31", "label": null, "reason": "même garde-fou sous deux noms"}],
   "closures": [{"id": "7"}],
   "after": [{"id": "n3", "after": ["n2"]}, {"id": "40", "after": [], "drop": ["38"]}],
-  "values": [{"id": "18", "field": "resp", "value": "Caroline"}]
+  "values": [{"id": "18", "field": "resp", "value": "Caroline"}],
+  "lots": [{"task": "50", "fiche": "fiches/50-chat-unique.md",
+            "lots": [{"id": "49"}, {"id": "51", "name": "Écran du chat", "done_when": "le chat s'ouvre"}, {"id": "52"}]}],
+  "unlots": [{"task": "60", "letter": "D", "key": "n4", "fields": {"due": "2026-12-28"}}]
 }
 ```
+
+They are applied in this order: splits, groups, merges, closures, unlots, after, values, lots (last: it redirects the
+`après:` already set).
 
 An existing task is named by its `id:`, a task created by the audit by its `key` (`n1`, `n2`…,
 unique in the file). An unknown key is refused, as is a wrong type (`"after": "12"` instead of
@@ -224,6 +238,34 @@ theme per subject, with its tasks:
 - Validate one question per proposed theme (step 5), the message above the form listing the theme's
   name and each task's label (never the form's `preview`, #756), then the merges.
 
+**Lots** (#792): read every theme and every task that names a lot, starting from two leads.
+
+- `lots_possibles`: one per open theme (not already carrying `lots:`) whose open, free tasks (`taches`, two at
+  least) look like the steps of one result: chained by `après:` among themselves (`raisons`: `chaine`), or under one
+  `spec:`, the theme's or shared by two of them (`spec`). `prises` lists its tasks held by a session, `closes` its done
+  tasks. A lead, not a verdict: apply « Task or lot? » (the model, above). Same goal and « fini quand »: propose
+  `lots`. Each could be wanted alone: they stay tasks under their theme.
+- `lots_attendus`: one per open task whose label or note names a lot not yet ticked of another task with lots
+  (« lot D de #774 », or « lot D » with `après:` on that task), read in that task's fiche (`attend`, `lettre`, `nom`,
+  `fini_quand`). Propose `unlots`: the lot becomes a task of its own, and the waiting task waits on it (`after`, the new
+  `key`, and `drop` of the task with lots).
+
+**`lots`**: `task` is an open line (a theme that becomes a task with lots, or a task) or a new task (`{"key",
+"label", "axis", "note", "fields"}`, as in `groups`); `lots` lists the lines that become its lots, in order: an open
+line is a lot to do, a done line (its id in `ROADMAP-fait.md`) a ticked lot. `name` (else the line's `nom:`, else its
+label) and `done_when` are optional. Letters follow those already in the fiche's « Lots » section. The fiche is the
+task's `fiche:`, else the proposal's `fiche` (a path from the project folder), set on the line and created when
+missing (« # <label> », then « ## Lots »). `apply` writes the section, sets `lots:<ticked>/<total>` on the line, closes
+each open line poured in « (devenue le lot B de #N) » with its bilan, points every `après:` that named it at the task,
+and moves its own `après:` outside the lots onto the task. Refused: a line held by a session, a line with tasks under
+it, the task itself among its lots, a theme that would keep an open task outside its lots (pour it in too, or move it
+with `values` `parent`), a task without fiche and no `fiche`, more than 26 lots.
+
+**`unlots`**: the lot `letter` (not ticked) of the task `task`'s fiche becomes a new line `key`: `label` (else the
+lot's name and its « fini quand »), `note`, `fields`, under the task's theme, on its axis, the required fields it lacks
+taken from the task. Its lot line becomes « - Lot D sorti en task #N : <nom> » and `lots:` is counted again (removed
+when no lot is left). The tasks that waited on it are linked through `after`.
+
 **Other gaps** (`sans_resp`, `a_relancer`, `parent_introuvable`): one value per task, taken from
 the text, in `values`. A theme whose tasks are all done goes in `closures`. Dates are not
 values any more: they are per-task questions (step 4).
@@ -289,10 +331,14 @@ answer in writing, and their answer corrects the proposal:
 3. **One bundle per question**: the message just above the form shows the theme and its tasks, one
    line each with `due:`, `resp:`, `attend:` and its `après:`. « Découper ainsi (recommandé) », « Laisser tel quel ».
 4. **One question per merge and per group**, both labels in the message above the form.
-5. **Dependencies** outside bundles, by group; the **other gaps** and the **conformity lacks** (step 1)
+5. **One question per task with lots and per lot given back its line** (#792): the message above the form shows the
+   task, then each lot (letter, name, « fini quand », the line it comes from), or the lot and the task that waits on it.
+   « En faire les lots de #N (recommandé) », « Les garder en tasks » ; « Sortir le lot D en task (recommandé) », « Le
+   laisser lot de #N ».
+6. **Dependencies** outside bundles, by group; the **other gaps** and the **conformity lacks** (step 1)
    that no earlier question settled, one question per type.
-6. **The per-task questions** (step 4), in the survey's order.
-7. **The frictions** (step 4), each question's `soucis` in the message above the form.
+7. **The per-task questions** (step 4), in the survey's order.
+8. **The frictions** (step 4), each question's `soucis` in the message above the form.
 
 What the person reviews (a bundle, labels, `soucis`) is written in the message, just above the form;
 the form carries only the choice, never a text to review in an option's `preview`: the plugin refuses
@@ -313,11 +359,13 @@ python3 "<skill folder>/scripts/audit.py" apply <project folder> --proposals <sc
 A refusal (« Refusé : … ») leaves nothing written and names the problem: a fragment without a
 target, a lost word, the roadmap changed since the survey (run the survey again and redo the
 proposals), a line taken by a session, an unknown id, a loop, a wrong date, a task on another
-axis than its theme, an `après:` between two families, a merge without its reason. Fix and run again.
+axis than its theme, an `après:` between two families, a merge without its reason, a lot out of rule (« Lots » above). Fix and run again.
 Otherwise it shows the bilan as is: bundles split and tasks created, fragments found (n of n),
-groups, merges, closures, dependencies, values, counts before and after, ids created, backup.
+groups, merges, closures, dependencies, values, tasks with lots and lots given back their line (with the fiches
+written), counts before and after, ids created, backup (the fiches included).
 When the project declares `ecriture`, it writes nothing and prints the lines: hand them to the
-project's tool, as `ecriture.consigne` says.
+project's tool, as `ecriture.consigne` says. The fiche lines of `lots` and `unlots` are printed too (under the fiche's path):
+the project's tool writes the roadmap, the fiche is written by hand, in the same pass.
 
 **Answers** next, through the `tasks` skill (it follows `ecriture` itself): run `tasks.py context`
 again (the structure changed the roadmap), put the chosen options' `operations` into
@@ -354,7 +402,7 @@ When a scheduled task runs the audit (the prompt says so) or nobody can answer, 
 1. Survey; look for proofs (step 4). Write only the `done` operations whose proof is **clear**,
    through `tasks.py write` (step 6). Apply no structure change.
 2. Every other question waits: the survey's `questions` you did not settle, the `partial_proof`
-   ones, the `frictions` propositions as they are, and each structure proposal as a `structure` question (its options carry `proposals`, a
+   ones, the `frictions` propositions as they are, and each structure proposal as a `structure` question (a `lots` or `unlots` one included; its options carry `proposals`, a
    piece of proposals.json, instead of `operations`). Write them to a JSON list and add them:
 
    ```bash

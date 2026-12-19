@@ -341,7 +341,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     session: true,
     options: [
       { field: 'autoCompact', name: 'Partout', def: 'On' },
-      { field: 'compactAt', name: 'Seuil d’une tâche', def: '350' },
+      { field: 'compactAt', name: 'Seuil d’une task', def: '350' },
       { field: 'compactAtLead', name: 'Seuil de Maestro et du gardien', def: '250' },
     ],
   },
@@ -583,7 +583,7 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
     )
     return section('project', 'Ce projet', `${p.name} · tout de suite · .claude/roadmap.json`, [
       line('project:mission', 'project-row:mission', 'Mission de la fiche', choice, {
-        text: "Le cadre Mission de la fiche de tâche. Phrase : le libellé entier, coupé quand il est long. Puces : le premier segment du libellé (jusqu'au premier « ; ») en mission, chaque segment suivant en puce, la date de sa parenthèse finale à droite.",
+        text: "Le cadre Mission de la fiche de task. Phrase : le libellé entier, coupé quand il est long. Puces : le premier segment du libellé (jusqu'au premier « ; ») en mission, chaque segment suivant en puce, la date de sa parenthèse finale à droite.",
         meta: `Par défaut : Phrase · Prend effet : tout de suite, dans ce projet · Écrit dans ${p.path} (clé mission), à committer si le projet est un dépôt git`,
       }),
       projectNote !== '' && <Box key="project-note" paddingX={SPACE.indent}>{caption(projectNote, palette.lateOn)}</Box>,

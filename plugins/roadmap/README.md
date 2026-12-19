@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.362.0 (2026-12-18)** : maestro : le panneau et les messages disent « task » (#774, lot C2) ; audit : propose de regrouper une roadmap en thème, task, lot (#792)
 - **0.361.0 (2026-12-18)** : maestro : une task à lots arrêtée dit « arrêtée » et propose « Reprendre », sur sa ligne et dans sa fiche (#774, lot B2)
 - **0.360.0 (2026-12-18)** : maestro : un thème n'a plus de bouton de lancement et les textes disent thème et task (#774, lot C) ; publication plus rapide, tests Python en parallèle (#789)
 - **0.359.0 (2026-12-18)** : maestro : les tasks à lots, clé lots:, lot-done, pastilles du panneau, consigne au brief, session épinglée et close au dernier lot (#774)

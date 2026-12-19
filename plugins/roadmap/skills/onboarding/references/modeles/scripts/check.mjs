@@ -225,7 +225,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         if (key === 'lots') { const m = /^(\d+)\/(\d+)$/.exec(value.trim()); if (!m || Number(m[2]) < 1 || Number(m[1]) > Number(m[2])) err(at, `lots:${value.trim()} : <faits>/<total> attendu, faits au plus total (#774)`); }
         if (key === 'skill' && !/^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$/.test(value.trim())) err(at, `skill:${value} : nom de skill attendu (nom ou plugin:nom)`);
         // parent: le numéro de la tâche mère (#12 compris), ou - ; après: un libellé, ou des numéros séparés par des virgules, ou -.
-        if (key === 'parent' && !/^(#?[1-9]\d*|-)$/.test(value.trim())) err(at, `parent:${value} : numéro de tâche, ou -, attendu`);
+        if (key === 'parent' && !/^(#?[1-9]\d*|-)$/.test(value.trim())) err(at, `parent:${value} : numéro de task, ou -, attendu`);
         // - ne dit « aucun » que pour parent: et après: ; un responsable est un nom.
         if (key === 'resp' && value.trim() === '-') err(at, 'resp:- : un nom attendu (- ne vaut que pour parent: et après:)');
         if (key === 'après' && value.includes(',') && !/^\s*#?[1-9]\d*(\s*,\s*#?[1-9]\d*)*\s*$/.test(value)) {
@@ -282,7 +282,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
       // #634 : l'étiquette vérifié:/essai: se pose à la clôture, sur la ligne de ROADMAP-fait, jamais sur une ligne ouverte.
       if (!inDone && found.has('vérifié')) err(at, "champ vérifié: dans ROADMAP.md : l'étiquette se pose sur la ligne close de ROADMAP-fait (#634)");
       if (!inDone && found.has('essai')) err(at, "champ essai: dans ROADMAP.md : l'étiquette se pose sur la ligne close de ROADMAP-fait (#634)");
-      if (inDone && found.has('vérifié') && !found.has('livré')) err(at, "vérifié: sans livré: : l'étiquette ne va qu'à une tâche publiée (#634)");
+      if (inDone && found.has('vérifié') && !found.has('livré')) err(at, "vérifié: sans livré: : l'étiquette ne va qu'à une task publiée (#634)");
       if (inDone && found.has('vérifié') && !found.has('essai')) err(at, 'vérifié: sans essai: : écrire où regarder et quoi voir (#634)');
       if (inDone && found.has('essai') && !found.has('vérifié')) err(at, 'essai: sans vérifié: (#634)');
       if (!inDone && found.has('qui') && found.has('branche') && section !== 'En cours') {
@@ -306,7 +306,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
     }
     if (p && !mother) {
       if (doneIds.has(p)) err(row.at, `parent:${p} : #${p} est close ; rouvre-la d'abord, ou retire parent:`);
-      else err(row.at, `parent:${p} : aucune tâche #${p}`);
+      else err(row.at, `parent:${p} : aucune task #${p}`);
     }
     if (mother && parentOf(mother)) err(row.at, `parent:${p} : #${p} est déjà une task du thème #${parentOf(mother)} ; deux niveaux au plus (thème › tasks)`);
     for (const n of row.after) {

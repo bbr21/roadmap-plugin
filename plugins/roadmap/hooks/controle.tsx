@@ -355,7 +355,7 @@ async function showFiche(deps: ControlDeps, d: ControlData, card: ControlCard): 
   const here = own ? `ce panneau ne lit que la roadmap ${ofName(own)}` : 'ce panneau ne lit aucune roadmap'
   const conversation = card.cloud?.session
   const next = card.sessionId || conversation ? 'sa session s\'ouvre, sa fiche est dans son panneau' : `sa fiche est dans le panneau ${ofName(card.project)}`
-  controlInfo = `#${card.id} est une tâche ${ofName(card.project)} : ${here} ; ${next}.`
+  controlInfo = `#${card.id} est une task ${ofName(card.project)} : ${here} ; ${next}.`
   // #583 : une session cloud s'ouvre par son lien, pas par la liste du Mac
   if (conversation) await deps.openUrl(conversation)
   else if (card.sessionId) await deps.open(card.sessionId, card.title, card.link)
@@ -784,12 +784,12 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
           {`File du Mac · ${queued.length}`}
         </Text>
         <Text size="caption" color={palette.blockOn}>
-          {queued.length > 0 ? "partent dans cet ordre quand une place se libère · une tâche cloud n'y passe jamais" : 'vide'}
+          {queued.length > 0 ? "partent dans cet ordre quand une place se libère · une task cloud n'y passe jamais" : 'vide'}
         </Text>
       </Box>
       <Box key="queue-zone" flexDirection="column" gap={SPACE.tight} paddingX="sm" paddingY="xs" backgroundColor={palette.note}>
         {queueBody}
-        {queued.length === 0 && caption("Personne n'attend : chaque tâche lancée part tout de suite.", palette.text3)}
+        {queued.length === 0 && caption("Personne n'attend : chaque task lancée part tout de suite.", palette.text3)}
         {queued.some(c => c.state === 'paused') && caption('Une session cédée à une autre reprend seule quand une place se libère ; mise en pause à la main, elle attend « Reprendre ».', palette.blockOn)}
       </Box>
     </Box>

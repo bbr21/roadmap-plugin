@@ -978,7 +978,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
         }
       } else if (!KEYS.includes(k)) say(`clé inconnue « ${k} » (admises : ${[...KEYS, ...Object.keys(cles)].join(', ')})`)
       else if (DATE_KEYS.includes(k) && !DATE_RE.test(v)) say(`${k}: n'est pas une date AAAA-MM-JJ (« ${v} »)`)
-      else if (k === 'parent' && v !== '' && v !== '-' && !PARENT_RE.test(v)) say(`parent: un numéro de tâche, ou - (« ${v} »)`)
+      else if (k === 'parent' && v !== '' && v !== '-' && !PARENT_RE.test(v)) say(`parent: un numéro de task, ou - (« ${v} »)`)
       else if (k === 'resp' && v === '-') say('resp: un nom, pas - (réservé à parent: et après:)')
       else if (k === 'après' && v.includes(',') && prereqNumbers(v) === undefined) say(`après: des numéros séparés par des virgules, ou - (« ${v} »)`)
       else if (k === 'fait' && !DONE_RE.test(v)) say(`fait: n'est pas une date AAAA-MM-JJ, ou AAAA-MM-JJ HH:MM (« ${v} »)`)
@@ -1010,7 +1010,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
     // #634 : l'étiquette se pose à la clôture, sur la ligne close de ROADMAP-fait ; les deux clés vont ensemble.
     if (!done && keys.has('vérifié')) say("champ vérifié: dans ROADMAP.md : l'étiquette se pose sur la ligne close de ROADMAP-fait (#634)")
     if (!done && keys.has('essai')) say("champ essai: dans ROADMAP.md : l'étiquette se pose sur la ligne close de ROADMAP-fait (#634)")
-    if (done && keys.has('vérifié') && !keys.has('livré')) say("vérifié: sans livré: : l'étiquette ne va qu'à une tâche publiée (#634)")
+    if (done && keys.has('vérifié') && !keys.has('livré')) say("vérifié: sans livré: : l'étiquette ne va qu'à une task publiée (#634)")
     if (done && keys.has('vérifié') && !keys.has('essai')) say('vérifié: sans essai: : écrire où regarder et quoi voir (#634)')
     if (done && keys.has('essai') && !keys.has('vérifié')) say('essai: sans vérifié: (#634)')
     if (!checked && keys.has('tous') && (keys.get('due') ?? '') === '') say('tous: demande une due:AAAA-MM-JJ, la prochaine occurrence')
@@ -1025,7 +1025,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
         say(`axe « ${axis} » différent de celui de son thème #${parentId} (« ${parent.axis} ») : une task rangée sous un thème prend l'axe de son thème`, false, parentText)
       }
       if (parentId !== undefined && parent === undefined && rules.closed !== undefined) {
-        say(rules.closed.has(parentId) ? `parent:${parentId} : #${parentId} est close ; rouvre-la d'abord, ou retire parent:` : `parent:${parentId} : aucune tâche #${parentId}`)
+        say(rules.closed.has(parentId) ? `parent:${parentId} : #${parentId} est close ; rouvre-la d'abord, ou retire parent:` : `parent:${parentId} : aucune task #${parentId}`)
       }
       if (parent?.parent !== undefined) say(`parent:${parentId} : #${parentId} est déjà une task du thème #${parent.parent} ; deux niveaux au plus (thème › tasks)`)
       for (const n of prereqNumbers(keys.get('après') ?? '') ?? []) {
@@ -1113,7 +1113,7 @@ export function idProblems(open: string | undefined, done: string | undefined): 
   for (const x of all) {
     const say = (why: string) => out[x.which].push({ line: Number(x.t.key.split(':').pop()), text: x.text, why })
     if (x.t.id === undefined) {
-      say(`id: manquant : ce dossier numérote ses tâches, ajoute id:${next} (le prochain libre ; le suivant ${next + 1}), juste après l'axe`)
+      say(`id: manquant : ce dossier numérote ses tasks, ajoute id:${next} (le prochain libre ; le suivant ${next + 1}), juste après l'axe`)
       continue
     }
     const twins = (byId.get(x.t.id) ?? []).filter(y => y !== x)
@@ -1124,7 +1124,7 @@ export function idProblems(open: string | undefined, done: string | undefined): 
       [x, twin].some(y => y.which === 'open' && !y.t.done) && [x, twin].some(y => y.which === 'done' && y.t.done)
     if (twins.length > 0 && !moving) {
       const where = twins.map(y => `${y.which === 'open' ? 'ROADMAP.md' : 'ROADMAP-fait.md'} L${y.t.key.split(':').pop()}`).join(', ')
-      say(`id:${x.t.id} déjà porté par ${where} : une tâche neuve prend id:${next}, une tâche existante garde le sien`)
+      say(`id:${x.t.id} déjà porté par ${where} : une task neuve prend id:${next}, une task existante garde le sien`)
     }
   }
   return out
@@ -1344,7 +1344,7 @@ export const ROADMAP_COMMAND_DESCRIPTION = `Ouvrir le panneau de la roadmap du p
 /** Les anciens noms, gardés pour l'habitude ; leur description renvoie à la forme sous /roadmap. */
 export const LEGACY_COMMANDS: readonly { name: string; to: string; description: string }[] = [
   { name: 'reglages', to: 'settings', description: "Ancien nom de /roadmap settings : ouvrir le volet des réglages, chacun changé d'un clic" },
-  { name: 'controle', to: 'control', description: 'Ancien nom de /roadmap control : ouvrir le centre de contrôle des sessions de tâche du Mac' },
+  { name: 'controle', to: 'control', description: 'Ancien nom de /roadmap control : ouvrir le centre de contrôle des sessions de task du Mac' },
   { name: 'maestro-bar', to: 'bar', description: 'Ancien nom de /roadmap bar : faire paraître la bande de Maestro, ou dire pourquoi elle ne paraît pas' },
 ]
 
@@ -3801,9 +3801,9 @@ export function chainGauge(
   if (pres.length === 0 && unlocks.length === 0) return undefined
   const linkSeg = (t: Task, kind: GaugeKind): GaugeSeg => ({ kind, title: name(t), sub: t.done ? `${STATE_WORDS.done}${when(t.fait)}` : `à faire${when(t.due)}`, tone: kind === 'pre' ? 'block' : 'text' })
   const segs: GaugeSeg[] = [
-    ...(pres.length === 0 ? [{ kind: 'none' as const, title: 'Rien avant elle', sub: 'elle n’attend aucune tâche', tone: 'text' as const }] : pres.map(p => linkSeg(p, p.done ? 'done' : 'pre'))),
+    ...(pres.length === 0 ? [{ kind: 'none' as const, title: 'Rien avant elle', sub: 'elle n’attend aucune task', tone: 'text' as const }] : pres.map(p => linkSeg(p, p.done ? 'done' : 'pre'))),
     { kind: 'here', title: name(task), sub: 'ici', tone: 'text' },
-    ...(unlocks.length === 0 ? [{ kind: 'none' as const, title: 'Rien après elle', sub: 'aucune tâche ne l’attend', tone: 'text' as const }] : unlocks.map(u => linkSeg(u, 'next'))),
+    ...(unlocks.length === 0 ? [{ kind: 'none' as const, title: 'Rien après elle', sub: 'aucune task ne l’attend', tone: 'text' as const }] : unlocks.map(u => linkSeg(u, 'next'))),
   ]
   const count = `${pres.length ? `${pres.length} avant` : 'rien avant'} · ${unlocks.length ? `${unlocks.length} après` : 'rien après'}`
   return { head: 'Sa chaîne', count, segs, line: { title: `${name(task)}, ici`, ...relation()! } }
@@ -4528,7 +4528,7 @@ export function welcomeText(f: WelcomeFacts, o: { person: string; now: Date }): 
               : `${nWord(open, 'ouverte')}, rien d'urgent : bon moment pour avancer.`
   return {
     hello: `${greet} ${o.person}, on est ${FR_WEEKDAYS[o.now.getDay()]}.`,
-    sub: 'Maestro est là : je lance tes tâches, je suis tes sessions.',
+    sub: 'Maestro est là : je lance tes tasks, je suis tes sessions.',
     // Le compte de la tête de la liste, « 1 Done sur 4 » (#254).
     counts: `${deliveredCount(f.done)} sur ${f.total}`,
     progress: { done: f.done, total: f.total, pct: f.pct },

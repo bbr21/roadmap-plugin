@@ -556,7 +556,7 @@ function nextOf(rows: readonly Task[]): { next?: Task } {
 }
 
 const ALONE_KEY = 'Seules'
-const ALONE_LABEL = 'Tâches seules'
+const ALONE_LABEL = 'Tasks seules'
 
 /**
  * Les ouvertes en arbre (#76, #125) : un bloc par parent, tenu par la clé `arbre:#12`, qui ne bouge
@@ -1081,10 +1081,10 @@ export function doneRight(t: Task, by: 'day' | 'subject', sectionDay: string | u
  * Le bouton des sous-tâches (#203, choix de Bertrand du 2026-11-01) : « Déplier » tant qu'une mère
  * de la vue est repliée, sinon « Replier » ; `open`, l'état à poser au clic. Sans mère, pas de bouton.
  */
-export function subtaskFold(motherKeys: readonly string[], isOpen: (key: string) => boolean): { label: 'Déplier les sous-tâches' | 'Replier les sous-tâches'; open: boolean } | undefined {
+export function subtaskFold(motherKeys: readonly string[], isOpen: (key: string) => boolean): { label: 'Déplier les sous-tasks' | 'Replier les sous-tasks'; open: boolean } | undefined {
   if (motherKeys.length === 0) return undefined
   const open = motherKeys.some(k => !isOpen(k))
-  return { label: open ? 'Déplier les sous-tâches' : 'Replier les sous-tâches', open }
+  return { label: open ? 'Déplier les sous-tasks' : 'Replier les sous-tasks', open }
 }
 
 /**
@@ -1106,7 +1106,7 @@ export function filterSummary(view: { axis: string; attend: string; showDone: bo
   // Ma journée suit le rangement choisi, comme Cette semaine ; À relancer est toujours par sujet (#268).
   const byDayNote = by === 'subject' || view.attend === 'relaunch' ? '' : `, ${GROUPING_LABELS[by].toLowerCase()}`
   const who = view.who ?? 'all'
-  if (view.axis === 'all' && view.attend === 'all' && who === 'all') return `${view.shown} tâche${view.shown > 1 ? 's' : ''} ouverte${view.shown > 1 ? 's' : ''}${byDayNote}`
+  if (view.axis === 'all' && view.attend === 'all' && who === 'all') return `${view.shown} task${view.shown > 1 ? 's' : ''} ouverte${view.shown > 1 ? 's' : ''}${byDayNote}`
   const parts: string[] = []
   if (view.axis !== 'all') parts.push(axisLabel(view.axis))
   if (view.attend === 'late') parts.push('en retard')
@@ -1120,7 +1120,7 @@ export function filterSummary(view: { axis: string; attend: string; showDone: bo
   else if (view.attend === 'others') parts.push('attend un tiers')
   else if (view.attend !== 'all') parts.push(`attend ${view.attend}`)
   if (who !== 'all') parts.push(who)
-  parts.push(`${view.shown} tâche${view.shown > 1 ? 's' : ''}`)
+  parts.push(`${view.shown} task${view.shown > 1 ? 's' : ''}`)
   const text = parts.join(' · ') + byDayNote
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
@@ -5441,8 +5441,8 @@ export function editInTexts(
     }
     if (name === 'nom' && v.length > NAME_MAX) return { error: `nom: ${NAME_MAX} caractères au plus (${v.length}) : un nom court, clair`, field: 'nom' }
     if (name === 'due' && DATE_RE.test(v) && !isCalendarDate(v)) return { error: `due: « ${v} » n'est pas une date du calendrier (AAAA-MM-JJ)`, field: 'due' }
-    if (task.id !== undefined && name === 'parent' && v.replace(/^#/, '') === task.id) return { error: `parent:${v} : la tâche elle-même`, field: 'parent' }
-    if (task.id !== undefined && name === 'apres' && (prereqNumbers(v) ?? []).includes(task.id)) return { error: `après:${v} : la tâche elle-même`, field: 'apres' }
+    if (task.id !== undefined && name === 'parent' && v.replace(/^#/, '') === task.id) return { error: `parent:${v} : la task elle-même`, field: 'parent' }
+    if (task.id !== undefined && name === 'apres' && (prereqNumbers(v) ?? []).includes(task.id)) return { error: `après:${v} : la task elle-même`, field: 'apres' }
     const i = fields.findIndex((f, j) => j > 0 && f.startsWith(`${k}:`))
     const now = i >= 0 ? (fields[i] ?? '').slice(k.length + 1).trim() : undefined
     if (v === (now ?? '')) continue
@@ -5687,10 +5687,10 @@ export function undoSay(undo: DoneUndo, tasks: readonly Task[]): string {
   const family = batchFamily(tasks, undo.keys)
   if (family !== undefined) return `✓ ${familySay(family.mother, family.kids)}`
   const n = undo.keys.length
-  if (n !== 1) return `✓ ${n} tâches faites`
+  if (n !== 1) return `✓ ${n} tasks faites`
   const key = undo.keys[0] as string
   const id = tasks.find(t => taskKey(t) === key)?.id ?? /^#(\d+)$/.exec(key)?.[1]
-  return id ? `✓ #${id} faite` : '✓ 1 tâche faite'
+  return id ? `✓ #${id} faite` : '✓ 1 task faite'
 }
 
 /** Le sursis est échu (#556) : l'horloge a atteint son échéance ; sans sursis, jamais. */
@@ -5812,7 +5812,7 @@ export function batchPlan(tasks: readonly Task[], picked: readonly string[], cha
 /** Le bilan d'une édition en lot (#316) : le geste et le nombre de tâches qui l'ont pris, puis chaque refus. */
 export function batchSummary(outcomes: readonly { task: Task; ok: boolean; why?: string }[], what: string): string {
   const ok = outcomes.filter(o => o.ok).length
-  const head = `${ok} tâche${ok > 1 ? 's' : ''} : ${what}${what.endsWith('.') ? '' : '.'}`
+  const head = `${ok} task${ok > 1 ? 's' : ''} : ${what}${what.endsWith('.') ? '' : '.'}`
   const refused = outcomes.filter(o => !o.ok)
   if (refused.length === 0) return head
   return `${head} Pas pour ${refused.map(o => `${o.task.id ? `#${o.task.id}` : clip(o.task.label, 30)} : ${o.why ?? 'refusée'}`).join(' ; ')}.`
@@ -7360,6 +7360,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
     )
   }
   if (prefs.francais) lines.push('- **Langue** : réponds en français, comptes rendus, récaps et boîte de fin compris.')
+  if (prefs.francais) lines.push('- **Mots** : dans ce que la personne lit, écris « task », jamais « tâche » ; « thème » pour une task qui en range d’autres, « lot » pour un morceau d’une task (#774).')
   lines.push(cadrageText(prefs.questions))
   lines.push(simpleModelText(prefs.questions))
   lines.push(sourceFirstText())
@@ -7413,6 +7414,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
     lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; un long message (une dizaine de lignes et plus) finit par un récap simple, rien après lui (réponse en gras, trois puces de mots, ce qui reste ; citations et « Pour Maestro » au-dessus, #778) ; rien de répété ; « prête » : le bloc \`**Compte rendu**\` ; ${end}.`)
   }
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
+  if (prefs.francais) lines.push('- **Mots** : dans ce que la personne lit, écris « task », jamais « tâche » ; « thème » pour une task qui en range d’autres, « lot » pour un morceau d’une task (#774).')
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions, obligatoire si un point reste ouvert (« à trancher »).`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
   lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
@@ -8116,7 +8118,7 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
     const make = (verdict: ArchiveRow['verdict'], why: string, geste = '—'): ArchiveRow => ({ verdict, ...base, why, geste })
     let row: ArchiveRow
     if (s.role) row = make('non', 'session de rôle')
-    else if (!task) row = make('non', 'aucune tâche reconnue (titre, branche)', 'à toi de juger')
+    else if (!task) row = make('non', 'aucune task reconnue (titre, branche)', 'à toi de juger')
     else if (s.running) row = make('non', 'tourne encore')
     else {
       const branche = task.branche ?? s.branch
@@ -10083,14 +10085,14 @@ export function brandText(
       : n > 0
         ? `Orchestre ${sessions} sur ${brand.project}${wait}`
         : brand.tasks.length > 0
-          ? `Ses ${brand.tasks.length} tâches lancées sont closes`
-          : `Prêt à lancer tes tâches sur ${brand.project}`
+          ? `Ses ${brand.tasks.length} tasks lancées sont closes`
+          : `Prêt à lancer tes tasks sur ${brand.project}`
     const foot = n > 0 ? `${sessions}${wait}` : brand.tasks.length > 0 ? 'aucune session ouverte' : ''
     return { title: brand.welcome?.hello ?? 'Maestro', sub, foot, states: brand.tasks.map(t => BRAND_STATE_WORD[t.state]), meta: [] }
   }
   return {
     title: `#${brand.id} ${brand.label}`,
-    sub: brand.maestro ? `Tâche lancée par ${brand.maestro}` : `Tâche de la roadmap ${brand.project}`,
+    sub: brand.maestro ? `Task lancée par ${brand.maestro}` : `Task de la roadmap ${brand.project}`,
     foot: '',
     states: [],
     meta: brand.due ? [dueWords(brand.due, today)] : [],
@@ -11949,7 +11951,7 @@ export function footNote(note: FootNote, own: string): FootNote {
 export type WaitNote = { title: string; detail: string }
 
 const WAIT_NOTES: Record<'titles' | 'launched', WaitNote> = {
-  titles: { title: 'Titres courts en préparation…', detail: 'En attendant, les tâches sont rangées par axe.' },
+  titles: { title: 'Titres courts en préparation…', detail: 'En attendant, les tasks sont rangées par axe.' },
   launched: { title: 'Carte de session posée', detail: 'Elle attend ton clic dans la conversation.' },
 }
 
@@ -13422,7 +13424,7 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
   if (o.mode === 'auto') return { text: 'Remote Control · Auto : lancements refusés', bypass: true }
   const [first] = o.waiting
   if (!first) return undefined
-  if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tâches attendent (Remote Control bloque leur départ)`, bypass: false }
+  if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tasks attendent (Remote Control bloque leur départ)`, bypass: false }
   const name = (first.title ?? '').replace(/^#\S+\s*(?:·\s*)?/, '').trim()
   return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (Remote Control bloque son départ)`, bypass: false }
 }

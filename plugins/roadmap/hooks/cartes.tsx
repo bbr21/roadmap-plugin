@@ -303,7 +303,7 @@ export function withoutUpdated(parts: readonly MessagePart[]): MessagePart[] {
 // ── Le dessin (maquette n1b : la carte native, version 3) ────────────────────
 
 /** Le mot du bandeau : la sorte de la ligne, dite en mots. */
-export const KIND_WORD: Record<WrittenKind, string> = { new: 'Nouvelle tâche', upd: 'Tâche mise à jour', done: 'Tâche faite', cancel: 'Tâche annulée' }
+export const KIND_WORD: Record<WrittenKind, string> = { new: 'Nouvelle task', upd: 'Task mise à jour', done: 'Task faite', cancel: 'Task annulée' }
 
 /**
  * La longueur au-delà de laquelle la description est coupée : deux lignes de `body` dans la carte (~65 signes par ligne).

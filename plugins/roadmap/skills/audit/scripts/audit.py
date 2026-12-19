@@ -685,6 +685,104 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
             "avec_piste_seule": len(taches) - avec_ecart}
 
 
+_TITRE_LOTS = re.compile(r"^#{1,6}\s+Lots\s*#*\s*$")
+_TITRE_MD = re.compile(r"^#{1,6}\s")
+_LIGNE_LOT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+?)(?:\s+—\s+fini quand\s*:\s*(.+?))?\s*$")
+# « lot B de #20 », « lot B de id:20 » (la lettre en majuscule, le reste insensible à la casse), ou « lot B » seul.
+_LOT_DE = re.compile(r"(?i:\blot)\s+([A-Z])\b(?:\s+(?i:de)\s+(?:#|(?i:id\s*:\s*))(\d+))?")
+
+
+def _lots_de_fiche(texte):
+    """Les lots de la section « Lots » d'une fiche : [{lettre, nom, fini_quand, coche}], None sans section.
+    Même grammaire que `tasks.lots_de_fiche` (recopiée : tasks importe audit)."""
+    lots, dedans, trouvee = [], False, False
+    for ligne in (texte or "").split("\n"):
+        if _TITRE_LOTS.match(ligne):
+            dedans = trouvee = True
+        elif dedans and _TITRE_MD.match(ligne):
+            break
+        elif dedans:
+            m = _LIGNE_LOT.match(ligne)
+            if m:
+                lots.append({"lettre": m.group(2), "nom": m.group(3), "fini_quand": m.group(4) or None,
+                             "coche": m.group(1) in "xX"})
+    return lots if trouvee else None
+
+
+def _fiche_du_projet(dossier, rdir, chemin):
+    """Le texte de la fiche `chemin` (relatif au dossier du projet, sinon à celui de la roadmap), ou None."""
+    chemin = (chemin or "").split("#")[0].strip()
+    if not chemin:
+        return None
+    for base in (dossier, rdir):
+        texte = _lire_fichier(os.path.join(base, chemin))
+        if texte is not None:
+            return texte
+    return None
+
+
+def lots_possibles(taches, closes):
+    """Les thèmes ouverts dont au moins deux tasks ouvertes libres forment les étapes d'un même résultat (#792) :
+    reliées entre elles par `après:` (`chaine`), ou sous un `spec:` commun au thème ou à deux d'entre elles (`spec`).
+    Une task est prise quand elle a `qui:` et `branche:`. Un thème qui porte `lots:` n'est pas une piste."""
+    ouvertes = {t["id"]: t for t in taches}
+    filles = {}
+    for t in taches:
+        if t["parent"] and _num(t["parent"]) in ouvertes:
+            filles.setdefault(_num(t["parent"]), []).append(t)
+    pistes = []
+    for theme_id in sorted(filles, key=lambda n: (int(n) if n.isdigit() else 10 ** 9, n)):
+        theme = ouvertes[theme_id]
+        if "lots" in theme["champs"]:
+            continue
+        libres = [t for t in filles[theme_id] if not (t["champs"].get("qui") and t["champs"].get("branche"))]
+        if len(libres) < 2:
+            continue
+        ids = {t["id"] for t in libres}
+        raisons = []
+        if any(n in ids for t in libres for n in _numeros(t["champs"].get("après"))):
+            raisons.append("chaine")
+        specs = [t["champs"]["spec"] for t in libres if t["champs"].get("spec")]
+        if theme["champs"].get("spec") or len(specs) > len(set(specs)):
+            raisons.append("spec")
+        if not raisons:
+            continue
+        pistes.append({
+            "theme": theme_id, "nom": _nom_court(theme), "taches": [t["id"] for t in libres],
+            "prises": [t["id"] for t in filles[theme_id] if t["id"] not in ids],
+            "closes": [im.champ(c, "id") for c in closes if _num(im.champ(c, "parent")) == theme_id],
+            "raisons": raisons})
+    return pistes
+
+
+def lots_attendus(taches, dossier, rdir):
+    """Les tasks ouvertes dont le libellé ou la note nomme un lot pas coché d'une autre task à lots (#792) :
+    « lot B de #20 », « lot B de id:20 », ou « lot B » quand la task a `après:` N. Le lot se lit dans la section
+    « Lots » de la fiche de N."""
+    ouvertes = {t["id"]: t for t in taches}
+    cache, pistes = {}, []
+    for t in taches:
+        vus = set()
+        for m in _LOT_DE.finditer(t["libelle"] + " " + t["note"]):
+            lettre, n = m.group(1), m.group(2)
+            if n is None:
+                cibles = [x for x in _numeros(t["champs"].get("après")) if x in ouvertes]
+            else:
+                cibles = [n]
+            for cible in cibles:
+                if cible == t["id"] or cible not in ouvertes or (cible, lettre) in vus:
+                    continue
+                if cible not in cache:
+                    fiche = ouvertes[cible]["champs"].get("fiche")
+                    cache[cible] = _lots_de_fiche(_fiche_du_projet(dossier, rdir, fiche)) if fiche else None
+                lot = next((x for x in cache[cible] or [] if x["lettre"] == lettre and not x["coche"]), None)
+                if lot:
+                    vus.add((cible, lettre))
+                    pistes.append({"task": t["id"], "attend": cible, "lettre": lettre, "nom": lot["nom"],
+                                   "fini_quand": lot["fini_quand"]})
+    return sorted(pistes, key=lambda p: (int(p["task"]) if p["task"].isdigit() else 10 ** 9, p["task"], p["lettre"]))
+
+
 def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
     """Le relevé du contenu de la roadmap (le JSON de la spec). Lecture seule."""
     jour = jour or datetime.date.today().isoformat()
@@ -785,6 +883,8 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         "frictions": _frictions(dossier, jour),
         "regles": lire_regles(dossier, cfg), "grain": grain,
         "conformite": conformite(ouvertes, closes, requis, requis_sur, ob._axes_declares(texte_o), grain),
+        "lots_possibles": lots_possibles(taches, closes),
+        "lots_attendus": lots_attendus(taches, dossier, rdir),
     })
 
 
@@ -1127,7 +1227,7 @@ NON_HERITES = {"id", "ouvert", "parent", "après", "qui", "branche", "verrou", "
 # Les clés permises dans proposals.json, par niveau : une faute de frappe perdrait un choix validé.
 # Le contrat est en anglais, comme la skill (#159) ; le code garde le vocabulaire de l'audit.
 SCHEMA = {
-    "": {"survey", "splits", "groups", "merges", "closures", "after", "values", "inherit"},
+    "": {"survey", "splits", "groups", "merges", "closures", "after", "values", "inherit", "lots", "unlots"},
     "splits": {"id", "parent", "parent_fragments", "children"},
     "splits.parent": {"label", "note", "fields"},
     "splits.children": {"key", "label", "note", "fragments", "fields"},
@@ -1137,6 +1237,11 @@ SCHEMA = {
     "closures": {"id"},
     "after": {"id", "after", "drop"},
     "values": {"id", "field", "value"},
+    # #792 : des lignes deviennent les lots d'une task ; un lot redevient une task.
+    "lots": {"task", "fiche", "lots"},
+    "lots.task": {"key", "label", "note", "axis", "fields"},
+    "lots.lots": {"id", "name", "done_when"},
+    "unlots": {"task", "letter", "key", "label", "note", "fields"},
 }
 VALEURS_PERMISES = ("due", "resp", "relance", "attend", "prio", "ouvert", "parent")
 
@@ -1204,6 +1309,62 @@ def _charger_props(chemin):
         raise Erreur("propositions ou relevé illisibles (%s) : %s" % (chemin, e))
 
 
+def _bornes_lots(lignes):
+    """(début, fin) de la section « Lots » d'une fiche en lignes (le titre, puis le titre suivant ou la fin), None
+    sans section. Même découpe que `_lots_de_fiche`."""
+    debut = next((i for i, l in enumerate(lignes) if _TITRE_LOTS.match(l)), None)
+    if debut is None:
+        return None
+    fin = next((i for i in range(debut + 1, len(lignes))
+                if _TITRE_MD.match(lignes[i]) and not _TITRE_LOTS.match(lignes[i])), len(lignes))
+    return debut, fin
+
+
+_LOT_SORTI = re.compile(r"^\s*[-*]\s+Lot\s+([A-Z])\s+sorti\b")
+
+
+def _lettres_prises(texte):
+    """Les lettres déjà prises dans la section « Lots » d'une fiche : un lot, ou un lot « sorti en task »."""
+    lignes = (texte or "").split("\n")
+    b = _bornes_lots(lignes)
+    if b is None:
+        return []
+    prises = []
+    for l in lignes[b[0] + 1:b[1]]:
+        m = _LIGNE_LOT.match(l) or _LOT_SORTI.match(l)
+        if m:
+            prises.append(m.group(2) if _LIGNE_LOT.match(l) else m.group(1))
+    return prises
+
+
+def _inserer_lots(texte, titre, lignes):
+    """La fiche avec ses nouvelles lignes de lot : créée (titre, section), section ajoutée à la fin, ou lignes
+    insérées après le dernier lot de la section."""
+    if texte is None:
+        return "# %s\n\n## Lots\n\n%s\n" % (titre, "\n".join(lignes))
+    morceaux = texte.split("\n")
+    b = _bornes_lots(morceaux)
+    if b is None:
+        return texte.rstrip("\n") + "\n\n## Lots\n\n" + "\n".join(lignes) + "\n"
+    derniere = max([i for i in range(b[0] + 1, b[1]) if _LIGNE_LOT.match(morceaux[i]) or _LOT_SORTI.match(morceaux[i])],
+                   default=None)
+    if derniere is None:
+        return "\n".join(morceaux[:b[0] + 1] + [""] + lignes + morceaux[b[0] + 1:])
+    return "\n".join(morceaux[:derniere + 1] + lignes + morceaux[derniere + 1:])
+
+
+def _remplacer_lot(texte, lettre, ligne):
+    """La fiche dont la ligne du lot `lettre` (section « Lots ») devient `ligne`."""
+    morceaux = texte.split("\n")
+    b = _bornes_lots(morceaux)
+    for i in range(b[0] + 1, b[1]):
+        m = _LIGNE_LOT.match(morceaux[i])
+        if m and m.group(2) == lettre:
+            morceaux[i] = ligne
+            break
+    return "\n".join(morceaux)
+
+
 class _Preparation:
     def __init__(self, releve, props):
         self.r, self.p = releve, props
@@ -1233,8 +1394,13 @@ class _Preparation:
         self.ids_fait = {im.champ(t, "id") for t in im.lire_checklist(self.texte_f or "")[0]} | \
             {im.champ(t, "id") for t in im.lire_checklist(self.texte_o)[0] if t["fait"]}
         self.cles = {}
+        self.fiches_audit = {}  # #792 : chemin absolu d'une fiche -> son texte préparé (lots, unlots)
+        self._closes_lues = None
+        self.taches_a_lots = []
         self.bilan = {"decoupages": 0, "enfants": 0, "fragments": {"verifies": 0, "total": 0},
                       "regroupements": 0, "nouvelles_meres": 0, "fusions": 0, "fermetures": 0, "apres": 0, "valeurs": 0,
+                      "taches_a_lots": 0, "taches_a_lots_neuves": 0, "lots_verses": 0, "lots_coches": 0,
+                      "lots_sortis": 0, "fiches": [],
                       "ids_crees": [], "non_repris": {}}
 
     # -- aides
@@ -1490,6 +1656,210 @@ class _Preparation:
         self.gardes.add(garde.id)
         self.bilan["fusions"] += 1
 
+    # -- lots (#792)
+
+    def _fiche(self, rel, quoi):
+        """(chemin absolu, texte ou None) d'une fiche : le texte déjà préparé par cet audit, sinon celui du disque
+        (dossier du projet, puis dossier de la roadmap) ; absente, elle se crée dans le dossier du projet."""
+        rel = (rel or "").split("#")[0].strip()
+        if not rel or os.path.isabs(rel) or ".." in rel.replace("\\", "/").split("/"):
+            raise Erreur("%s : fiche %r refusée (un chemin relatif au dossier du projet, sans « .. »)" % (quoi, rel))
+        dossier = self.r["dossier"]
+        for base in (dossier, self.rdir):
+            chemin = os.path.join(base, rel)
+            if chemin in self.fiches_audit:
+                return chemin, self.fiches_audit[chemin]
+            texte = _lire_fichier(chemin)
+            if texte is not None:
+                return chemin, texte
+        return os.path.join(dossier, rel), None
+
+    def _close_lue(self, ident):
+        """La ligne close `ident` (ROADMAP-fait.md ou case cochée de ROADMAP.md), telle que le parseur la lit."""
+        if self._closes_lues is None:
+            self._closes_lues = {}
+            for texte in (self.texte_f or "", self.texte_o):
+                for t in im.lire_checklist(texte)[0]:
+                    if t["fait"] and im.champ(t, "id"):
+                        self._closes_lues[im.champ(t, "id")] = t
+        return self._closes_lues.get(ident)
+
+    def _fils_ouverts(self, t):
+        return [c for c in self.ouvertes() if c is not t and (c.get("parent") or "-").lstrip("#") == t.id]
+
+    def verser(self, l):
+        """`lots` : des lignes deviennent les lots d'une task (#792)."""
+        ref = l.get("task")
+        neuve = isinstance(ref, dict)
+        quoi = "lots de la task « %s »" % (_propre(ref.get("label"))[:40] if neuve else "#%s" % ref)
+        if not neuve:
+            task = self.tache(ref, quoi)
+            quoi = "lots de #%s" % task.id
+            self.libre(task, quoi)
+        entrees = l.get("lots") or []
+        if not entrees:
+            raise Erreur("%s : aucun lot" % quoi)
+        lots, vus = [], set()  # [(id, nom, fini_quand, ligne ouverte ou None, coche)]
+        for e in entrees:
+            ident = str(e.get("id") if e.get("id") is not None else "").lstrip("#")
+            if not ident:
+                raise Erreur("%s : un lot sans id" % quoi)
+            if ident in vus:
+                raise Erreur("%s : lot #%s donné deux fois" % (quoi, ident))
+            vus.add(ident)
+            if not neuve and ident == task.id:
+                raise Erreur("%s : la task #%s ne peut pas être son propre lot" % (quoi, ident))
+            if ident in self.ids_fait and ident not in self.taches:
+                c = self._close_lue(ident)
+                nom = e.get("name") or im.champ(c, "nom") or c["libelle"]
+                ouverte = None
+            else:
+                if ident in self.cles:
+                    raise Erreur("%s : #%s est créée par cet audit, elle ne devient pas un lot" % (quoi, ident))
+                ouverte = self.tache(ident, quoi)
+                self.libre(ouverte, quoi)
+                fils = self._fils_ouverts(ouverte)
+                if fils:
+                    raise Erreur("%s : #%s a des tasks ouvertes sous elle (#%s) : une ligne qui a des tasks "
+                                 "ne devient pas un lot" % (quoi, ident, fils[0].id))
+                nom = e.get("name") or ouverte.get("nom") or ouverte.libelle
+            nom = re.sub(r"\s*—\s*", " - ", _propre(nom))
+            fini = re.sub(r"\s*—\s*", " - ", _propre(e.get("done_when"))) or None
+            lots.append((ident, nom, fini, ouverte))
+        ouverts = [o for _, _, _, o in lots if o is not None]
+        if neuve:
+            if not ouverts:
+                raise Erreur("%s : une task neuve s'écrit au-dessus de la première ligne de ses lots : "
+                             "au moins un lot doit être une ligne ouverte" % quoi)
+            brut = dict(ref.get("fields") or {})
+            qui = brut.pop("qui", None)
+            champs = self.champs_proposes(brut, quoi)
+            champs.setdefault("ouvert", self.jour)
+            for k in ("parent", "après"):
+                if k in self.requis:
+                    champs.setdefault(k, "-")
+            self.poser_qui(champs, qui, quoi)
+            self.completer(champs, None, quoi, sauf=("due",))
+            if not _propre(ref.get("label")):
+                raise Erreur("%s : le libellé de la task neuve manque (label)" % quoi)
+            champs["id"] = self.numero(ref.get("key"))
+            axes = [o.axe for o in ouverts if o.axe]
+            task = _Tache(id=champs["id"], libelle=_propre(ref.get("label")), note=_propre(ref.get("note")),
+                          axe=_propre(ref.get("axis")) or (axes[0] if axes else "dossier"), champs=_ordonnes(champs))
+            self.cles[ref["key"]] = task
+            self.avant_ligne.setdefault(min(o.ligne for o in ouverts), []).append(task)
+            self.bilan["taches_a_lots_neuves"] += 1
+            quoi = "lots de #%s" % task.id
+        rel = task.get("fiche") or _propre(l.get("fiche"))
+        if not rel:
+            raise Erreur("%s : la task n'a pas de fiche: : donne fiche" % quoi)
+        chemin, texte = self._fiche(rel, quoi)
+        if not task.get("fiche"):
+            task.set("fiche", rel)
+        # Les lettres suivent la plus grande déjà prise dans la section, lot ou « sorti en task ».
+        deja = _lettres_prises(texte)
+        depart = max([ord(x) - 64 for x in deja] or [0])
+        if depart + len(lots) > 26:
+            raise Erreur("%s : plus de 26 lots (la fiche en est à %s, %d à ajouter)"
+                         % (quoi, chr(64 + depart) if depart else "aucun", len(lots)))
+        lignes, lettres = [], {}
+        for n, (ident, nom, fini, ouverte) in enumerate(lots):
+            lettre = chr(65 + depart + n)
+            lettres[ident] = lettre
+            lignes.append("- [%s] %s · %s%s" % (" " if ouverte is not None else "x", lettre, nom,
+                                                " — fini quand : %s" % fini if fini else ""))
+        nouveau = _inserer_lots(texte, task.libelle, lignes)
+        self.fiches_audit[chemin] = nouveau
+        faits = _lots_de_fiche(nouveau) or []
+        task.set("lots", "%d/%d" % (sum(1 for x in faits if x["coche"]), len(faits)))
+        ids_lots = set(lettres)
+        ids_ouverts = {o.id for o in ouverts}
+        # Les `après:` des lignes versées qui visent hors des lots passent sur la task.
+        passent = []
+        for o in ouverts:
+            for n in _numeros(o.get("après")):
+                if n not in ids_lots and n != task.id and n not in passent:
+                    passent.append(n)
+        for o in ouverts:
+            self._clore(o, " (devenue le lot %s de #%s)" % (lettres[o.id], task.id),
+                        "Devenue le lot %s de #%s par l'audit" % (lettres[o.id], task.id))
+        if passent:
+            nums = [x for x in _numeros(task.get("après"))]
+            task.set("après", ",".join(nums + [n for n in passent if n not in nums]))
+            self.liens.add(task.id)
+        for x in self.ouvertes():
+            nums = _numeros(x.get("après"))
+            if not set(nums) & ids_ouverts:
+                continue
+            neufs = []
+            for n in nums:
+                n = task.id if n in ids_ouverts else n
+                if n not in neufs and n != x.id:
+                    neufs.append(n)
+            x.set("après", ",".join(neufs) or "-")
+            self.liens.add(x.id)
+        if task not in self.taches_a_lots:
+            self.taches_a_lots.append(task)
+        self.bilan["taches_a_lots"] += 1
+        self.bilan["lots_verses"] += len(ouverts)
+        self.bilan["lots_coches"] += len(lots) - len(ouverts)
+
+    def controler_lots(self):
+        """Après tous les `lots` : une task qui était un thème ne garde aucune task ouverte hors de ses lots."""
+        for task in self.taches_a_lots:
+            gardees = self._fils_ouverts(task)
+            if gardees:
+                raise Erreur("lots de #%s : #%s garderait la task #%s hors de ses lots : verse-la aussi, ou "
+                             "range-la ailleurs (values parent)" % (task.id, task.id, gardees[0].id))
+
+    def sortir(self, u):
+        """`unlots` : un lot (pas coché) de la fiche d'une task redevient une task (#792)."""
+        task = self.tache(u.get("task"), "lot sorti")
+        quoi = "lot %s sorti de #%s" % (u.get("letter"), task.id)
+        self.libre(task, quoi)
+        lettre = u.get("letter")
+        if not isinstance(lettre, str) or not re.fullmatch(r"[A-Z]", lettre):
+            raise Erreur("%s : lettre de lot attendue (une majuscule, A à Z)" % quoi)
+        if task.ligne is None:
+            raise Erreur("%s : #%s est créée par cet audit, elle n'a pas encore de fiche" % (quoi, task.id))
+        rel = task.get("fiche")
+        if not rel:
+            raise Erreur("%s : #%s n'a pas de fiche:, donc pas de lots" % (quoi, task.id))
+        chemin, texte = self._fiche(rel, quoi)
+        lots = _lots_de_fiche(texte)
+        if lots is None:
+            raise Erreur("%s : la fiche %s n'a pas de section « Lots »" % (quoi, rel))
+        lot = next((x for x in lots if x["lettre"] == lettre), None)
+        if lot is None:
+            raise Erreur("%s : pas de lot %s dans la fiche %s" % (quoi, lettre, rel))
+        if lot["coche"]:
+            raise Erreur("%s : le lot %s est déjà coché : un lot fait ne sort pas en task" % (quoi, lettre))
+        brut = dict(u.get("fields") or {})
+        qui = brut.pop("qui", None)
+        champs = self.champs_proposes(brut, quoi)
+        champs.setdefault("ouvert", self.jour)
+        champs.update({"parent": (task.get("parent") or "-").lstrip("#") or "-", "après": "-"})
+        self.poser_qui(champs, qui, quoi)
+        self.completer(champs, task, quoi)
+        champs["id"] = self.numero(u.get("key"))
+        libelle = _propre(u.get("label")) or (lot["nom"] + (" ; fini quand %s" % lot["fini_quand"]
+                                                           if lot["fini_quand"] else ""))
+        nouvelle = _Tache(id=champs["id"], libelle=libelle, note=_propre(u.get("note")), axe=task.axe,
+                          champs=_ordonnes(champs))
+        nouvelle.ancre = task.ligne
+        self.cles[u["key"]] = nouvelle
+        self.apres_ligne.setdefault(task.ligne, []).append(nouvelle)
+        self.liens.add(nouvelle.id)
+        nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task #%s : %s" % (lettre, nouvelle.id, lot["nom"]))
+        self.fiches_audit[chemin] = nouveau
+        restants = _lots_de_fiche(nouveau) or []
+        if restants:
+            task.set("lots", "%d/%d" % (sum(1 for x in restants if x["coche"]), len(restants)))
+        else:
+            task.champs = [(k, v) for k, v in task.champs if k != "lots"]
+            task.touche = True
+        self.bilan["lots_sortis"] += 1
+
     def fermer(self, f):
         t = self.tache(f.get("id"), "fermeture")
         quoi = "fermeture de #%s" % t.id
@@ -1623,8 +1993,11 @@ class _Preparation:
     def controler(self, apres_o, apres_f):
         comptes = {}
         b = self.bilan
-        attendu = {FICHIER_OUVERT: ("ouvertes", b["enfants"] + b["nouvelles_meres"] - b["fusions"] - b["fermetures"]),
-                   FICHIER_FAIT: ("closes", b["fusions"] + b["fermetures"])}
+        # #792 : des tasks à lots neuves et des lots sortis s'ouvrent ; les lignes versées en lots se closent.
+        verses = b.get("lots_verses", 0)
+        attendu = {FICHIER_OUVERT: ("ouvertes", b["enfants"] + b["nouvelles_meres"] + b.get("taches_a_lots_neuves", 0)
+                                    + b.get("lots_sortis", 0) - b["fusions"] - b["fermetures"] - verses),
+                   FICHIER_FAIT: ("closes", b["fusions"] + b["fermetures"] + verses)}
         for nom, avant, apres in ((FICHIER_OUVERT, self.texte_o, apres_o), (FICHIER_FAIT, self.texte_f or "", apres_f)):
             ca, cp = im._comptes(avant), im._comptes(apres)
             comptes[nom] = {"avant": ca, "apres": cp}
@@ -1656,8 +2029,9 @@ class _Preparation:
 
 LISTES = {"splits", "groups", "merges", "closures", "after", "values", "inherit",
           "splits.children", "splits.parent_fragments", "splits.children.fragments",
-          "groups.children", "after.after", "after.drop"}
-DICOS = {"splits.parent", "splits.parent.fields", "splits.children.fields", "groups.parent.fields"}
+          "groups.children", "after.after", "after.drop", "lots", "lots.lots", "unlots"}
+DICOS = {"splits.parent", "splits.parent.fields", "splits.children.fields", "groups.parent.fields",
+         "lots.task.fields", "unlots.fields"}
 
 
 def _verifier_schema(props):
@@ -1686,7 +2060,7 @@ def _verifier_schema(props):
                 ", ".join(sorted(inconnues)), " dans %s" % niveau if niveau else "", ", ".join(sorted(SCHEMA[niveau]))))
         for k, v in obj.items():
             sous = "%s.%s" % (niveau, k) if niveau else k
-            if sous in SCHEMA and not (sous == "groups.parent" and not isinstance(v, dict)):
+            if sous in SCHEMA and not (sous in ("groups.parent", "lots.task") and not isinstance(v, dict)):
                 for x in (v if isinstance(v, list) else [v]):
                     voir(x, sous)
 
@@ -1716,10 +2090,16 @@ def preparer(releve, props):
         prep.fusionner(f)
     for f in props.get("closures") or []:
         prep.fermer(f)
+    for u in props.get("unlots") or []:
+        prep.sortir(u)
     for a in props.get("after") or []:
         prep.dependre(a)
     for v in props.get("values") or []:
         prep.valoir(v)
+    # En dernier : il redirige les `après:` déjà posés.
+    for l in props.get("lots") or []:
+        prep.verser(l)
+    prep.controler_lots()
     prep.boucles()
     prep.fratries()
     apres_o = prep.rendre_ouvert()
@@ -1732,7 +2112,11 @@ def preparer(releve, props):
     bilans = prep.rendre_bilans(chemin_bilans)
     if bilans is not None:
         fichiers[chemin_bilans] = bilans
-    return {p: t for p, t in fichiers.items() if _lire_fichier(p) != t}, prep.bilan
+    # Les fiches préparées s'écrivent et se sauvegardent avec la roadmap, tout ou rien.
+    fichiers.update(prep.fiches_audit)
+    ecrits = {p: t for p, t in fichiers.items() if _lire_fichier(p) != t}
+    prep.bilan["fiches"] = sorted(os.path.relpath(p, releve["dossier"]) for p in prep.fiches_audit if p in ecrits)
+    return ecrits, prep.bilan
 
 
 # Où va la sauvegarde d'un dossier Cowork sans `_to_delete/` : hors du dossier, où son doctor la
@@ -1752,7 +2136,9 @@ def lieu_de_sauvegarde(dossier, rdir):
     return rdir
 
 
-def _sauvegarder(rdir, maintenant, chemins, prefixe="sauvegarde-audit-"):
+def _sauvegarder(rdir, maintenant, chemins, prefixe="sauvegarde-audit-", noms=None):
+    """Copie `chemins` dans un dossier daté de `rdir`, par leur nom de fichier ; `noms` (chemin -> nom de la copie)
+    en donne un autre à une fiche, pour qu'elle n'écrase pas la copie d'un fichier de la roadmap."""
     base = os.path.join(rdir, prefixe + maintenant.strftime("%Y-%m-%d-%H%M%S"))
     sauvegarde, n = base, 1
     while os.path.exists(sauvegarde):
@@ -1761,7 +2147,7 @@ def _sauvegarder(rdir, maintenant, chemins, prefixe="sauvegarde-audit-"):
     os.makedirs(sauvegarde)
     for p in sorted(chemins):
         if os.path.isfile(p):
-            shutil.copy2(p, os.path.join(sauvegarde, os.path.basename(p)))
+            shutil.copy2(p, os.path.join(sauvegarde, (noms or {}).get(p) or os.path.basename(p)))
     purger_sauvegardes(rdir, prefixe, maintenant)
     return sauvegarde
 
@@ -1817,9 +2203,15 @@ def appliquer(dossier, chemin_props, maintenant=None):
                      "corrigée (skill doctor)")
     fichiers, bilan = preparer(rel, props)
     bilan.update(sauvegarde=None, ecrit=False, ecriture=decl["ecriture"],
-                 lignes={os.path.basename(p): lignes_changees(_lire_fichier(p), t) for p, t in fichiers.items()})
+                 lignes={(os.path.relpath(p, projet) if os.path.relpath(p, projet) in bilan["fiches"] else os.path.basename(p)):
+                        lignes_changees(_lire_fichier(p), t) for p, t in fichiers.items()})
     if fichiers and not decl["ecriture"]:
-        bilan["sauvegarde"] = _sauvegarder(lieu_de_sauvegarde(projet, rdir), maintenant, fichiers)
+        # Une fiche se copie sous son chemin relatif au projet (`/` devient `__`), une fiche neuve a son dossier à créer.
+        fiches = {p: os.path.relpath(p, projet).replace(os.sep, "__") for p in fichiers
+                  if os.path.relpath(p, projet) in bilan["fiches"]}
+        bilan["sauvegarde"] = _sauvegarder(lieu_de_sauvegarde(projet, rdir), maintenant, fichiers, noms=fiches)
+        for p in fichiers:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
         im._ecrire_tout(fichiers)
         bilan["ecrit"] = True
     afficher_bilan(bilan)
@@ -1832,6 +2224,10 @@ def afficher_bilan(bilan):
         bilan["decoupages"], bilan["enfants"], bilan["fragments"]["verifies"], bilan["fragments"]["total"]))
     print("  Regroupements : %d ; fusions : %d ; fermetures : %d ; dépendances : %d ; valeurs : %d" % (
         bilan["regroupements"], bilan["fusions"], bilan["fermetures"], bilan["apres"], bilan["valeurs"]))
+    if any(bilan.get(k) for k in ("taches_a_lots", "lots_verses", "lots_coches", "lots_sortis")):
+        print("  Tasks à lots : %d, lignes versées en lots : %d, lots repris cochés : %d, lots sortis en task : %d" % (
+            bilan.get("taches_a_lots", 0), bilan.get("lots_verses", 0), bilan.get("lots_coches", 0),
+            bilan.get("lots_sortis", 0)))
     for nom, c in bilan.get("comptes", {}).items():
         print("  %s : %d ouvertes, %d closes avant ; %d ouvertes, %d closes après" % (
             nom, c["avant"]["ouvertes"], c["avant"]["closes"], c["apres"]["ouvertes"], c["apres"]["closes"]))
