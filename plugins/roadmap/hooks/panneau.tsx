@@ -178,8 +178,6 @@ import {
   declaredAxes,
   withParentDates,
   parentRowTask,
-  motherLaunchable,
-  motherLaunchText,
   bandsOf,
   keyPills,
   axisPillText,
@@ -228,7 +226,6 @@ import {
   shownLines,
   sessionTitleId,
   sessionTitleKind,
-  taskTitle,
   isMaestroSession,
   liveBlockRows,
   bareTitle,
@@ -496,7 +493,6 @@ import {
   sourceTitle,
   startUndo,
   storeGet,
-  submitWelcome,
   switchMaestroToBypass,
   switchToBypass,
   taskSessionOf,
@@ -1269,7 +1265,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Box key={`chain-row:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} {...(here ? { backgroundColor: palette.sel } : {})}>
             <Box flexShrink={0}>
               {Svg ? (
-                <Svg source={x.done ? fade(mark, true) : mark} alt={o.mother ? 'mère' : x.done ? 'faite' : x.axis} width={o.mother ? TREE_MARK_PX : TREE_CHILD_PX} height={24} />
+                <Svg source={x.done ? fade(mark, true) : mark} alt={o.mother ? 'thème' : x.done ? 'faite' : x.axis} width={o.mother ? TREE_MARK_PX : TREE_CHILD_PX} height={24} />
               ) : (
                 <Text color={palette.text3}>{o.mother ? '⌄' : o.last ? '└' : '├'}</Text>
               )}
@@ -2274,7 +2270,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {holder && (
             <Text size="caption" color={palette.blockOn} wrap="wrap">
               {holder.parent
-                ? `Bloquée : son parent « ${short(holder.parent).titre} » attend « ${short(holder.pre).titre} ».`
+                ? `Bloquée : son thème « ${short(holder.parent).titre} » attend « ${short(holder.pre).titre} ».`
                 : `Bloquée : « ${short(holder.pre).titre} » n'est pas encore faite.`}
             </Text>
           )}
@@ -2647,7 +2643,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             familyLine('lead', lead.task, {
               here: lead.here,
               marks: Svg ? (
-                <Svg source={familyLeadIcon(axisHex(lead.task.axis))} alt="mère" width={FAMILY_MARK_PX} height={24} />
+                <Svg source={familyLeadIcon(axisHex(lead.task.axis))} alt="thème" width={FAMILY_MARK_PX} height={24} />
               ) : (
                 <Text color={palette.text2}>■</Text>
               ),
@@ -3073,7 +3069,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     <Box flexShrink={1}>
                       <Text weight="semibold" color={palette.blockOn}>
                         {holder.parent
-                          ? `Bloquée : son parent « ${short(holder.parent).titre} » attend « ${short(holder.pre).titre} ».`
+                          ? `Bloquée : son thème « ${short(holder.parent).titre} » attend « ${short(holder.pre).titre} ».`
                           : `Bloquée : « ${short(holder.pre).titre} » n'est pas encore faite.`}
                       </Text>
                     </Box>
@@ -3382,7 +3378,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 (() => {
                   const mother = allTasks.find(x => x !== current && x.id === current.parent)
                   return field(
-                    'Parent',
+                    'Thème',
                     // Son lien dit déjà « faite » (#86).
                     mother ? link(mother) : plain(`#${current.parent} introuvable`),
                   )
@@ -4528,11 +4524,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // « Lancer ». Un bouton de l'app, sans zone de clic : il tient sur toutes les lignes sous
     // ZONE_LIMIT. Ni sur une tâche en session, bloquée ou déjà demandée ; sa colonne reste, vide,
     // pour garder les carrés alignés.
-    // Une mère (#447) n'a rien à livrer seule : son ▶ (#552) ne lance pas de session, il envoie à Maestro la
-    // consigne de lancer ses filles ; il n'y en a que s'il en reste à lancer (ni en session, ni tenues).
-    const motherDaughters = !t.done && !ghost && (head !== undefined || isMother(t, allTasks)) ? motherLaunchable(t, allTasks, isLive) : []
+    // Un thème (#447) n'a rien à livrer seul : il n'a pas de ▶ (#774), ses tasks se lancent une à une.
     const motherRow = head !== undefined || isMother(t, allTasks)
-    const playable = !t.done && !held && !ghost && !inSession && !locked && !launched.includes(taskKey(t)) && (motherRow ? motherDaughters.length > 0 : true)
+    const playable = !t.done && !held && !ghost && !inSession && !locked && !launched.includes(taskKey(t)) && !motherRow
     const parts = rowParts(t, { tree: tree !== undefined, ghost, inSession, locked, open: head?.open === true, head: head !== undefined, ...(child?.parent ? { parent: child.parent } : {}) })
     // En session, la ligne tient dans la largeur (#177, #248 de Splitmybill) : une pastille qui ne laisse
     // pas sa place au titre part, avant que la colonne de session ne soit poussée hors du panneau. Ses
@@ -4718,7 +4712,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {/* Le cadenas dit ce qu'il attend (#125) : « après » et le numéro de sa prérequise, ou « parent après » celui qu'attend son parent. */}
         {locked && pre && (
           <Box key={`lock:${t.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
-            {lock(blocker?.parent ? `Bloquée : son parent attend ${short(pre).titre}, pas encore faite` : `Bloquée : ${short(pre).titre} n'est pas encore faite`)}
+            {lock(blocker?.parent ? `Bloquée : son thème attend ${short(pre).titre}, pas encore faite` : `Bloquée : ${short(pre).titre} n'est pas encore faite`)}
             <Text size="caption" color={palette.text2} wrap="end">{`${blocker?.parent ? 'parent ' : ''}après ${pre.id ? `#${pre.id}` : short(pre).titre}`}</Text>
           </Box>
         )}
@@ -4767,7 +4761,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {!inLiveBlock && (
           <Box key={`p:${t.key}`} width={3} flexShrink={0} flexDirection="row" justifyContent="center">
             {playable && (
-              <Button key={`play:${t.key}`} plain dimColor onPress={() => void (motherRow ? submitWelcome($, motherLaunchText(t, motherDaughters, x => taskTitle(x, titles))) : isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
+              <Button key={`play:${t.key}`} plain dimColor onPress={() => void (isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
                 {/* Une routine due (#280, maquette A) : le ▶ bleu, son clic la coche et la redate. */}
                 {!head && routineDue(t, today) ? <Text color={palette.live}>▶</Text> : '▶'}
               </Button>

@@ -31,20 +31,25 @@ French, as the roadmap does. Only this skill is in English.
   what the turn wrote, whatever wrote it, and hands them with the write's result: put the plugin's
   lines then, not the script's as well, and never in a second message.
 
-**The model** (#125): a task is **standalone**, **parent** (a subject: short title, keys, rhythm,
-no action) or **child** (a step, `parent:N`), two levels at most. `après:` links two
-siblings, or two tasks without a parent; never the child of one subject to the child of another.
-A parent's date is the date of its next open child: the panel computes it, never write it (a
-`due:` set on a parent stays the subject's final deadline). Priority is yes or no, on any task,
-child included (#300): `prio:oui`, or no `prio:` at all; the old scale `prio:1`, `2`, `3` is no
-longer written (see « Migrating the old priorities »). Marking the last open child done closes its parent too, except
-a recurring parent (`tous:`), which stays open for the next period's steps. A child has no axis
-of its own (#190): it takes its parent's, and the roadmap check refuses a child whose axis differs
-from its parent's; a parent whose axis changes in the panel takes its open children with it.
+**The model** (#125, #774): a line is a **task** (standalone, or a step under a theme by `parent:N`) or a
+**theme** (a subject: short title, keys, rhythm, no action), two levels at most. `après:` links two
+sibling tasks, or two tasks without a theme; never the task of one subject to the task of another.
+A theme's date is the date of its next open task: the panel computes it, never write it (a
+`due:` set on a theme stays the subject's final deadline). Priority is yes or no, on any task,
+a task under a theme included (#300): `prio:oui`, or no `prio:` at all; the old scale `prio:1`, `2`, `3` is no
+longer written (see « Migrating the old priorities »). Marking the last open task done closes its theme too, except
+a recurring theme (`tous:`), which stays open for the next period's steps. A task has no axis
+of its own (#190): it takes its theme's, and the roadmap check refuses a task whose axis differs
+from its theme's; a theme whose axis changes in the panel takes its open tasks with it.
 Announcing a task's result (the email that passes it on) is the last step of that task, never a
-child of its own (#330, AAFES #598 split into #599 for the work and #600 for the email to the
-client, both carried by one session): split into children only when different sessions carry the
+task of its own (#330, AAFES #598 split into #599 for the work and #600 for the email to the
+client, both carried by one session): split into tasks only when different sessions carry the
 parts, or when a part waits on a third party.
+
+**Words (#774).** When talking to the person, say « thème » for a task that only groups others (`parent:`
+points to it), « task » for a line, « lot » for a piece of a task (`lots:`), and never « mère », « fille »,
+« parent » or « enfant ». The `parent:` key keeps its name: it files a task under its theme. The
+sessions' own words (« session enfant », a sub-session of Maestro) are about sessions, not tasks, and stay.
 
 The script is `scripts/tasks.py`, run from this skill's folder (the path given when the skill
 loads). It inherits the `audit` skill's writing engine and reads the grammar through the
@@ -99,29 +104,29 @@ setting, value off the list) is skipped, not fatal: `grain.erreurs` names it, th
 
 - **Splitting is a reading, never a count.** A « ; » in a label decides nothing (the person, 2026-11-13: a
   semicolon must never split, the context must). Before proposing to split a
-  task or to write a request as a parent and children, read its content: the mission (the whole label), its
+  task or to write a request as a theme and tasks, read its content: the mission (the whole label), its
   fiche, the files and attachments it names, its plan folder. Then apply the level's criterion:
   **regroupé**, split only when the parts go to different people or different dates; **équilibré**, when a
   part is delivered and proven on its own; **découpé**, as soon as a part can be done and proven on its
   own, even a small one. No script proposes a split.
 - **`etape`**: a new action on the subject of an open task. `versée`: added to that task's label (the
-  table of § 2). `fille`: never poured silently into a free task that is not a parent; the `subject`
-  question offers the child first, « Regrouper #N et l'ajout sous une mère nouvelle « … » (recommandé) »
-  for a standalone task (#552), « Sous #P (recommandé) » for a child (one more sister), then « Mettre à
+  table of § 2). `fille`: never poured silently into a free task that is not a theme; the `subject`
+  question offers the task first, « Regrouper #N et l'ajout sous un nouveau thème « … » (recommandé) »
+  for a standalone task (#552), « Sous #P (recommandé) » for a task (one more sibling task), then « Mettre à
   jour #N », « Tâche à part », « Ne rien ajouter ». An action already covered is still not a new task.
-- **`regroupement`**: what makes two tasks one theme, so one parent. Two tasks that can be grouped always
-  get a parent (the trunk rule, not a setting). `strict`: § 2's rule, a rare place plus a second sign;
+- **`regroupement`**: what makes two tasks one theme, so one theme. Two tasks that can be grouped always
+  get a theme (the trunk rule, not a setting). `strict`: § 2's rule, a rare place plus a second sign;
   it suits code. `large`: same axis and one sign is enough, a rare place, a rare mark of the project (same
   client, same awaited person, #538) or the words; it suits a project without files, where `strict` almost
-  never groups. A pair (one `add`, one open task) then gets the `group` question too. The parent is always
+  never groups. A pair (one `add`, one open task) then gets the `group` question too. The theme is always
   proposed, never written alone: « Tâche à part » stays.
 - **`sessions`**: an action at the place of an open task. `regroupées`: § 2's `merge` question, pouring
   recommended. `une par tâche`: the same question, but « Tâche à part, suite de #N (recommandé) » comes
-  first (the `add` with the note « suite de #N », and `après:N` when the task has no parent), pouring
+  first (the `add` with the note « suite de #N », and `après:N` when the task has no theme), pouring
   stays offered; the same-files question of #366 is still asked, with that recommendation; `lots` no longer
   proposes to pour two tasks at the same place, only the same-subject pairs of #538.
-- **`filles_max`**: a place carried by more open tasks does not make a theme; the audit reports a parent
-  with more open children.
+- **`filles_max`**: a place carried by more open tasks does not make a theme; the audit reports a theme
+  with more open tasks.
 
 ## 2. Match by subject, before writing
 
@@ -131,7 +136,7 @@ python3 "<skill folder>/scripts/tasks.py" match <project folder> --text "<action
 ```
 
 For each action: the nearby open and closed tasks (`score`: the share of the action's words they
-carry, each word weighed by its rarity in the roadmap; a child also counts its parent's label), the
+carry, each word weighed by its rarity in the roadmap; a task also counts its theme's label), the
 words they share (`communs`), their `role` and a `cas_probable` (`couverte_ou_a_etoffer`,
 `deja_faite`, `nouvelle`). A word's weight is ln(1 + N/df)², over the open and closed labels (#255):
 a name, a code or a supplier that few tasks carry weighs much more than « point », « envoyer » or
@@ -144,26 +149,26 @@ said with different words share no telling word (« Relancer Martin pour le devi
 chiffrage de Martin »), above all in a project without files. So `match` also compares **marks**:
 the keys the project declares (`cles`: `client`, `type`…), `attend` (without its parenthesis,
 never a `#N` nor yourself) and `resp` (never yourself). A task carries a mark by its field (its
-parent's for an inherited key) or because its label says a known value in whole words; the action
+theme's for an inherited key) or because its label says a known value in whole words; the action
 carries its own by `--field key=value` (repeat it; give every field the `add` will have) and by
 the known values its text says. A mark carried by more than 3 open tasks and more than a quarter
 of them says nothing. `match` gives `meme_structure`: the open tasks on the **same subject** (the
 word rule above, or two shared marks, or one mark and a shared word outside the shared values),
 each with its `marques`, its words `hors` the values, and `net`: the word rule, or two marks and
 a shared word, or one mark and two shared words worth 0.25 of the action's, and no candidate of
-another family (a parent and its children). `closes_meme_structure` gives the closed ones.
+another family (a theme and its tasks). `closes_meme_structure` gives the closed ones.
 `cas_probable` says `couverte_ou_a_etoffer` as soon as an open task is on the same subject.
 
 **Update before creating.** When an open task is on the same subject, the action goes into it: an
-`update` with `append` (and the new facts in `fields`), a `reschedule`, or a child under it when
-it is a parent. An `add` is the exception, and it says why in `distinct`, naming the nearest task
+`update` with `append` (and the new facts in `fields`), a `reschedule`, or a task under it when
+it is a theme. An `add` is the exception, and it says why in `distinct`, naming the nearest task
 (« #12 is the quote, this is the invoice »). The score and the marks are leads: read the labels of
 the five nearest tasks and judge the meaning, then put each action in **exactly one case**:
 
 | Case | What happens |
 |---|---|
 | Already covered | nothing, except a more precise date (`reschedule`) |
-| To expand | one more child under the existing parent; a standalone task never becomes a parent: an empty parent is created and both go under it (#552) |
+| To expand | one more task under the existing theme; a standalone task never becomes a theme: an empty theme is created and both go under it (#552) |
 | Already done | nothing |
 | New | a task, with its date (and `prio:oui` when it is said to be a priority) |
 | Contrary to an open task, with no reason given | a question |
@@ -177,12 +182,12 @@ subject an open task already has (`meme_structure` above) is not written as a ne
 | The match | What `write` does |
 |---|---|
 | Clear (`net`), the task is a free leaf (grain `etape: versée`; `fille`: the question above, § grain) | pours the action into it without a question: `append` to its label, the `add`'s new marks set as fields, its `src:` joined; the report says « complétée d'office (même sujet : …) » and the bilan lists it in `versees` |
-| Clear, the task is a parent | writes the `add` under it, without a question |
+| Clear, the task is a theme | writes the `add` under it, without a question |
 | Clear, the task is taken by a session (`qui:` and `branche:`) | a `subject` question, never a silent write (the task may be tested already): « Tâche à part, suite de #N (recommandé) », « Verser dans #N, tenue par la session de … » (a relay, as in #320), « Ne rien ajouter » |
-| Same subject, not clear | a `subject` question: « Mettre à jour #N (recommandé) » (two candidates at most; « Sous #M » for a parent), « Tâche à part » (the same `add`, with `distinct`), « Ne rien ajouter » |
+| Same subject, not clear | a `subject` question: « Mettre à jour #N (recommandé) » (two candidates at most; « Sous #M » for a theme), « Tâche à part » (the same `add`, with `distinct`), « Ne rien ajouter » |
 
 An `add` that other operations of the batch point to (its `key` as their `parent` or `après:`)
-is never poured silently: it and they become the question (an `add` with children of its own
+is never poured silently: it and they become the question (an `add` with tasks of its own
 leaves its place to them, two levels at most). A task the batch closes covers nothing. The rest
 of the batch is written. `distinct` skips the rule only when it names the nearest task (`#N`) or
 is the person's choice (« Tâche à part »): any other `distinct` gets the question. Tell the person
@@ -193,49 +198,49 @@ write the `add` with `distinct`.
 words or by marks) gives a `followup` question: « Suite de #N (recommandé) », « Déjà fait par #N :
 ne rien ajouter », « Tâche à part ». Nothing is reopened or re-created silently.
 
-**A parent is an empty shell (#552).** A standalone task (no parent, no open child, it carries an
-action) never becomes the parent of a linked task. An `add` whose `parent` is a standalone task, or
+**A theme is an empty shell (#552).** A standalone task (no theme, no open task, it carries an
+action) never becomes the theme of a linked task. An `add` whose `parent` is a standalone task, or
 an `update` whose `fields.parent` is one (several such operations on the same task make one
 question), is not written: `write` returns one `group` question, key `group-<id of the standalone
-task>`: « Regrouper #N et « … » sous une mère nouvelle « … » (recommandé) » (an `add` of an empty
-parent, key `mere-<id>`, with the latest `due:` of its children and an `après:` outside the group,
+task>`: « Regrouper #N et « … » sous un nouveau thème « … » (recommandé) » (an `add` of an empty
+theme, key `mere-<id>`, with the latest `due:` of its tasks and an `après:` outside the group,
 then the standalone task and the new task under it, the `update`s keeping what else they change),
 « Tâche à part » (the `add`s without `parent`, the `update`s without the `parent` field), « Ne rien
-ajouter ». A standalone task taken by a session (`qui:` and `branche:`) does not move: the parent is
+ajouter ». A standalone task taken by a session (`qui:` and `branche:`) does not move: the theme is
 created with the new task only and the question says #N goes under it at its closing. The same
 holds in the same-subject case of #288 (an `add` of the same subject as a standalone task that has
-children of its own in the batch): the option is « Regrouper #N et l'ajout sous une mère nouvelle »,
-the `add`'s children go under the new parent, two levels at most. An existing parent still takes
-its new children without a question. Before asking, replace the proposed parent name with a subject
+tasks of its own in the batch): the option is « Regrouper #N et l'ajout sous un nouveau thème »,
+the `add`'s tasks go under the new theme, two levels at most. An existing theme still takes
+its new tasks without a question. Before asking, replace the proposed theme name with a subject
 name of 2 to 5 words, as for #438. Case of #546 and #550: #550 added under #546 made #546 the
-parent although it had its own work; now both go under a new empty parent.
+theme although it had its own work; now both go under a new empty theme.
 
-**A child is named by what sets it apart (#598).** A parent is named by its subject; each child by
-what distinguishes it, without repeating the parent's subject: under #411 « Fiche d'une tâche », not
+**A task is named by what sets it apart (#598).** A theme is named by its subject; each task by
+what distinguishes it, without repeating the theme's subject: under #411 « Fiche d'une tâche », not
 « Fichiers de la fiche » but « Fichiers ». `write` refuses (nothing written) a batch that gives a
-child a `nom:` repeating a subject word of its parent's name (its `nom:`, or its first five words),
+task a `nom:` repeating a subject word of its theme's name (its `nom:`, or its first five words),
 or equal or nearly equal to it (nothing of its own left once those words are removed): an `add`
-under a parent with `fields.nom`, an `update` that renames a child or moves a named task under a
-parent, an `update` that renames a parent one of whose open children would then repeat it. The
+under a theme with `fields.nom`, an `update` that renames a task or moves a named task under a
+theme, an `update` that renames a theme one of whose open tasks would then repeat it. The
 message names the repeated words and the proposed name (`audit.nom_distinct`): use it, or name the
-child yourself. A family already confused that the batch does not touch passes; the audit raises it.
-The groupings of #438 and #552 already put the distinct `nom` on each child they move.
+task yourself. A family already confused that the batch does not touch passes; the audit raises it.
+The groupings of #438 and #552 already put the distinct `nom` on each task they move.
 
-**One theme, one parent (#438).** `write` first looks for a **theme**: the open tasks and the other
+**One theme per subject (#438).** `write` first looks for a **theme**: the open tasks and the other
 `add`s of the batch that share a rare place (a file, function, command or area carried by `filles_max` open
 tasks at most, 8 unless the grain says otherwise) plus a second sign (another place, a chain link, a `#N` or a `src:` they both cite,
 such as the same study, or a quarter of the shorter label's weighted words), same axis. When the
-theme has several siblings (two `add`s, two open tasks, or a task already under its parent), its
-`add`s are not written as lines of their own: they become one `group` question: « Regrouper sous une
-mère nouvelle « … » (recommandé) » (an `add` of the parent, key `mere-<key>`, with the latest `due:`
-of its children, then the children: the `add`s and the free open tasks without a parent, by
-`update` with `parent`; an `après:` outside the group moves to the parent) or « Ranger sous #P
+theme has several sibling tasks (two `add`s, two open tasks, or a task already under its theme), its
+`add`s are not written as lines of their own: they become one `group` question: « Regrouper sous un
+nouveau thème « … » (recommandé) » (an `add` of the theme, key `mere-<key>`, with the latest `due:`
+of its tasks, then the tasks: the `add`s and the free open tasks without a theme, by
+`update` with `parent`; an `après:` outside the group moves to the theme) or « Ranger sous #P
 (recommandé) » when one of them is already under P; « Verser dans #T » for a single `add`; « Tâche à
 part » (« Tâches à part »); « Ne rien ajouter ». A task taken by a session is never moved: the
-question says it goes under the parent at its closing. **A `distinct` set by the writer does not
+question says it goes under the theme at its closing. **A `distinct` set by the writer does not
 skip it**, only « Tâche à part », the person's choice: on 2026-11-10, Maestro wrote #433 and #434
-with `distinct` while #419 and #423 (tests and CI) were open, and BBR had to create the parent #437
-by hand. Before asking, replace the proposed parent name (the option's label, the `add`'s `label`
+with `distinct` while #419 and #423 (tests and CI) were open, and BBR had to create the theme #437
+by hand. Before asking, replace the proposed theme name (the option's label, the `add`'s `label`
 and `nom`) with a subject name of 2 to 5 words (« Tests et CI plus légers »). A pair (one `add`, one
 open task) stays with the rules below.
 
@@ -257,7 +262,7 @@ its reasons (`lieux_communs`, `fichiers_communs`, `chaine`, `score_contexte`, `b
 - **same purpose or direct follow-up**: two shared places, or a chain link (the action cites `#N`
   or follows it by `après:`), or 0.5 of the action's weighted words found in the task's context with
   two shared words;
-- **a small result**: the task has no open child, and both labels hold in 1,200 characters.
+- **a small result**: the task is not a theme with open tasks, and both labels hold in 1,200 characters.
 
 **A task in progress on the same files (#366).** `match` also gives `en_cours_memes_fichiers`: the
 open tasks held by a session (`qui:` and `branche:`) whose branch changes a file of the action
@@ -292,8 +297,8 @@ returns `{"questions": [...]}` (the audit's format, kind `merge`, on the task to
 the same place, for the same purpose, with a small result. The one poured in is the newer of two
 free tasks, or the free one when the other is taken; two taken tasks give nothing. Two leaves
 clearly on the same subject (#538) that share a mark of their own give the same question, which
-names the marks instead of the places: the same `parent` counts as one more mark, but the parent,
-its marks and shared words alone never do (sisters written on one template, « Prouver la fidélité
+names the marks instead of the places: the same `parent` counts as one more mark, but the theme,
+its marks and shared words alone never do (sibling tasks written on one template, « Prouver la fidélité
 de #N », are not duplicates). Options:
 « Verser #V dans #R » (`update` with `append` on R, `drop` of V with its bilan), or for a taken R
 the same with `relay` and only the `drop`, then « Les garder à part ». Ask them with the batch's
@@ -301,8 +306,8 @@ other questions; the chosen option's operations go to `write`.
 
 **The same on written lines (#438).** `python3 "<skill folder>/scripts/tasks.py" groupes <project
 folder>` returns `{"questions": [...]}`, kind `group`, one per theme that has a free task without a
-parent to put away: « Ranger #a sous #P » or « Regrouper #a, #b sous une mère nouvelle « … » »
-(recommended, the parent's name to replace as above), then « Les laisser à part ». Ask them with
+theme to put away: « Ranger #a sous #P » or « Regrouper #a, #b sous un nouveau thème « … » »
+(recommended, the theme's name to replace as above), then « Les laisser à part ». Ask them with
 `lots`'s; the chosen option's operations go to `write`. The audit groups a whole flat axis by its
 expressions (#284).
 
@@ -370,7 +375,7 @@ Write `<scratchpad>/operations.json`:
   ready for the next `write`; ask them in the same form as yours.
 
 - **add**: `key` (unique, not a number), `label` (in French: an infinitive verb and its object; a
-  parent carries a subject name), `axis` (a child's is its parent's: leave it out, another one is
+  theme carries a subject name), `axis` (a task's is its theme's: leave it out, another one is
   refused), `parent` (an `id`
   or a `key`), `section` (default « Prochain », else the first open section), `distinct` (#288: why this action
   is a task of its own though an open task looks like the same subject, naming that task (`#N`,
@@ -379,15 +384,15 @@ Write `<scratchpad>/operations.json`:
   words, used to match it with the open tasks; never written), `note` (written in the label,
   between parentheses: « Réserver le studio son (demandé par Linda) », never after the field block,
   which the cowork doctor refuses, #285), `fields`.
-  The id is the next free one. A child is written under its parent, after its other children, and
-  takes the required fields it lacks (`après:-` otherwise) and the parent's category keys. When the
+  The id is the next free one. A task is written under its theme, after its other tasks, and
+  takes the required fields it lacks (`après:-` otherwise) and the theme's category keys. When the
   project requires `qui:` (a code project, #255), a new line gets the person, the first `me` name
   of `.claude/roadmap.json`; `fields.qui` only takes one of the `me` names: a new line is never
   taken, a session takes it by hand (`qui:<branch>` and `branche:<branch>`).
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
   update, unless its take is dead, below); `parent` and `après` are
-  allowed, and checked; a task given a `parent` takes that parent's axis. `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
+  allowed, and checked; a task given a `parent` takes that theme's axis. `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
   is never removed.
   `pj` (attachments, #204) is a field like the others: project file paths (screenshots, PDFs,
   photos), comma-separated, relative to the project root; copy the file into the project first.
@@ -442,11 +447,11 @@ Write `<scratchpad>/operations.json`:
   else `ROADMAP-bilans.csv` next to the roadmap. **Required** in a Cowork folder whose
   `cowork.json` says `"roadmap": "plugin-roadmap"` (Adbricks Cowork, AAFES Cowork): its doctor
   checks every row. **Required** too in a countable journal, with its `type`. Elsewhere optional: without it, the row says the label and « Faite : <proof> ».
-  A parent closed with its last child gets the child's bilan, its `fait` naming that child.
+  A theme closed with its last task gets the task's bilan, its `fait` naming that task.
 - **done, published task** (#634): when the open line's `livré:` carries a version (`X.Y.Z@AAAA-MM-JJ`), `done`
   requires `check` (the « À vérifier : where to look → what to see » line of the report; no `|`, backtick or `]`) and the
   closed line carries `vérifié:non | essai:<check>` right after `fait:`. Without a version in `livré:` (no code, or a
-  date-only `livré:`), no label is written and `check` is refused. The parent closed with its last child gets none.
+  date-only `livré:`), no label is written and `check` is refused. The theme closed with its last task gets none.
 - **verify** (#634): `id`, `date`. On a line already in `ROADMAP-fait.md` that carries `vérifié:non`, writes
   `vérifié:<date>` in place (the day BBR saw it work). Refused: id not in `ROADMAP-fait.md`, line without `vérifié:`,
   line already verified, date in the future.
@@ -465,9 +470,9 @@ Write `<scratchpad>/operations.json`:
   its end (« Préparer le budget mocap ; budget repris par Linda (abandonné) », #285), like the panel's « Annuler la tâche »;
   it also writes `annulée:oui` right after `fait:` (#624), the mark that sets a cancelled task apart from a done one.
 - **pause** (#159): `until` (the resume date), `reason`. `due:` becomes `until`, the label gets
-  « (en pause depuis le JJ/MM : <reason>) » (#285), and a task without a parent moves to « Plus tard »; a
-  child stays under its parent. Refused on a line taken by a session (unless its take is dead, below) and on a
-  parent with an open child.
+  « (en pause depuis le JJ/MM : <reason>) » (#285), and a task without a theme moves to « Plus tard »; a
+  task stays under its theme. Refused on a line taken by a session (unless its take is dead, below) and on a
+  theme with an open task.
 - **A dead take** (#750): `update`, `pause` and `drop` of a line taken by a session (`qui:` and `branche:`) ask
   GitHub and git about its branch (`ETAT_PRISE`, `_etat_prise`). Every PR of the branch closed without merge, or no
   PR and the branch neither in the folder nor on origin: the take is dead, the line loses `qui:`, `branche:` and
@@ -488,10 +493,10 @@ Write `<scratchpad>/operations.json`:
   closed task stay so, hence free), `true` (the default) for a gesture they depend on, such as a migration. The closed label ends « ; à relancer : <missing> en #B ; livré : … ».
   In one write: the task
   moves to `ROADMAP-fait.md` with its bilan row (« Faite : <proof> ; suite chez <tiers> en #B »),
-  the follow-up opens in its place (same parent, same axis, `après:` the closed task, same
+  the follow-up opens in its place (same theme, same axis, `après:` the closed task, same
   `fiche:`, the project's inherited keys), and in every other **open** line `après:`, `parent:` and
   « #A » in the label or note point to the follow-up; closed lines are never touched. Refused when
-  `waiting` is not a third party, on a task with an open child, and on a recurring task.
+  `waiting` is not a third party, on a theme with an open task, and on a recurring task.
 
 Then the **dry run**, always:
 
@@ -501,9 +506,9 @@ python3 "<skill folder>/scripts/tasks.py" write <project folder> --operations <s
 
 It shows the rendered lines, then the report (step 5), and writes nothing. A refusal (« Refusé : … ») leaves nothing written
 and names the problem: missing required field, undeclared key or value outside its list, unknown
-axis or section, a child's axis other than its parent's, wrong date, third level, `prio:` other than `oui`, `après:` to another parent's child
+axis or section, a task's axis other than its theme's, wrong date, third level, `prio:` other than `oui`, `après:` to another theme's task
 or in a loop, a line taken by a session (`qui:` and `branche:`, which can only be rescheduled or
-marked done while its take lives; a dead take is lifted, #750), a parent with an open child, a communication deliverable not sent yet (#242), the roadmap changed since the context (run `context`
+marked done while its take lives; a dead take is lifted, #750), a theme with an open task, a communication deliverable not sent yet (#242), the roadmap changed since the context (run `context`
 again). Fix the operations, or ask the missing question, and run it again.
 
 Then:
@@ -539,7 +544,7 @@ Then:
    - `- Roadmap : #N ajoutée — <short label> (sous #P, due JJ/MM)`;
    - `- Roadmap : #N cochée le JJ/MM … — <short label>` (closed), `- Roadmap : #N annulée … — …`
      (dropped or removed), `- Roadmap : #N <what changed> — …` (completed, rescheduled, paused,
-     recurring parent left open); « complétée » names the keys only (`complétée : qui, branche`),
+     recurring theme left open); « complétée » names the keys only (`complétée : qui, branche`),
      never their raw values;
    - `> **Une question :** #N <question> (<reason>) — recommandé : <option>`, each its own quote
      after the lines, for what waits (« T'attendent »: conflict, missing date, partial proof,
@@ -610,15 +615,15 @@ round, the recommendation first, each question readable on its own (the task's l
   `tous:mois`…);
 - **reopening** a closed task;
 - **the same subject** (`subject`, #288, set by `write`): an action an open task covers;
-- **the same theme** (`group`, #438, set by `write` and `groupes`): siblings to put under one parent; and, #552, a task linked to a standalone task, to put with it under a new empty parent;
-- **a mother's short title** (`name`, #288, set by `write`): a task without `nom:` that gets its
-  first child. `write` proposes its first five words; before asking, replace that proposal (the
+- **the same theme** (`group`, #438, set by `write` and `groupes`): sibling tasks to put under one theme; and, #552, a task linked to a standalone task, to put with it under a new empty theme;
+- **a theme's short title** (`name`, #288, set by `write`): a task without `nom:` that gets its
+  first task. `write` proposes its first five words; before asking, replace that proposal (the
   option's label and its `nom`) with a short title of 2 to 5 words in the label's language, which
   says what the subject is (« Vendor agreement Little Zoo »). Better still, give `nom` in the same
-  batch (an `update` of the mother, or `fields.nom` of a new one): no question then.
+  batch (an `update` of the theme, or `fields.nom` of a new one): no question then.
 
 Everything else is done without a question and said in one line: the case of a clear match, what
-a child inherits, the id, the default section.
+a task inherits, the id, the default section.
 
 ## Propose a task (#216)
 
@@ -646,7 +651,7 @@ a project that has a roadmap, because the skill is not always loaded when the id
 - **A study's steps** (#293): a study, a spike or an audit that ends on a recommendation in steps
   proposes one task per step that has none (its line, then its card; under Maestro, the card only;
   never `distinct` to keep the steps apart: steps of one study are a theme, `write` offers them one
-  parent, #438),
+  theme, #438),
   attaches each other step to its existing task (said in one line) and says why a step is set
   aside. The plugin's end-of-turn reminder catches a numbered list of steps announced as
   recommended (« je recommande », « prochaines étapes », « next steps ») when no card was posted.
@@ -660,7 +665,7 @@ a project that has a roadmap, because the skill is not always loaded when the id
 Nobody answers: write only what is clear, show no form. The questions still go into
 `operations.json`, so the report keeps them under « T'attendent ». Each one also waits where the
 `regles` file says; otherwise the report is where it waits. The report ends with the number of
-pending questions, by priority (prioritaires, then sans priorité; a child counts its parent's).
+pending questions, by priority (prioritaires, then sans priorité; a task counts its theme's).
 
 ## Migrating the old priorities
 

@@ -89,7 +89,7 @@ How sessions work and the roadmap's settings (#76, #176), optional too:
   next write, in this session and in sessions opened before. Declared `routine` (`"routine": []`)
   links a recurring line to the cloud routine that runs it alone (`routine:<name>`): once a day at
   session start, such a line whose `due:` is past moves to the first `due + period × k` not before
-  today, whatever its `tous:` and with or without a parent, so it is never late; a line with
+  today, whatever its `tous:` and with or without a theme, so it is never late; a line with
   `cycle:` or under an `a_preuve` shell stays.
 - No `vue` any more (#238): the panel opens « Par sujet » in every project; a `vue` left in the
   file is ignored and the `doctor` skill says to remove it. « Par échéance » and « Par
@@ -168,7 +168,7 @@ A line is read if it follows the grammar of the plugin's roadmaps, the axis firs
 ```
 
 In any project, `resp:Nom` names the person who carries the task (never `-`), `qui:` the session
-that holds it; `parent:N` or `parent:#N` (the parent task, `-` without one) and `après:N,M` (the
+that holds it; `parent:N` or `parent:#N` (the theme the task is filed under, `-` without one) and `après:N,M` (the
 prerequisites, `-` without).
 
 Show the user the file before writing it into a repository that is not theirs.

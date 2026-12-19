@@ -117,7 +117,7 @@ rule at the end of a turn that executed (below).
   closed) is handled by reading the roadmap yourself. Before « Quoi lancer » proposes launches, run
   `tasks.py lots` (#320, skill `tasks`): two open tasks at the same place, for the same purpose,
   with a small result, are one session, not two; and `tasks.py groupes` (#438): open tasks of one
-  theme that should share a parent; put their questions first, in one form, and launch what is
+  subject that should be filed under one theme; put their questions first, in one form, and launch what is
   left. « Maestro go » posts the cards of the first
   three; « Maestro, <une demande> » scans everything and frames the request first (below, #250). News of children that are stuck, however, is
   said right away.
@@ -145,12 +145,12 @@ rule at the end of a turn that executed (below).
 - **The project's grain** (#566): the « Grain » section of that file says how finely this project cuts
   its tasks and its sessions (`tasks.py context` gives it as `grain`; the `tasks` skill, « The project's
   grain », says what each setting means). Follow it, never your own taste nor another project's. Whether
-  a request is one line or a parent and its children is a reading of its content (the mission, the fiche,
+  a request is one line or a theme and its tasks is a reading of its content (the mission, the fiche,
   the files and attachments, the plan folder) against the level's criterion, never a count of « ; ».
   `sessions : une par tâche`: one card per task, and an action at the place of an open task opens its own
   line after it (`write` recommends « Tâche à part, suite de #N ») instead of being sent to the running
   session; `sessions : regroupées`: pour it into the open task or its session as `write` recommends
-  (#320, #366). `etape : fille`: a new step of a followed subject becomes a child, not a longer label. Say
+  (#320, #366). `etape : fille`: a new step of a followed subject becomes a task under that theme, not a longer label. Say
   the level you applied in one line when you open several lines at once.
 - **The split**: list the files each task will touch. Two tasks that share a file do not run at the
   same time: the second one carries `après:` and starts from `main` once the first is merged.
@@ -229,7 +229,7 @@ to it.
   If `get_session` on `self` shows a cheaper model, say it to the user once, in one line, before
   the first card (« je tourne en Sonnet : mes sessions ne pourront pas partir en Opus »).
 - **The tree's context** (#237): every brief, the ▶'s and a hand-written card alike, ends its
-  detail with « Contexte de l'arbre de la tâche #N »: the parent task, the sisters and their state,
+  detail with « Contexte de l'arbre de la tâche #N »: the theme, the sibling tasks and their state,
   the prerequisites and what they delivered, what the task unblocks, the closed tasks that cite it
   and the sessions already run on it, with their paths. The panel writes it: a card titled
   `#<id> · …` without it gets it when posted. Do not copy it by hand; a card without `#<id>` in its
@@ -366,14 +366,14 @@ to it.
   or whose linked session is already running, is refused once, with the reason; Maestro posts it
   again with the recap alone.
 
-- **Launching a mother** (#552): a parent task is an empty shell with nothing to deliver itself; the panel's ▶ on a
-  parent writes in the conversation « Lance les filles de la mère #N … », the instruction to launch all its open
-  daughters. Run `python3 "<skill folder>/scripts/ordre_filles.py" <main folder> <N>`, set with the `tasks` skill the
-  `après:` it lists under « À poser » (two daughters sharing a file never run at once, § 1 « The split »), then
-  launch the first wave at once, one card per daughter (titles `#<id> · <nom>`, as the panel's ▶), and each next wave
-  when what it waits for is merged (after the merge, § 5). A daughter in session is not launched again; a daughter
-  that waits for a task outside the parent waits for it. Each daughter keeps its own ▶ for one-by-one launches in any
-  order the person wants.
+- **Launching a theme's tasks** (#552, #774): a theme is an empty shell with nothing to deliver itself, and it has no ▶
+  in the panel any more: its tasks each have their own. When the person asks in the conversation to launch all the
+  open tasks of a theme (« lance les tasks du thème #N »), run `python3 "<skill folder>/scripts/ordre_filles.py"
+  <main folder> <N>`, set with the `tasks` skill the `après:` it lists under « À poser » (two tasks sharing a file
+  never run at once, § 1 « The split »), then launch the first wave at once, one card per task (titles
+  `#<id> · <nom>`, as the panel's ▶), and each next wave when what it waits for is merged (after the merge, § 5). A
+  task in session is not launched again; a task that waits for a task outside the theme waits for it. Say « thème »
+  and « task » to the person, never « mère » or « fille ».
 
 ## 2 bis. Cloud mode (#408)
 
@@ -899,7 +899,7 @@ otherwise they see an empty worktree.
   exchange with the person, outside the tasks in progress, becomes a proposed task in the same
   turn, without waiting to be asked: Maestro opens its line through the `tasks` skill (after
   matching; the proposals of one study, or of one session, go in one batch and **never with a
-  forced `distinct`**: `write` asks whether they share a parent with the open tasks of their theme,
+  forced `distinct`**: `write` asks whether they share a theme with the open tasks of their subject,
   #438, after #419, #423, #433 and #434 were opened apart on 2026-11-10), then posts the card (`own_initiative`, title `#<id> · <nom>`, brief opened
   by its mission, Maestro clause). Work done elsewhere: the line alone, said in one line. Nothing
   for a reflection, an answered question, a decision without an action (the project's memory), the
@@ -1166,7 +1166,7 @@ The merge itself:
   open. The sub-session does not tick it: it reports « clôture partielle proposée : #A, suite
   chez <tiers> », with the proof (the message sent to the third party) and what was delivered.
   Maestro checks the proof, then writes both lines in one go with the `tasks` skill (`handoff`:
-  #A closed with its bilan, its follow-up #B opened under the same parent, `après:A`,
+  #A closed with its bilan, its follow-up #B opened under the same theme, `après:A`,
   `attend:<tiers>`, `src:` the request's message, same `fiche:`, every reference of the other open
   lines moved to #B), at the merge with code, right away without code, and says « #A close, la
   suite chez <tiers> passe en #B ». A message to the third party not sent yet is no proof (#242).

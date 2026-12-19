@@ -9,12 +9,12 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 ### Le modèle
 
 - Un sujet, une tâche : avant d'écrire, une action se rapproche des tâches ouvertes et closes du même sujet ; déjà couverte, elle complète cette tâche au lieu d'en ouvrir une autre.
-- Dès que deux tâches peuvent être regroupées, elles vont sous une mère : un titre court qui nomme le sujet (son `nom:`, 40 caractères au plus), sans action à elle ; ses filles portent les actions. Une tâche seule ne devient pas la mère : une mère neuve la reçoit, avec la tâche qui la rejoint.
-- Deux niveaux au plus : une fille n'a pas de filles.
-- Le grain est celui du projet : sa section « Grain », plus bas, dit si une étape nouvelle d'un sujet suivi s'ajoute à sa tâche ou devient une fille, ce qui rapproche deux tâches, et ce qui part dans sa propre session. Sans cette section, le niveau `équilibré` s'applique.
+- Dès que deux tâches peuvent être regroupées, elles vont sous un thème : un titre court qui nomme le sujet (son `nom:`, 40 caractères au plus), sans action à lui ; ses tasks portent les actions. Une tâche seule ne devient pas un thème : un thème neuf la reçoit, avec la tâche qui la rejoint.
+- Deux niveaux au plus : une task rangée sous un thème n'a pas de tasks à elle.
+- Le grain est celui du projet : sa section « Grain », plus bas, dit si une étape nouvelle d'un sujet suivi s'ajoute à sa tâche ou devient une task rangée sous un thème, ce qui rapproche deux tâches, et ce qui part dans sa propre session. Sans cette section, le niveau `équilibré` s'applique.
 - Découper est une lecture, jamais un compte : un « ; » dans un libellé ne décide rien. Avant de découper une tâche, on lit sa mission, sa fiche, ses fichiers et ses pièces jointes, puis on applique le critère du niveau du projet.
-- Une fille prend l'axe de sa mère ; la priorité (`prio:oui`) se pose sur n'importe quelle tâche, mère, fille ou seule ; la date d'une mère est celle de sa prochaine fille ouverte.
-- `après:` relie deux sœurs, ou deux tâches sans parent, jamais en boucle.
+- Une task prend l'axe de son thème ; la priorité (`prio:oui`) se pose sur n'importe quelle tâche, thème, task rangée ou seule ; la date d'un thème est celle de sa prochaine task ouverte.
+- `après:` relie deux tasks d'un même thème, ou deux tâches hors thème, jamais en boucle.
 
 ### Numéros et champs
 
@@ -25,7 +25,7 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 ### Clôture
 
 - Une tâche se coche sur preuve, à la date de la preuve, et descend en tête de `ROADMAP-fait.md` avec `fait:` et son bilan.
-- Une mère se coche avec sa dernière fille ouverte, sauf une mère récurrente (`tous:`) ; tant qu'elle a une fille ouverte, elle ne se coche, ne s'abandonne ni ne se met en pause.
+- Un thème se coche avec sa dernière task ouverte, sauf un thème récurrent (`tous:`) ; tant qu'il a une task ouverte, il ne se coche, ne s'abandonne ni ne se met en pause.
 - Une communication pas encore partie (email, message, invitation) ne se coche jamais : son fichier dit d'abord « Statut : envoyé le AAAA-MM-JJ (par où) ».
 - Clôture partielle : une tâche faite de notre côté mais dont la ligne attend encore un tiers (validation, activation, réponse, correction chez un vendor ou un client) se clôt sur ce qui est fait, et sa suite, qui ne porte que l'attente du tiers, s'ouvre dans le même tour (skill `tasks`, opération `handoff`) ; on le dit en une ligne, « #A close, la suite chez <tiers> passe en #B ».
 - Une tâche close ne se rouvre, ne se renumérote ni ne se réécrit sans question.
@@ -34,7 +34,7 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 
 - Une action que {{QUI}} (ou une personne de l'équipe) doit faire, avec un résultat qu'on peut constater : un livrable, un email envoyé, une décision prise.
 - Un engagement daté, pris en réunion, par email ou en conversation.
-- Une étape d'un sujet déjà suivi : elle va sous sa tâche parente, jamais en tâche de plus.
+- Une étape d'un sujet déjà suivi : elle va sous son thème, jamais en tâche de plus.
 
 ## Ce qui n'en devient jamais une
 
@@ -48,7 +48,7 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 
 ## Grain
 
-À quel point {{NOM}} découpe ou regroupe ses tâches ; la skill `tasks`, Maestro, l'audit et `check.mjs` lisent cette section. `niveau` fixe tout d'un mot : `regroupé` (peu de lignes : on ne découpe que ce qui va à des personnes ou à des dates différentes, une étape nouvelle s'ajoute à sa tâche, le regroupement est large), `équilibré` (on découpe ce qui se livre et se prouve seul) ou `découpé` (on découpe dès qu'une partie se fait et se prouve seule, une étape nouvelle devient une fille, une session par tâche). Une puce de plus corrige un seul point du niveau : `étape d'un sujet suivi` (`versée` ou `fille`), `regroupement` (`strict` ou `large`), `sessions` (`regroupées` ou `une par tâche`), `filles au plus` (un nombre).
+À quel point {{NOM}} découpe ou regroupe ses tâches ; la skill `tasks`, Maestro, l'audit et `check.mjs` lisent cette section. `niveau` fixe tout d'un mot : `regroupé` (peu de lignes : on ne découpe que ce qui va à des personnes ou à des dates différentes, une étape nouvelle s'ajoute à sa tâche, le regroupement est large), `équilibré` (on découpe ce qui se livre et se prouve seul) ou `découpé` (on découpe dès qu'une partie se fait et se prouve seule, une étape nouvelle devient une task sous un thème, une session par tâche). Une puce de plus corrige un seul point du niveau : `étape d'un sujet suivi` (`versée` ou `fille`), `regroupement` (`strict` ou `large`), `sessions` (`regroupées` ou `une par tâche`), `filles au plus` (un nombre).
 
 - niveau : équilibré
 

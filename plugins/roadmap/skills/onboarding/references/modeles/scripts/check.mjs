@@ -302,16 +302,16 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
     const p = parentOf(row);
     const mother = openById.get(p);
     if (mother && mother.axis !== row.axis) {
-      err(row.at, `axe « ${row.axis} » différent de celui de sa mère #${p} (« ${mother.axis} ») : une sous-tâche prend l'axe de sa tâche parente`);
+      err(row.at, `axe « ${row.axis} » différent de celui de son thème #${p} (« ${mother.axis} ») : une task rangée sous un thème prend l'axe de son thème`);
     }
     if (p && !mother) {
       if (doneIds.has(p)) err(row.at, `parent:${p} : #${p} est close ; rouvre-la d'abord, ou retire parent:`);
       else err(row.at, `parent:${p} : aucune tâche #${p}`);
     }
-    if (mother && parentOf(mother)) err(row.at, `parent:${p} : #${p} est déjà l'enfant de #${parentOf(mother)} ; deux niveaux au plus (parent › enfants)`);
+    if (mother && parentOf(mother)) err(row.at, `parent:${p} : #${p} est déjà une task du thème #${parentOf(mother)} ; deux niveaux au plus (thème › tasks)`);
     for (const n of row.after) {
       const pre = openById.get(n);
-      if (pre && parentOf(pre) !== p) err(row.at, `après:${n} : #${n} n'a pas le même parent ; après: relie deux enfants d'un même parent, ou deux parents`);
+      if (pre && parentOf(pre) !== p) err(row.at, `après:${n} : #${n} n'a pas le même thème ; après: relie deux tasks d'un même thème, ou deux thèmes`);
     }
   }
 });

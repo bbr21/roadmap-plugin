@@ -1328,23 +1328,23 @@ def parents_enfants(rdir):
     for c in ouvertes:
         p = par_id.get(parent_de(c) or "")
         if p and parent_de(p):
-            soucis.append("troisième niveau : #%s sous #%s, lui-même enfant de #%s" % (c.get("id", "?"), p["id"], parent_de(p)))
+            soucis.append("troisième niveau : #%s sous #%s, lui-même rangé sous #%s" % (c.get("id", "?"), p["id"], parent_de(p)))
         for n in re.findall(r"\d+", c.get("après", "")):
             if n in par_id and parent_de(par_id[n]) != parent_de(c):
-                soucis.append("après: hors des sœurs : #%s après #%s" % (c.get("id", "?"), n))
+                soucis.append("après: hors du thème : #%s après #%s" % (c.get("id", "?"), n))
         if p and p.get("due") and c.get("due") and c["due"] > p["due"]:
-            soucis.append("#%s dû après l'échéance de son parent #%s" % (c.get("id", "?"), p["id"]))
+            soucis.append("#%s dû après l'échéance de son thème #%s" % (c.get("id", "?"), p["id"]))
     faits_par_parent = {parent_de(c) for c in faites if parent_de(c)}
     for i, c in par_id.items():
         if i in faits_par_parent and i not in enfants:
-            soucis.append("#%s ouvert, tous ses enfants faits : le cocher" % i)
+            soucis.append("#%s ouvert, toutes ses tasks faites : le cocher" % i)
         if len(enfants.get(i, [])) > ENFANTS_MAX:
-            soucis.append("#%s a %d enfants ouverts : des étapes plus larges ?" % (i, len(enfants[i])))
+            soucis.append("#%s a %d tasks ouvertes : des étapes plus larges ?" % (i, len(enfants[i])))
     if soucis:
-        return ligne(VOIR, "Parents et enfants", " ; ".join(soucis[:3]) + (" (et %d autre(s))" % (len(soucis) - 3) if len(soucis) > 3 else ""),
-                     "corriger ces lignes, ou la skill audit : deux niveaux, après: entre sœurs ou entre parents")
+        return ligne(VOIR, "Thèmes et tasks", " ; ".join(soucis[:3]) + (" (et %d autre(s))" % (len(soucis) - 3) if len(soucis) > 3 else ""),
+                     "corriger ces lignes, ou la skill audit : deux niveaux, après: entre tasks d'un même thème ou entre thèmes")
     nb_enfants = sum(len(v) for k, v in enfants.items() if k in par_id)
-    return ligne(OK, "Parents et enfants", "%d parent(s), %d enfant(s)" % (len([k for k in enfants if k in par_id]), nb_enfants))
+    return ligne(OK, "Thèmes et tasks", "%d thème(s), %d task(s) rangée(s)" % (len([k for k in enfants if k in par_id]), nb_enfants))
 
 
 def _prio_migree(texte):

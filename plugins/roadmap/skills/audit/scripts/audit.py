@@ -404,7 +404,7 @@ def questions_de_noms(familles, taches, jour):
         questions.append({
             "key": "noms-%s" % f["mere"], "task": f["mere"], "kind": "name",
             "priority": _priorite(par_id[f["mere"]], par_id), "asked": jour,
-            "question": "Les filles de #%s « %s » redisent son nom (%s) : les nommer par ce qui les distingue ?"
+            "question": "Les tasks du thème #%s « %s » redisent son nom (%s) : les nommer par ce qui les distingue ?"
                         % (f["mere"], f["nom_mere"], redites),
             "options": [premiere, {"label": "Garder les noms", "operations": []}]})
     return questions
@@ -491,15 +491,15 @@ CONTROLES = (
     ("nom_trop_long", "ecart", "nom: tient en %d caractères" % NOM_MAX),
     ("parent_introuvable", "ecart", "parent: mène à une tâche qui existe"),
     ("mere_close", "ecart", "parent: mène à une tâche ouverte"),
-    ("trois_niveaux", "ecart", "deux niveaux au plus : la mère n'a pas de parent"),
-    ("axe_autre_que_mere", "ecart", "une fille a l'axe de sa mère"),
+    ("trois_niveaux", "ecart", "deux niveaux au plus : un thème n'est pas rangé sous un autre"),
+    ("axe_autre_que_mere", "ecart", "une task a l'axe de son thème"),
     ("apres_introuvable", "ecart", "après: mène à une tâche qui existe"),
     ("apres_boucle", "ecart", "une chaîne d'après: ne revient pas sur elle-même"),
-    ("apres_hors_famille", "ecart", "après: relie deux sœurs, ou deux tâches sans mère"),
+    ("apres_hors_famille", "ecart", "après: relie deux tasks d'un même thème, ou deux tâches hors thème"),
     ("libelle_a_lire", "piste", "un libellé long se lit en entier (mission, fiche, fichiers) avant d'être jugé"),
-    ("grain_trop_de_filles", "ecart", "une mère n'a pas trop de filles ouvertes"),
-    ("grain_fille_unique", "piste", "une mère a assez de filles pour exister"),
-    ("mere_sans_nom", "piste", "une mère porte un nom:"),
+    ("grain_trop_de_filles", "ecart", "un thème n'a pas trop de tasks ouvertes"),
+    ("grain_fille_unique", "piste", "un thème a assez de tasks pour exister"),
+    ("mere_sans_nom", "piste", "un thème porte un nom:"),
     ("sans_source", "piste", "une tâche dit d'où elle vient"),
 )
 # Ce qui dit d'où vient une tâche : une attribution, un nom et une date entre parenthèses, une date,
@@ -645,24 +645,24 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
             elif p not in ids_ouverts:
                 ajouter(i, "parent_introuvable", "parent:%s introuvable" % p)
             if p in champs and parent[p]:
-                ajouter(i, "trois_niveaux", "parent:%s a lui-même un parent (#%s) : trois niveaux" % (p, parent[p]))
+                ajouter(i, "trois_niveaux", "parent:%s est lui-même rangé sous #%s : trois niveaux" % (p, parent[p]))
             if p in ids_ouverts and t["axe"] and axe[p] and t["axe"] != axe[p]:
-                ajouter(i, "axe_autre_que_mere", "axe « %s » autre que celui de sa mère #%s (« %s »)" % (t["axe"], p, axe[p]))
+                ajouter(i, "axe_autre_que_mere", "axe « %s » autre que celui de son thème #%s (« %s »)" % (t["axe"], p, axe[p]))
         for n in apres[i]:
             if n not in ids_ouverts and n not in ids_clos:
                 ajouter(i, "apres_introuvable", "après:%s introuvable" % n)
             elif n in ids_ouverts and parent[n] != p:
-                ajouter(i, "apres_hors_famille", "après:%s pointe hors de sa famille (#%s est %s)" % (
-                    n, n, "sous #%s" % parent[n] if parent[n] else "sans mère"))
+                ajouter(i, "apres_hors_famille", "après:%s pointe hors de son thème (#%s est %s)" % (
+                    n, n, "sous #%s" % parent[n] if parent[n] else "hors thème"))
         boucle = _chemin_boucle(i, entre_ouvertes)
         if boucle:
             ajouter(i, "apres_boucle", "après: revient sur lui-même (%s)" % " → ".join("#" + n for n in boucle))
         if len(filles_ouv.get(i, [])) > grain["filles_max"]:
-            ajouter(i, "grain_trop_de_filles", "%d filles ouvertes (%d au plus)" % (len(filles_ouv[i]), grain["filles_max"]))
+            ajouter(i, "grain_trop_de_filles", "%d tasks ouvertes (%d au plus)" % (len(filles_ouv[i]), grain["filles_max"]))
         if filles_tot.get(i) and filles_tot[i] < grain["filles_min"]:
-            ajouter(i, "grain_fille_unique", "%d fille seulement (%d au moins pour une mère)" % (filles_tot[i], grain["filles_min"]))
+            ajouter(i, "grain_fille_unique", "%d task seulement (%d au moins pour un thème)" % (filles_tot[i], grain["filles_min"]))
         if filles_ouv.get(i) and not c.get("nom"):
-            ajouter(i, "mere_sans_nom", "mère sans nom:")
+            ajouter(i, "mere_sans_nom", "thème sans nom:")
         if i in sans and not (p in ids_ouverts and p not in sans):
             ajouter(i, "sans_source", "aucune source")
         if len(t["libelle"]) > LIBELLE_LONG:
@@ -1332,8 +1332,8 @@ class _Preparation:
         """#125 : deux niveaux au plus ; une tâche qui a déjà un parent ne reçoit pas d'enfants."""
         p = (mere.get("parent") or "-").lstrip("#")
         if p != "-":
-            raise Erreur("%s : #%s est déjà l'enfant de #%s, ses enfants feraient un troisième niveau "
-                         "(deux niveaux au plus : propose-les en sœurs sous #%s)" % (quoi, mere.id, p, p))
+            raise Erreur("%s : #%s est déjà rangée sous #%s, ses tasks feraient un troisième niveau "
+                         "(deux niveaux au plus : propose-les à côté d'elle, sous #%s)" % (quoi, mere.id, p, p))
 
     def decouper(self, d):
         mere = self.tache(d.get("id"), "découpage")
@@ -1398,11 +1398,11 @@ class _Preparation:
             quoi = "regroupement sous « %s »" % (m.get("label") or "")[:40]
             enfants = [self.tache(e, quoi) for e in g.get("children") or []]
             if not enfants:
-                raise Erreur("%s : aucun enfant" % quoi)
+                raise Erreur("%s : aucune task" % quoi)
             # #284 : sans axe donné, la mère nouvelle prend celui de ses enfants.
             axes = sorted({e.axe for e in enfants if e.axe})
             if not _propre(m.get("axis")) and len(axes) > 1:
-                raise Erreur("%s : enfants sur deux axes (%s) : donne l'axe de la mère (axis), "
+                raise Erreur("%s : tasks sur deux axes (%s) : donne l'axe du thème (axis), "
                              "ou regroupe-les à part" % (quoi, ", ".join(axes)))
             brut = dict(m.get("fields") or {})
             qui = brut.pop("qui", None)
@@ -1429,10 +1429,10 @@ class _Preparation:
                 self.deux_niveaux(mere, "regroupement sous #%s" % mere.id)
         for e in enfants:
             if e is mere:
-                raise Erreur("regroupement : #%s ne peut pas être sa propre mère" % e.id)
+                raise Erreur("regroupement : #%s ne peut pas être son propre thème" % e.id)
             if e.axe and mere.axe and e.axe != mere.axe:
-                raise Erreur("regroupement sous #%s : #%s est sur l'axe %s, sa mère #%s sur %s : un enfant prend "
-                             "l'axe de sa mère (regroupe-le ailleurs, ou change son axe d'abord)"
+                raise Erreur("regroupement sous #%s : #%s est sur l'axe %s, son thème #%s sur %s : une task prend "
+                             "l'axe de son thème (regroupe-le ailleurs, ou change son axe d'abord)"
                              % (mere.id, e.id, e.axe, mere.id, mere.axe))
             e.set("parent", mere.id)
             self.liens.add(e.id)
@@ -1494,16 +1494,16 @@ class _Preparation:
         t = self.tache(f.get("id"), "fermeture")
         quoi = "fermeture de #%s" % t.id
         if t.id not in (self.r.get("trous") or {}).get("mere_sans_enfant_ouvert", []):
-            raise Erreur("%s : seule une mère dont tous les enfants sont faits se ferme par l'audit" % quoi)
+            raise Erreur("%s : seul un thème dont toutes les tasks sont faites se ferme par l'audit" % quoi)
         if t.id in self.decoupees:
             raise Erreur("%s : #%s est déjà découpée" % (quoi, t.id))
         if t.id in self.gardes:
             raise Erreur("%s : #%s vient de recevoir une fusion, son travail n'est pas fait" % (quoi, t.id))
         ouverts = [e.id for e in self.ouvertes() if e is not t and e.get("parent") == t.id]
         if ouverts:
-            raise Erreur("%s : #%s a un enfant ouvert (#%s)" % (quoi, t.id, ouverts[0]))
+            raise Erreur("%s : #%s a une task ouverte (#%s)" % (quoi, t.id, ouverts[0]))
         self.libre(t, quoi)
-        self._clore(t, "", "Close par l'audit : enfants tous faits")
+        self._clore(t, "", "Close par l'audit : toutes ses tasks faites")
         self.bilan["fermetures"] += 1
 
     def dependre(self, a):
@@ -1568,7 +1568,7 @@ class _Preparation:
             vus, x = [n], parents[n]
             while x and x != "-" and x in parents:
                 if x in vus:
-                    raise Erreur("boucle de parents : %s" % " → ".join("#" + y for y in vus + [x]))
+                    raise Erreur("boucle de thèmes : %s" % " → ".join("#" + y for y in vus + [x]))
                 vus.append(x)
                 x = parents[x]
 
@@ -1582,8 +1582,8 @@ class _Preparation:
                 c = ouvertes.get(n.strip().lstrip("#"))
                 if c is None or not (t.id in self.liens or c.id in self.liens) or parent(t) == parent(c):
                     continue
-                raise Erreur("après : #%s après #%s relierait l'enfant d'un sujet à une tâche d'un autre (après: "
-                             "relie deux sœurs, ou deux tâches sans parent) : rentre-les sous la même mère, ou "
+                raise Erreur("après : #%s après #%s relierait une task d'un thème à une tâche d'un autre (après: "
+                             "relie deux tasks d'un même thème, ou deux tâches hors thème) : rentre-les sous le même thème, ou "
                              "retire le lien (after, drop)" % (t.id, c.id))
 
     # -- rendu et contrôles
@@ -1828,7 +1828,7 @@ def appliquer(dossier, chemin_props, maintenant=None):
 
 def afficher_bilan(bilan):
     print("Bilan de l'audit :")
-    print("  Paquets découpés : %d, sous-tâches créées : %d ; fragments retrouvés : %d sur %d" % (
+    print("  Paquets découpés : %d, tasks créées : %d ; fragments retrouvés : %d sur %d" % (
         bilan["decoupages"], bilan["enfants"], bilan["fragments"]["verifies"], bilan["fragments"]["total"]))
     print("  Regroupements : %d ; fusions : %d ; fermetures : %d ; dépendances : %d ; valeurs : %d" % (
         bilan["regroupements"], bilan["fusions"], bilan["fermetures"], bilan["apres"], bilan["valeurs"]))
@@ -1839,7 +1839,7 @@ def afficher_bilan(bilan):
         print("  Non repris de #%s (fusionnée) : %s" % (i, ", ".join(perdus)))
     if bilan["ids_crees"]:
         print("  Numéros créés : #%s" % ", #".join(bilan["ids_crees"]))
-    print("  Numéros uniques, parents et dépendances valides, chaque ligne dans la grammaire.")
+    print("  Numéros uniques, thèmes et dépendances valides, chaque ligne dans la grammaire.")
     e = bilan.get("ecriture")
     if e and any(bilan.get("lignes", {}).values()):
         print("Rien n'est écrit : ce projet écrit sa roadmap par %s (%s). Passe-lui ces lignes :" % (e["outil"], e["consigne"]))

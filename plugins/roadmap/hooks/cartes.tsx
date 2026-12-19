@@ -6,7 +6,7 @@
 import type { EngineInterface, RenderElement } from 'claude-code'
 
 import { checkIcon, cloudIcon, laptopIcon, mixOver } from './icons'
-import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, motherLaunchable, queueRank, roadmapAxes, shortAttend, type Bilan, type Sessions, type Task } from './parse'
+import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, queueRank, roadmapAxes, shortAttend, type Bilan, type Sessions, type Task } from './parse'
 import { SIZE, SPACE, type Palette } from './tokens'
 
 /** La sorte d'une ligne : une tâche neuve, mise à jour, faite ou annulée. */
@@ -106,11 +106,10 @@ export type WrittenCard = {
   /** #436 : où tourne la tâche (`lieu:cloud`, sinon en local) ; absent pour une tâche introuvable. */
   lieu?: Sessions
   /**
-   * #616 (maquette C2) : la carte neuve d'une mère ouverte. La jauge dit ses filles directes faites sur toutes, `launch` le
-   * nombre de filles que son bouton « Lancer les N filles » fait lancer (`motherLaunchable` : ni en session, ni tenues).
-   * Une mère n'a ni description, ni échéance, ni Start, ni lieu : elle n'a rien à livrer seule (#447).
+   * #616 (maquette C2) : la carte neuve d'un thème ouvert. La jauge dit ses tasks directes faites sur toutes ; il n'a
+   * pas de bouton de lancement (#774). Un thème n'a ni description, ni échéance, ni Start, ni lieu : elle n'a rien à livrer seule (#447).
    */
-  mother?: { done: number; total: number; launch: number }
+  mother?: { done: number; total: number }
 }
 
 /** La date `JJ/MM` d'une nouvelle introuvable, ramenée à l'année qui la rend proche d'aujourd'hui. */
@@ -212,14 +211,14 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
       const kids = tasks.filter(k => k !== task && k.parent === task.id)
       const motherFoot: FootRun[][] = []
       if (task.axis !== '') motherFoot.push([{ text: 'Axe ', ink: 'text2' }, { text: task.axis, ink: 'text', strong: true }])
-      motherFoot.push([{ text: kids.length === 1 ? '1 fille' : `${kids.length} filles`, ink: 'text2' }])
+      motherFoot.push([{ text: kids.length === 1 ? '1 task' : `${kids.length} tasks`, ink: 'text2' }])
       return {
         id: line.id,
         kind: line.kind,
         title,
         change: '',
         foot: motherFoot,
-        mother: { done: kids.filter(k => k.done).length, total: kids.length, launch: motherLaunchable(task, tasks, t => o.who?.(t)?.session === true).length },
+        mother: { done: kids.filter(k => k.done).length, total: kids.length },
       }
     }
     const startable = line.kind === 'new' && live && !who?.session
@@ -332,10 +331,6 @@ export type WrittenDrawOptions = {
   start?: (id: string) => void
   /** #388 : ce que le clic a fait de la carte (en file chez Maestro, ou carte « New session » proposée) ; sans état, « Start » reste cliquable. */
   started?: (id: string) => WrittenStart | undefined
-  /** #616 : le clic sur « Lancer les N filles » de la carte d'une mère (le geste de son ▶ du panneau, #552). */
-  launchDaughters?: (id: string) => void
-  /** #616 : le lancement des filles de cette mère est demandé : le bouton dit « Demandé » et une note le redit. */
-  launched?: (id: string) => boolean
 }
 
 /** #388 : l'état d'une carte après « Start » : en file chez un Maestro (rang, 1 pour la prochaine), ou la carte « New session » posée. */
@@ -352,7 +347,7 @@ const crossCircleSource = (hex: string): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="${hex}" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg>`
 
 /** #616 : le mot du bandeau de la carte d'une mère. */
-export const MOTHER_WORD = 'Nouvelle tâche mère'
+export const MOTHER_WORD = 'Nouveau thème'
 
 /** #616 : la marque d'une mère (le carré à chevron de sa ligne du panneau, #447) : un carré arrondi en trait, un chevron droit dedans. */
 const motherMarkSource = (hex: string): string =>
@@ -414,22 +409,15 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
     const gauge = c.mother && (
       <Box key={`written-gauge:${c.id}${suffix}`} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
         {Svg ? (
-          <Svg key="written-gauge-bar" source={gaugeSource(c.mother.done, c.mother.total, palette.sel, palette.ok)} alt={`${c.mother.done} ${c.mother.done > 1 ? 'filles faites' : 'fille faite'} sur ${c.mother.total}`} width={GAUGE_WIDTH} height={GAUGE_HEIGHT} />
+          <Svg key="written-gauge-bar" source={gaugeSource(c.mother.done, c.mother.total, palette.sel, palette.ok)} alt={`${c.mother.done} ${c.mother.done > 1 ? 'tasks faites' : 'task faite'} sur ${c.mother.total}`} width={GAUGE_WIDTH} height={GAUGE_HEIGHT} />
         ) : null}
         <Text size="footnote" color={palette.liveOn}>{`${c.mother.done}/${c.mother.total}`}</Text>
       </Box>
     )
-    const launching = c.mother !== undefined && c.mother.launch > 0
-    const launched = launching ? o.launched?.(c.id) === true : false
     const started = c.start ? o.started?.(c.id) : undefined
-    const note = (started || launched) && (
+    const note = started && (
       <Box key={`written-note:${c.id}${suffix}`} paddingLeft="lg" paddingBottom="md">
-        {launched ? (
-          <Text size="body" color={palette.text2}>
-            <Text color={palette.waitOn}>Demandé à Maestro</Text>
-            <Text color={palette.text2}> · il lance les filles dans l'ordre qu'il calcule</Text>
-          </Text>
-        ) : started?.state === 'queued' ? (
+        {started.state === 'queued' ? (
           <Text size="body" color={palette.text2}>
             <Text color={palette.waitOn}>{`En file chez ${started.maestro}`}</Text>
             <Text color={palette.text2}>{` · ${queueRank(started.rank)}, part seule à son tour`}</Text>
@@ -446,7 +434,7 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
           <Box key={`written-band-row:${c.id}${suffix}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.tight}>
             <Box key="written-kind" flexDirection="row" alignItems="center" gap={SPACE.tight}>
               {c.mother
-                ? (Svg ? <Svg key="written-dot" source={motherMarkSource(palette.liveOn)} alt="Tâche mère" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={palette.liveOn}>▢</Text>)
+                ? (Svg ? <Svg key="written-dot" source={motherMarkSource(palette.liveOn)} alt="Thème" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={palette.liveOn}>▢</Text>)
                 : done
                 ? (Svg ? <Svg key="written-dot" source={checkIcon(ink, SIZE.icon.sm)} alt={KIND_WORD[c.kind]} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text key="written-dot" size="footnote" color={ink}>✓</Text>)
                 : cancelled
@@ -483,18 +471,10 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
           <Box key="written-foot-actions" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
             <Button
               key={n === 0 ? `written-open:${c.id}` : `written-open:${c.id}${suffix}`}
-              {...(c.start || launching ? { plain: true } : { variant: 'primary' as const })}
+              {...(c.start ? { plain: true } : { variant: 'primary' as const })}
               label={c.session ? 'Ouvrir la session' : 'Ouvrir la task'}
               onPress={() => (c.session ? o.openSession?.(c.id) : o.open?.(c.id))}
             />
-            {launching && (
-              <Button
-                key={n === 0 ? `written-launch:${c.id}` : `written-launch:${c.id}${suffix}`}
-                {...(launched ? {} : { variant: 'primary' as const })}
-                label={launched ? 'Demandé' : c.mother!.launch === 1 ? 'Lancer la fille' : `Lancer les ${c.mother!.launch} filles`}
-                onPress={() => (launched ? undefined : o.launchDaughters?.(c.id))}
-              />
-            )}
             {c.start && (
               <Button
                 key={n === 0 ? `written-start:${c.id}` : `written-start:${c.id}${suffix}`}

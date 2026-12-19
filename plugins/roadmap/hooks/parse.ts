@@ -2117,7 +2117,7 @@ const maestroAutonome = (): string =>
 export function partialCloseRule(who: 'maestro' | 'child' | 'solo'): string {
   const rule =
     `Clôture partielle (#245) : quand notre part d'une tâche est faite mais que sa ligne attend encore un tiers (attend: vers une personne ou une organisation, ni ${person()} ni une tâche), elle ne reste pas ouverte. ` +
-    "En une seule écriture (skill roadmap:tasks, opération handoff) : #A se clôt sur ce qui est fait (fait: à la date de la preuve, le livré en fin de libellé, son bilan) et sa suite #B s'ouvre chez le tiers (même parent, après:#A, attend:<tiers>, src: le message qui lui a fait la demande, même fiche:) ; les renvois des autres lignes ouvertes passent à #B, jamais ceux des closes. " +
+    "En une seule écriture (skill roadmap:tasks, opération handoff) : #A se clôt sur ce qui est fait (fait: à la date de la preuve, le livré en fin de libellé, son bilan) et sa suite #B s'ouvre chez le tiers (même thème, après:#A, attend:<tiers>, src: le message qui lui a fait la demande, même fiche:) ; les renvois des autres lignes ouvertes passent à #B, jamais ceux des closes. " +
     "La preuve est le message parti au tiers : pas de clôture partielle avant qu'il soit parti. Puis une ligne : « #A close, la suite chez <tiers> passe en #B »."
   if (who === 'maestro') return `${rule} Chez toi, Maestro : écris les deux lignes toi-même, à la fusion de sa branche en mode Code, aussitôt en mode Projet.`
   if (who === 'child') return `${rule} ${PARTIAL_CLOSE_CHILD}`
@@ -4215,12 +4215,12 @@ export function treeContext(o: {
   const mother = task.parent ? others.find(t => t.id === task.parent) : undefined
   if (mother) {
     const fiche = mother.fiche ? (URL_RE.test(mother.fiche) ? mother.fiche : pathCandidates(source, mother.fiche)[0]) : undefined
-    out.push(`- Tâche mère : ${entry(mother)}${fiche ? ` · fiche \`${fiche}\`` : ''}`)
+    out.push(`- Thème : ${entry(mother)}${fiche ? ` · fiche \`${fiche}\`` : ''}`)
   }
   const daughters = task.id ? ordered(others.filter(t => t.parent === task.id)) : []
-  out.push(...rubric('Filles', daughters.map(entry)))
+  out.push(...rubric('Tasks', daughters.map(entry)))
   const sisters = task.parent ? ordered(others.filter(t => t.parent === task.parent)) : []
-  out.push(...rubric('Sœurs', sisters.map(entry)))
+  out.push(...rubric('Autres tasks du thème', sisters.map(entry)))
   const prereqItems = prereqs.map(t => {
     const delivered = t.done ? deliveredOf(t, t.id ? o.bilans?.get(t.id) : undefined) : undefined
     return delivered ? `${entry(t)}\n${delivered}` : entry(t)
@@ -5617,7 +5617,7 @@ function sayTask(t: Task): string {
 export function heldKidsSay(held: readonly HeldKid[], mother?: Task): string {
   if (held.length === 0) return ''
   const names = held.map(h => `${sayTask(h.task)} ${h.why}`).join(', ')
-  return `${names} : ${held.length > 1 ? 'cochées' : 'cochée'} avec ${mother?.id ? `#${mother.id}` : 'leur mère'}.`
+  return `${names} : ${held.length > 1 ? 'cochées' : 'cochée'} avec ${mother?.id ? `#${mother.id}` : 'leur thème'}.`
 }
 
 /**
@@ -5930,7 +5930,7 @@ export function editableFields(
     { field: 'label', name: 'Mission', card: 'mission', value: m?.[2] ?? task.label },
     // L'état (en session, l'attente) ne s'édite pas à la main (#342, BBR) : pas de champ « Attend ».
     { field: 'apres', name: 'Après', card: 'chaine', value: value('après') },
-    { field: 'parent', name: 'Parent', card: 'chaine', value: value('parent') },
+    { field: 'parent', name: 'Thème', card: 'chaine', value: value('parent') },
     { field: 'axis', name: 'Axe', card: 'details', value: fields[0] ?? task.axis, ...options(o.axes) },
     { field: resp, name: 'Responsable', card: 'details', value: value(resp) },
     ...Object.keys(o.cles)
@@ -7989,9 +7989,9 @@ export function whyContext(o: {
     `Sa ligne : ${task.label}${task.note ? ` (${task.note})` : ''}`,
     `Axe : ${task.axis}${isPriority(task) ? ' ; prioritaire' : ''}${task.ouvert ? ` ; ouverte le ${task.ouvert}` : ''}${task.due && !task.done ? ` ; échéance ${task.due}` : ''}`,
     `État : ${state}`,
-    `Mère : ${mother ? name(mother) : task.parent ? `#${task.parent}` : 'aucune'}`,
-    `Sœurs : ${list(sisters, 'aucune')}`,
-    ...(daughters.length > 0 ? [`Filles : ${list(daughters, 'aucune')}`] : []),
+    `Thème : ${mother ? name(mother) : task.parent ? `#${task.parent}` : 'aucun'}`,
+    `Autres tasks du thème : ${list(sisters, 'aucune')}`,
+    ...(daughters.length > 0 ? [`Tasks : ${list(daughters, 'aucune')}`] : []),
     `Attend : ${list(prereqs, 'rien', task.attend ? [task.attend] : [])}`,
     `Débloque : ${list(unlocks, 'rien')}`,
     ...(o.fiche?.trim() ? [`Sa fiche :\n${o.fiche.trim()}`] : []),
@@ -10407,7 +10407,7 @@ export function cardSummary(
     if (o.mother) return `#${o.mother.id} · ${o.mother.done}/${o.mother.total}`
     if (o.after?.length) return `après ${ids(o.after)}`
     if (o.unlocks?.length) return `débloque ${ids(o.unlocks)}`
-    return o.parent ? `parent #${o.parent}` : ''
+    return o.parent ? `thème #${o.parent}` : ''
   }
   if (card === 'details') return o.details ? `${o.details} champ${o.details > 1 ? 's' : ''}` : ''
   if (card === 'fin') return o.when ?? ''
@@ -10445,40 +10445,6 @@ export function sessionBrand(o: {
  */
 export function isMother(task: Task, tasks: readonly Task[]): boolean {
   return task.id !== undefined && tasks.some(k => k !== task && k.id !== task.id && k.parent === task.id)
-}
-
-/**
- * Les filles qu'une mère peut faire lancer (#552) : ses filles directes ouvertes, ni en session ni tenues
- * (`qui:` et `branche:` posés), dans l'ordre du fichier. Vide : la mère n'a pas de ▶.
- */
-export function motherLaunchable(mother: Task, tasks: readonly Task[], isLive: (t: Task) => boolean): Task[] {
-  if (mother.done || mother.id === undefined) return []
-  return tasks.filter(k => k !== mother && k.id !== mother.id && k.parent === mother.id && !k.done && !isLive(k) && !(k.qui !== undefined && k.branche !== undefined))
-}
-
-/** Les numéros que cite l'`après:` d'une fille (`#559`), ou son texte tel quel quand il n'en cite aucun. */
-function afterText(t: Task): string | undefined {
-  if (t.apres === undefined || t.apres === '' || t.apres === '-') return undefined
-  const ids = t.apres.match(/\d+/g)
-  return ids ? ids.map(n => `#${n}`).join(', ') : t.apres
-}
-
-/**
- * Le message que le ▶ d'une mère envoie dans la conversation (#552) : la consigne de lancer ses filles dans
- * l'ordre le plus rapide. Il ne commence pas par « Maestro » : ce mot en tête déclenche l'accueil de Maestro.
- */
-export function motherLaunchText(mother: Task, daughters: readonly Task[], titleOf: (t: Task) => string): string {
-  const id = mother.id ?? ''
-  const list = daughters
-    .map(d => {
-      const after = afterText(d)
-      return `#${d.id} « ${titleOf(d)} »${after ? ` (après ${after})` : ''}`
-    })
-    .join(', ')
-  return [
-    `Lance les filles de la mère #${id} « ${titleOf(mother)} » (▶ de la mère, #552) : ${list}.`,
-    `Range-les par \`python3 "<dossier de la skill maestro>/scripts/ordre_filles.py" <dossier principal> ${id}\` : en parallèle celles qui ne dépendent de rien d'ouvert et ne touchent pas les mêmes fichiers, en séquence les autres ; pose les \`après:\` qu'il donne, lance la première vague, puis chaque suivante quand ce qu'elle attend est fusionné. Une fille déjà en session ne se relance pas.`,
-  ].join('\n')
 }
 
 /**
@@ -12185,8 +12151,10 @@ const QUEUE_COMMANDS: readonly [RegExp, string][] = [
 ]
 const QUEUE_COMMAND_MAX = 24
 
-/** La commande d'une suite dite courte (#321) : « plugin test », « release.py check »… ; sinon son libellé, coupé. */
+/** La commande d'une suite dite courte (#321) : « plugin test », « release.py check », « suite + release » (#789)… ; sinon son libellé, coupé. */
 export function queueCommand(label: string): string {
+  // #789 : la suite et la publication enchaînées gardent une place pour les deux ; le journal les nomme ensemble.
+  if (/rejouer_delais\.py/.test(label) && /release\.py\s+release/.test(label)) return 'suite + release'
   for (const [re, name] of QUEUE_COMMANDS) if (re.test(label)) return name
   const flat = label.trim().replace(/\s+/g, ' ')
   return flat.length > QUEUE_COMMAND_MAX ? `${flat.slice(0, QUEUE_COMMAND_MAX - 1)}…` : flat
@@ -12396,7 +12364,7 @@ export function reportOf(changes: TaskChange[], waiting: Waiting[], me: readonly
 /** Les raisons d'une question, comme `RAISONS` de `tasks.py`. */
 const REASONS: Record<string, string> = {
   conflict: 'conflit', undated: 'date manquante', late: 'en retard', partial_proof: 'preuve partielle',
-  rhythm: 'rythme', reopen: 'réouverture', prio_on_child: 'priorité sur un enfant', structure: 'structure',
+  rhythm: 'rythme', reopen: 'réouverture', prio_on_child: 'priorité sur une task d\'un thème', structure: 'structure',
   subject: 'même sujet', name: 'titre court',
 }
 

@@ -1,6 +1,6 @@
 ---
 name: audit
-description: "The single audit of a roadmap-plugin project's roadmap, with or without code: structure (split bundles into a parent and dated children, après: dependencies, groupings, duplicates, gaps), every project rule read, every open task checked (fields, source, parent, dependencies, grain), then one question per late or undated task and per misplaced priority, (reschedule, done, pause, drop), and closing on proof where the project says (preuves). Writes through the tasks skill. Also runs unattended: only what is clear is written, the rest waits in ROADMAP-questions.json. Triggers on « audite ma roadmap », « fais le ménage dans ma roadmap », « nettoie ma roadmap », « fais le doctor de ma roadmap », « découpe mes tâches », « cherche les doublons », « regroupe mes tâches par sujet », « qu'est-ce qui est en retard », « vérifie mes tâches selon les règles », and at the end of onboarding. Not for the project's structure (doctor), importing a roadmap (onboarding), nor adding or marking done one named task (tasks)."
+description: "The single audit of a roadmap-plugin project's roadmap, with or without code: structure (split bundles into a theme and dated tasks, après: dependencies, groupings, duplicates, gaps), every project rule read, every open task checked (fields, source, theme, dependencies, grain), then one question per late or undated task and per misplaced priority, (reschedule, done, pause, drop), and closing on proof where the project says (preuves). Writes through the tasks skill. Also runs unattended: only what is clear is written, the rest waits in ROADMAP-questions.json. Triggers on « audite ma roadmap », « fais le ménage dans ma roadmap », « nettoie ma roadmap », « fais le doctor de ma roadmap », « découpe mes tâches », « cherche les doublons », « regroupe mes tâches par sujet », « qu'est-ce qui est en retard », « vérifie mes tâches selon les règles », and at the end of onboarding. Not for the project's structure (doctor), importing a roadmap (onboarding), nor adding or marking done one named task (tasks)."
 ---
 
 # Audit the roadmap
@@ -16,7 +16,7 @@ subject, every delay settled by a question, every task done on proof marked done
 
 - **Nothing is written without validation**, except, unattended, a done on clear proof.
 - **No word is lost.** A split is refused if a fragment of the original label is not found, word
-  for word (stop words aside), in the task that receives it or in its parent.
+  for word (stop words aside), in the task that receives it or in its theme.
 - **All or nothing, with a backup.** Files are prepared in memory, checked, backed up, then written
   in one go. The backup (`sauvegarde-audit-…/`) goes in the folder's `_to_delete/` when it has one;
   for a Cowork folder (a `cowork.json` at its root) without one, outside it, in `~/.claude/roadmap-sauvegardes/<folder>/`,
@@ -32,12 +32,12 @@ subject, every delay settled by a question, every task done on proof marked done
   (`regles`, `R1`…`Rn`) and checks every open task (`conformite`); the final report (`report`) is
   refused while one rule has no verdict, and lists what each task lacks.
 
-**The model** (#125): a task is **standalone**, **parent** (a subject: other tasks name it in
-`parent:`) or **child** (it carries `parent:`), two levels at most. A parent carries a subject
-name, not an action; its children are work steps (2 to 6), not gestures. `après:` links two
-siblings, or two parents; never one subject's child to another's. A parent's date is the date of
-its next open child: never propose one (a `due:` set on it stays the subject's final deadline).
-Priority is yes or no (`prio:oui`, #300), on any task, child included, and is never proposed where
+**The model** (#125, #774): a line is a **task** (standalone, or a step under a theme: it carries
+`parent:`) or a **theme** (a subject: other tasks name it in `parent:`), two levels at most. A theme carries a subject
+name, not an action; its tasks are work steps (2 to 6), not gestures. `après:` links two
+sibling tasks, or two themes; never one subject's task to another's. A theme's date is the date of
+its next open task: never propose one (a `due:` set on it stays the subject's final deadline).
+Priority is yes or no (`prio:oui`, #300), on any task, a task under a theme included, and is never proposed where
 there is none (#130).
 
 The script is `scripts/audit.py`, run from this skill's folder (the path given when the skill
@@ -63,11 +63,11 @@ Then read the project's rules file in full (`tasks.py context` gives its path un
 then stop.
 
 It returns (French keys, shared with `tasks`): each open task with its `fragments` (the label cut
-at « ; » outside parentheses: the pieces a split is built from, never a reason to split, #566), `paquets` (two fragments or more), `trous` by type (a parent with
-an open child is never `sans_due`), `doublons_possibles` (pairs with close words or subject,
+at « ; » outside parentheses: the pieces a split is built from, never a reason to split, #566), `paquets` (two fragments or more), `trous` by type (a theme with
+an open task is never `sans_due`), `doublons_possibles` (pairs with close words or subject,
 threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and the other's words
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
-(the keys a child takes from its parent), `pistes_preuve`, `questions`, `en_attente` (below),
+(the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
 `frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), and `noms_confondus`
 (#598, below).
 
@@ -78,7 +78,7 @@ it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, bel
   reading: go through it rule by rule, none skipped.
 - `grain` is the project's grain (#566), read from the « Grain » section of its rules file: `niveau`
   (`regroupé`, `équilibré`, `découpé`), `etape`, `regroupement`, `sessions`, `filles_min` and `filles_max`
-  (children per parent), `exceptions` (settings written besides the level), `erreurs` (bullets skipped
+  (tasks per theme), `exceptions` (settings written besides the level), `erreurs` (bullets skipped
   because faulty: say them, and offer to fix the file), and `source`: « tronc » while the project sets none
   (`équilibré`), « projet » once it does; `message` is the sentence for the report. Never apply another
   grain than the one the survey gives: one project wants more split, another fewer, better grouped tasks.
@@ -94,11 +94,11 @@ it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, bel
   its `controle`, its `niveau` and what it says (`dit`); `par_controle` gives the ids per check, `controles`
   what each check looks at; `total`, `conformes`, `avec_ecart`, `avec_piste_seule` count the tasks. An
   **`ecart`** breaks a rule as written (a required field missing, a taken line outside « En cours », an
-  unknown axis, a `nom:` over 40 characters, a `parent:` unknown, closed or three levels deep, a child on
-  another axis than its parent, an `après:` unknown, looping or between two families, a parent
-  with more open children than `filles_max`). A **`piste`** is a lead to read before calling it a lack (a label over 400 characters, to read in
-  full before judging its split; a parent with a single
-  child or without `nom:`, a task whose source is said nowhere: no `src:`, `feedback:` nor attribution in
+  unknown axis, a `nom:` over 40 characters, a `parent:` unknown, closed or three levels deep, a task on
+  another axis than its theme, an `après:` unknown, looping or between two families, a theme
+  with more open tasks than `filles_max`). A **`piste`** is a lead to read before calling it a lack (a label over 400 characters, to read in
+  full before judging its split; a theme with a single
+  task or without `nom:`, a task whose source is said nowhere: no `src:`, `feedback:` nor attribution in
   its label).
 
 For each rule of `regles.liste`, write its verdict in `<scratchpad>/verdicts.json`
@@ -113,7 +113,7 @@ For each rule of `regles.liste`, write its verdict in `<scratchpad>/verdicts.jso
 
 The checks cover the rules a script can read; a rule in the project's own words (« une tâche prise porte
 sa spec ») is checked by reading every open task against it. A `piste` you confirm becomes an `ecarts`
-note; one you dismiss is not reported as a lack. Each `ecart` then feeds the next steps: a parent with too many children a group to rethink, a missing value a `values` entry or a per-task
+note; one you dismiss is not reported as a lack. Each `ecart` then feeds the next steps: a theme with too many tasks a group to rethink, a missing value a `values` entry or a per-task
 question, a misplaced `après:` an `after` entry.
 
 ## 2. Pending questions first
@@ -160,95 +160,95 @@ unique in the file). An unknown key is refused, as is a wrong type (`"after": "1
 `fields` are checked as the panel checks them: dates as YYYY-MM-DD, `prio` oui, keys of the
 grammar or declared in `roadmap.json`. They never carry `id`, `qui`, `branche`, `verrou`, `fait`,
 `parent` or `après`: the audit sets `parent:` itself (split, group) and `après:` goes through
-`after`. One exception (#346): a new group parent may carry `qui` set to the person (`me`), as
+`after`. One exception (#346): a new group theme may carry `qui` set to the person (`me`), as
 `tasks` allows on a new line (#255); left out in a project that requires `qui:`, it gets the
-person. A new group parent never requires `due:`: it is dated by its children (#125).
+person. A new group theme never requires `due:`: it is dated by its tasks (#125).
 
 **Splitting a bundle**, once its reading says the project's grain wants it split (step 1; never because of
 its « ; » alone, and under `regroupé` almost never):
 
-- **One child per work step**, 2 to 6 per parent: a step one ticks
+- **One task per work step**, 2 to 6 per theme: a step one ticks
   (« Analyser la data et checker l'EFC »), not each gesture. The common subject (often the text before the first « : ») becomes
-  the parent's label: a subject name, without an action.
-- **Announcing the result is not a child** (#330): « Contrôler X ; envoyer le résultat à Rong »
-  stays one task, the email being its last step. Children only when different sessions carry the
+  the theme's label: a subject name, without an action.
+- **Announcing the result is not a task** (#330): « Contrôler X ; envoyer le résultat à Rong »
+  stays one task, the email being its last step. Tasks only when different sessions carry the
   parts, or when a part waits on a third party.
-- **A child is not split**: its pieces become siblings under its parent (no third level).
-- **Each fragment has one target**: a child (`fragments`) or the parent (`parent_fragments`). Its
+- **A task is not split**: its pieces become sibling tasks under its theme (no third level).
+- **Each fragment has one target**: a task (`fragments`) or the theme (`parent_fragments`). Its
   words stay: rephrase (order, infinitive verb added), never cut. A word may move into a field
   (« Thierry : envoyer… » → `attend:Thierry`), but a weekday moved into `due:` stays in the label
   (« lundi » is not in `2026-11-02`).
 - **A date in parentheses with a name** (« (Caroline, 28/10) ») says who spoke and when: not a
-  deadline. A child gets its own `due:` only if its fragment names a real deadline (« lundi
+  deadline. A task gets its own `due:` only if its fragment names a real deadline (« lundi
   02/11 », « d'ici le 05/11 », « la semaine du 09/11 » → that Monday); otherwise it inherits its
-  parent's `due:`.
+  theme's `due:`.
 - **Context** (an attribution, « (regroupement validé par Caroline, 27/10) ») goes into the
-  parent's note or label; a fragment that is only a state (« accès ShotGrid confirmé ») goes into
+  theme's note or label; a fragment that is only a state (« accès ShotGrid confirmé ») goes into
   the note of the task it explains.
-- Children take from their parent `ouvert:`, the axis, the required fields they lack (`après:-`
+- Tasks take from their theme `ouvert:`, the axis, the required fields they lack (`après:-`
   otherwise) and the `inherit` keys; never `ref:`.
 
 **Dependencies**: those the text states (« puis », « après », « une fois… », « attendre … avant »),
-between siblings (two siblings without `après:` run in parallel) or between parents.
+between sibling tasks (two sibling tasks without `après:` run in parallel) or between themes.
 
 **Groupings and duplicates**: two open tasks on the same subject → a **merge**: keep the more
 precise one (`garder`), enrich its label with what the other brings (`label`, the words of
 `a_reprendre` that matter), and give the reason the other is dropped (`reason`, required: it
 closes « (fusionnée dans #N : raison) » and goes into its bilan); the bilan names the words not
-taken over (`non_repris`). Distinct tasks of one piece of work → a **group** under a parent,
+taken over (`non_repris`). Distinct tasks of one piece of work → a **group** under a theme,
 existing or new (`{"key", "label", "axis", "fields"}`). Two parallel tasks of different projects
 (ROB and DET) are not duplicates.
 
 **Grouping a flat axis** (#284): an axis listed in `axes_a_plat` has many tasks that are neither
-parent nor child: nobody sees its subjects. Read **every** task of that axis, then propose one
-parent per subject, with its children:
+theme nor task: nobody sees its subjects. Read **every** task of that axis, then propose one
+theme per subject, with its tasks:
 
 - Start from `regroupements`: each lead has its subject (`sujet`, `nom`: the expression as
   written), its `enfants`, and a `mere` when a task is cited by the others (« (id:213) »: it
-  becomes the parent) or an existing parent carries the subject. These are leads (on the original
+  becomes the theme) or an existing theme carries the subject. These are leads (on the original
   case, 3 of 4 proposed pairs were right, a third of the subjects were found): rename, merge two
   leads that are one subject, split one that mixes two, and place the `seules` (tasks without a
   shared expression) by reading them.
-- **Name the parent by its subject, never by an action**: « Carte de setup », « Pages d'arrivée »,
-  « Garde-fous des écritures MCP », not « Corriger la carte ». 2 to 8 children (the doctor flags
+- **Name the theme by its subject, never by an action**: « Carte de setup », « Pages d'arrivée »,
+  « Garde-fous des écritures MCP », not « Corriger la carte ». 2 to 8 tasks (the doctor flags
   more than 8); a task that fits no subject stays standalone.
-- **The parent's axis is its children's**: never one group across two axes. `apply` gives a new
-  parent its children's axis and refuses a child of another axis.
-- **`après:` stays between siblings**: a lead's `apres_hors_groupe` lists the children whose
+- **The theme's axis is its tasks'**: never one group across two axes. `apply` gives a new
+  theme its tasks' axis and refuses a task of another axis.
+- **`après:` stays between sibling tasks**: a lead's `apres_hors_groupe` lists the tasks whose
   `après:` points at an open task outside the group. Bring that task into the same group, or link
-  the two parents instead and drop the child's link (`after` with `drop`); `apply` refuses an
-  `après:` it leaves between two open tasks of different parents.
+  the two themes instead and drop the task's link (`after` with `drop`); `apply` refuses an
+  `après:` it leaves between two open tasks of different themes.
 - **Look for duplicates inside each group**: two tasks of one subject that say the same thing under
   two names (« kill switch par catégorie d'écriture » and « bouton Tout arrêter ») → a merge with
   its reason, even when `doublons_possibles` missed the pair.
-- Validate one question per proposed parent (step 5), the message above the form listing the parent's
-  name and each child's label (never the form's `preview`, #756), then the merges.
+- Validate one question per proposed theme (step 5), the message above the form listing the theme's
+  name and each task's label (never the form's `preview`, #756), then the merges.
 
 **Other gaps** (`sans_resp`, `a_relancer`, `parent_introuvable`): one value per task, taken from
-the text, in `values`. A parent whose children are all done goes in `closures`. Dates are not
+the text, in `values`. A theme whose tasks are all done goes in `closures`. Dates are not
 values any more: they are per-task questions (step 4).
 
 ## 4. Per-task questions and proofs
 
 The survey's `questions` hold one question per task, already sorted by priority (the `prio:oui` tasks first;
-a child counts its parent's), each with its `options`, the recommended one first, each option
+a task counts its theme's), each with its `options`, the recommended one first, each option
 carrying its `operations` for `tasks.py write`:
 
 | `kind` | When | Options |
 |---|---|---|
 | `late` | `due:` before today | reschedule to next Monday, done, pause, drop |
-| `undated` | no `due:` (a parent with an open child never is) | date to next Monday, done, pause, drop |
-| `name` (key `noms-<parent>`, #598) | open children whose `nom:` repeats their parent's name | rename them to the proposed names (`update` of `nom`), keep the names |
+| `undated` | no `due:` (a theme with an open task never is) | date to next Monday, done, pause, drop |
+| `name` (key `noms-<parent>`, #598) | open tasks whose `nom:` repeats their theme's name | rename them to the proposed names (`update` of `nom`), keep the names |
 
 The recommendation: a proof lead → « Faite » at the lead's date; more than 30 days late → « En
-pause »; otherwise the date. A line taken by a session only offers reschedule and done; a parent
-with an open child only offers two dates. **Pause** (#159): `due:` becomes the resume date (the
+pause »; otherwise the date. A line taken by a session only offers reschedule and done; a theme
+with an open task only offers two dates. **Pause** (#159): `due:` becomes the resume date (the
 Monday after four weeks), the task moves to « Plus tard », its note says « (en pause depuis le
 JJ/MM : raison) ».
 
-**Names that blur** (#598): `noms_confondus` lists, per open parent, its open children whose `nom:`
-repeats a subject word of the parent's name (`repris`) or equals it (`egal`), with the proposed name
-(`propose`: the child's name without the parent's words, « Fichiers de la fiche » → « Fichiers » under
+**Names that blur** (#598): `noms_confondus` lists, per open theme, its open tasks whose `nom:`
+repeats a subject word of the theme's name (`repris`) or equals it (`egal`), with the proposed name
+(`propose`: the task's name without the theme's words, « Fichiers de la fiche » → « Fichiers » under
 « Fiche d'une tâche »; `null` when nothing of its own is left, to name by hand). Its `name` question
 renames them through `tasks.py write`, which refuses a new confusing name.
 
@@ -285,8 +285,8 @@ each readable on its own (the task's label in it, never « the previous one »);
 answer in writing, and their answer corrects the proposal:
 
 1. Pending questions (step 2), in priority order.
-2. **Inheritance**, one question: « Les sous-tâches reprennent de leur mère : fiche, projet, dept ? ».
-3. **One bundle per question**: the message just above the form shows the parent and its children, one
+2. **Inheritance**, one question: « Les tasks reprennent de leur thème : fiche, projet, dept ? ».
+3. **One bundle per question**: the message just above the form shows the theme and its tasks, one
    line each with `due:`, `resp:`, `attend:` and its `après:`. « Découper ainsi (recommandé) », « Laisser tel quel ».
 4. **One question per merge and per group**, both labels in the message above the form.
 5. **Dependencies** outside bundles, by group; the **other gaps** and the **conformity lacks** (step 1)
@@ -312,9 +312,9 @@ python3 "<skill folder>/scripts/audit.py" apply <project folder> --proposals <sc
 
 A refusal (« Refusé : … ») leaves nothing written and names the problem: a fragment without a
 target, a lost word, the roadmap changed since the survey (run the survey again and redo the
-proposals), a line taken by a session, an unknown id, a loop, a wrong date, a child on another
-axis than its parent, an `après:` between two families, a merge without its reason. Fix and run again.
-Otherwise it shows the bilan as is: bundles split and children created, fragments found (n of n),
+proposals), a line taken by a session, an unknown id, a loop, a wrong date, a task on another
+axis than its theme, an `après:` between two families, a merge without its reason. Fix and run again.
+Otherwise it shows the bilan as is: bundles split and tasks created, fragments found (n of n),
 groups, merges, closures, dependencies, values, counts before and after, ids created, backup.
 When the project declares `ecriture`, it writes nothing and prints the lines: hand them to the
 project's tool, as `ecriture.consigne` says.

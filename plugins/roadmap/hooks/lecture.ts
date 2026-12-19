@@ -1022,18 +1022,18 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       // Une sous-tâche n'a pas d'axe à elle (#190) : elle prend celui de sa mère ouverte, ou se refuse.
       if (parent !== undefined && AXIS_RE.test(axis) && parent.axis !== axis) {
         const parentText = (lines[Number(parent.key.slice(parent.key.lastIndexOf(':') + 1)) - 1] ?? '').replace(/\r$/, '')
-        say(`axe « ${axis} » différent de celui de sa mère #${parentId} (« ${parent.axis} ») : une sous-tâche prend l'axe de sa tâche parente`, false, parentText)
+        say(`axe « ${axis} » différent de celui de son thème #${parentId} (« ${parent.axis} ») : une task rangée sous un thème prend l'axe de son thème`, false, parentText)
       }
       if (parentId !== undefined && parent === undefined && rules.closed !== undefined) {
         say(rules.closed.has(parentId) ? `parent:${parentId} : #${parentId} est close ; rouvre-la d'abord, ou retire parent:` : `parent:${parentId} : aucune tâche #${parentId}`)
       }
-      if (parent?.parent !== undefined) say(`parent:${parentId} : #${parentId} est déjà l'enfant de #${parent.parent} ; deux niveaux au plus (parent › enfants)`)
+      if (parent?.parent !== undefined) say(`parent:${parentId} : #${parentId} est déjà une task du thème #${parent.parent} ; deux niveaux au plus (thème › tasks)`)
       for (const n of prereqNumbers(keys.get('après') ?? '') ?? []) {
         const pre = openById.get(n)
-        if (pre !== undefined && pre.parent !== parentId) say(`après:${n} : #${n} n'a pas le même parent ; après: relie deux enfants d'un même parent, ou deux parents`)
+        if (pre !== undefined && pre.parent !== parentId) say(`après:${n} : #${n} n'a pas le même thème ; après: relie deux tasks d'un même thème, ou deux thèmes`)
       }
       const due = keys.get('due') ?? ''
-      if (parent?.due !== undefined && DATE_RE.test(due) && due > parent.due) say(`due: après l'échéance de son parent #${parentId} (${parent.due})`, true)
+      if (parent?.due !== undefined && DATE_RE.test(due) && due > parent.due) say(`due: après l'échéance de son thème #${parentId} (${parent.due})`, true)
     }
     if (checked && !keys.has('fait')) say('task cochée sans fait:AAAA-MM-JJ HH:MM')
     if (!checked && keys.has('fait')) say('fait: sur une task non cochée')
@@ -3781,7 +3781,7 @@ export function chainGauge(
   if (chain) {
     const segs = lineOf(chain.sisters).map(s => (s.task === task ? { kind: 'here' as const, title: name(task), sub: 'ici', tone: 'text' as const } : sisterSeg(s.task, s.state)))
     const rel = relation() ?? { sub: `${chain.index + 1}${chain.index === 0 ? 're' : 'e'} sur ${chain.total}`, tone: 'text' as const }
-    return { head: `Fille de ${name(chain.mother)}`, count: faites(chain.done, chain.total), segs, line: { title: `${name(task)}, ici`, ...rel } }
+    return { head: `Thème ${name(chain.mother)}`, count: faites(chain.done, chain.total), segs, line: { title: `${name(task)}, ici`, ...rel } }
   }
   const kids = task.id === undefined ? [] : all.filter(t => t !== task && t.parent === task.id)
   if (kids.length > 0) {
@@ -3792,10 +3792,10 @@ export function chainGauge(
     const counted = kids.filter(k => !isAbandoned(k)) // #624
     const done = counted.filter(k => k.done).length
     return {
-      head: 'Ses filles',
+      head: 'Ses tasks',
       count: faites(done, counted.length),
       segs: ordered.map(s => sisterSeg(s.task, s.state)),
-      line: { title: `${name(task)}, ici`, sub: nextKid ? `prochaine : ${name(nextKid.task)}${when(nextKid.task.due)}` : 'toutes ses filles sont faites', tone: 'text' },
+      line: { title: `${name(task)}, ici`, sub: nextKid ? `prochaine : ${name(nextKid.task)}${when(nextKid.task.due)}` : 'toutes ses tasks sont faites', tone: 'text' },
     }
   }
   if (pres.length === 0 && unlocks.length === 0) return undefined
@@ -3887,7 +3887,7 @@ export function familyOf(
   if (chain) {
     const rows = build(chain.sisters.map(x => x.task))
     const lead = { title: o.titleOf(chain.mother), right: `${chain.done}/${chain.total}`, done: chain.mother.done, kinds: kindsOf(rows), task: chain.mother, here: false }
-    return { head: `Fille de #${chain.mother.id}`, count: gauge.count, lead, rows, tree: true }
+    return { head: `Thème #${chain.mother.id}`, count: gauge.count, lead, rows, tree: true }
   }
   const kids = task.id === undefined ? [] : all.filter(t => t !== task && t.parent === task.id)
   if (kids.length > 0) {

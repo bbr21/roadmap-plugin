@@ -6,7 +6,7 @@ rapprochement d'une action avec les tâches du même sujet, puis l'écriture des
 python3 tasks.py context FOLDER [--day YYYY-MM-DD] > context.json
 python3 tasks.py match FOLDER --text "…" [--text "…"]
 python3 tasks.py lots FOLDER       (#320 : les tâches ouvertes à verser l'une dans l'autre)
-python3 tasks.py groupes FOLDER    (#438 : les tâches ouvertes d'un même thème à ranger sous une mère)
+python3 tasks.py groupes FOLDER    (#438 : les tâches ouvertes d'un même thème à ranger sous un thème)
 python3 tasks.py write FOLDER --operations operations.json [--apply] [--json]
 python3 tasks.py commit FOLDER --ids 448[,450] -m "…"   (#684 : committe les seules lignes de ces numéros)
 
@@ -114,7 +114,7 @@ INTERDITS_COMPLETER = {"id", "qui", "branche", "verrou", "fait"}
 INTERDITS_SUITE = INTERDITS_AJOUT | {"après", "attend", "src", "fiche"}
 # Les questions qui attendent la personne (#232), au format de l'audit (#159) : leur genre, et sa raison dite.
 RAISONS = {"conflict": "conflit", "undated": "date manquante", "late": "en retard", "partial_proof": "preuve partielle",
-           "rhythm": "rythme", "reopen": "réouverture", "prio_on_child": "priorité sur un enfant", "structure": "structure",
+           "rhythm": "rythme", "reopen": "réouverture", "prio_on_child": "priorité sur une task d'un thème", "structure": "structure",
            "subject": "même sujet", "name": "titre court", "merge": "même endroit", "followup": "déjà fait",
            "group": "même thème"}
 # Verser une action dans une tâche ouverte (#320). Un lieu (fichier, fonction, commande, zone en mots) porté
@@ -1078,11 +1078,11 @@ def un_sujet(ctx, operations, deja=frozenset()):
                     questions.append({
                         "key": "subject-%s" % k, "about": libelle, "kind": "subject",
                         "question": "« %s » : même sujet que #%s « %s », une tâche seule%s ; la regrouper avec #%s sous "
-                                    "une mère nouvelle « %s », ou en tâche à part ?"
+                                    "un nouveau thème « %s », ou en tâche à part ?"
                                     % (_court(libelle), m["id"], _court(m["libelle"]), _tenues([noeuds[t["id"]]]),
                                        m["id"], nom),
-                        "options": [{"label": ("Créer une mère nouvelle « %s » pour l'ajout (recommandé)" % nom if prise
-                                               else "Regrouper #%s et l'ajout sous une mère nouvelle « %s » (recommandé)"
+                        "options": [{"label": ("Créer un nouveau thème « %s » pour l'ajout (recommandé)" % nom if prise
+                                               else "Regrouper #%s et l'ajout sous un nouveau thème « %s » (recommandé)"
                                                     % (m["id"], nom)), "operations": sous},
                                     {"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)] + groupe[1:]},
                                     {"label": "Ne rien ajouter : #%s couvre déjà l'action" % m["id"],
@@ -1162,7 +1162,7 @@ def _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi):
     t = par_id[m["id"]]
     if m["role"] == "enfant" and m["parent"]:
         premiere = {"label": "Sous #%s (recommandé)" % m["parent"], "operations": [_op_sous(a, m["parent"])]}
-        geste = "l'ajouter sous #%s, sa mère" % m["parent"]
+        geste = "l'ajouter sous #%s, son thème" % m["parent"]
     else:
         noeuds = {t["id"]: dict(_noeud_tache(ctx, t, {t["id"]: contexte_tache(ctx["dossier"], t)}), parent=None),
                   k: dict(_noeud_ajout(a), ref=k)}
@@ -1170,9 +1170,9 @@ def _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi):
         if rangement is None:
             return None
         nom = rangement[2][0]["fields"]["nom"]
-        premiere = {"label": "Regrouper #%s et l'ajout sous une mère nouvelle « %s » (recommandé)" % (m["id"], nom),
+        premiere = {"label": "Regrouper #%s et l'ajout sous un nouveau thème « %s » (recommandé)" % (m["id"], nom),
                     "operations": rangement[2]}
-        geste = "la regrouper avec #%s sous une mère nouvelle « %s »" % (m["id"], nom)
+        geste = "la regrouper avec #%s sous un nouveau thème « %s »" % (m["id"], nom)
     return {"key": "subject-%s" % k, "about": libelle, "kind": "subject",
             "question": "« %s » : même sujet que #%s « %s » (%s) ; %s, mettre à jour #%s, ou en tâche à part ?"
                         % (_court(libelle), m["id"], _court(m["libelle"]), pourquoi, geste, m["id"]),
@@ -1308,7 +1308,7 @@ def un_lot(ctx, operations, retenues):
 # garde 8 filles au plus (le doctor relève au-delà). Le second signe d'un même thème, en mots : la part des mots
 # pondérés du plus court des deux libellés que l'autre porte, avec deux mots communs.
 # #566 : ce plafond est `filles_max` du grain du projet (« filles au plus », 8 par défaut).
-MERE_DE_GROUPE = "mère d'un regroupement par thème (#438)"
+MERE_DE_GROUPE = "thème d'un regroupement (#438)"
 SEUIL_THEME = 0.25
 
 
@@ -1555,7 +1555,7 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
         if n["apres"] & hors:
             f["après"] = sorted(n["apres"] - hors, key=_rang_ref) or "-"
         ops.append({"op": "update", "id": n["id"], "fields": f})
-    return None, "Regrouper sous une mère nouvelle « %s »" % nom, ops, [n["ref"] for n in ranges_n]
+    return None, "Regrouper sous un nouveau thème « %s »" % nom, ops, [n["ref"] for n in ranges_n]
 
 
 def _tenues(membres):
@@ -1620,7 +1620,7 @@ def un_groupe(ctx, operations, retenues):
         options = options[:4]
         quoi = " et ".join("« %s »" % _court(n["libelle"]) for n in n_ajouts)
         avec = ", ".join("#%s « %s »" % (n["id"], _court(n["libelle"])) for n in taches)
-        but = ("ranger sous #%s" % cible) if cible else "les regrouper sous une mère commune"
+        but = ("ranger sous #%s" % cible) if cible else "les regrouper sous un thème commun"
         questions.append({
             "key": "group-%s" % k, "about": n_ajouts[0]["libelle"], "kind": "group",
             "question": "%s : même thème que %s (%s)%s ; %s, plutôt qu'en lignes à part ?"
@@ -1706,14 +1706,14 @@ def sous_une_feuille(ctx, operations, retenues):
         items = ([] if prise else ["#%s" % i]) + court
         if len(items) > 1:
             quoi = ", ".join(items[:-1]) + " et " + items[-1]
-            libelle = "Regrouper %s sous une mère nouvelle « %s » (recommandé)" % (quoi, nom)
+            libelle = "Regrouper %s sous un nouveau thème « %s » (recommandé)" % (quoi, nom)
         else:
-            libelle = "Créer une mère nouvelle « %s » pour %s (recommandé)" % (nom, court[0])
+            libelle = "Créer un nouveau thème « %s » pour %s (recommandé)" % (nom, court[0])
         a_part = [o for o in (_a_part_sans_parent(x) for x in ops_visees) if o is not None]
         questions.append({
             "key": "group-%s" % i, "about": (noeuds_ajouts or [par_ref[taches[1]["id"]]])[0]["libelle"], "kind": "group",
-            "question": "%s : à ranger sous #%s « %s », une tâche seule qui a son propre travail%s ; une mère reste vide : "
-                        "regrouper sous une mère nouvelle « %s », ou en tâche à part ?"
+            "question": "%s : à ranger sous #%s « %s », une tâche seule qui a son propre travail%s ; un thème reste vide : "
+                        "regrouper sous un nouveau thème « %s », ou en tâche à part ?"
                         % (" et ".join(court), i, _court(t["libelle"]), _tenues([par_ref[i]]), nom),
             "options": [{"label": libelle, "operations": ops + dependants},
                         {"label": "Tâche à part" if len(ops_visees) == 1 else "Tâches à part",
@@ -1740,14 +1740,14 @@ def groupes(ctx):
         ranges = sorted(ranges, key=_rang_ref)
         liste = ", ".join("#%s" % r for r in ranges)
         if cible is None:
-            libelle_opt = "Regrouper %s sous une mère nouvelle « %s »" % (liste, ops[0]["label"])
+            libelle_opt = "Regrouper %s sous un nouveau thème « %s »" % (liste, ops[0]["label"])
         membres = [par_ref[r] for r in sorted(refs, key=_rang_ref)]
         questions.append({
             "key": "group-%s" % ranges[0], "task": ranges[0], "kind": "group",
             "question": "%s : même thème (%s)%s ; %s ?"
                         % (", ".join("#%s « %s »" % (n["id"], _court(n["libelle"])) for n in membres),
                            ", ".join(communs), _tenues(membres),
-                           "ranger %s sous #%s" % (liste, cible) if cible else "les regrouper sous une mère commune"),
+                           "ranger %s sous #%s" % (liste, cible) if cible else "les regrouper sous un thème commun"),
             "options": [{"label": libelle_opt + " (recommandé)", "operations": ops},
                         {"label": "Les laisser à part", "operations": []}]})
     return questions
@@ -2095,8 +2095,8 @@ class _Tenue(audit._Preparation):
             if cible is t:
                 raise Erreur("%s : #%s ne peut pas venir après elle-même" % (quoi, t.id))
             if _sans_parent(cible) != _sans_parent(t):
-                raise Erreur("%s : après:%s relierait l'enfant d'un sujet à une tâche d'un autre "
-                             "(après: relie deux sœurs, ou deux tâches sans parent)" % (quoi, cible.id))
+                raise Erreur("%s : après:%s relierait une task d'un thème à une tâche d'un autre "
+                             "(après: relie deux tasks d'un même thème, ou deux tâches hors thème)" % (quoi, cible.id))
             if cible.id not in nums:
                 nums.append(cible.id)
         t.set("après", ",".join(nums) or "-")
@@ -2152,7 +2152,7 @@ class _Tenue(audit._Preparation):
         if p not in (None, "", "-"):
             p = str(p)
             if p in self.ids_fait:
-                raise Erreur("%s : le parent #%s est close ; rouvre-la d'abord (une question)" % (quoi, p))
+                raise Erreur("%s : le thème #%s est clos ; rouvre-le d'abord (une question)" % (quoi, p))
             mere = self.tache(p, quoi)
             self.deux_niveaux(mere, quoi)
             champs["parent"] = mere.id
@@ -2166,7 +2166,7 @@ class _Tenue(audit._Preparation):
         axe = audit._propre(op.get("axis")) or (mere.axe if mere else "")
         # Un enfant n'a pas d'axe à lui (#190) : il prend celui de son parent.
         if mere is not None and axe != mere.axe:
-            raise Erreur("%s : axe « %s » différent de celui du parent #%s (« %s ») : un enfant prend l'axe de son parent, omets axis"
+            raise Erreur("%s : axe « %s » différent de celui du thème #%s (« %s ») : une task prend l'axe de son thème, omets axis"
                          % (quoi, axe, mere.id, mere.axe))
         if not im.AXE.match(axe) or (self.axes and axe not in self.axes):
             raise Erreur("%s : axe « %s » inconnu (axes : %s)" % (quoi, axe, ", ".join(self.axes) or "minuscules, chiffres, tirets"))
@@ -2246,7 +2246,7 @@ class _Tenue(audit._Preparation):
                 mere = self.tache(p, quoi)
                 self.deux_niveaux(mere, quoi)
                 if self.enfants_ouverts(t):
-                    raise Erreur("%s : #%s a des enfants, elle ne devient pas enfant (deux niveaux au plus)" % (quoi, t.id))
+                    raise Erreur("%s : #%s est un thème, elle ne se range pas sous un autre (deux niveaux au plus)" % (quoi, t.id))
                 t.set("parent", mere.id)
                 # Rattachée, elle prend l'axe de son parent (#190).
                 t.axe = mere.axe
@@ -2589,7 +2589,7 @@ class _Tenue(audit._Preparation):
                          % (quoi, trouve[1], partie[0].lower() + partie[1:]))
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a un enfant ouvert (#%s)" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : #%s a une task ouverte (#%s)" % (quoi, t.id, ouverts[0].id))
         if t.get("tous"):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
@@ -2609,10 +2609,10 @@ class _Tenue(audit._Preparation):
             self.changer(mere, "reste ouverte (récurrente, tous:%s) : ajouter les étapes de la période suivante"
                          % mere.get("tous"))
             return
-        dernier = "Close avec son dernier enfant #%s" % t.id
+        dernier = "Close avec sa dernière task #%s" % t.id
         self.fermer_tache(mere, date, "", dernier, bilan=dict(bilan, fait=dernier) if bilan else None)
         self.tenue["cochees"].append(mere.id)
-        self.changer(mere, "close avec son dernier enfant #%s, le %s" % (t.id, _jj_mm(date)))
+        self.changer(mere, "close avec sa dernière task #%s, le %s" % (t.id, _jj_mm(date)))
 
     def passer_la_main(self, op):
         """La clôture partielle (#245) : #A close sur ce qui est fait, sa suite #B ouverte chez le tiers
@@ -2655,7 +2655,7 @@ class _Tenue(audit._Preparation):
                          "laisse-la ouverte" % (quoi, tiers or "(vide)", ", ".join(self.me) or "toi"))
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a un enfant ouvert (#%s) : notre part n'est pas faite" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : #%s a une task ouverte (#%s) : notre part n'est pas faite" % (quoi, t.id, ouverts[0].id))
         if t.get("tous"):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
@@ -2739,7 +2739,7 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : la raison manque" % quoi)
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a un enfant ouvert (#%s) : abandonne ou coche d'abord ses enfants"
+            raise Erreur("%s : #%s a une task ouverte (#%s) : abandonne ou coche d'abord ses tasks"
                          % (quoi, t.id, ouverts[0].id))
         bilan = self.bilan_de(op, quoi)
         self.fermer_tache(t, self.jour, " (abandonné)", "Abandonnée : %s" % raison, raison, bilan, annulee=True)
@@ -2758,7 +2758,7 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : la raison manque" % quoi)
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a un enfant ouvert (#%s) : mets en pause ses enfants" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : #%s a une task ouverte (#%s) : mets en pause ses tasks" % (quoi, t.id, ouverts[0].id))
         t.set("due", reprise)
         jour = datetime.date.fromisoformat(self.jour)
         t.libelle = _aparte(t.libelle, "en pause depuis le %s : %s" % (jour.strftime("%d/%m"), raison))
@@ -2834,8 +2834,8 @@ class _Tenue(audit._Preparation):
             if confondu is None:
                 continue
             propose = audit.nom_distinct(nom_mere, nom)
-            dit = ("est égal ou presque égal à celui de sa mère" if confondu["egal"]
-                   else "redit celui de sa mère")
+            dit = ("est égal ou presque égal à celui de son thème" if confondu["egal"]
+                   else "redit celui de son thème")
             raise Erreur("#%s : le nom « %s » %s #%s « %s »%s ; nomme-la par ce qui la distingue%s"
                          % (f.id, nom, dit, mere.id, nom_mere,
                             "" if confondu["egal"] else " (%s)" % ", ".join(confondu["repris"]),
@@ -3332,7 +3332,7 @@ def main(argv=None):
                                                     "it applies to every --text (#538)")
     lo = sous.add_parser("lots", help="the open tasks that should be poured into one another, as questions (#320)")
     lo.add_argument("dossier")
-    gr = sous.add_parser("groupes", help="the open tasks of one theme that should share a parent, as questions (#438)")
+    gr = sous.add_parser("groupes", help="the open tasks of one theme that should be filed under one theme, as questions (#438)")
     gr.add_argument("dossier")
     m = sous.add_parser("prio-oui", help="the write operations that move prio:1, 2, 3 to prio:oui (#300), as JSON")
     m.add_argument("dossier")

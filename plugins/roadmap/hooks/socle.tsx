@@ -3943,8 +3943,6 @@ async function rootMaestro($: EngineInterface): Promise<{ id: string; title: str
 
 /** Ce que « Start » d'une carte écrite a fait (#388), par `<projet>|<id>` : la carte le redit tant que le module vit. */
 export const cardStarts = new Map<string, WrittenStart>()
-/** #616 : les mères dont la carte écrite a demandé « Lancer les filles », par `<projet>|<id>` : la carte dit « Demandé » tant que le module vit. */
-export const motherCardLaunches = new Set<string>()
 /** Les « Start » en cours (#388) : un second clic pendant la lecture des sessions ne double rien. */
 const cardStarting = new Set<string>()
 
@@ -10693,7 +10691,7 @@ async function closeTask(
     const id = /- \[x\][^\n]*\bid:(\d+)/.exec(out.stdout)?.[1] ?? task.id
     // cowork.py ne connaît pas `tous:` (#99) : il ferme la récurrente, et le panneau le dit.
     if (task.tous !== undefined && !abandon) return { id, note: 'récurrence non reconduite par cowork.py' }
-    return alone ? { id, note: `parent #${alone} à cocher : cowork.py ne le ferme pas` } : { id }
+    return alone ? { id, note: `thème #${alone} à cocher : cowork.py ne le ferme pas` } : { id }
   }
   const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
   if (!isInsideRelative(config.log)) return { error: `Le journal des bilans « ${config.log} » sort du dossier de la roadmap : rien n'a été écrit.` }
@@ -10724,7 +10722,7 @@ async function closeTask(
   const out = closeWithParentInTexts(await $.fs.read(open), doneText, task, moment, kind, reason, projectSettings(source).cles)
   if ('error' in out) return out
   const closedParent = out.parent !== undefined && out.parent.next === undefined ? out.parent.id : undefined
-  const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `parent #${out.parent.id} reconduit au ${shortDate(out.parent.next)}` : `parent #${out.parent.id} fait aussi`
+  const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `thème #${out.parent.id} reconduit au ${shortDate(out.parent.next)}` : `thème #${out.parent.id} fait aussi`
   // Les faites d'abord : une ligne perdue entre les deux écritures ne se retrouve pas.
   await $.fs.write(done, out.done)
   await $.fs.write(open, out.open)
@@ -10869,7 +10867,7 @@ async function reopenTask($: EngineInterface, source: Source, task: Task): Promi
     const after = [out.id, ...(out.parent ? [out.parent] : [])].reduce((text, id) => dropBilanCsv(text, id, day), before)
     if (after !== before) await $.fs.write(log, after)
   }
-  const note = out.parent ? `sa mère #${out.parent} rouverte aussi` : undefined
+  const note = out.parent ? `son thème #${out.parent} rouvert aussi` : undefined
   const result = { id: out.id, ...(note ? { note } : {}) }
   if (!inGit) return result
   await git('add', '--', config.log)

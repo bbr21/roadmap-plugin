@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
-"""The launch order of a parent task's daughters (#552), for Maestro.
+"""The launch order of a theme's open tasks (#552), for Maestro.
 
-  python3 ordre_filles.py FOLDER PARENT_ID [--json]
+  python3 ordre_filles.py FOLDER THEME_ID [--json]
 
-A parent task is an empty shell: launching it means launching its open daughters. This reads the roadmap of FOLDER
-(through tasks.py) and sorts the open daughters of PARENT_ID into waves; a wave starts in parallel.
+A theme is an empty shell: launching it means launching its open tasks. This reads the roadmap of FOLDER
+(through tasks.py) and sorts the open tasks of THEME_ID into waves; a wave starts in parallel.
 
-- A daughter with `qui:` and `branche:` is already in a session: listed apart (`en_session`), never launched again,
-  but its files and its state count (a sister that waits for it by `après:` goes after it).
-- Prerequisites: `après:` toward open sisters. An `après:` toward an open task outside the parent goes to `attend`
-  (the daughter does not start before it); toward a done or unknown task, ignored.
+- A task with `qui:` and `branche:` is already in a session: listed apart (`en_session`), never launched again,
+  but its files and its state count (a sibling task that waits for it by `après:` goes after it).
+- Prerequisites: `après:` toward open sibling tasks. An `après:` toward an open task outside the theme goes to `attend`
+  (the task does not start before it); toward a done or unknown task, ignored.
 - Files: the places of `tasks.contexte_tache` (label, note, sheet, spec) that look like a file path.
-- Waves: topological order. A daughter's wave is 1 + the highest wave of its open sister prerequisites to launch
-  (a sister in session counts as wave 0), 1 without any. If it shares a file with a daughter already placed in that
+- Waves: topological order. A task's wave is 1 + the highest wave of its open sibling task prerequisites to launch
+  (a sibling task in session counts as wave 0), 1 without any. If it shares a file with a task already placed in that
   wave (or in session), it moves to the next wave and an `après:` is to be set: `apres_a_poser`. A loop of `après:`
-  is reported in `boucle` and its daughters go to the last wave; nothing crashes.
+  is reported in `boucle` and its tasks go to the last wave; nothing crashes.
 - Empty waves are dropped.
 
 With --json: {"mere": {"id", "nom"}, "vagues": [[{"id", "nom", "apres", "fichiers", "attend"}]], "apres_a_poser":
 [{"id", "apres", "fichiers"}], "en_session": [{"id", "nom", "branche"}], "boucle": [ids]}. Without: a short text.
-Exit code 0, 1 for a parent not found or without any open daughter, 2 for an unreadable roadmap. Read-only.
+Exit code 0, 1 for a theme not found or without any open task, 2 for an unreadable roadmap. Read-only.
 
 Python 3.9 and later, standard library only.
 """
@@ -74,7 +74,7 @@ def ordre(dossier, mere):
         return None
     filles = [par_id[i] for i in m["enfants"] if i in par_id]
     if not filles:
-        raise ValueError("la mère #%s n'a aucune fille ouverte" % m["id"])
+        raise ValueError("le thème #%s n'a aucune task ouverte" % m["id"])
     ids = {t["id"] for t in filles}
     session = {t["id"] for t in filles if t["champs"].get("qui") and t["champs"].get("branche")}
     a_lancer = sorted(ids - session, key=_numero)
@@ -161,9 +161,9 @@ def texte(r):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description="Launch order of the open daughters of a parent task (#552).")
+    p = argparse.ArgumentParser(description="Launch order of the open tasks of a theme (#552).")
     p.add_argument("dossier")
-    p.add_argument("mere", help="id of the parent task, with or without #")
+    p.add_argument("mere", help="id of the theme (a task that only groups others), with or without #")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     try:
@@ -175,7 +175,7 @@ def main(argv=None):
         print(str(e), file=sys.stderr)
         return 2
     if r is None:
-        print("mère #%s introuvable dans les tâches ouvertes" % a.mere.lstrip("#"), file=sys.stderr)
+        print("thème #%s introuvable dans les tâches ouvertes" % a.mere.lstrip("#"), file=sys.stderr)
         return 1
     print(json.dumps(r, ensure_ascii=False, indent=2) if a.json else texte(r))
     return 0

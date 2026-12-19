@@ -16,7 +16,7 @@ Ce dossier se pilote par le plugin roadmap, sans code : de la gestion de projet.
 |---|---|---|
 {{SELON}}
 
-Chaque tâche ouverte porte {{REQUIS}}. `parent:-` et `après:-` disent qu'elle n'a ni parent ni prérequise ; un parent porte un sujet et ses enfants ses étapes, sur deux niveaux au plus. Le panneau Roadmap signale une ligne écrite sans eux ; la grammaire est en tête de `{{RM}}ROADMAP.md`.
+Chaque tâche ouverte porte {{REQUIS}}. `parent:-` et `après:-` disent qu'elle n'a ni thème ni prérequise ; un thème porte un sujet et ses tasks ses étapes, sur deux niveaux au plus. Le panneau Roadmap signale une ligne écrite sans eux ; la grammaire est en tête de `{{RM}}ROADMAP.md`.
 
 ## Règles
 
