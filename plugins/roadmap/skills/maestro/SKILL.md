@@ -1492,8 +1492,9 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   `handoff`: the line stays open and the task's session is not archived (exception to #769). Warn that session with a
   comment on its PR (and `SendMessage` if it is local), naming the merged lot, the version and the count. At the last lot,
   the rule below applies. **Parallel lots** (#793, the fiche says `après :`, § 2): each lot has its own session,
-  titled `#N · lot X · …`; after `lot-done`, post « lot X compté par Maestro le AAAA-MM-JJ, version X.Y.Z,
-  lots:<done>/<total> » on that lot's PR, archive that lot's session (it led only this lot), then write Maestro the
+  titled `#N · lot X · …`; run `lot-done` with `version` and the lot's `pr`: it posts « lot X compté par Maestro le
+  AAAA-MM-JJ, version X.Y.Z, lots:<done>/<total> » on that lot's PR itself (#795; when it says « NON posté », run the
+  `gh pr comment` command it gives), archive that lot's session (it led only this lot), then write Maestro the
   lots now ready (`lots_paralleles.py prets <main folder> <id>`), which it launches, two at most.
   **Close in the turn that merges** (#759): a merge that delivers the task closes its line in that same turn
   (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); something

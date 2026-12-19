@@ -472,6 +472,14 @@ Write `<scratchpad>/operations.json`:
   closing stays `done` or `handoff`. It works on a line taken by a session (that session ticks its own lot). Refused,
   nothing written: unknown or closed id, `letter` not a single capital, line without `fiche:`, sheet not found, sheet
   without a « Lots » section, letter absent from it, lot already ticked.
+  Optional `pr` (the lot's PR number, a positive integer), `branch` (the lot's branch, never the line's `branche:`,
+  which is the task's) and `version` (the published version). After the write, never in a dry run, it posts on the
+  lot's PR « lot C compté par Maestro le AAAA-MM-JJ, version X.Y.Z, lots:3/6 » (« sans version » without `version`),
+  ending with the invisible mark `<!-- roadmap:maestro -->` (#795): the lot's cloud session waits for it to finish.
+  The PR is `pr`, else the PR of `branch`, else the newest PR whose title carries « #N » and « lot C »
+  (`#N · <name> · lot C`, `#N · lot C · …`). Not posted again when a comment already opens with « lot C compté par
+  Maestro ». Never blocking: when it fails or finds no PR, the output says « Mot du lot C NON posté (<reason>) » with
+  the exact `gh pr comment` command to run.
   The sheet's section is a Markdown heading `Lots` (any level `#` to `######`) up to the next heading. A lot line is
   `- [ ] C · Name`, or `- [x] C · Name — fini quand : <done when>` (box `x` or `X`, one capital letter, « · », the name,
   the « — fini quand : … » part optional); nothing else counts as a lot. An optional « — après : A, C » part, before or

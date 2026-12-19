@@ -15,7 +15,9 @@ Une clôture (`done`, `handoff`) d'une ligne cloud ou à PR poste, après l'écr
 sur sa PR (`POSTER_SIGNAL`, #588) ; jamais bloquant, jamais en essai à blanc ; pas reposté quand un commentaire
 s'ouvre déjà sur cette phrase, une simple citation ne comptant pas (`_est_signal`, #719). Toute clôture le dit (#776) : la PR
 vient du registre des findings, puis de la preuve (« PR 147 », « PR owner/repo#147 »), puis de la branche, puis du titre
-« #N » ; aucune PR trouvée s'écrit dans la sortie, jamais en silence.
+« #N » ; aucune PR trouvée s'écrit dans la sortie, jamais en silence. De même `lot-done` poste « lot C compté par
+Maestro le …, version X.Y.Z, lots:3/6 » sur la PR du lot (#795 : `pr`, sinon `branch`, sinon le titre « #N · … · lot C »),
+et dit « NON posté » avec la commande `gh pr comment` quand il n'y arrive pas.
 
 Le chrono d'un `write` sur une roadmap de la taille des plus grosses : `banc_tasks.py` (#649,
 docs/plans/feat-tasks-py-write-plus-rapide/note.md).
@@ -64,7 +66,7 @@ OPS = {
     "reschedule": {"op", "id", "due"},
     "done": {"op", "id", "date", "proof", "bilan", "version", "check"},
     "verify": {"op", "id", "date"},
-    "lot-done": {"op", "id", "letter"},
+    "lot-done": {"op", "id", "letter", "pr", "branch", "version"},
     "drop": {"op", "id", "reason", "bilan"},
     "pause": {"op", "id", "until", "reason"},
     "handoff": {"op", "id", "date", "proof", "delivered", "key", "label", "waiting", "src", "fields", "bilan",
@@ -1798,15 +1800,21 @@ def _gh(dossier, args):
     return r.returncode, (r.stdout or ""), (r.stderr or "").strip()
 
 
-def _est_signal(corps):
+def _est_signal(corps, phrase=SIGNAL_PHRASE):
     """#719 : vrai quand le commentaire EST le signal de clôture, c'est-à-dire que sa première ligne non vide commence par
     « ligne close par Maestro » (gras toléré) ; une session qui cite la phrase, plus bas ou en citation `>`, ne compte
-    pas (PR 268 de #712 : le signal n'est jamais parti)."""
+    pas (PR 268 de #712 : le signal n'est jamais parti). #795 : `phrase` est celle du mot d'un lot (`_phrase_lot`)."""
     for ligne in (corps or "").splitlines():
         ligne = ligne.strip().lstrip("*_").strip()
         if ligne:
-            return ligne.startswith(SIGNAL_PHRASE)
+            return ligne.startswith(phrase)
     return False
+
+
+def _phrase_lot(lettre):
+    """#795 : le début du mot qui dit un lot compté, « lot C compté par Maestro », celui qu'attend la session du lot
+    (docs/session-cloud.md, « Une session de lot »)."""
+    return "lot %s compté par Maestro" % lettre
 
 
 def _depots_suivis(dossier):
@@ -1936,6 +1944,8 @@ def _poster_signal(dossier, signal):
     pr = signal.get("pr")
     depot = signal.get("depot") if pr is not None else None  # #722 : la PR nommée dans un dépôt suivi
     principal = None
+    lot = signal.get("lot")  # #795 : le mot d'un lot, sur la PR du lot (titre « #N · … · lot C »)
+    phrase = _phrase_lot(lot) if lot else SIGNAL_PHRASE
     try:
         principal = _depot_principal(dossier)
         # `-R <repo>` d'un dépôt secondaire (#722), du principal déclaré (#775), vide sinon
@@ -1959,17 +1969,22 @@ def _poster_signal(dossier, signal):
                     break
             if pr is None and ident:
                 for cible in cibles:
-                    code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search", "#%s in:title" % ident,
+                    code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search",
+                                                      "#%s%s in:title" % (ident, " lot %s" % lot if lot else ""),
                                                       "--json", "number,title,createdAt,state,mergedAt,isCrossRepository",
                                                       "--limit", "20"] + (["-R", cible] if cible else []))
                     if code != 0:
                         return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
-                    bonnes = [x for x in _du_depot(json.loads(sortie or "[]")) if _titre_porte(x.get("title"), ident)]
+                    bonnes = [x for x in _du_depot(json.loads(sortie or "[]")) if _titre_porte(x.get("title"), ident)
+                              and (not lot or re.search(r"\blot %s\b" % lot, x.get("title") or ""))]
                     if bonnes:
                         pr, depot = int(max(bonnes, key=lambda x: x.get("createdAt") or "")["number"]), cible
                         visee = ["-R", cible] if cible else []
                         break
             if pr is None:
+                if ident and lot:
+                    return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour #%s lot %s (ni branche, ni "
+                            "titre « #%s · … · lot %s »)" % (ident, lot, ident, lot)}
                 if ident:
                     return {"etat": "sans_pr", "pr": None,
                             "raison": "aucune PR trouvée pour #%s (ni branche, ni titre « #%s »)" % (ident, ident)}
@@ -1980,7 +1995,7 @@ def _poster_signal(dossier, signal):
         code, sortie, err = _gh(dossier, ["pr", "view", str(pr), "--json", "comments"] + visee)
         if code != 0:
             return dict({"etat": "echec", "pr": pr, "raison": err or "gh pr view a échoué"}, **suite)
-        if any(_est_signal(c.get("body")) for c in json.loads(sortie or "{}").get("comments") or []):
+        if any(_est_signal(c.get("body"), phrase) for c in json.loads(sortie or "{}").get("comments") or []):
             return dict({"etat": "deja", "pr": pr, "raison": ""}, **suite)
         code, _, err = _gh(dossier, ["pr", "comment", str(pr), "--body", "%s %s" % (signal["texte"], MARQUE_MAESTRO)]
                            + visee)
@@ -2620,6 +2635,25 @@ class _Tenue(audit._Preparation):
         t.set("lots", "%d/%d" % (faits, len(lu["lots"])))
         self.tenue["completees"].append(t.id)
         self.changer(t, "lot %s coché : lots:%d/%d" % (lettre, faits, len(lu["lots"])))
+        self.noter_mot_du_lot(t, op, lettre, "%d/%d" % (faits, len(lu["lots"])))
+
+    def noter_mot_du_lot(self, t, op, lettre, compte):
+        """#795 : le lot compté laisse son mot, « lot C compté par Maestro le … », à poster sur la PR du lot après
+        l'écriture, comme la clôture son signal (#588) : la session du lot l'attend pour finir. La PR : `pr` de
+        l'opération, sinon celle de sa `branch` (celle du lot, jamais la `branche:` de la ligne, qui est celle de la
+        task), sinon le titre « #N · … · lot C ». Le mot dit aussi la version publiée (`version`) et le compte, comme
+        le gardien l'écrivait à la main : « lot C compté par Maestro le …, version X.Y.Z, lots:3/6 »."""
+        quoi = "lot de #%s" % t.id
+        pr, branche = op.get("pr"), op.get("branch")
+        if pr is not None and (isinstance(pr, bool) or not isinstance(pr, int) or pr < 1):
+            raise Erreur("%s : pr est un numéro de PR (un entier positif), pas %r" % (quoi, pr))
+        if branche is not None and not (isinstance(branche, str) and branche.strip()):
+            raise Erreur("%s : branch est un nom de branche non vide, pas %r" % (quoi, branche))
+        version = audit._propre(op.get("version"))
+        texte = "%s le %s, %s, lots:%s" % (_phrase_lot(lettre), self.jour,
+                                            "version %s" % version if version else "sans version", compte)
+        self.signaux.append({"id": t.id, "pr": pr, "branche": (branche or "").strip(), "lot": lettre, "texte": texte,
+                             "cloud": t.get("lieu") == "cloud"})
 
     def rendre_fait(self):
         if not self.verifs:
@@ -3090,6 +3124,9 @@ def _lignes_signaux(signaux):
         quoi = "la PR %s%s" % (n, de) if n else "sa PR"
         commande = 'gh pr comment %s --body "%s %s"%s' % (n or "<n>", s["texte"], MARQUE_MAESTRO,
                                                          " -R " + s["depot"] if s.get("depot") else "")
+        if s.get("lot"):  # #795 : le mot d'un lot compté
+            lignes.append(_ligne_mot_du_lot(s, n, de, quoi, commande))
+            continue
         if s["etat"] == "a_poster":
             lignes.append("Signal de clôture à poster sur %s à l'écriture : %s" % (quoi, s["texte"]))
         elif s["etat"] == "poste":
@@ -3106,6 +3143,21 @@ def _lignes_signaux(signaux):
             lignes.append("Signal de clôture NON posté (%s) : lance `%s`%s"
                           % (s.get("raison") or "PR inconnue", commande, trouver))
     return lignes
+
+
+def _ligne_mot_du_lot(s, n, de, quoi, commande):
+    """#795 : ce que la sortie dit du mot d'un lot compté ; « NON posté » et la commande à lancer quand il n'est pas
+    parti, la session du lot l'attendant pour finir."""
+    nom = "Mot du lot %s" % s["lot"]
+    if s["etat"] == "a_poster":
+        return "%s à poster sur %s à l'écriture : %s" % (nom, quoi, s["texte"])
+    if s["etat"] == "poste":
+        return "%s posté sur la PR %s%s : %s" % (nom, n, de, s["texte"])
+    if s["etat"] == "deja":
+        return "%s déjà sur la PR %s%s, pas reposté" % (nom, n, de)
+    trouver = "" if n else (' (la PR : gh pr list --state all --search "#%s lot %s in:title")' % (s.get("id"), s["lot"]))
+    return "%s NON posté (%s) : lance `%s`%s ; la session du lot attend ce mot pour finir" % (
+        nom, s.get("raison") or "PR inconnue", commande, trouver)
 
 
 def _lignes_conclusions(conclusions, ecrit):
