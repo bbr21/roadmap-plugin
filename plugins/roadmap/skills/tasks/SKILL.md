@@ -342,7 +342,7 @@ Write `<scratchpad>/operations.json`:
 {
   "context": "<scratchpad>/context.json",
   "operations": [
-    {"op": "add", "key": "n1", "label": "Vendor agreement de Little Zoo", "axis": "rob", "section": "Prochain", "fields": {"due": "2026-11-06", "resp": "Caroline", "prio": "2"}},
+    {"op": "add", "key": "n1", "label": "Vendor agreement de Little Zoo", "axis": "rob", "section": "Prochain", "resume": "Little Zoo ne peut pas nous facturer tant que le contrat n'est pas signé. On le fait relire, puis signer, avant le tournage.", "fields": {"due": "2026-11-06", "resp": "Caroline", "prio": "2"}},
     {"op": "add", "key": "n2", "parent": "n1", "label": "Envoyer le plan à Jason", "fields": {"due": "2026-11-03"}},
     {"op": "add", "key": "n3", "parent": "n1", "label": "Envoyer la Deal Request à Linda", "fields": {"après": ["n2"]}},
     {"op": "update", "id": "41", "fields": {"attend": "Jason", "dept": "Bidding"}},
@@ -362,6 +362,17 @@ Write `<scratchpad>/operations.json`:
 }
 ```
 
+- **resume** and **notes** (#790, on `add` and `update`): the task's plain summary and its free notes, written to
+  the task's own file, `fiches/<id>.md` next to the roadmap (`## Résumé`, then `## Notes`), which the panel shows
+  in the task's card instead of the long label. **Write `resume` on every `add`**: two or three everyday
+  sentences, in the person's language, that say what we want to do and why, from the context the request came
+  from, understood at once by someone who just arrived; said to the person (« ton clic », never « BBR cadre et
+  valide »); no task number, file name, field, branch or house word left unexplained. The long label and the
+  spec keep the detail. `notes` is optional extra context, shown under the summary and never mixed with it
+  (most useful in a project without specs). As soon as the project has its `fiches/` folder, `write` refuses an
+  `add` without `resume`, and the project's `check.mjs` refuses an open task without one. `update` with `resume`
+  or `notes` rewrites that part and keeps the other; `tasks.py commit --ids N` takes `fiches/N.md` along with
+  the lines of #N.
 - **questions** (#232, optional): every question of « What gets asked » below, in the audit's
   format (`ROADMAP-questions.json`, #159), so the report lists them under « T'attendent ».
   `key` (unique), `kind` (`conflict`, `undated`, `partial_proof`, `rhythm`, `reopen`, or one of
@@ -567,13 +578,11 @@ Then:
    `operations.json`, then `write` again (dry run, then `--apply`), which prints a new report.
    No `- ?` line: no form. The roadmap plugin refuses the end-of-turn box once while questions
    wait and no form was asked (#244).
-5. **What will be launched** (#341). For each task this run adds, and for an open task it updates
-   that has never had one, write in the answer, after the report, one block per task:
-   `**Ce qu'on va lancer (#N).** …`, two or three everyday sentences (in the person's language)
-   that say what the task will do and what it will change for them, no file name, no field, no
-   id in the text. The block ends at the first blank line. The roadmap plugin keeps it in its
-   store (`pitch:<project>#<id>`) and shows it in the task's « À lancer » card, the roadmap line
-   folded under « ▸ Mission » ; a new block for the same task replaces the old one.
+5. **The plain summary** (#790, replaces the « Ce qu'on va lancer » block of #341). Each task this run adds
+   carries its `resume` in its `add` (see `resume` above); an open task this run updates and whose file
+   `fiches/<id>.md` has no summary yet gets one by `update`. The panel shows it in the task's « À lancer » and
+   « Ce que fait la session » card, the roadmap line folded under « ▸ Mission », the notes in their own block
+   below. Nothing to write in the answer for it.
 
 ## Partial closure (#245)
 

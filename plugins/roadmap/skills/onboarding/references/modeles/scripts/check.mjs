@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, grain des règles, taille de CLAUDE.md, taille des modules de hooks, fichiers secrets suivis.
+// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, taille des modules de hooks, fichiers secrets suivis.
 // Sans réseau, sans dépendance. Code de retour 1 s'il trouve une erreur.
 //   node scripts/check.mjs
 import { execFileSync } from 'node:child_process';
@@ -313,6 +313,22 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
       const pre = openById.get(n);
       if (pre && parentOf(pre) !== p) err(row.at, `après:${n} : #${n} n'a pas le même thème ; après: relie deux tasks d'un même thème, ou deux thèmes`);
     }
+  }
+});
+
+// Le résumé de chaque task ouverte (#790) : dès que le dossier `fiches/` existe à côté de la roadmap, chaque ligne
+// ouverte a sa fiche `fiches/<id>.md`, dont la section « ## Résumé » porte un texte ; la même règle que la skill
+// tasks à l'écriture. Une ligne close garde sa fiche ou non : elle ne se contrôle pas.
+check('Résumé de chaque task ouverte', (err) => {
+  if (!existsSync(join(root, `${RM}fiches`))) return;
+  for (const { line, n } of proseLines(read(OPEN))) {
+    if (!/^\s*- \[ \] /.test(line)) continue;
+    const id = line.match(/[[|]\s*id:(\d+)\s*[|\]]/)?.[1];
+    if (!id) continue;
+    const file = `${RM}fiches/${id}.md`;
+    const text = existsSync(join(root, file)) ? read(file) : '';
+    const body = text.split(/^##\s+Résumé\s*$/im)[1]?.split(/^##\s/m)[0] ?? '';
+    if (!body.trim()) err(`${OPEN}:${n}`, `#${id} n'a pas de résumé : écrire ${file}, section « ## Résumé », deux ou trois phrases simples (skill tasks, resume)`);
   }
 });
 

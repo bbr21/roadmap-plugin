@@ -4689,3 +4689,47 @@ export function detailsStory(
   const summary = [when[0]?.value, commits].filter(Boolean).join(' · ')
   return { summary, groups: [when, who, from].filter(g => g.length > 0) }
 }
+
+/**
+ * Le résumé simple et les notes d'une task (#790), lus dans sa fiche `fiches/<id>.md` à côté de la roadmap : le
+ * texte sous « ## Résumé » et sous « ## Notes », vides sans ces sections. La skill tasks écrit ce fichier.
+ */
+export function ficheResume(text: string): { resume: string; notes: string } {
+  const out = { resume: '', notes: '' }
+  let cur: 'resume' | 'notes' | undefined
+  const parts: Record<'resume' | 'notes', string[]> = { resume: [], notes: [] }
+  const seen = new Set<string>()
+  for (const line of text.split('\n')) {
+    const head = /^##\s+(.+?)\s*$/.exec(line)
+    if (head) {
+      const name = (head[1] as string).toLowerCase()
+      const key = name === 'résumé' ? 'resume' : name === 'notes' ? 'notes' : undefined
+      cur = key && !seen.has(key) ? key : undefined
+      if (key) seen.add(key)
+    } else if (cur) parts[cur].push(line)
+  }
+  out.resume = parts.resume.join('\n').trim()
+  out.notes = parts.notes.join('\n').trim()
+  return out
+}
+
+/** Le dossier de chaque branche que tient un worktree, lu de `git worktree list --porcelain` (détachés exclus, #790). */
+export function parseWorktreePaths(porcelain: string): Map<string, string> {
+  const paths = new Map<string, string>()
+  let dir: string | undefined
+  for (const line of porcelain.split('\n')) {
+    if (line.startsWith('worktree ')) dir = line.slice('worktree '.length).trim()
+    else if (line.startsWith('branch refs/heads/') && dir) paths.set(line.slice('branch refs/heads/'.length).trim(), dir)
+  }
+  return paths
+}
+
+/** Les documents du dossier d'une task (#144) parmi les noms de ce dossier, dans l'ordre de la rangée Dossier (#790). */
+export function ficheDocNames(names: readonly string[]): { label: string; name: string }[] {
+  return ([['Spec', 'spec.md'], ['Plan', 'plan.md'], ['Maquettes', 'maquettes.html']] as const).flatMap(([label, name]) => (names.includes(name) ? [{ label, name }] : []))
+}
+
+/** Où se pose la copie d'un document lu sur la branche d'une task (#790) : dans le dossier de la session, que le volet Fichiers affiche. */
+export function docCopyPath(cwd: string, id: string, rel: string): string {
+  return `${cwd.replace(/\/+$/, '')}/.claude/a-valider/${id}/${rel.split('/').pop() ?? rel}`
+}

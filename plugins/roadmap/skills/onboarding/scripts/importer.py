@@ -915,6 +915,7 @@ def _ecrire_tout(changes):
     try:
         for p, t in changes.items():
             tmp = p + ".import-en-cours"
+            os.makedirs(os.path.dirname(p) or ".", exist_ok=True)  # #790 : le dossier d'une première fiche de task
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(t)
             temporaires[p] = tmp

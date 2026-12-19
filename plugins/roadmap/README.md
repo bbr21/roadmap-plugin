@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.364.0 (2026-12-19)** : panneau : la fiche d'une task s'ouvre sur un résumé simple et ses notes, gardés dans roadmap/fiches ; les boutons Dossier lisent les documents sur la branche de la task (#790)
 - **0.363.0 (2026-12-19)** : maestro : lots indépendants d'une task lancés en parallèle, deux au plus, une session et une branche par lot (« après : » dans la section Lots de la fiche) ; le gardien compte chaque lot (#793) ; lecture des lots réunie (#774)
 - **0.362.0 (2026-12-18)** : maestro : le panneau et les messages disent « task » (#774, lot C2) ; audit : propose de regrouper une roadmap en thème, task, lot (#792)
 - **0.361.0 (2026-12-18)** : maestro : une task à lots arrêtée dit « arrêtée » et propose « Reprendre », sur sa ligne et dans sa fiche (#774, lot B2)

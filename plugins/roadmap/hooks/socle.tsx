@@ -226,6 +226,10 @@ import {
   recapKey,
   pitchBlocks,
   pitchKey,
+  docCopyPath,
+  ficheDocNames,
+  ficheResume,
+  parseWorktreePaths,
   changeZones,
   changesKey,
   heavyTest,
@@ -13743,15 +13747,102 @@ async function stepsMoved($: EngineInterface): Promise<boolean> {
   return moved
 }
 
+/**
+ * Un document du dossier d'une task (#144). `from` (#790) : il vient de la branche de la task, son fichier dans le
+ * worktree de la branche (`path` absolu), ou, avec `ref`, lu par git (`path` relatif au dépôt).
+ */
+export type FicheDoc = { label: string; path: string; from?: { branch: string; ref?: string } }
+
 /** Le dossier de la tâche (`spec:`) : Spec, Plan et Maquettes (#144), dans sa session comme au clic ; relu au plus toutes les 30 s. */
-let ficheDocs: { key: string; at: number; docs: { label: string; path: string }[] } | undefined
+let ficheDocs: { key: string; at: number; docs: FicheDoc[] } | undefined
+
+/** Le résumé et les notes de la fiche d'une task (#790), `fiches/<id>.md` à côté de la roadmap ; relus au plus toutes les 30 s. */
+let ficheResumeRead: { key: string; at: number; value: ReturnType<typeof ficheResume> | undefined } | undefined
+
+export async function readFicheResume($: EngineInterface, source: Source, task: Task, now: number) {
+  if (!task.id) return undefined
+  const key = `${source.dir}/fiches/${task.id}.md`
+  if (ficheResumeRead && ficheResumeRead.key === key && now - ficheResumeRead.at < FOCUS_FACTS_MS) return ficheResumeRead.value
+  const text = await $.fs.read(key).catch(() => undefined)
+  const read = typeof text === 'string' ? ficheResume(text) : undefined
+  const value = read && (read.resume !== '' || read.notes !== '') ? read : undefined
+  ficheResumeRead = { key, at: now, value }
+  return value
+}
+
+/**
+ * Le clic sur un document du Dossier (#790). Un document de main part par `openFile`. Un document de la branche
+ * de la task s'ouvre là où il est quand la session y travaille ; sinon son texte (le fichier du worktree, ou
+ * `git show`) se copie dans le dossier de la session, `.claude/a-valider/<id>/`, que le volet Fichiers affiche.
+ */
+export async function openDoc($: EngineInterface, source: Source, task: Task, doc: FicheDoc, at: string): Promise<void> {
+  if (!doc.from) return void (await openFile($, source, doc.path, { at }))
+  await setView($, () => ({ openNote: '', openAt: '' }))
+  const say = (note: string) => setView($, () => ({ openNote: note, openAt: at }))
+  const show = async (path: string) => {
+    try {
+      const ran = await $.tool.call({ tool: SHOW_PANE_TOOL, pane: 'file', path })
+      return ran.deny === undefined && !ran.isError
+    } catch {
+      return false
+    }
+  }
+  const cwd = (await $.session.cwd()).replace(/\/+$/, '')
+  if (!doc.from.ref && doc.path.startsWith(`${cwd}/`) && (await show(doc.path))) return
+  let text: string | undefined
+  try {
+    if (doc.from.ref) {
+      const ran = await $.process.run(['git', '--no-optional-locks', '-C', source.root ?? source.dir, 'show', `${doc.from.ref}:${doc.path}`], { timeoutMs: GIT_TIMEOUT_MS })
+      text = ran.exitCode === 0 ? ran.stdout : undefined
+    } else text = await $.fs.read(doc.path)
+  } catch {
+    text = undefined
+  }
+  if (typeof text !== 'string') return void (await say(`Document introuvable sur la branche ${doc.from.branch}.`))
+  const copy = docCopyPath(cwd, task.id ?? 'task', doc.path)
+  try {
+    await $.process.run(['mkdir', '-p', copy.slice(0, copy.lastIndexOf('/'))]).catch(() => undefined)
+    await $.fs.write(copy, text)
+  } catch {
+    return void (await say("Copie impossible dans le dossier de la session : le document reste sur sa branche."))
+  }
+  if (await show(copy)) return void (await say(`Copie de la branche ${doc.from.branch} : pour la modifier, ouvre la session de la task.`))
+  await $.process.run(['open', copy])
+  await say("Ouvert dans l'app par défaut : le volet Fichiers n'a pas pu l'afficher.")
+}
 
 export async function readFicheDocs($: EngineInterface, source: Source, task: Task, now: number) {
   // `spec:` se lit à la racine du projet (#93), pas dans le dossier de la roadmap (#306).
   const base = source.root ?? source.dir
-  const key = `${base}|${task.spec ?? ''}`
+  const key = `${base}|${task.spec ?? ''}|${task.branche ?? ''}`
   if (ficheDocs && ficheDocs.key === key && now - ficheDocs.at < FOCUS_FACTS_MS) return ficheDocs.docs
-  const docs: { label: string; path: string }[] = []
+  const docs: FicheDoc[] = []
+  // #790 : une task prise a son dossier sur sa branche ; il se lit d'abord là (son worktree, sinon la branche par
+  // git, celle du Mac puis celle de GitHub déjà rapportée), la copie de main ne servant qu'à défaut.
+  if (task.spec && task.branche && !task.done) {
+    const rel = task.spec.replace(/\/+$/, '')
+    const git = async (args: string[]) => {
+      try {
+        const ran = await $.process.run(['git', '--no-optional-locks', '-C', base, ...args], { timeoutMs: GIT_TIMEOUT_MS })
+        return ran.exitCode === 0 ? ran.stdout : undefined
+      } catch {
+        return undefined
+      }
+    }
+    const tree = parseWorktreePaths((await git(['worktree', 'list', '--porcelain'])) ?? '').get(task.branche)
+    if (tree && tree !== base) {
+      const found = await Promise.all(ficheDocNames(['spec.md', 'plan.md', 'maquettes.html']).map(async d => ((await $.fs.stat(`${tree}/${rel}/${d.name}`).then(st => st.kind === 'file', () => false)) ? d : undefined)))
+      for (const d of found) if (d) docs.push({ label: d.label, path: `${tree}/${rel}/${d.name}`, from: { branch: task.branche } })
+    } else if (!tree) {
+      for (const ref of [task.branche, `origin/${task.branche}`]) {
+        const listed = await git(['ls-tree', '--name-only', ref, `${rel}/`])
+        if (listed === undefined) continue
+        const names = listed.split('\n').map(l => l.trim().split('/').pop() ?? '')
+        for (const d of ficheDocNames(names)) docs.push({ label: d.label, path: `${rel}/${d.name}`, from: { branch: task.branche, ref } })
+        break
+      }
+    }
+  }
   if (task.spec) {
     const at = `${base}/${task.spec.replace(/\/$/, '')}`
     const candidates = [['Spec', `${at}/spec.md`], ['Spec', at], ['Plan', `${at}/plan.md`], ['Maquettes', `${at}/maquettes.html`]] as const
@@ -13760,6 +13851,7 @@ export async function readFicheDocs($: EngineInterface, source: Source, task: Ta
     candidates.forEach(([label, path], i) => {
       if (isFile[i] && !docs.some(d => d.label === label)) docs.push({ label, path })
     })
+    docs.sort((a, b) => ['Spec', 'Plan', 'Maquettes'].indexOf(a.label) - ['Spec', 'Plan', 'Maquettes'].indexOf(b.label))
   }
   ficheDocs = { key, at: now, docs }
   return docs

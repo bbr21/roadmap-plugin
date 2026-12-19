@@ -441,6 +441,8 @@ import {
   readCloudPrs,
   readDraft,
   readFicheDocs,
+  readFicheResume,
+  openDoc,
   readFicheLots,
   lastActivityOf,
   resumeLotsTask,
@@ -1006,7 +1008,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const stored = (key: string) => storeGet($, key).catch(() => undefined)
     // #387 : toutes les lectures de la fiche partent ensemble. L'une après l'autre, chacune un aller-retour, le
     // dessin d'une close dépassait son temps sur un Mac chargé (« Le dessin attendait encore : la fiche de la tâche »).
-    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw] = await Promise.all([
+    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw, ficheText] = await Promise.all([
       inSession && ownBrand ? readFocusFacts($, ownBrand.data.source, current, ownBrand.data.own.id, now) : undefined,
       readFicheDocs($, ficheSource, current, now),
       // #774 : les lots écrits dans la fiche, lus seulement pour une tâche qui a `lots:` et une `fiche:`.
@@ -1024,6 +1026,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       !current.done && current.id ? stored(pitchKey(ficheSource.name, current.id)) : undefined,
       // L'explication de « why N » (#535), gardée à sa première demande : ouverte ou close.
       current.id ? stored(whyKey(ficheSource.name, current.id)) : undefined,
+      // #790 : le résumé simple et les notes de la task, lus dans sa fiche `fiches/<id>.md`.
+      readFicheResume($, ficheSource, current, now),
     ])
     const draft = await readDraft($, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
@@ -2436,7 +2440,24 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
     // Le texte du carton (#341) : close, « Ce qu'on a fait » à la place du Fait du bilan (A2) ; à lancer ou en
     // cours, « Ce qu'on va lancer » (C1). La ligne de la roadmap passe alors sous l'étiquette « ▸ Mission ».
-    const lead = current.done ? (fin?.recap ? `**Ce qu'on a fait.** ${fin.recap}` : undefined) : storedPitch ? `**Ce qu'on va lancer.** ${storedPitch.text}` : undefined
+    // #790 (maquette 1) : le résumé de la fiche d'abord, tel quel ; à défaut, les phrases gardées par #341.
+    const lead = current.done
+      ? (fin?.recap ? `**Ce qu'on a fait.** ${fin.recap}` : undefined)
+      : ficheText?.resume
+        ? ficheText.resume
+        : storedPitch
+          ? `**Ce qu'on va lancer.** ${storedPitch.text}`
+          : undefined
+    // #790 (maquette 1) : les Notes de la fiche, dans leur bloc gris sous le carton, toujours visibles.
+    const notesBox = () =>
+      ficheText?.notes ? (
+        <Box key="fiche-notes-row" paddingX={SPACE.indent}>
+          <Box key="fiche-notes" flexDirection="column" paddingX="sm" paddingY="xs" flexGrow={1} minWidth={0} backgroundColor={palette.note}>
+            <Text size="caption" weight="semibold" color={palette.text2}>Notes</Text>
+            <Text wrap="wrap" color={palette.text2}>{ficheText.notes}</Text>
+          </Box>
+        </Box>
+      ) : null
     const missionTag = () => {
       const label = `${missionShown ? '▾' : '▸'} Mission`
       return graphic && Client ? (
@@ -2755,7 +2776,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box key="detail-docs" flexDirection="column" minWidth={0}>
               <Box flexDirection="row" gap={SPACE.row}>
                 {docs.map(d => (
-                  <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openFile($, ficheSource, d.path, { at: `focus-doc:${d.label}` })} />
+                  <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openDoc($, ficheSource, current, d, `focus-doc:${d.label}`)} />
                 ))}
               </Box>
               {docs.map(d => noteUnder(`focus-doc:${d.label}`))}
@@ -3047,7 +3068,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   <Box flexDirection="column" minWidth={0}>
                     <Box flexDirection="row" gap={SPACE.row}>
                       {docs.map(d => (
-                        <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openFile($, ficheSource, d.path, { at: `focus-doc:${d.label}` })} />
+                        <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openDoc($, ficheSource, current, d, `focus-doc:${d.label}`)} />
                       ))}
                     </Box>
                     {docs.map(d => noteUnder(`focus-doc:${d.label}`))}
@@ -3736,6 +3757,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {mockupBand()}
         {draftBlock()}
         {cartonBox()}
+        {notesBox()}
         {gaugeBlock('steps', stepsGauge, stepsColors, stepsStatus ? { steps: stepsStatus.steps, times: stepTimes(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }), spent: stepsSpent(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }) } : undefined)}
         {/* La question en attente monte dans le carton d'une tâche en cours (#341, B1). */}
         {stepsQuestion && !(live && !current.done) && (

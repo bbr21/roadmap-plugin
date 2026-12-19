@@ -59,8 +59,8 @@ POIDS_INCONNU = 1.0
 
 # Le contrat d'operations.json, en anglais comme la skill (#158) ; le code garde le vocabulaire de l'audit.
 OPS = {
-    "add": {"op", "key", "label", "axis", "section", "parent", "note", "fields", "distinct", "zone"},
-    "update": {"op", "id", "fields", "append"},
+    "add": {"op", "key", "label", "axis", "section", "parent", "note", "fields", "distinct", "zone", "resume", "notes"},
+    "update": {"op", "id", "fields", "append", "resume", "notes"},
     "reschedule": {"op", "id", "due"},
     "done": {"op", "id", "date", "proof", "bilan", "version", "check"},
     "verify": {"op", "id", "date"},
@@ -2037,6 +2037,49 @@ def _etat_prise(dossier, branche):
 ETAT_PRISE = _etat_prise
 
 
+DOSSIER_FICHES = "fiches"
+_TITRE_FICHE = re.compile(r"^##\s+(.+?)\s*$")
+
+
+def chemin_fiche(dossier_roadmap, ident):
+    """La fiche d'une task (#790) : `fiches/<id>.md`, à côté de la roadmap."""
+    return os.path.join(dossier_roadmap, DOSSIER_FICHES, "%s.md" % str(ident).lstrip("#"))
+
+
+def _sections_fiche(texte):
+    """L'en-tête et les sections `## Titre` d'une fiche, dans l'ordre : [(titre ou None, lignes)]."""
+    sections = [(None, [])]
+    for ligne in (texte or "").split("\n"):
+        m = _TITRE_FICHE.match(ligne)
+        if m:
+            sections.append((m.group(1), []))
+        else:
+            sections[-1][1].append(ligne)
+    return sections
+
+
+def lire_fiche(texte):
+    """Le résumé et les notes d'une fiche (#790) : le texte sous « ## Résumé » et sous « ## Notes », vides sinon."""
+    lu = {"resume": "", "notes": ""}
+    for titre, lignes in _sections_fiche(texte):
+        cle = {"résumé": "resume", "notes": "notes"}.get((titre or "").lower())
+        if cle and not lu[cle]:
+            lu[cle] = "\n".join(lignes).strip()
+    return lu
+
+
+def texte_fiche(ident, nom, resume, notes="", ancien=None):
+    """Le texte d'une fiche (#790) : son titre, « ## Résumé », puis « ## Notes » s'il y en a ; les autres sections
+    d'une fiche déjà écrite (`ancien`) sont gardées telles quelles, après."""
+    blocs = ["# #%s · %s" % (str(ident).lstrip("#"), nom), "## Résumé\n\n" + resume.strip()]
+    if notes and notes.strip():
+        blocs.append("## Notes\n\n" + notes.strip())
+    for titre, lignes in _sections_fiche(ancien)[1:]:
+        if titre.lower() not in ("résumé", "notes"):
+            blocs.append(("## %s\n%s" % (titre, "\n".join(lignes))).rstrip())
+    return "\n\n".join(blocs) + "\n"
+
+
 class _Tenue(audit._Preparation):
     """La préparation de l'audit, avec les opérations du quotidien et leurs règles (#125, #158)."""
 
@@ -2071,7 +2114,30 @@ class _Tenue(audit._Preparation):
         # `controler_noms`.
         self.filles_nommees, self.meres_nommees = [], []
         self.verifs = {}  # #634 : numéro de ligne de ROADMAP-fait.md -> date de vérification
-        self.fiches = {}  # #774 : chemin d'une fiche -> son texte, un lot coché
+        self.fiches = {}  # #774 : chemin d'une fiche -> son texte, un lot coché ; #790 : le résumé d'une task
+
+    def poser_resume(self, t, op, quoi, exige):
+        """#790 : écrit `fiches/<id>.md` avec le résumé (et les notes) de l'opération ; `exige` : un ajout sans
+        résumé est refusé dès que le projet tient ses fiches (le dossier `fiches/` existe à côté de la roadmap)."""
+        resume, notes = op.get("resume"), op.get("notes")
+        for cle, v in (("resume", resume), ("notes", notes)):
+            if v is not None and not isinstance(v, str):
+                raise Erreur("%s : %s est un texte" % (quoi, cle))
+        chemin = chemin_fiche(self.dossier_roadmap, t.id)
+        if resume is None and notes is None:
+            if exige and os.path.isdir(os.path.dirname(chemin)):
+                raise Erreur("%s : resume manque : deux ou trois phrases simples qui disent ce qu'on veut faire et "
+                             "pourquoi, pour quelqu'un qui débarque (#790)" % quoi)
+            return
+        ancien = self.fiches.get(chemin)
+        if ancien is None and os.path.isfile(chemin):
+            ancien = audit._lire_fichier(chemin)
+        lu = lire_fiche(ancien)
+        resume = lu["resume"] if resume is None else resume
+        if not resume.strip():
+            raise Erreur("%s : resume est vide : deux ou trois phrases simples (#790)" % quoi)
+        nom = audit._propre(t.get("nom")) or titre_court(t.libelle)
+        self.fiches[chemin] = texte_fiche(t.id, nom, resume, lu["notes"] if notes is None else notes, ancien)
 
     # -- règles
 
@@ -2180,6 +2246,7 @@ class _Tenue(audit._Preparation):
         if apres is not None:
             self.poser_apres(t, apres, quoi)
         self.placer(t, mere, op.get("section"), quoi)
+        self.poser_resume(t, op, quoi, exige=True)
         self.bilan["enfants"] += 1
         self.tenue["ajoutees"].append(t.id)
         ajoutee = {"id": t.id, "libelle": _court(libelle), "parent": mere.id if mere else None, "due": t.get("due")}
@@ -2219,6 +2286,7 @@ class _Tenue(audit._Preparation):
         t = self.tache(op.get("id"), "complément")
         quoi = "complément de #%s" % t.id
         self.libre(t, quoi)
+        self.poser_resume(t, op, quoi, exige=False)
         if "append" in op:
             # #320 : une action versée dans la tâche, après « ; ».
             ajout = audit._propre(op.get("append"))
@@ -3247,8 +3315,16 @@ def commit_lignes(dossier, ids, message):
         return (os.path.basename(n) in FICHIERS_ROADMAP
                 and os.path.realpath(os.path.dirname(os.path.join(racine, n))) in dossiers)
     fichiers = sorted({n for n in noms.split("\0") if n and dans_la_roadmap(n)})
+
+    # #790 : la fiche d'un numéro demandé (`fiches/<id>.md`, à côté de la roadmap) part entière avec ses lignes.
+    def fiche_a_nous(n):
+        nom, ext = os.path.splitext(os.path.basename(n))
+        parent = os.path.dirname(os.path.join(racine, n))
+        return (ext == ".md" and nom in ids and os.path.basename(parent) == DOSSIER_FICHES
+                and os.path.realpath(os.path.dirname(parent)) in dossiers)
+    fiches = sorted({n for n in noms.split("\0") if n and fiche_a_nous(n)})
     indexes = [n for n in _git(racine, "diff", "--cached", "--name-only", "-z").stdout.split("\0")
-               if n and os.path.basename(n) not in FICHIERS_ROADMAP]
+               if n and os.path.basename(n) not in FICHIERS_ROADMAP and n not in fiches]
     if indexes:
         raise Erreur("l'index contient déjà d'autres fichiers (%s) : rien n'a été committé" % ", ".join(indexes))
     plans, autres_tot, nous_tot = [], {}, 0
@@ -3265,6 +3341,12 @@ def commit_lignes(dossier, ids, message):
         if nous:
             nous_tot += nous
             plans.append((chemin, contenu))
+    for chemin in fiches:
+        try:
+            with open(os.path.join(racine, chemin), encoding="utf-8", newline="") as f:
+                plans.append((chemin, f.read()))
+        except FileNotFoundError:
+            _git(racine, "rm", "-q", "--cached", "--ignore-unmatch", "--", chemin)
     etiquette = ", ".join("#" + i for i in sorted(ids, key=int))
     if not plans:
         reste = " ; autres changements : " + _liste_autres(autres_tot) if autres_tot else ""
