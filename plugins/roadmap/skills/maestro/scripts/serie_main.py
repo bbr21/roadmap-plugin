@@ -25,6 +25,20 @@ La fautive repart à sa session, le job et le test nommés ; une fautive verte s
 précédente vient d'un mélange : sa session fusionne main dans sa branche et corrige. Lecture seule sur le
 dépôt : rien n'est fusionné, annulé ni lancé. Code de retour 2 sur un dépôt ou un commit introuvables.
 
+Livrer en série (#804) : le gardien réunit toutes les PR prêtes, les fusionne l'une après l'autre, puis lance une
+seule suite de main et une seule publication, et clôt chaque ligne avec la même version.
+
+  python3 serie_main.py livrer DEPOT --id N [--id M ...] [--json]
+  python3 serie_main.py relancer [--ecoulee SECONDES] [--journal FICHIER] [--projet NOM]
+
+`livrer` lit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) et écrit le plan de la série : l'ordre (`prio:oui`
+d'abord, puis un prérequis avant la task qui l'attend par `après:`, sinon l'ordre donné), les gestes par PR (prendre,
+relire, fusionner), la suite de main, le message de `release.py release` qui cite chaque task dans sa parenthèse (son
+`livré:`, #686), puis une clôture par ligne. Une task close ou absente ne part pas (`refusees`). Lecture seule.
+`relancer` dit si une suite du Mac en cours depuis SECONDES s'arrête pour reprendre avec une PR devenue prête : oui
+dans sa première moitié (durée typique : la médiane des dernières suites de main du projet au journal de la file du
+Mac, `history.tsv`), code 0 ; non, code 1 : la PR attend la série suivante.
+
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 
@@ -71,6 +85,150 @@ def analyser(commits, echecs=()):
     a_essayer = [c["sha"] for c in fusions if c["touche_echec"]]
     return {"commits": commits, "fautive": None, "milieu": milieu["sha"], "a_essayer": a_essayer,
             "avis": "bissection : rejoue les tests en échec sur %s ; rouge, la fautive est à ce commit ou avant ; vert, après" % milieu["court"]}
+
+
+# ---------------------------------------------------------------- série (#804)
+
+LIGNE = re.compile(r"^- \[( |x|X)\] (.*)$")
+DUREE_SUITE_DEFAUT = 540  # s : une suite de main au Mac, journal du 2026-12-19 (524 à 556 s)
+JOURNAL = os.path.expanduser("~/.claude/locks/heavy-tests/mac/history.tsv")
+
+
+def lignes_roadmap(texte):
+    """{id: {"close", "nom", "axe", "cles"}} des lignes de la roadmap (dernier bloc `[…]` entre accents graves)."""
+    out = {}
+    for brut in texte.splitlines():
+        m = LIGNE.match(brut.rstrip())
+        if not m or not m.group(2).endswith("]`"):
+            continue
+        reste = m.group(2)
+        i = reste.rfind("`[")
+        if i < 0:
+            continue
+        cles, axe = {}, ""
+        for n, champ in enumerate(reste[i + 2:-2].split("|")):
+            champ = champ.strip()
+            if ":" in champ:
+                k, v = champ.split(":", 1)
+                cles[k.strip()] = v.strip()
+            elif n == 0:
+                axe = champ
+        if "id" in cles:
+            out[cles["id"]] = {"close": m.group(1) != " ", "nom": cles.get("nom") or reste[:i].strip(),
+                               "axe": axe, "cles": cles}
+    return out
+
+
+def _apres(cles):
+    return [a.strip().lstrip("#") for a in re.split(r"[,\s]+", cles.get("après", "")) if a.strip() not in ("", "-")]
+
+
+def plan_serie(texte_roadmap, ids):
+    """Le plan d'une série : ordre, une suite, une publication (son message), une clôture par ligne."""
+    lignes = lignes_roadmap(texte_roadmap)
+    vus, retenues, refusees = set(), [], []
+    for i in ids:
+        i = str(i).lstrip("#")
+        if i in vus:
+            continue
+        vus.add(i)
+        l = lignes.get(i)
+        if l is None:
+            refusees.append({"id": i, "raison": "pas ouverte dans la roadmap"})
+        elif l["close"]:
+            refusees.append({"id": i, "raison": "déjà close"})
+        else:
+            retenues.append(i)
+    # prio:oui d'abord, l'ordre donné ensuite ; puis un prérequis de la série passe avant qui l'attend.
+    ordre = sorted(retenues, key=lambda i: (lignes[i]["cles"].get("prio") != "oui", retenues.index(i)))
+    place = True
+    while place:
+        place = False
+        for n, i in enumerate(ordre):
+            for a in _apres(lignes[i]["cles"]):
+                if a in ordre and ordre.index(a) > n:
+                    ordre.remove(a)
+                    ordre.insert(n, a)
+                    place = True
+                    break
+            if place:
+                break
+    message = " ; ".join("%s : %s (#%s)" % (lignes[i]["axe"] or "roadmap", lignes[i]["nom"], i) for i in ordre)
+    return {"ordre": ordre, "refusees": refusees, "suites": 1 if ordre else 0, "publications": 1 if ordre else 0,
+            "message": message,
+            "fusions": [{"id": i, "branche": lignes[i]["cles"].get("branche")} for i in ordre],
+            "clotures": [{"id": i, "nom": lignes[i]["nom"]} for i in ordre]}
+
+
+def relancer_suite(ecoulee_s, typique_s):
+    """Vrai quand une suite en cours depuis `ecoulee_s` s'arrête pour reprendre avec une PR de plus : dans sa première
+    moitié, relancer coûte moins que finir puis refaire une série (somme des attentes, spec de #804)."""
+    return 0 <= ecoulee_s < typique_s / 2
+
+
+def duree_typique(journal, projet, n=5):
+    """La médiane des `n` dernières suites de main du projet au journal de la file du Mac, sinon la valeur par défaut."""
+    durees = []
+    for ligne in journal.splitlines():
+        c = ligne.split("\t")
+        if len(c) >= 9 and c[6] == "main" and c[7] == projet and "rejouer_delais" in c[8] and c[3].isdigit():
+            durees.append(int(c[3]))
+    durees = sorted(durees[-n:])
+    return durees[len(durees) // 2] if durees else DUREE_SUITE_DEFAUT
+
+
+def texte_serie(p, depot):
+    if not p["ordre"]:
+        return "Rien à livrer : " + ", ".join("#%s %s" % (r["id"], r["raison"]) for r in p["refusees"])
+    out = ["Série de %d task(s), une suite de main et une publication pour toutes (#804) :" % len(p["ordre"])]
+    for n, f in enumerate(p["fusions"], 1):
+        out.append("%d. #%s (%s) : prise_pr.py prendre, relecture, gh pr merge --match-head-commit, etape fusionnee"
+                   % (n, f["id"], f["branche"] or "branche ?"))
+    out.append("Puis une suite de main sur la tête de la série (suite_cloud.py brief, sinon rejouer_delais.py au Mac) ;"
+               " rien ne se fusionne d'ici la publication (serie_main.py relancer pour une PR prête entre-temps).")
+    out.append("Puis une publication : python3 tools/release.py release patch|minor \"%s\"" % p["message"])
+    out.append("Puis une clôture par ligne, même version : " + ", ".join("#" + c["id"] for c in p["clotures"])
+               + " (tasks.py, etape publiee, lacher), et une ligne à Maestro par task.")
+    for r in p["refusees"]:
+        out.append("Hors série : #%s, %s." % (r["id"], r["raison"]))
+    return "\n".join(out)
+
+
+def _main_livrer(argv):
+    p = argparse.ArgumentParser(prog="serie_main.py livrer", description="Le plan d'une série de livraison (#804).")
+    p.add_argument("depot")
+    p.add_argument("--id", action="append", default=[], required=True)
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    for chemin in (os.path.join(a.depot, "roadmap", "ROADMAP.md"), os.path.join(a.depot, "ROADMAP.md")):
+        if os.path.isfile(chemin):
+            with open(chemin, encoding="utf-8") as f:
+                plan = plan_serie(f.read(), a.id)
+            break
+    else:
+        print("roadmap introuvable dans %s" % a.depot, file=sys.stderr)
+        return 2
+    print(json.dumps(plan, ensure_ascii=False, indent=2) if a.json else texte_serie(plan, a.depot))
+    return 0 if plan["ordre"] else 1
+
+
+def _main_relancer(argv):
+    p = argparse.ArgumentParser(prog="serie_main.py relancer", description="Relancer la suite en cours ? (#804)")
+    p.add_argument("--ecoulee", type=float, required=True, help="secondes depuis le départ de la suite")
+    p.add_argument("--journal", default=JOURNAL)
+    p.add_argument("--projet", default="Roadmap")
+    a = p.parse_args(argv)
+    try:
+        with open(a.journal, encoding="utf-8") as f:
+            journal = f.read()
+    except OSError:
+        journal = ""
+    typique = duree_typique(journal, a.projet)
+    oui = relancer_suite(a.ecoulee, typique)
+    print("%s : suite en cours depuis %d s sur %d s typiques%s" % (
+        "relancer" if oui else "laisser finir", a.ecoulee, typique,
+        " ; arrête-la, fusionne la PR prête, relance-la" if oui else " ; la PR prête attend la série suivante"))
+    return 0 if oui else 1
 
 
 # ---------------------------------------------------------------- faits git
@@ -142,6 +300,11 @@ def echecs_cloud(depot, apres, run=None):
 
 
 def main(argv=None, run=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["livrer"]:
+        return _main_livrer(argv[1:])
+    if argv[:1] == ["relancer"]:
+        return _main_relancer(argv[1:])
     p = argparse.ArgumentParser(description="La série de fusions qu'une CI de main rouge met en cause (#431).")
     p.add_argument("depot")
     p.add_argument("avant")

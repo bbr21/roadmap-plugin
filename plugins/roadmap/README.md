@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.367.0 (2026-12-19)** : maestro : le gardien livre en série, une suite de main et une publication pour toutes les PR prêtes (#804)
 - **0.366.0 (2026-12-19)** : tasks : lot-done poste lui-même « lot X compté par Maestro » sur la PR du lot, et dit « NON posté » avec la commande quand il n'y arrive pas (#795)
 - **0.365.0 (2026-12-19)** : check : une description de skill de plus de 1024 caractères est refusée dès check.mjs, plus seulement à la publication (#794)
 - **0.364.0 (2026-12-19)** : panneau : la fiche d'une task s'ouvre sur un résumé simple et ses notes, gardés dans roadmap/fiches ; les boutons Dossier lisent les documents sur la branche de la task (#790)

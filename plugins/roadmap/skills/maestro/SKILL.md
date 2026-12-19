@@ -1027,19 +1027,24 @@ The merge itself:
 - **As soon as a branch is ready** (#131): its session's message is enough, Maestro reviews it and
   merges it (without the `autonome` setting, proposes it) without waiting for the other sessions to
   finish.
-- **Fast but right, several ready at the same time** (#136, #431): merge them one after the other, in the
-  order above, without waiting to have finished everything, but one at a time and each one in
-  full: check it still merges into `main` without conflict (after the previous one's merge; a conflict
-  sends it back to its session, the others continue), review its diff, merge, publish, send the list
-  again and say the recap line, and only then the next one. With a CI on `main`, do not wait for its
+- **Fast but right, several ready at the same time: a series** (#136, #431, #804): merge them one after the other, in the
+  order above, one at a time: check each still merges into `main` without conflict (after the previous one's merge; a
+  conflict sends it back to its session, the others continue), review its diff, merge, send the list again; then
+  **one** suite of `main` and **one** publication for the whole series, then one closing per line (below, « Deliver
+  in series »). With a CI on `main`, do not wait for its
   run between two merges of the series: read **one** run of `main` after the last one (the
   `concurrency` of `main` replaces the run that waits). In Roadmap (#446, #448: no CI, sessions run only their targeted tests), the whole suite runs
   **once** on `main` after the last one, in a cloud session, not on the Mac (#450, see « The suite of `main` in the
   cloud » below); the Mac's queue (`python3 tools/rejouer_delais.py plugins/roadmap`, in the background) is only its
   fallback. Without such a CI, keep the project's rule:
-  update the branch from `main` and rerun the tests its impact map names before merging it. **One publication per merge** (the person's choice, 2026-10-30, rule
-  « Finir un chantier » of the projects set up by onboarding): each task has its version, which its recap line
-  and the final sheet state, and a mistake is undone task by task.
+  update the branch from `main` and rerun the tests its impact map names before merging it. **One publication per
+  series** (#804, the person's request of 2026-12-19, « optimiser au max la vitesse de Roadmap », which replaces
+  « one publication per merge » of 2026-10-30): the tasks of a series share their version, the release message cites
+  each one in its own parenthesis (« <skill> : … (#A) ; <skill> : … (#B) », so that each line gets its `livré:`,
+  #686), each recap line still names its task, and a mistake is undone task by task by reverting its merge
+  (`git revert -m 1 <merge>`) in a patch. A series of one is the usual case and changes nothing. Measured on
+  2026-12-19: #794 and #795, one suite (≈ 9 min) and one publication (≈ 2 min 30) each, 23 min of the Mac's queue
+  for two tasks; a series makes it one of each.
 - **A red run of `main` after a series** (#431): stop the merges that remain, then find the faulty
   merge: `python3 "<skill folder>/scripts/serie_main.py" <main folder> <last green sha of main>
   origin/main --echec <failing test files>` (the files from the failing run: `--cloud` takes them from the cloud suite's
@@ -1484,9 +1489,20 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   (the panel repeats it, « Reprends #N »). Then read « En cours » of the roadmap and `list_sessions` (`linked: true`),
   post its step list (`update_plan`), one step per task in progress in the merge order, then handle what is already ready. Nothing ready: end the turn
   in one line; the sessions will wake it.
-- **Deliver, one branch at a time**, as soon as one is ready: take the PR first (`prise_pr.py prendre … --pr N --id ID
-  --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review, merge by the project's rule
-  (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line.
+- **Deliver in series** (#804, the normal way), as soon as one is ready: first gather **every** PR that is ready now
+  (the « prête » that woke you, the others you hold or that reached you, `suivi_cloud.py` for the cloud ones), then
+  `python3 "<skill folder>/scripts/serie_main.py" livrer <main folder> --id A --id B …` gives the series' order (`prio:oui`,
+  then prerequisites), its single release message and its closings. For each PR, one at a time: take it (`prise_pr.py
+  prendre … --pr N --id ID --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review,
+  merge by the project's rule (`etape … fusionnee`). Then **one** suite of `main` on the series' head, **one**
+  publication with that message (`etape … publiee` for each PR), and **one closing per line**, same version, each
+  with its bilan (`lacher`), its step list, its line to Maestro. **Invariant**: no publication without a green whole
+  suite of the published code (`release.py` refuses it, `roadmap-suite-verte`, #717), so nothing merges into `main`
+  between the suite's start and the publication. **A PR ready while the suite runs**: `serie_main.py relancer
+  --ecoulee <seconds since the suite started>`; « relancer » (code 0, first half of a Mac suite): stop that suite,
+  merge the PR, start the suite again for both; « laisser finir » (code 1), or a cloud suite: it waits for the next
+  series, gathered right after the publication. A task with nothing to publish (doc, roadmap) is merged and closed
+  without waiting for the suite.
   **A task with lots** (#774): when the merged PR's line carries `lots:` and this lot is not the last one (done + 1 < total), count it
   with `lot-done` (skill tasks, `{"op": "lot-done", "id": "N", "letter": "C"}`, the merged lot's letter), not `done` or
   `handoff`: the line stays open and the task's session is not archived (exception to #769). Warn that session with a
