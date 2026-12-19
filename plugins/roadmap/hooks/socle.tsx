@@ -766,6 +766,27 @@ export async function storeGet($: EngineInterface, key: string): Promise<unknown
 }
 
 /**
+ * Une lecture qui peut attendre une seconde (#611) : la valeur vue dans la seconde (lue ou écrite par ce module, `storeSeen`
+ * de #526) fait foi, sans aller-retour au moteur. Les lecteurs d'un même dessin et des dessins qui suivent un clic
+ * relisaient la même clé chacun (78 lectures des notes d'enfant à l'ouverture de Maestro avec 5 sessions). Une écriture
+ * de ce module se lit telle quelle ; celle d'une autre session se voit au plus une seconde plus tard.
+ */
+export async function storeGetKept($: EngineInterface, key: string): Promise<unknown> {
+  const fresh = keptTick.get(key) === pollTick ? freshSeen(storeSeen, key, Date.now()) : undefined
+  if (fresh) return fresh.json === undefined ? undefined : JSON.parse(fresh.json)
+  const value = await storeGet($, key)
+  keptTick.set(key, pollTick)
+  return value
+}
+
+/**
+ * Le pas de la minuterie de chaque lecture gardée : un nouveau pas relit. Dans l'app, un pas dure 3 s et la seconde
+ * suffit ; au banc et aux tests, l'horloge simulée avance de 3 s en quelques millisecondes réelles, et sans ce pas
+ * ils compteraient moins de lectures que l'app.
+ */
+const keptTick = new Map<string, number>()
+
+/**
  * La clé est déjà à cette valeur (#526) : la valeur vue dans la seconde, sinon relue. Une relecture en panne ne
  * tranche pas : l'écriture part.
  */
@@ -3227,7 +3248,7 @@ type LiveState = 'open' | 'closed' | 'unknown'
 
 /**
  * `live-sessions` lu une fois par pas de la minuterie (#519) : `stepsMoved` puis `probeLive` le relisaient l'un après
- * l'autre. Hors du pas (un clic, un hook), il se relit toujours ; une écriture de ce module le remplace.
+ * l'autre. Hors du pas (un clic, un hook), la lecture de la seconde fait foi (#611) ; une écriture de ce module le remplace.
  */
 export let liveMemo: { tick: number; stored: unknown } | undefined
 /** Écrit `liveMemo` depuis un autre module : un import ne s'écrit pas (#646). */
@@ -3236,7 +3257,8 @@ export function setLiveMemo(v: typeof liveMemo): typeof liveMemo {
 }
 
 async function loadLive($: EngineInterface): Promise<Record<string, LiveEntry>> {
-  const stored = polling && liveMemo?.tick === pollTick ? liveMemo.stored : await storeGet($, LIVE_KEY)
+  // #611 : hors du pas (un clic, un hook), la lecture de la seconde fait foi, comme celle du pas pendant le pas.
+  const stored = polling && liveMemo?.tick === pollTick ? liveMemo.stored : await storeGetKept($, LIVE_KEY)
   if (polling) liveMemo = { tick: pollTick, stored }
   if (typeof stored !== 'object' || stored === null) return {}
   // Seules les entrées bien formées comptent : une valeur abîmée ne met aucune tâche en session.
@@ -3840,7 +3862,7 @@ export function setMaestrosMemo(v: typeof maestrosMemo): typeof maestrosMemo {
 export async function loadMaestros($: EngineInterface): Promise<Record<string, number>> {
   try {
     const kept = polling && maestrosMemo && pollTick - maestrosMemo.tick < POLL_MS / TICK_MS
-    const stored = kept ? (maestrosMemo as { stored: unknown }).stored : await storeGet($, MAESTROS_KEY)
+    const stored = kept ? (maestrosMemo as { stored: unknown }).stored : await storeGetKept($, MAESTROS_KEY)
     if (polling && !kept) maestrosMemo = { tick: pollTick, stored }
     if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return {}
     return Object.fromEntries(Object.entries(stored).filter((e): e is [string, number] => typeof e[1] === 'number'))
@@ -4820,7 +4842,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   await Promise.all(
     children.map(async child => {
       try {
-        statuses[child.id] = childStatusOf(await storeGet($, `${CHILD_STATUS_PREFIX}${child.id}`))
+        statuses[child.id] = childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${child.id}`))
       } catch {
         statuses[child.id] = undefined
       }
@@ -5950,8 +5972,13 @@ const queueSince = new Map<string, number>()
 type DoseView = { queue: (GlobalQueued & { rank: number })[]; projectTaken: number; projectMax: number; macTaken: number; macMax: number; queued: number; why: DoseWhy; load?: MacLoad }
 export let doseView: DoseView | undefined
 let doseSeenKey = ''
-/** La liste des sessions que le dernier pas à file vide a comptée (#367) : la même, rien à recompter. */
-let idleRowsSeen: unknown[] | undefined
+/**
+ * La liste vue par le dernier compte des places au repos (#367, #611) : son contenu et le pas du compte. Comparée par son
+ * adresse, elle ne se retrouvait jamais (chaque lecture rend une liste neuve) : le raccourci ne servait pas, deux lectures
+ * du store de plus par pas. Un compte se refait au moins une fois par pas complet : une session devient oisive sans que
+ * la liste change.
+ */
+let idleRowsSeen: { json: string; tick: number } | undefined
 let relieving = false
 
 /** Les deux plafonds réglés (options `projectSessions` et `macSessions`), 3 et 12 par défaut. */
@@ -6203,7 +6230,7 @@ async function doseState($: EngineInterface, now: number, read?: Record<string, 
     return typeof r.sessionId === 'string' && typeof r.title === 'string' && r.isRunning !== true && sessionTitleId(r.title) !== undefined ? [r.sessionId] : []
   })
   const [notes, stored] = await Promise.all([
-    Promise.all(ids.map(id => storeGet($, `${CHILD_STATUS_PREFIX}${id}`).then(childStatusOf, () => undefined))),
+    Promise.all(ids.map(id => storeGetKept($, `${CHILD_STATUS_PREFIX}${id}`).then(childStatusOf, () => undefined))),
     loadMaestros($),
   ])
   ids.forEach((id, i) => statuses.set(id, notes[i]))
@@ -6723,8 +6750,10 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
       await showQueueAlert($, [])
       // #367 : même file vide, la ligne des compteurs du panneau a besoin des places du Mac.
       // Sans relecture de la liste ni du store tant que la liste n'a pas changé (le repos de #348 tient).
-      if (doseView && doseView.queue.length === 0 && doseView.queued === 0 && lastListRows === idleRowsSeen) return
-      idleRowsSeen = lastListRows
+      const rowsJson = JSON.stringify(lastListRows)
+      const same = idleRowsSeen !== undefined && idleRowsSeen.json === rowsJson && pollTick - idleRowsSeen.tick < POLL_MS / TICK_MS
+      if (doseView && doseView.queue.length === 0 && doseView.queued === 0 && same) return
+      idleRowsSeen = { json: rowsJson, tick: pollTick }
       const now0 = await $.clock.now()
       const idle = await doseState($, now0, pauses, true)
       const at = doseProject()
@@ -9028,7 +9057,7 @@ export async function maestroText($: EngineInterface, go: boolean, only?: 'launc
     })
   }
   const statuses: Record<string, ChildStatus | undefined> = {}
-  for (const f of followed) if (f.id) statuses[f.id] = childStatusOf(await storeGet($, `${CHILD_STATUS_PREFIX}${f.id}`).catch(() => undefined))
+  for (const f of followed) if (f.id) statuses[f.id] = childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${f.id}`).catch(() => undefined))
   const me = ownSession?.id
   const { waiting, running, others } = maestroSplit({ tracked: followed, ...(me ? { me } : {}), openSessions: openSessionIds, statuses, now })
   // #76, #176 : une tâche qu'une autre personne porte (`resp:`) ne se lance pas, elle se relance.
@@ -13274,7 +13303,7 @@ export function maestroBandTree(
     if (!Svg) return <Text size="caption" color={hex}>{{ spinner: '◌', hand: '✋', merge: '⑂', check: '✓' }[icon]}</Text>
     const source =
       icon === 'spinner'
-        ? spinnerIcon(cloud?.state === 'merged' || merged ? palette.wait : palette.live, 14, word, false, now)
+        ? spinnerIcon(cloud?.state === 'merged' || merged ? palette.wait : palette.live, 14, word)
         : icon === 'hand'
           ? handIcon(palette.block, 14, STROKE.pill, word)
           : icon === 'merge'
@@ -13673,7 +13702,7 @@ export async function readFocusFacts($: EngineInterface, source: Source, task: T
 export async function readSteps($: EngineInterface, sessionId: string | undefined): Promise<ChildStatus | undefined> {
   if (!sessionId) return undefined
   try {
-    return childStatusOf(await storeGet($, `${CHILD_STATUS_PREFIX}${sessionId}`))
+    return childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${sessionId}`))
   } catch {
     return undefined
   }

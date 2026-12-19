@@ -801,7 +801,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const waitBand = (key: string, note: WaitNote, after?: RenderElement) => (
     <Box key={key} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={Svg ? palette.liveTint : undefined}>
       {corners(RADIUS.control, palette.bg)}
-      {Svg && <Svg source={spinnerIcon(palette.liveOn, 16, undefined, false, now)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />}
+      {Svg && <Svg source={spinnerIcon(palette.liveOn, 16, undefined)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />}
       <Box flexDirection="column" flexGrow={1} flexShrink={1}>
         <Text weight="semibold" color={palette.liveOn}>{note.title}</Text>
         <Text size="caption" color={palette.liveOn} wrap="wrap">{note.detail}</Text>
@@ -1563,7 +1563,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Box flexDirection="row" alignItems="center">
             {strut(SIZE.strut.control)}
             {pending ? (
-              <Svg source={spinnerIcon(palette.text2, 14, undefined, false, now)} alt="lancement" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
+              <Svg source={spinnerIcon(palette.text2, 14, undefined)} alt="lancement" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
             ) : (
               <Svg source={checkIcon(palette.text2, 14)} alt="demandé" width={SIZE.icon.sm} height={SIZE.icon.sm} />
             )}
@@ -1946,7 +1946,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             : band.mark === 'check'
               ? checkIcon(fg, SIZE.icon.sm, STROKE.pill)
               : band.mark === 'spinner'
-                ? spinnerIcon(fg, SIZE.icon.sm, undefined, false, now)
+                ? spinnerIcon(fg, SIZE.icon.sm, undefined)
                 : band.mark === 'bell'
                   ? bellIcon(fg, SIZE.icon.sm)
                   : undefined
@@ -3130,7 +3130,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                         {live.state === 'open' && Svg && (live.entry.sessionId && runningBySession.get(live.entry.sessionId) === false ? (
                           <Svg source={handIcon(palette.liveOn, 16)} alt="attend ta réponse" width={SIZE.icon.md} height={SIZE.icon.md} />
                         ) : (
-                          <Svg source={spinnerIcon(palette.liveOn, 16, undefined, false, now)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />
+                          <Svg source={spinnerIcon(palette.liveOn, 16, undefined)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />
                         ))}
                         <Text color={palette.liveOn}>
                           {live.state !== 'open'
@@ -4139,7 +4139,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
   const spinner = () =>
     Svg ? (
-      <Svg source={spinnerIcon(palette.live, 14, 'En cours dans une session', false, now)} alt="En cours dans une session" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
+      <Svg source={spinnerIcon(palette.live, 14, 'En cours dans une session')} alt="En cours dans une session" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
     ) : (
       <Text color="suggestion">◌</Text>
     )
@@ -4218,7 +4218,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const m = cloudRowFiche(row).band.mark
     const word = cloudRowFiche(row).band.word
     if (!Svg) return <Text size="caption" color={palette.text2}>{{ spinner: '◌', person: '✋', merge: '⑂', check: '✓' }[m]}</Text>
-    const source = m === 'spinner' ? spinnerIcon(palette.live, 14, word, false, now) : m === 'person' ? handIcon(palette.block, 14, STROKE.pill, word) : m === 'merge' ? mergeIcon(palette.wait, 14, STROKE.pill, word) : checkIcon(palette.finished, 14, STROKE.pill)
+    const source = m === 'spinner' ? spinnerIcon(palette.live, 14, word) : m === 'person' ? handIcon(palette.block, 14, STROKE.pill, word) : m === 'merge' ? mergeIcon(palette.wait, 14, STROKE.pill, word) : checkIcon(palette.finished, 14, STROKE.pill)
     return <Svg source={source} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} {...(m === 'spinner' ? { isInteractive: true } : {})} />
   }
   const cloudRowBar = (row: { cloud: CloudPr; mission?: BrandTask['mission'] }, key: string) => {
@@ -4365,7 +4365,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : state === 'done'
           ? Svg ? <Svg source={checkIcon(checkHex, 14, STROKE.pill)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={checkHex}>✓</Text>
           : merged
-            ? Svg ? <Svg source={spinnerIcon(palette.wait, 14, word, false, now)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive /> : <Text size="caption" color={palette.waitOn}>◌</Text>
+            ? Svg ? <Svg source={spinnerIcon(palette.wait, 14, word)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive /> : <Text size="caption" color={palette.waitOn}>◌</Text>
             : state === 'merge' ? mergeMark() : state === 'wait' ? hand() : spinner()
     const view = status ? stepsView(status.steps, { now, at: status.at, closed: block ? block.closed === true : t.done }) : undefined
     const queued = t.branche !== undefined ? heavyMarks.get(t.branche) : undefined

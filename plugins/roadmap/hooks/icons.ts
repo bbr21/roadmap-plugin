@@ -485,22 +485,16 @@ export function chevronIcon(hex: string, isOpen: boolean, size = 16, up = false)
 export const SPIN_MS = 900
 
 /**
- * Le départ d'une roue, calé sur l'horloge : chaque Svg anime sa propre horloge, qui part à son
- * chargement, et des roues montées à des rendus différents tournaient décalées. Un départ négatif
- * de `now` modulo un tour les remet toutes à la même phase, celle de l'horloge.
+ * Sa source est fixe (#611, choix de BBR du 2026-11-14) : un départ calé sur l'heure changeait son texte à chaque dessin,
+ * et l'app refaisait chaque roue à chaque dessin. Les roues ne tournent plus en phase.
  */
-export function spinBegin(now: number): string {
-  return `-${((now % SPIN_MS) / 1000).toFixed(3)}s`
-}
-
-export function spinnerIcon(hex: string, size = 14, title?: string, still = false, now?: number): string {
-  const begin = now === undefined ? '' : ` begin="${spinBegin(now)}"`
+export function spinnerIcon(hex: string, size = 14, title?: string, still = false): string {
   return svg(
     size,
     24,
     `<circle cx="12" cy="12" r="9" fill="none" stroke="${hex}" stroke-opacity="${MIX.spinnerTrack}" stroke-width="3"/>` +
       `<path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="${hex}" stroke-width="3" stroke-linecap="round">` +
-      (still ? '' : `<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="${SPIN_MS / 1000}s"${begin} repeatCount="indefinite"/>`) +
+      (still ? '' : `<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="${SPIN_MS / 1000}s" repeatCount="indefinite"/>`) +
       '</path>',
     title,
   )
@@ -519,8 +513,8 @@ export function pausedIcon(hex: string, size = 14, width: number = STROKE.pill):
 }
 
 /** Se met en pause (fin de tour) : la roue, à la couleur de l'attente. */
-export function pausingIcon(hex: string, size = 14, title?: string, still = false, now?: number): string {
-  return spinnerIcon(hex, size, title, still, now)
+export function pausingIcon(hex: string, size = 14, title?: string, still = false): string {
+  return spinnerIcon(hex, size, title, still)
 }
 
 /** Poignée : six points, pour « prendre » une carte de la file. */

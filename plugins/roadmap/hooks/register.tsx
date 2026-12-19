@@ -1577,6 +1577,9 @@ export const register: Register = (on, options) => {
       zoneReady(zones, ready, await $.clock.now(), e.element)
       return {}
     }
+    // #611 : un clic sur une zone (ligne, donut, barre) est un geste, comme un bouton (`ui.press`) : sans lui, 5 min de
+    // clics sur la liste seule faisaient passer la session au pas lent, ses données relues toutes les 15 s.
+    if (e.element.startsWith(PRESS) || e.element.startsWith(DONUT_HIT) || e.element.startsWith(BAR_HIT)) gesture($)
     if (e.element.startsWith(PRESS)) {
       const id = (e.data as { press?: unknown } | null)?.press
       if (typeof id === 'string') {
