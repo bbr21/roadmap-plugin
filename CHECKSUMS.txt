@@ -1,8 +1,8 @@
-# roadmap 0.364.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.364.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-777e726ffa8fc109ef564a3c9020d3a0173c91e8c3d5ad10ef79bb1e6ee84c57  .claude-plugin/plugin.json
-d62f3a1c5ca3f3d0e58b8c8b4ec9ba5664cbea8ebdaeba78c3138ee9f39974dd  README.md
-d6f3380d7cccb48b5fb2a88d515b13f0d52ef8655b1e52d63a053c422213c4a1  SECURITE.md
+# roadmap 0.365.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.365.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+8f4208a8644f41de587f3021a3bec47099a4389778f0f65b40c1c601ffec141d  .claude-plugin/plugin.json
+dc6884311dbb894023c9b098715772952cc2bbd81f03f791ce0ab18330da583d  README.md
+fbc4a5dc57b0e2343b7f580bde2f289b6bef1095a36febda8cfb2b266780a86c  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -97,7 +97,7 @@ ece5ca7562fa5148dec510f21c2ebeb239dfdac8236d3878af82de0a9937c9e5  skills/onboard
 0ee6fbed65d1245b9688e60f4fb08651b132816251d1cc73093aaecbc3bf2216  skills/onboarding/references/modeles/roadmap/ROADMAP-bilans.csv
 4710280c9429dece175dd9d65373c51c1f3f0f4139bc7cc30a8703f41a65a0a7  skills/onboarding/references/modeles/roadmap/ROADMAP-fait.md
 01d86e72ae2178982639e725795fdd1a28435b824728fd82c5b1c383b753ed43  skills/onboarding/references/modeles/roadmap/ROADMAP.md
-f4b8db70b3b116e05cbe9fe6785bfec72c22712417f1a4f3841b23409cab69e3  skills/onboarding/references/modeles/scripts/check.mjs
+4ebb3708cc2a11212e2dae58d8ac9eb42d840649891a278352ed22cc7b5d02c8  skills/onboarding/references/modeles/scripts/check.mjs
 c67fb5fbf8b8d7b42c328e27d8bfa4eaa35fcf2fed0fc9c5ae6efd8346a2c8aa  skills/onboarding/references/modeles/scripts/new-session.sh
 9f1a1e0f4cce062285a8559697a429db6365b64a2caefc7d1c731d037e887068  skills/onboarding/references/modeles/scripts/session-start.sh
 d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboarding/references/plugins-par-projet.json

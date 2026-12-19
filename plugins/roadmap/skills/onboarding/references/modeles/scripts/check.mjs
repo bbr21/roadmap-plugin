@@ -414,6 +414,35 @@ if (existsSync(join(root, 'plugins'))) {
   });
 }
 
+// #794 : une skill dont la description dépasse 1024 caractères ne se charge pas ; release.py check la refusait seule,
+// au moment de publier. Même lecture que release.py : la valeur d'une ligne, sans ses guillemets, caractères comptés un à un.
+const DESCRIPTION_MAX = 1024;
+function skillDescription(text) {
+  if (!text.startsWith('---\n')) return null;
+  const end = text.indexOf('\n---', 3);
+  if (end < 0) return null;
+  const line = text.slice(4, end).split('\n').find((l) => /^description\s*:/.test(l));
+  if (!line) return null;
+  const value = line.slice(line.indexOf(':') + 1).trim();
+  if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1).replace(/\\(["\\])/g, '$1');
+  if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1).replace(/''/g, "'");
+  return value;
+}
+
+if (existsSync(join(root, 'plugins'))) {
+  check('Descriptions de skill sous la limite', (err) => {
+    for (const file of tracked.filter((f) => /^plugins\/[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(f)).sort()) {
+      if (ignored(file) || !existsSync(join(root, file))) continue;
+      const desc = skillDescription(read(file));
+      if (desc === null) continue;
+      const size = [...desc].length;
+      if (size > DESCRIPTION_MAX) {
+        err(file, `skill ${file.split('/')[3]} : description de ${size} caractères, la limite est ${DESCRIPTION_MAX} (la skill ne se chargerait pas) ; la raccourcir`);
+      }
+    }
+  });
+}
+
 check('Aucun fichier secret suivi', (err) => {
   const patterns = SECRET_FILES.map((g) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`));
   for (const file of tracked) {
