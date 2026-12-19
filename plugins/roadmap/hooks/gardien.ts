@@ -109,10 +109,23 @@ export function gardienReminder(o: { maestro: boolean; code: boolean; cardTitle:
   ].join('\n')
 }
 
+/**
+ * La règle des lots (#774), pour le gardien : la ligne d'une tâche à lots (`lots:` faits/total) ne se clôt ni ne
+ * s'archive avant son dernier lot.
+ */
+const LOTS_DELIVERY_RULE =
+  "Lots (#774) : si la ligne de la PR porte `lots:` et que le lot fusionné n'est pas le dernier (faits + 1 < total), compte-le par `lot-done` (skill tasks, la lettre du lot) et n'archive pas la session de la tâche avant le dernier lot (exception à #769) ; préviens-la par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. Au dernier lot, la règle #769 qui suit s'applique."
+
+/** La même règle, dans la consigne qui suit une fusion (#774). */
+const LOTS_MERGE_RULE =
+  "Lots (#774) : si la ligne porte `lots:` et que ce lot n'est pas le dernier (faits + 1 < total), le geste est `lot-done` (skill tasks, la lettre du lot fusionné), ni `done` ni `handoff` : la ligne reste ouverte, la session de la tâche n'est pas archivée, et tu préviens la session par un commentaire de sa PR (et par `SendMessage` si elle est locale) en disant le lot fusionné, la version et le compte. Au dernier lot, la règle ci-dessus s'applique."
+
 /** Après une fusion ou une publication faite par le gardien : sa ligne à Maestro, la seule nouvelle qu'il lui doit. */
 export function gardienDeliveryNote(maestroId: string): string {
   return [
     `Tu es le gardien (#528) : la ligne close, écris à Maestro (SendMessage, ${maestroId}) une seule ligne par tâche, « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve » ; « reste en #M, au Mac : pose sa carte », #772). Rien d'autre ne lui est dit.`,
+    // #774 : une tâche à lots ne se clôt ni ne s'archive avant son dernier lot.
+    LOTS_DELIVERY_RULE,
     // #769 : décision de la personne du 2026-12-10 (docs/decisions.md).
     `Puis, sa PR fusionnée et sa publication ou son déploiement vérifiés, après \`prise_pr.py lacher\` et ta ligne à Maestro, archive la session de la tâche (\`archive_session\` avec son id), sans demander, même si sa ligne reste ouverte (publication à suivre), et ajoute « session archivée » à ta ligne (#769). Déjà archivée par l'app à la fusion : rien à faire. Jamais Maestro ni toi, ni une PR non fusionnée, ni une session dont le dernier message attend encore ${person()} (#674 : sa question se perdrait ; dis-le à Maestro). Une publication retenue (suite rouge) rouvre la session fautive (\`unarchive_session\`) avant de la lui renvoyer.`,
   ].join('\n')
@@ -146,6 +159,7 @@ export function mergeClosingNote(): string {
     'Plugin roadmap (#759, #772) : cette PR est fusionnée, la ligne de sa tâche reste ouverte tant que personne ne la clôt.',
     'Dans ce même tour, clos-la (skill maestro, § 6 ; `tasks.py write --apply`, qui poste « ligne close par Maestro » sur sa PR) : `done` si rien ne reste.',
     `S'il reste quelque chose à faire (une preuve au Mac, une migration, un oui de ${person()}), clos-la quand même par \`handoff\` avec \`missing\`, qui ouvre la ligne du reste dans la même écriture ; un second reste, par un \`add\` de plus. Une preuve : \`holds: false\`, elle ne retient aucune tâche liée ; un geste dont la suite dépend (une migration) les retient. Un geste de ${person()} : \`waiting\` à son nom, qui pose attend:. Un reste à faire au Mac : son libellé dit « au Mac », et Maestro pose sa carte locale.`,
+    LOTS_MERGE_RULE,
     'Seule une publication à venir garde la ligne ouverte : écris-le sur la PR, en une ligne finie par la marque `<!-- roadmap:gardien -->`, avec le moment où elle se clora. Tant que la ligne reste ouverte, le panneau le redit 2 h, 4 h, 8 h… après ce mot.',
   ].join('\n')
 }

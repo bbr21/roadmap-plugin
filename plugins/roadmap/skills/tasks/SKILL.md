@@ -450,6 +450,17 @@ Write `<scratchpad>/operations.json`:
 - **verify** (#634): `id`, `date`. On a line already in `ROADMAP-fait.md` that carries `vérifié:non`, writes
   `vérifié:<date>` in place (the day BBR saw it work). Refused: id not in `ROADMAP-fait.md`, line without `vérifié:`,
   line already verified, date in the future.
+- **lot-done** (#774): `id`, `letter` (one capital letter). Ticks the box of lot `letter` in the sheet named by the open
+  line's `fiche:` (relative to the project folder, else to the roadmap's) and rewrites `lots:<ticked>/<total>` on the line
+  (added when missing), in the same all-or-nothing write. It never closes the line, even at the last lot (`lots:6/6`):
+  closing stays `done` or `handoff`. It works on a line taken by a session (that session ticks its own lot). Refused,
+  nothing written: unknown or closed id, `letter` not a single capital, line without `fiche:`, sheet not found, sheet
+  without a « Lots » section, letter absent from it, lot already ticked.
+  The sheet's section is a Markdown heading `Lots` (any level `#` to `######`) up to the next heading. A lot line is
+  `- [ ] C · Name`, or `- [x] C · Name — fini quand : <done when>` (box `x` or `X`, one capital letter, « · », the name,
+  the « — fini quand : … » part optional); nothing else counts as a lot. An optional line
+  `À toi · lot C : <what waits for the person>` (at most one) says the gesture that waits for them; the sheet is the
+  source for the list, `lots:` is only the count. The current lot is the first one not ticked.
 - **drop**: `reason`, `bilan`; the reason goes into the label after « ; », then « (abandonné) » at
   its end (« Préparer le budget mocap ; budget repris par Linda (abandonné) », #285), like the panel's « Annuler la tâche »;
   it also writes `annulée:oui` right after `fait:` (#624), the mark that sets a cancelled task apart from a done one.

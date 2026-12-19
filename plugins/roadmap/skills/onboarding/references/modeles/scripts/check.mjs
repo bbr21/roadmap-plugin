@@ -147,7 +147,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
   const axes = knownAxes();
   if (!axes.size) err(OPEN, 'liste des axes introuvable (puce « - **axe** »)');
   // Les clés que lit et contrôle le panneau Roadmap (plugin roadmap).
-  const keys = new Set(['id', 'nom', 'qui', 'attend', 'resp', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'fait', 'annulée', 'vérifié', 'essai', 'spec', 'fiche', 'src', 'tous', 'relance', 'skill', 'lieu', 'optim']);
+  const keys = new Set(['id', 'nom', 'qui', 'attend', 'resp', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'fait', 'annulée', 'vérifié', 'essai', 'spec', 'fiche', 'src', 'tous', 'relance', 'skill', 'lieu', 'optim', 'lots']);
   const declared = declaredKeys();
   // id: unique sur les deux fichiers, gardé quand la ligne descend dans ROADMAP-fait.
   const ids = new Map();
@@ -221,6 +221,8 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         // #408 : lieu: ne prend que cloud (la tâche tourne dans une session cloud).
         if (key === 'lieu' && value.trim() !== 'cloud') err(at, `lieu:${value.trim()} : cloud attendu`);
         if (key === 'optim' && value.trim() !== 'oui') err(at, `optim:${value.trim()} : oui attendu`);
+        // #774 : lots:<faits>/<total>, total au moins 1, faits au plus total.
+        if (key === 'lots') { const m = /^(\d+)\/(\d+)$/.exec(value.trim()); if (!m || Number(m[2]) < 1 || Number(m[1]) > Number(m[2])) err(at, `lots:${value.trim()} : <faits>/<total> attendu, faits au plus total (#774)`); }
         if (key === 'skill' && !/^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$/.test(value.trim())) err(at, `skill:${value} : nom de skill attendu (nom ou plugin:nom)`);
         // parent: le numéro de la tâche mère (#12 compris), ou - ; après: un libellé, ou des numéros séparés par des virgules, ou -.
         if (key === 'parent' && !/^(#?[1-9]\d*|-)$/.test(value.trim())) err(at, `parent:${value} : numéro de tâche, ou -, attendu`);

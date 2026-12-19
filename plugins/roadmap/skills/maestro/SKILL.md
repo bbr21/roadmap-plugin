@@ -1202,7 +1202,8 @@ The merge itself:
   to Maestro, and says it in that line (« #N livrée X.Y.Z : …, session archivée »). A line still open after the
   merge (an older one, kept for its proof before #772) does not hold it back: the line is closed later, the session is not
   needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not
-  merged, Maestro, the gardien itself (#617), and a session whose last message still awaits the person (#674: its
+  merged, Maestro, the gardien itself (#617), a session whose task has `lots:` and a lot still to merge (#774: it is
+  not archived before the last lot), and a session whose last message still awaits the person (#674: its
   question would be lost; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
   session is often archived already at the merge, before the publication: nothing to do. A publication held back
   (red suite of `main`, `serie_main.py` naming the task) reopens the faulty session first (`unarchive_session`),
@@ -1465,6 +1466,11 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 - **Deliver, one branch at a time**, as soon as one is ready: take the PR first (`prise_pr.py prendre … --pr N --id ID
   --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review, merge by the project's rule
   (`etape … fusionnee`), publish (`etape … publiee`), close the line with its bilan (`lacher`), send its step list again, then write Maestro its line.
+  **A task with lots** (#774): when the merged PR's line carries `lots:` and this lot is not the last one (done + 1 < total), count it
+  with `lot-done` (skill tasks, `{"op": "lot-done", "id": "N", "letter": "C"}`, the merged lot's letter), not `done` or
+  `handoff`: the line stays open and the task's session is not archived (exception to #769). Warn that session with a
+  comment on its PR (and `SendMessage` if it is local), naming the merged lot, the version and the count. At the last lot,
+  the rule below applies.
   **Close in the turn that merges** (#759): a merge that delivers the task closes its line in that same turn
   (`tasks.py write --apply` posts « ligne close par Maestro » on a cloud PR, which ends the cloud session); something
   left to do (a proof on the Mac, a migration, the person's yes) goes to its own line by `handoff` with `missing`,

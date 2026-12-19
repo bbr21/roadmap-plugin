@@ -64,6 +64,7 @@ OPS = {
     "reschedule": {"op", "id", "due"},
     "done": {"op", "id", "date", "proof", "bilan", "version", "check"},
     "verify": {"op", "id", "date"},
+    "lot-done": {"op", "id", "letter"},
     "drop": {"op", "id", "reason", "bilan"},
     "pause": {"op", "id", "until", "reason"},
     "handoff": {"op", "id", "date", "proof", "delivered", "key", "label", "waiting", "src", "fields", "bilan",
@@ -2070,6 +2071,7 @@ class _Tenue(audit._Preparation):
         # `controler_noms`.
         self.filles_nommees, self.meres_nommees = [], []
         self.verifs = {}  # #634 : numéro de ligne de ROADMAP-fait.md -> date de vérification
+        self.fiches = {}  # #774 : chemin d'une fiche -> son texte, un lot coché
 
     # -- règles
 
@@ -2514,6 +2516,43 @@ class _Tenue(audit._Preparation):
         self.compte["mises_a_jour"].append({"id": i, "libelle": _court(ligne["libelle"]),
                                             "change": "vérifiée le %s" % _jj_mm(date)})
 
+    def cocher_lot(self, op):
+        """#774 : coche le lot `letter` dans la fiche de la tâche et récrit `lots:<cochés>/<total>` sur sa ligne, dans la
+        même écriture. Elle ne clôt jamais la ligne, même au dernier lot : la clôture reste `done` ou `handoff`.
+        Pas de `libre` : c'est la session qui tient la ligne qui coche son lot."""
+        t = self.tache(op.get("id"), "lot de #%s" % op.get("id"))
+        quoi = "lot de #%s" % t.id
+        lettre = op.get("letter")
+        if not (isinstance(lettre, str) and re.fullmatch(r"[A-Z]", lettre)):
+            raise Erreur("%s : letter est une seule lettre majuscule (A à Z), pas %r" % (quoi, lettre))
+        ref = audit._propre(t.get("fiche"))
+        if not ref or ref == "…":
+            raise Erreur("%s : la ligne n'a pas de fiche: : pose-la d'abord (update), les lots s'écrivent dans la fiche" % quoi)
+        chemin = next((c for c in (os.path.join(self.dossier_projet, ref), os.path.join(self.dossier_roadmap, ref))
+                       if os.path.isfile(c)), None)
+        if chemin is None:
+            raise Erreur("%s : fiche introuvable (fiche:%s, cherchée dans le dossier du projet puis dans celui de la roadmap)"
+                         % (quoi, ref))
+        texte = self.fiches.get(chemin)
+        if texte is None:
+            texte = audit._lire_fichier(chemin)
+        lu = lots_de_fiche(texte)
+        if lu is None or not lu["lots"]:
+            raise Erreur("%s : la fiche %s n'a pas de section « Lots » (un titre « Lots », puis « - [ ] A · Nom »)" % (quoi, ref))
+        lot = next((x for x in lu["lots"] if x["lettre"] == lettre), None)
+        if lot is None:
+            raise Erreur("%s : le lot %s est absent de la section « Lots » de %s (lots : %s)"
+                         % (quoi, lettre, ref, ", ".join(x["lettre"] for x in lu["lots"])))
+        if lot["coche"]:
+            raise Erreur("%s : le lot %s est déjà coché" % (quoi, lettre))
+        lignes = texte.split("\n")
+        lignes[lot["ligne"] - 1] = re.sub(r"\[ \]", "[x]", lignes[lot["ligne"] - 1], count=1)
+        self.fiches[chemin] = "\n".join(lignes)
+        faits = sum(1 for x in lu["lots"] if x["coche"]) + 1
+        t.set("lots", "%d/%d" % (faits, len(lu["lots"])))
+        self.tenue["completees"].append(t.id)
+        self.changer(t, "lot %s coché : lots:%d/%d" % (lettre, faits, len(lu["lots"])))
+
     def rendre_fait(self):
         if not self.verifs:
             return super().rendre_fait()
@@ -2827,6 +2866,38 @@ class _Tenue(audit._Preparation):
         return "\n".join(sortie)
 
 
+_TITRE_MD = re.compile(r"^#{1,6}\s")
+_TITRE_LOTS = re.compile(r"^#{1,6}\s+Lots\s*#*\s*$")
+_LIGNE_LOT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+?)(?:\s+—\s+fini quand\s*:\s*(.+?))?\s*$")
+_LIGNE_A_TOI = re.compile(r"^\s*À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+?)\s*$")
+
+
+def lots_de_fiche(texte):
+    """#774 : la section « Lots » d'une fiche (un titre Markdown `Lots`, tout niveau, jusqu'au titre suivant) :
+    {"lots": [{lettre, nom, fini_quand ou None, coche, ligne (1 = première ligne du texte)}], "a_toi": {lettre,
+    texte} ou None}. Seule une ligne `- [ ] C · Nom` (avec `— fini quand : …` facultatif) est un lot. Sans section :
+    None. Fonction pure, sans disque."""
+    lots, a_toi, dedans = [], None, False
+    trouvee = False
+    for n, ligne in enumerate((texte or "").split("\n"), 1):
+        if _TITRE_LOTS.match(ligne):
+            dedans = trouvee = True
+            continue
+        if dedans and _TITRE_MD.match(ligne):
+            break
+        if not dedans:
+            continue
+        m = _LIGNE_LOT.match(ligne)
+        if m:
+            lots.append({"lettre": m.group(2), "nom": m.group(3), "fini_quand": m.group(4) or None,
+                         "coche": m.group(1) in "xX", "ligne": n})
+            continue
+        m = _LIGNE_A_TOI.match(ligne)
+        if m and a_toi is None:
+            a_toi = {"lettre": m.group(1), "texte": m.group(2)}
+    return {"lots": lots, "a_toi": a_toi} if trouvee else None
+
+
 def _verifier_operation(op):
     if not isinstance(op, dict):
         raise Erreur("operations : chaque opération est un objet, pas %r" % (op,))
@@ -2876,7 +2947,8 @@ def preparer(ctx, props, maintenant=None):
     for op in a_ecrire:
         {"add": prep.ajouter, "update": prep.completer_tache, "reschedule": prep.redater,
          "done": prep.cocher, "drop": prep.abandonner, "pause": prep.mettre_en_pause,
-         "handoff": prep.passer_la_main, "verify": prep.verifier}[op["op"]](op)
+         "handoff": prep.passer_la_main, "verify": prep.verifier,
+         "lot-done": prep.cocher_lot}[op["op"]](op)
     questions = props.get("questions") or []
     if not isinstance(questions, list):
         raise Erreur("questions : une liste de questions (le format de l'audit)")
@@ -2896,6 +2968,7 @@ def preparer(ctx, props, maintenant=None):
     apres_f = prep.rendre_fait()
     prep.controler(apres_o, apres_f or "")
     fichiers = {ctx["roadmap"]: apres_o}
+    fichiers.update(prep.fiches)  # #774 : les fiches dont un lot est coché, écrites avec la roadmap
     if apres_f is not None:
         fichiers[ctx["fait"]] = apres_f
     chemin_bilans = prep.journal["chemin"]

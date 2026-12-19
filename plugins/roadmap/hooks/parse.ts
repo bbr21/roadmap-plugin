@@ -3813,7 +3813,7 @@ export function heldLineRefusal(id: string, branch: string): string {
 /** Au-delà, une tâche sans échéance est « à revoir ». */
 export const STALE_DAYS = 21
 
-export type PillKind = 'late' | 'due' | 'soon' | 'recur' | 'skill' | 'wait' | 'waitAging' | 'waitOld' | 'stale' | 'owner'
+export type PillKind = 'late' | 'due' | 'soon' | 'recur' | 'skill' | 'wait' | 'waitAging' | 'waitOld' | 'stale' | 'owner' | 'lot' | 'toi'
 export type Pill = { kind: PillKind; text: string }
 
 /**
@@ -3835,6 +3835,20 @@ export function rowPills(task: Task, today: string, me: readonly string[]): Pill
     const kind: PillKind = waited >= 14 ? 'waitOld' : waited >= 7 ? 'waitAging' : 'wait'
     pills.push({ kind, text: waited >= 7 ? `${shortAttend(task.attend)} · ${waited} j` : shortAttend(task.attend) })
   }
+  return pills
+}
+
+/**
+ * Les pastilles des lots d'une ligne (#774, maquette validée) : « Lot C · 3/6 » tant qu'un lot reste (la lettre
+ * et le rang se tirent du compte de `lots:`), puis « À toi » quand le geste attendu est celui de la personne.
+ * Rien pour une tâche faite ou sans `lots:`.
+ */
+export function lotPills(task: Task, me: readonly string[]): Pill[] {
+  if (task.done || !task.lots) return []
+  const pills: Pill[] = []
+  const { done, total } = task.lots
+  if (done < total) pills.push({ kind: 'lot', text: `Lot ${String.fromCharCode(65 + done)} · ${done + 1}/${total}` })
+  if (task.attend !== undefined && me.includes(attendWho(task.attend))) pills.push({ kind: 'toi', text: 'À toi' })
   return pills
 }
 
@@ -4479,7 +4493,7 @@ export function launchBrief(
     '',
     ...goalClause(),
     '',
-    ...(travail === 'projet' ? PROJECT_METHOD : [...CODE_METHOD, ...(task.optim === 'oui' ? [OPTIM_FRAME_RULE] : []), ...economyClause(codeModel)]),
+    ...(travail === 'projet' ? PROJECT_METHOD : [...CODE_METHOD, ...(task.optim === 'oui' ? [OPTIM_FRAME_RULE] : []), ...(task.lots !== undefined ? [LOTS_RULE] : []), ...economyClause(codeModel)]),
     ...draftClause(),
     '',
     ...ending,
@@ -5337,7 +5351,7 @@ function fieldOfProblem(why: string, cles: Readonly<Record<string, readonly stri
  * L'ordre de la grammaire, où se place un champ que la ligne n'avait pas (#161) ; `*` : les clés
  * déclarées par le projet, et toute clé inconnue.
  */
-const EDIT_ORDER = ['id', 'nom', 'resp', 'qui', 'attend', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'tous', 'relance', 'feedback', '*', 'spec', 'fiche', 'pj', 'livrable', 'livré', 'vérifié', 'essai', 'src']
+const EDIT_ORDER = ['id', 'nom', 'resp', 'qui', 'attend', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'tous', 'relance', 'feedback', '*', 'spec', 'fiche', 'pj', 'livrable', 'livré', 'lots', 'vérifié', 'essai', 'src']
 function editRank(field: string): number {
   const k = field.slice(0, Math.max(0, field.indexOf(':')))
   const at = EDIT_ORDER.indexOf(k)
@@ -9000,6 +9014,15 @@ export function isOptimLine(line: string): boolean {
   return /\|\s*optim:oui\s*(?=[|\]`])/.test(line)
 }
 
+// #774, le même texte que brief_cloud.py (REGLE_LOTS) : la consigne d'une task à lots, sur une ligne qui porte `lots:<n>/<n>`.
+export const LOTS_RULE =
+  "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, épingle ta session, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
+
+/** La ligne brute porte un champ `lots:<n>/<n>` (#774), jumelle de `est_lots` de `brief_cloud.py`. */
+export function isLotsLine(line: string): boolean {
+  return /\|\s*lots:\d+\/\d+\s*(?=[|\]`])/.test(line)
+}
+
 // #671, le même texte que brief_cloud.py (REGLE_PLANCHE) : une forme à trouver passe par une planche avant l'écran final.
 export const CLOUD_PLANCHE_RULE =
   "Un choix de forme (graphique, carte, composant, mise en page d'un bloc) : d'abord le cahier des charges en trois lignes, confirmé ; puis une planche de 8 à 20 versions numérotées et titrées, mêmes données, une seule chose qui change, publiée et son lien donné, avant tout essai dans l'écran final ; deux refus sur le même sujet, on s'arrête (#671)."
@@ -9102,6 +9125,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     // #733 : la méthode, mot pour mot comme brief_cloud.py.
     CLOUD_METHOD_RULE,
     ...(isOptimLine(o.line) ? ['', OPTIM_FRAME_RULE] : []),
+    ...(isLotsLine(o.line) ? ['', LOTS_RULE] : []),
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
     // #745 : la langue (français oui) et le relais jamais demandé, mot pour mot comme brief_cloud.py.
     ...((o.prefs?.francais ?? true) ? ['', CLOUD_LANGUAGE_RULE] : []),

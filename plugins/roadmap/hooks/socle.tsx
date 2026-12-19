@@ -133,7 +133,7 @@ import {
   unresolvedReminder,
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
-import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
+import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
 import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
@@ -314,6 +314,7 @@ import {
   openRefusal,
   openVerdict,
   pathCandidates,
+  parseLots,
   thumbSvg,
   briefDocs,
   launchBrief,
@@ -7862,6 +7863,8 @@ let pinRunning = false
 let pinAsked = false
 /** La dernière fois que le rôle a été cherché sans en trouver : la liste des sessions ne se relit pas à chaque pas. */
 let pinRoleAt: number | undefined
+/** Le dernier tour de `lotsTaskHere` (#774) : titre, heure, réponse. */
+let lotsCheck: { title: string; at: number; yes: boolean } | undefined
 
 /** Le rôle qui garde cette session ouverte : gardien, ou Maestro (titre ou marque, et sa famille). Rien pour une tâche. */
 export async function coordinatorRole($: EngineInterface): Promise<'maestro' | 'gardien' | undefined> {
@@ -7877,6 +7880,26 @@ export async function coordinatorRole($: EngineInterface): Promise<'maestro' | '
 }
 
 /**
+ * Cette session porte-t-elle une tâche à lots ouverte (#774) ? Le titre « #N · … » nomme une ligne ouverte qui porte
+ * `lots:`. La roadmap vient de `loadParsed` (gardée par sa date et sa taille) : aucune relecture au pas de 3 s ; sans
+ * numéro dans le titre, aucun appel. Toute lecture en échec : non.
+ */
+async function lotsTaskHere($: EngineInterface, title: string | undefined): Promise<boolean> {
+  try {
+    if (typeof title !== 'string' || sessionTitleId(title) === undefined) return false
+    // La source se cherche (config, dossier) : une réponse « non » se garde une minute, pas un appel de plus à chaque pas.
+    const now = await $.clock.now()
+    if (lotsCheck !== undefined && lotsCheck.title === title && now >= lotsCheck.at && now - lotsCheck.at < 60_000) return lotsCheck.yes
+    const source = await sourceNow($)
+    const yes = source ? pinsLotsTask(title, await loadParsed($, files(source).open, 'ROADMAP.md')) : false
+    lotsCheck = { title, at: now, yes }
+    return yes
+  } catch {
+    return false
+  }
+}
+
+/**
  * Épingle cette session si elle coordonne (#617) : un `get_session` « self » (déjà épinglée : réglé), sinon `set_pinned`.
  * Trois essais à une minute ; refusé trois fois, `pinAsk` le demande à Claude. Sans titre qui dise un coordinateur,
  * aucun appel d'outil : le pas de 3 s reste léger.
@@ -7886,13 +7909,16 @@ async function pinCoordinator($: EngineInterface): Promise<void> {
   // La fiche se lit une fois (gardée ensuite) : un Maestro dont le panneau ne s'est pas encore dessiné est épinglé quand même.
   const own = ownSession ?? (await readOwnSession($))
   if (!own.id) return
-  if (!isGardienSession(own.title) && !(await isMaestroHere($))) return
+  // #774 : une session de tâche à lots s'épingle aussi, sans chercher de rôle de coordinateur.
+  const named = isGardienSession(own.title) || (await isMaestroHere($))
+  const lotsTask = !named && (await lotsTaskHere($, own.title))
+  if (!named && !lotsTask) return
   pinRunning = true
   try {
     const now = await $.clock.now()
     if (!pinDue(pinState, now)) return
     if (pinRoleAt !== undefined && now >= pinRoleAt && now - pinRoleAt < 60_000) return
-    if ((await coordinatorRole($)) === undefined) {
+    if (!lotsTask && (await coordinatorRole($)) === undefined) {
       pinRoleAt = now
       return
     }
@@ -13711,6 +13737,24 @@ export async function readFicheDocs($: EngineInterface, source: Source, task: Ta
   }
   ficheDocs = { key, at: now, docs }
   return docs
+}
+
+/** Les lots écrits dans la fiche de la tâche (#774) : lus seulement si la ligne a `lots:` et `fiche:`, relus au plus toutes les 30 s. */
+let ficheLots: { key: string; at: number; lots: ReturnType<typeof parseLots> } | undefined
+
+export async function readFicheLots($: EngineInterface, source: Source, task: Task, now: number) {
+  if (!task.lots || !task.fiche) return undefined
+  const key = `${source.root ?? source.dir}|${source.dir}|${task.fiche}`
+  if (ficheLots && ficheLots.key === key && now - ficheLots.at < FOCUS_FACTS_MS) return ficheLots.lots
+  let lots: ReturnType<typeof parseLots>
+  for (const path of pathCandidates(source, task.fiche)) {
+    const text = await $.fs.read(path).catch(() => undefined)
+    if (text === undefined) continue
+    lots = parseLots(text)
+    if (lots) break
+  }
+  ficheLots = { key, at: now, lots }
+  return lots
 }
 
 /** Une pièce jointe de la ligne (`pj:`, #204) : son nom, le chemin trouvé (absent : introuvable), son aperçu. */

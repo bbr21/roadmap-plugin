@@ -163,6 +163,7 @@ def ecarts_ids(ouvert, fait, exiger=False):
 CLES_GRAMMAIRE = {"id", "nom", "qui", "attend", "resp", "branche", "verrou", "ouvert", "due", "parent", "après", "prio",
                   "feedback", "pj", "livrable", "livré", "fait", "annulée", "spec", "fiche", "src",
                   "optim",  # #744 : la tâche d'optimisation (#739), comme check.mjs
+                  "lots",  # #774 : les lots d'une task
                   "tous", "relance", "lieu", "skill", "vérifié", "essai"}  # #748 : comme le panneau (GRAMMAR_KEYS)
 AXE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

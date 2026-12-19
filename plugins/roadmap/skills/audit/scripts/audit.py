@@ -1258,6 +1258,10 @@ class _Preparation:
             raise Erreur("%s : prio vaut oui, pas %r (une tâche prioritaire, #300)" % (quoi, val))
         if k == "optim" and val != "oui":
             raise Erreur("%s : optim vaut oui, pas %r (une tâche d'optimisation, #739)" % (quoi, val))
+        if k == "lots":
+            m = re.fullmatch(r"(\d+)/(\d+)", val)
+            if not m or int(m.group(2)) < 1 or int(m.group(1)) > int(m.group(2)):
+                raise Erreur("%s : lots:%s : <faits>/<total> attendu, faits au plus total (#774)" % (quoi, val))
         # #747 : les mêmes contrôles que check.mjs.
         if k == "lieu" and val != "cloud":
             raise Erreur("%s : lieu vaut cloud, pas %r (une tâche en session cloud, #408)" % (quoi, val))

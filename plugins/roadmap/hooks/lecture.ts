@@ -58,6 +58,8 @@ export type Task = {
   lieu?: 'cloud'
   /** `optim:oui` (#739) : une tâche d'optimisation ; son brief reçoit le cadre en quatre points. */
   optim?: 'oui'
+  /** `lots:<faits>/<total>` (#774) : le compte des lots cochés de la fiche de la tâche. */
+  lots?: { done: number; total: number }
   /** `annulée:oui` (#624) : la tâche close a été annulée, non faite ; les anciennes formes se lisent par `isAbandoned`. */
   annulee?: true
   /** `vérifié:` (#634) : `non` tant que BBR n'a pas essayé la livraison, sinon la date de son « c'est bon ». Sur une ligne close seulement. */
@@ -715,6 +717,7 @@ export function parseRoadmap(text: string, file: string): Task[] {
       else if (k === 'skill' && SKILL_RE.test(v)) task.skill = v
       else if (k === 'lieu' && v === 'cloud') task.lieu = v // #408
       else if (k === 'optim' && v === 'oui') task.optim = v // #739
+      else if (k === 'lots' && lotsOf(v)) task.lots = lotsOf(v) // #774
       else if (k === 'annulée' && v === 'oui') task.annulee = true // #624
       else if (k === 'vérifié' && (v === 'non' || DATE_RE.test(v))) task.verifie = v // #634
       else if (k === 'essai' && v !== '') task.essai = v // #634
@@ -830,10 +833,48 @@ export function passesShown(p: readonly Pass[]): boolean {
   return p.length >= 2
 }
 
+/** `lots:<faits>/<total>` (#774) : deux entiers, total au moins 1, faits au plus total ; sinon rien. */
+export function lotsOf(v: string): { done: number; total: number } | undefined {
+  const m = /^(\d+)\/(\d+)$/.exec(v)
+  if (!m) return undefined
+  const done = Number(m[1]), total = Number(m[2])
+  return total >= 1 && done <= total ? { done, total } : undefined
+}
+
+/** Un lot de la section « Lots » d'une fiche (#774). */
+export type FicheLot = { letter: string; name: string; doneWhen?: string; done: boolean }
+
+/**
+ * La section « Lots » du texte d'une fiche (#774) : le titre Markdown `Lots` (tout niveau) jusqu'au titre
+ * suivant. Une ligne de lot : `- [ ] C · Historique`, avec `— fini quand : …` en plus s'il y en a un ; au plus
+ * une ligne `À toi · lot C : …`, le geste qui attend la personne. Sans section ni lot, rien.
+ */
+export function parseLots(text: string): { lots: FicheLot[]; toi?: { letter: string; text: string } } | undefined {
+  const lines = text.split('\n')
+  const start = lines.findIndex(l => /^#{1,6}\s+Lots\s*#*\s*$/.test(l.trim()))
+  if (start < 0) return undefined
+  const lots: FicheLot[] = []
+  let toi: { letter: string; text: string } | undefined
+  for (const raw of lines.slice(start + 1)) {
+    const line = raw.trim()
+    if (/^#{1,6}\s/.test(line)) break
+    const lot = /^[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+)$/.exec(line)
+    if (lot) {
+      const [name, doneWhen] = (lot[3] as string).split(/\s+—\s+fini quand\s*:\s*/, 2)
+      lots.push({ letter: lot[2] as string, name: (name as string).trim(), ...(doneWhen?.trim() ? { doneWhen: doneWhen.trim() } : {}), done: lot[1] !== ' ' })
+      continue
+    }
+    const gesture = /^À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+)$/.exec(line)
+    if (gesture && !toi) toi = { letter: gesture[1] as string, text: (gesture[2] as string).trim() }
+  }
+  if (lots.length === 0) return undefined
+  return { lots, ...(toi ? { toi } : {}) }
+}
+
 // Le contrôle de la grammaire, plus strict que la lecture : la lecture ignore une ligne qu'elle ne
 // comprend pas, le contrôle la signale. Clés admises : celles que la lecture garde, plus `verrou`
 // (Splitmybill).
-export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'optim' /* #739 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */]
+export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'optim' /* #739 */, 'lots' /* #774 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */]
 /** Les clés de la grammaire : une clé déclarée dans `cles` ne peut en reprendre aucune. */
 export const GRAMMAR_KEYS: readonly string[] = KEYS
 export const DECLARED_KEY_RE = /^[a-zà-ÿ][a-zà-ÿ0-9-]*$/
@@ -949,6 +990,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       else if (k === 'skill' && !SKILL_RE.test(v)) say(`skill: vaut un nom de skill, nom ou plugin:nom (« ${v} »)`)
       else if (k === 'lieu' && v !== 'cloud') say(`lieu:${v} : cloud attendu`) // #408
       else if (k === 'optim' && v !== 'oui') say(`optim:${v} : oui attendu`) // #739
+      else if (k === 'lots' && !lotsOf(v)) say(`lots:${v} : <faits>/<total> attendu, faits au plus total (#774)`)
       else if (k === 'annulée' && v !== 'oui') say(`annulée: vaut oui (« ${v} »)`) // #624
       else if (k === 'vérifié' && v !== 'non' && !DATE_RE.test(v)) say(`vérifié:${v} : non ou une date AAAA-MM-JJ attendue (#634)`)
       else if (k === 'vérifié' && v !== 'non' && rules.today !== undefined && v > rules.today) say(`vérifié:${v} : date dans le futur (aujourd'hui : ${rules.today}, heure locale)`)

@@ -2,7 +2,8 @@
 // une session épinglée y échappe. Fonctions pures : `socle.tsx` appelle les outils, `register.tsx` branche les crochets.
 
 import { isGardienSession } from './gardien'
-import { wakeTurn } from './lecture'
+import { wakeTurn, type Task } from './lecture'
+import { sessionTitleId } from './parse'
 
 /** Ce qui garde une session ouverte : Maestro, son gardien, ou une session que la personne a épinglée. */
 export type StayRole = 'maestro' | 'gardien' | 'epinglee'
@@ -105,4 +106,15 @@ export function unpinHint(id: string): string {
 /** Le refus de `bind_pr` chez un gardien. */
 export function bindPrRefusal(): string {
   return 'Refusé (#617) : le gardien ne lie aucune PR, l\'app archiverait sa session à la fusion. Détache-toi (mcp__ccd_pr__unbind_pr) avant de fusionner.'
+}
+
+/**
+ * Une session « #N · … » dont la ligne #N est ouverte et porte `lots:` reste ouverte aussi (#774) : elle attend ses
+ * lots suivants entre deux fusions. `tasks` est la lecture de la roadmap ouverte ; une lecture en échec (texte), non.
+ */
+export function pinsLotsTask(title: string, tasks: readonly Pick<Task, 'id' | 'done' | 'lots'>[] | string): boolean {
+  if (typeof tasks === 'string') return false
+  const id = sessionTitleId(title)
+  if (id === undefined) return false
+  return tasks.some(t => t.id === id && !t.done && t.lots !== undefined)
 }

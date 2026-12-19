@@ -208,6 +208,7 @@ import {
   whyKey,
   whyOf,
   listPills,
+  lotPills,
   sortTasks,
   hashLabel,
   keyPart,
@@ -442,6 +443,7 @@ import {
   readCloudPrs,
   readDraft,
   readFicheDocs,
+  readFicheLots,
   readFocusFacts,
   readLinks,
   readLiveVersionAtom,
@@ -996,9 +998,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const stored = (key: string) => storeGet($, key).catch(() => undefined)
     // #387 : toutes les lectures de la fiche partent ensemble. L'une après l'autre, chacune un aller-retour, le
     // dessin d'une close dépassait son temps sur un Mac chargé (« Le dessin attendait encore : la fiche de la tâche »).
-    const [facts, docs, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw] = await Promise.all([
+    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw] = await Promise.all([
       inSession && ownBrand ? readFocusFacts($, ownBrand.data.source, current, ownBrand.data.own.id, now) : undefined,
       readFicheDocs($, ficheSource, current, now),
+      // #774 : les lots écrits dans la fiche, lus seulement pour une tâche qui a `lots:` et une `fiche:`.
+      readFicheLots($, ficheSource, current, now),
       readMockupPage($, ficheSource, current, now),
       readAttachments($, ficheSource, current, now),
       readAttachments($, ficheSource, current, now, 'livrable'),
@@ -2803,10 +2807,50 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
+    // #774 (maquette validée) : les lots de la fiche. La carte « À toi · lot X : … » d'abord (le geste qui attend), puis
+    // « Lots » et son compte, une rangée par lot : la lettre, le nom, « ✓ fait », « en cours » (le premier non coché) ou « à venir ».
+    const lotsSection = (f: NonNullable<typeof ficheLots>) => {
+      const closed = folded('lots')
+      const total = f.lots.length
+      const faits = f.lots.filter(l => l.done).length
+      const cur = f.lots.findIndex(l => !l.done)
+      return (
+        <Box key="lots-section" flexDirection="column" paddingY="xs">
+          {f.toi && (
+            <Box key="lots-toi-wrap" paddingX="sm" paddingY="xs" minWidth={0}>
+              <Box key="lots-toi" flexDirection="row" paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.blockTint}>
+                <Text size="footnote" color={palette.blockOn} wrap="wrap">
+                  <Text size="footnote" weight="semibold" color={palette.blockOn}>{`À toi · lot ${f.toi.letter} :`}</Text>
+                  {` ${f.toi.text}`}
+                </Text>
+              </Box>
+            </Box>
+          )}
+          {sectionHead('lots', 'Lots', `${faits}/${total}`)}
+          {!closed &&
+            f.lots.map((l, i) => {
+              const state = l.done ? { text: '✓ fait', color: palette.ok } : i === cur ? { text: 'en cours', color: palette.live } : { text: 'à venir', color: palette.text3 }
+              return (
+                <Box key={`lot:${l.letter}`} flexDirection="row" alignItems="center" paddingX="sm" minWidth={0} gap={SPACE.row}>
+                  <Box key={`lot-letter:${l.letter}`} flexShrink={0} width={3}>
+                    <Text size="footnote" weight="semibold" color={palette.text2}>{l.letter}</Text>
+                  </Box>
+                  <Box key={`lot-name:${l.letter}`} flexGrow={1} flexShrink={1} minWidth={0}>
+                    <Text size="footnote" wrap="truncate-end" {...(l.done ? { color: palette.text2 } : {})}>{l.name}</Text>
+                  </Box>
+                  <Box key={`lot-state:${l.letter}`} flexShrink={0}>
+                    <Text size="caption" weight={i === cur ? 'semibold' : 'regular'} color={state.color}>{state.text}</Text>
+                  </Box>
+                </Box>
+              )
+            })}
+        </Box>
+      )
+    }
     const bottomBlock = (): RenderElement | null => {
       // En édition (#342), les deux cartes qui portent les champs du pied prennent la place du bloc.
       if (editing) return editFootCards()
-      const sections = [family && familySection(family), layout.cards.includes('details') && detailsSection()].filter((x): x is RenderElement => Boolean(x))
+      const sections = [ficheLots && lotsSection(ficheLots), family && familySection(family), layout.cards.includes('details') && detailsSection()].filter((x): x is RenderElement => Boolean(x))
       if (sections.length === 0) return null
       return (
         <Box key="bottom-block" paddingX={SPACE.indent}>
@@ -4027,6 +4071,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Le responsable quand ce n'est pas moi (#76) : la teinte d'une attente, sans gras, avec la personne
     // (#247, BBR : « remettre de la couleur sur la personne », grise depuis #224).
     owner: { bg: palette.waitTint, fg: palette.waitOn, strong: false },
+    // Les lots (#774, maquette validée) : « Lot C · 3/6 » en bleu, « À toi » en orange.
+    lot: { bg: palette.liveTint, fg: palette.liveOn, strong: true },
+    toi: { bg: palette.blockTint, fg: palette.blockOn, strong: true },
   }
   // La roue d'une tâche en session ; elle tourne dans un Svg interactif, qui porte aussi l'infobulle.
   // Une session ouverte qui ne tourne pas : son tour est fini, elle attend la réponse de Bertrand.
@@ -4094,7 +4141,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : o.tree
         ? [treeDepartment(t, { enabled: settings.axisPill, axisFilter: axis, clesVisibles })].filter((x): x is string => x !== undefined).map(text => ({ text, bg: palette.sel, fg: palette.text2, weight: 600 as const }))
         : keyPills(t, clesVisibles, cles, o.parent).map(p => ({ text: p.text, bg: palette.sel, fg: palette.text2, weight: 600 as const }))
-    const tags: PillSpec[] = [...(feedback ? [{ text: 'Retour', bg: palette.waitTint, fg: palette.waitOn, weight: TEXT.weight.soft }] : []), ...listed.tags.map(rowPillSpec), ...keys]
+    const tags: PillSpec[] = [...(feedback ? [{ text: 'Retour', bg: palette.waitTint, fg: palette.waitOn, weight: TEXT.weight.soft }] : []), ...lotPills(t, me).map(rowPillSpec), ...listed.tags.map(rowPillSpec), ...keys]
     // Comme dans l'arbre (#258, vue de référence), dans toute vue (#259) : un retard se dit seul, « 1 j de retard ».
     const due = mother ? undefined : listed.due !== undefined && t.due !== undefined ? duePill(t.due, today, { short: true }) : listed.due
     return { feedback, keys, tags, due }

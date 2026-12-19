@@ -121,6 +121,18 @@ def est_optim(ligne_brute):
     """La ligne brute porte le champ `optim:oui` (jumelle de `isOptimLine`)."""
     return OPTIM_OUI.search(ligne_brute) is not None
 
+# #774 : la consigne d'une task à lots (champ `lots:<n>/<n>` de la ligne), après le cadre d'optimisation. Même texte
+# que `LOTS_RULE` du panneau.
+REGLE_LOTS = (
+    "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, épingle ta session, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
+)
+LOTS_CHAMP = re.compile(r"\|\s*lots:\d+/\d+\s*(?=[|\]`])")
+
+
+def est_lots(ligne_brute):
+    """La ligne brute porte un champ `lots:<n>/<n>` (jumelle de `isLotsLine`)."""
+    return LOTS_CHAMP.search(ligne_brute) is not None
+
 
 # #537 : le bloc fixe qui ouvre le compte rendu « prête », que Maestro lit sans ouvrir la session. `REGLE_BLOC` est la
 # ligne du brief, mot pour mot celle du panneau (`CLOUD_REPORT_BLOCK_RULE`, hooks/parse.ts). `BLOC` est son gabarit,
@@ -611,6 +623,7 @@ def texte_brief(e):
         REGLE_METHODE,
         "",
         *([REGLE_OPTIM, ""] if est_optim(e["line"]) else []),
+        *([REGLE_LOTS, ""] if est_lots(e["line"]) else []),
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",
         # #745 : la langue et le relais.
