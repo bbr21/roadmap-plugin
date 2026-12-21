@@ -83,6 +83,20 @@ export function withFreshBackground(card: Record<string, unknown>, fallback: str
   return own.length >= FRESH_BACKGROUND_MIN ? card : { ...card, background: fallback }
 }
 
+/**
+ * #809 : le contexte d'une carte neuve de tâche (Mac ou autre) que Claude pose sans contexte assez long : la tâche, sa
+ * place dans la chaîne (`après:`, mère), et le renvoi à sa ligne de roadmap, qui fait foi. Toujours d'au moins
+ * `FRESH_BACKGROUND_MIN` caractères, que l'app exige d'une carte en contexte neuf.
+ */
+export function taskCardBackground(project: string, task: { id: string; label: string; nom?: string; apres?: string; parent?: string; section?: string }): string {
+  // `après:` porte un numéro ou le début d'un libellé : seul un numéro prend son « # ».
+  const ref = (v: string) => (/^#?\d+$/.test(v.trim()) ? `#${v.trim().replace(/^#/, '')}` : `« ${v.trim()} »`)
+  const after = task.apres ? `elle vient après ${ref(task.apres)}` : "elle n'attend aucune autre tâche"
+  const mother = task.parent ? `, mère ${ref(task.parent)}` : ''
+  const text = `Tâche #${task.id} du projet ${project} : ${task.nom ?? task.label}. Place dans la chaîne : ${after}${mother}. Carte lancée depuis la roadmap du plugin roadmap : sa ligne de ROADMAP fait foi.`
+  return text.length >= FRESH_BACKGROUND_MIN ? text : text.padEnd(FRESH_BACKGROUND_MIN, '.')
+}
+
 /** Le contexte d'une carte de mission (#476), le même pour la carte du panneau et celle que pose Claude (#510). */
 export function missionCardBackground(source: Source, id: string): string {
   return `Mission #${id} du projet ${source.name}, lancée en cloud depuis le panneau roadmap (#476) : sans branche ni PR ; Maestro la suit par mission_cloud.py retour puis fin (skill roadmap:maestro, § 2 ter).`

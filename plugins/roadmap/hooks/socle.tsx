@@ -61,8 +61,10 @@ import {
   missionCardBackground,
   dismissCall,
   panelChoiceIn,
+  FRESH_BACKGROUND_MIN,
   proposalIdIn,
   reachableReco,
+  taskCardBackground,
   recoTargetRefusal,
   withFreshBackground,
 } from './depart'
@@ -3578,6 +3580,28 @@ export async function cloudCardOf($: EngineInterface, e: unknown): Promise<{ car
     return prompt === undefined ? undefined : { card: withFreshBackground({ ...card, target: 'cloud', context: 'fresh', prompt }, cloudCardBackground(source, id)), key }
   } catch {
     return undefined
+  }
+}
+
+/**
+ * #809 : une carte en contexte neuf dont le contexte fait moins de 80 caractères est refusée par l'app. Une carte de
+ * tâche (titre `#N · …`) sans contexte assez long reçoit celui de sa ligne (`taskCardBackground`) ; rien à faire si
+ * elle n'est pas en contexte neuf, si son contexte suffit, ou si son titre n'a pas de numéro. Toute erreur : carte inchangée.
+ */
+export async function withTaskFreshBackground($: EngineInterface, card: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (card.context !== 'fresh' || typeof card.title !== 'string') return card
+  if (typeof card.background === 'string' && card.background.trim().length >= FRESH_BACKGROUND_MIN) return card
+  const id = sessionTitleId(card.title)
+  if (id === undefined) return card
+  try {
+    const source = await sourceNow($)
+    if (!source) return card
+    const open = await load($, files(source).open, 'ROADMAP.md')
+    const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
+    const label = card.title.replace(/^#\d+\s*·\s*/, '')
+    return withFreshBackground(card, taskCardBackground(source.name, task ?? { id, label }))
+  } catch {
+    return card
   }
 }
 

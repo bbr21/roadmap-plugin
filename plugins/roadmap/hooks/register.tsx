@@ -259,6 +259,7 @@ import {
   matchSessions,
   missingSearch,
   missionCardOf,
+  withTaskFreshBackground,
   nameMaestro,
   noteBox,
   noteChild,
@@ -1020,7 +1021,9 @@ export const register: Register = (on, options) => {
     // #575 : une carte cloud du modèle porte le modèle et l'effort de sa tâche, sans quoi elle prend ceux de cette session.
     // #575 (cas #579) : en `user_asked`, l'app perd le modèle et l'effort d'une carte cloud ; elle part en proposition.
     // Une mission garde sa voie directe (#510, cas AAFES #644) : ni modèle ajouté ni proposition.
-    const e = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>) as typeof raw) : treed
+    const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>) as typeof raw) : treed
+    // #809 : une carte neuve sans contexte de 80 caractères est refusée par l'app : elle reçoit celui de sa tâche.
+    const e = (mission ? modelled : await withTaskFreshBackground($, modelled as Record<string, unknown>)) as typeof raw
     // #263 : la carte qui se pose ici (pas remontée à Maestro) part seulement si son titre vient de la ligne écrite.
     let titleRefused = false
     const ran = await forwardProposal($, e, next.origin.plugin, async () => {
