@@ -29,6 +29,9 @@ import re
 import sys
 import unicodedata
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numeros  # noqa: E402
+
 
 MISSION = "mission"  # le qui: d'une mission (MISSION_QUI du panneau)
 
@@ -44,21 +47,21 @@ def _champs(brut):
 
 
 def _trouver(lignes, ident):
-    motif = re.compile(r"\| id:%s( |\|)" % re.escape(ident))
+    motif = re.compile(r"\| id:(?:[A-Z]{2,4}-)?%s( |\|)" % re.escape(ident))
     for n, l in enumerate(lignes):
         if l.startswith("- [ ] ") and motif.search(l[l.rfind("`["):] + " "):
             return n
     return -1
 
 
-def _deplacer(texte, ident, aujourdhui, revendiquer):
+def _deplacer(texte, ident, aujourdhui, revendiquer, prefixe=None):
     """Le déplacement commun des prises, comme `takeLine` du panneau : `revendiquer(champs)` rend les champs à poser
     (ou None : la ligne reste telle quelle) ou lève ErreurPrise ; les anciens `qui:` et `lieu:` partent, `ouvert:` et
     `après:-` s'ajoutent s'ils manquent, et la ligne monte au bas de « En cours »."""
     lignes = texte.split("\n")
     at = _trouver(lignes, ident)
     if at < 0:
-        raise ErreurPrise("#%s introuvable dans la roadmap" % ident)
+        raise ErreurPrise("%s introuvable dans la roadmap" % numeros.etiquette(ident, prefixe))
     brut = lignes[at]
     coupe, champs = _champs(brut)
     poses = revendiquer(champs)
@@ -86,7 +89,7 @@ def _deplacer(texte, ident, aujourdhui, revendiquer):
     return "\n".join(lignes), ligne
 
 
-def prendre(texte, ident, branche, aujourdhui):
+def prendre(texte, ident, branche, aujourdhui, prefixe=None):
     """(texte réécrit, ligne prise), comme `takeCloudLine` ; ErreurPrise sinon. Déjà prise en cloud par cette
     branche : rien ne change."""
     def revendiquer(champs):
@@ -94,31 +97,32 @@ def prendre(texte, ident, branche, aujourdhui):
         if tenue:
             if tenue[8:].strip() == branche and "lieu:cloud" in champs:
                 return None
-            raise ErreurPrise("#%s est déjà tenue par %s" % (ident, tenue[8:]))
+            raise ErreurPrise("%s est déjà tenue par %s" % (numeros.etiquette(ident, prefixe), tenue[8:]))
         return ["qui:%s" % branche, "branche:%s" % branche, "lieu:cloud"]
-    return _deplacer(texte, ident, aujourdhui, revendiquer)
+    return _deplacer(texte, ident, aujourdhui, revendiquer, prefixe)
 
 
-def prendre_mission(texte, ident, aujourdhui):
+def prendre_mission(texte, ident, aujourdhui, prefixe=None):
     """(texte réécrit, ligne prise) pour une mission (#476, #510), comme `takeMissionLine` : `qui:mission` et
     `lieu:cloud`, jamais de `branche:` ; une ligne tenue, déjà en mission, close ou absente est refusée."""
     def revendiquer(champs):
         tenue = next((f for f in champs if f.startswith("branche:")), None)
         if tenue:
-            raise ErreurPrise("#%s est déjà tenue par %s" % (ident, tenue[8:]))
+            raise ErreurPrise("%s est déjà tenue par %s" % (numeros.etiquette(ident, prefixe), tenue[8:]))
         if "qui:%s" % MISSION in champs:
-            raise ErreurPrise("#%s est déjà partie en mission" % ident)
+            raise ErreurPrise("%s est déjà partie en mission" % numeros.etiquette(ident, prefixe))
         return ["qui:%s" % MISSION, "lieu:cloud"]
-    return _deplacer(texte, ident, aujourdhui, revendiquer)
+    return _deplacer(texte, ident, aujourdhui, revendiquer, prefixe)
 
 
 def id_de(texte):
     """Le numéro de tâche d'un « 458 », « #458 » ou d'un titre « #458 · … » ou « Revlon #458 · … » ; None sans numéro."""
     t = texte.strip()
-    if re.fullmatch(r"#?\d+", t):
-        return t.lstrip("#")
+    m = re.fullmatch(r"(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)?(\d+)", t)
+    if m:
+        return m.group(1)
     # #643 : un axe facultatif devant « #N · » (sans « # » ni « · », 40 signes au plus), comme `SESSION_PREFIX` du panneau.
-    m = re.match(r"^(?:[^#·\s][^#·\n]{0,39}?\s+)?#(\d+)\s*·", t)
+    m = re.match(r"^(?:[^#·\s][^#·\n]{0,39}?\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\s*·", t)
     return m.group(1) if m else None
 
 
@@ -152,26 +156,29 @@ def main(argv=None):
     if bool(a.mission) == bool(a.branche):
         print("prendre_cloud : une BRANCHE, ou --mission sans branche", file=sys.stderr)
         return 2
+    prefixe = numeros.prefixe_du_projet(a.depot)  # #813 : « RM-458 » dans les textes, `id:458` reste dans la ligne
+    nom = numeros.etiquette(ident, prefixe)
     try:
         rel = chemin_roadmap(a.depot)
         chemin = os.path.join(a.depot, rel)
         with open(chemin, encoding="utf-8") as f:
             texte = f.read()
         jour = datetime.date.today().isoformat()
-        nouveau, ligne = prendre_mission(texte, ident, jour) if a.mission else prendre(texte, ident, a.branche, jour)
+        nouveau, ligne = (prendre_mission(texte, ident, jour, prefixe) if a.mission
+                          else prendre(texte, ident, a.branche, jour, prefixe))
     except ErreurPrise as e:
         print("prendre_cloud : %s" % e, file=sys.stderr)
         return 2
     if nouveau == texte:
-        print("#%s déjà prise en cloud par %s : rien à écrire.\n%s" % (ident, a.branche, ligne))
+        print("%s déjà prise en cloud par %s : rien à écrire.\n%s" % (nom, a.branche, ligne))
         return 0
     with open(chemin, "w", encoding="utf-8") as f:
         f.write(nouveau)
     qui = MISSION if a.mission else a.branche
     slug = MISSION if a.mission else re.sub(r"^feat/", "", a.branche)
-    print("#%s prise pour %s (lieu:cloud) dans %s :\n%s\n\nCommitte ce seul fichier, puis pousse :\n"
-          "git -C %s commit %s -m \"roadmap: take %s (#%s, cloud)\"\ngit -C %s push"
-          % (ident, qui, rel, ligne, a.depot, rel, slug, ident, a.depot))
+    print("%s prise pour %s (lieu:cloud) dans %s :\n%s\n\nCommitte ce seul fichier, puis pousse :\n"
+          "git -C %s commit %s -m \"roadmap: take %s (%s, cloud)\"\ngit -C %s push"
+          % (nom, qui, rel, ligne, a.depot, rel, slug, nom, a.depot))
     return 0
 
 

@@ -85,17 +85,22 @@ def branche_lot(base, lettre):
     return "%s-lot-%s" % (base, lettre.lower())
 
 
-def titre_lot(ident, lettre, nom):
-    return "#%s · lot %s · %s" % (ident, lettre, nom)
+def titre_lot(ident, lettre, nom, prefixe=None):
+    return "%s · lot %s · %s" % (audit.etiquette(ident, prefixe), lettre, nom)
 
 
-def consigne_lot(ident, nom_task, lot, branche):
+def consigne_lot(ident, nom_task, lot, branche, prefixe=None):
     """La consigne du lot `lot` (un élément de `lots_de_fiche`), `branche` étant celle du lot."""
     return REGLE_LOT_PARALLELE % {
         "lettre": lot["lettre"], "nom": lot["nom"],
         "fini": " — fini quand : %s" % lot["fini_quand"] if lot.get("fini_quand") else "",
         "apres": ", ".join(lot.get("apres") or []) or "aucun",
         "branche": branche, "id": ident, "task": nom_task,
+    } if not prefixe else REGLE_LOT_PARALLELE.replace("« #%(id)s", "« %(id)s") % {
+        "lettre": lot["lettre"], "nom": lot["nom"],
+        "fini": " — fini quand : %s" % lot["fini_quand"] if lot.get("fini_quand") else "",
+        "apres": ", ".join(lot.get("apres") or []) or "aucun",
+        "branche": branche, "id": audit.etiquette(ident, prefixe), "task": nom_task,
     }
 
 
@@ -110,7 +115,7 @@ def lire_task(depot, ident):
     with open(chemin, encoding="utf-8") as f:
         for brut in f.read().splitlines():
             ligne = suivi_cloud.lire_ligne(brut)
-            if ligne and ligne["cles"].get("id") == str(ident):
+            if ligne and ligne["cles"].get("id") == (audit.ref_tache(str(ident)) or (None, str(ident)))[1]:
                 break
         else:
             raise ErreurLots("#%s : ligne absente de %s" % (ident, rel))
@@ -165,7 +170,7 @@ def main(argv=None):
                 "id": str(arg.id), "parallele": parallele,
                 "faits": sum(1 for l in lots if l["coche"]), "total": len(lots),
                 "plafond": arg.plafond, "en_cours": en_cours, "branche_task": task["branche_task"],
-                "prets": [{"lettre": l["lettre"], "nom": l["nom"], "titre": titre_lot(arg.id, l["lettre"], l["nom"]),
+                "prets": [{"lettre": l["lettre"], "nom": l["nom"], "titre": titre_lot(arg.id, l["lettre"], l["nom"], audit.prefixe_du_projet(arg.depot)),
                            "branche": branche_lot(task["branche_task"], l["lettre"]), "apres": l["apres"] or []}
                           for l in prets],
                 "erreurs": erreurs,
@@ -180,7 +185,8 @@ def main(argv=None):
             raise ErreurLots("#%s : lot %s déjà coché" % (arg.id, lettre))
         if not en_parallele(lots):
             raise ErreurLots("#%s : task pas en lots parallèles (aucun `après :`)" % arg.id)
-        print(consigne_lot(arg.id, task["nom_task"], lot, branche_lot(task["branche_task"], lettre)))
+        print(consigne_lot(arg.id, task["nom_task"], lot, branche_lot(task["branche_task"], lettre),
+                           audit.prefixe_du_projet(arg.depot)))
         return 0
     except (ErreurLots, suivi_cloud.ErreurDepot) as e:
         print("lots_paralleles : %s" % e, file=sys.stderr)

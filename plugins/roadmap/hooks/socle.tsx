@@ -352,6 +352,7 @@ import {
   bilanReminder,
   idProblems,
   taskKey,
+  taskLabel,
   parseRoadmap,
   partialCloseNote,
   parsePerso,
@@ -1671,7 +1672,7 @@ async function roadmapBlock($: EngineInterface, c: Capture): Promise<string | un
     // #617 : une session épinglée reste ouverte, l'archivage ne lui est pas rappelé.
     if ((await stayRole($)) !== undefined) return undefined
     c.archiveAsked.add(id)
-    return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($))
+    return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($), c.source.prefix)
   }
   const git = c.gitAtTurn === undefined ? undefined : await gitState($)
   const changed = c.wroteThisTurn || (git !== undefined && git !== c.gitAtTurn)
@@ -1954,7 +1955,7 @@ async function partialNote($: EngineInterface, last: string | undefined): Promis
   const open = await load($, files(c.source).open, 'ROADMAP.md')
   const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
   if (!task) return undefined
-  return partialCloseNote({ id, attend: task.attend, me: c.source.me, maestro: await parentIsMaestro($), ...(wakeBox.recap !== undefined ? { recap: wakeBox.recap } : {}), ...(last !== undefined ? { answer: last } : {}) })
+  return partialCloseNote({ id, ...(task.prefix ? { prefix: task.prefix } : {}), attend: task.attend, me: c.source.me, maestro: await parentIsMaestro($), ...(wakeBox.recap !== undefined ? { recap: wakeBox.recap } : {}), ...(last !== undefined ? { answer: last } : {}) })
 }
 
 /**
@@ -1971,7 +1972,7 @@ async function ownLine($: EngineInterface): Promise<OwnLineContext | undefined> 
   const now = await roadmapNow($, c.source)
   const line = ownLineState(id, now.open, now.done)
   if (line.state === 'absent') return undefined
-  return { ...line, id, file: files(c.source).open, maestro: await parentIsMaestro($) }
+  return { ...line, id, file: files(c.source).open, maestro: await parentIsMaestro($), ...(c.source.prefix ? { prefix: c.source.prefix } : {}) }
 }
 
 /**
@@ -2162,7 +2163,7 @@ export async function openLineAsk($: EngineInterface, ask: unknown): Promise<str
   if (typeof ask !== 'string' || !/archiver cette session/i.test(ask)) return undefined
   try {
     const line = await ownLine($)
-    return line?.state === 'open' ? lineOpenRefusal(line.id, line.file, line.maestro) : undefined
+    return line?.state === 'open' ? lineOpenRefusal(line.id, line.file, line.maestro, line.prefix) : undefined
   } catch {
     return undefined
   }
@@ -2183,7 +2184,7 @@ export async function unsentAsk($: EngineInterface, ask: unknown): Promise<strin
     const task = [...parseRoadmap(now.done ?? '', 'ROADMAP-fait.md'), ...parseRoadmap(now.open ?? '', 'ROADMAP.md')].find(t => t.id === id)
     if (task === undefined) return undefined
     const unsent = await unsentDeliverables($, c.source, task)
-    return unsent.length > 0 ? unsentRefusal(id, unsent, 'archive') : undefined
+    return unsent.length > 0 ? unsentRefusal(id, unsent, 'archive', task.prefix) : undefined
   } catch {
     return undefined
   }
@@ -2205,7 +2206,7 @@ function rangementNote(c: Capture | undefined, last: string | undefined, active:
   c.rangeSeen = true
   if (!active || waiting === undefined) return undefined
   c.archiveAsked.add(waiting)
-  return archiveReminder(waiting)
+  return archiveReminder(waiting, undefined, false, c.source.prefix)
 }
 
 /**
@@ -2342,13 +2343,13 @@ export async function testAfterRelease($: EngineInterface, command: string, stdo
   if (typeof open === 'string') return undefined
   const kept = ids.flatMap(id => open.filter(t => t.id === id && !t.done))
   if (kept.length === 0) return undefined
-  if (!pub) return closeLaterReminder(kept.map(t => t.id as string))
+  if (!pub) return closeLaterReminder(kept.map(t => t.id as string), source.prefix)
   const titles = await loadTitles($)
   const rows = (await readListRows($)).rows
   const tasks = kept.map(t => {
     const id = t.id as string
     const origin = originSession(rows, id)
-    return { id, name: t.nom ?? cachedTitle(t, titles) ?? fallbackTitle(t.label), ...(origin ? { origin } : {}) }
+    return { id, name: t.nom ?? cachedTitle(t, titles) ?? fallbackTitle(t.label), ...(origin ? { origin } : {}), ...(t.prefix ? { prefix: t.prefix } : {}) }
   })
   return closeReminder({ version: pub.version, tasks })
 }
@@ -2680,7 +2681,7 @@ async function liveSource($: EngineInterface, source: Source): Promise<Source> {
     const config = `${source.root}/.claude/roadmap.json`
     if (!(await $.fs.exists(config))) return source
     const fresh = parseProjectConfigSafe(await readOr($, config), source.root, { name: source.name, me: source.me })
-    return fresh ? { ...source, cles: fresh.cles, requis: fresh.requis, requisSur: fresh.requisSur } : source
+    return fresh ? { ...source, cles: fresh.cles, requis: fresh.requis, requisSur: fresh.requisSur, ...(fresh.prefix ? { prefix: fresh.prefix } : {}) } : source
   } catch {
     return source
   }
@@ -2699,14 +2700,14 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
   // #591 : les clés et les champs exigés se relisent ici, pas au début du tour : une clé déclarée
   // pendant le tour (ou par une autre session) ne se refuse plus « clé inconnue ».
   const live = await liveSource($, c.source)
-  const ids = idProblems(now.open, now.done)
+  const ids = idProblems(now.open, now.done, live.prefix)
   const notes: string[] = []
   for (const [key, file, done] of [['open', 'ROADMAP.md', false], ['done', 'ROADMAP-fait.md', true]] as const) {
     const after = now[key]
     if (after === undefined || after === c.seen[key]) continue
     const old = new Set((c.seen[key] ?? '').split('\n').map(l => l.replace(/\r$/, '')))
-    const { requis, requiredOn, cles } = projectSettings(live)
-    const problems = [...newProblems(c.seen[key], after, done, { requis, requiredOn, cles, today: todayOf(Date.now()), closed: doneIds(now.done) }), ...ids[key].filter(p => !old.has(p.text))]
+    const { requis, requiredOn, cles, prefix } = projectSettings(live)
+    const problems = [...newProblems(c.seen[key], after, done, { requis, requiredOn, cles, ...(prefix ? { prefix } : {}), today: todayOf(Date.now()), closed: doneIds(now.done) }), ...ids[key].filter(p => !old.has(p.text))]
     if (problems.length > 0) notes.push(problemsText(file, problems))
     if (!done) {
       const added = addedOpenTasks((before ?? c.seen).open, after)
@@ -2726,7 +2727,7 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
     for (const t of parseRoadmap(now.done, 'ROADMAP-fait.md')) {
       if (!t.done || t.id === undefined || before.has(t.id)) continue
       const unsent = await unsentDeliverables($, c.source, t).catch(() => [])
-      if (unsent.length > 0) notes.push(unsentRefusal(t.id, unsent, 'close'))
+      if (unsent.length > 0) notes.push(unsentRefusal(t.id, unsent, 'close', t.prefix))
     }
   }
   c.seen = now
@@ -3100,8 +3101,16 @@ async function withWork($: EngineInterface, source: Source, dir: string): Promis
   return source.mode || source.nature ? source : { ...source, travail: await detectWork($, dir) }
 }
 
+/** Le préfixe de projet (#813) de chaque fichier de roadmap, posé par `files(source)` : `load` le passe à `parseRoadmap`, et le préfixe suit ses tasks. */
+const prefixByPath = new Map<string, string>()
+
 export function files(source: Source): { open: string; done: string } {
-  return { open: `${source.dir}/ROADMAP.md`, done: `${source.dir}/ROADMAP-fait.md` }
+  const out = { open: `${source.dir}/ROADMAP.md`, done: `${source.dir}/ROADMAP-fait.md` }
+  for (const path of [out.open, out.done]) {
+    if (source.prefix) prefixByPath.set(path, source.prefix)
+    else prefixByPath.delete(path)
+  }
+  return out
 }
 
 /**
@@ -3153,7 +3162,7 @@ async function stampOf($: EngineInterface, source: Source): Promise<number> {
 
 async function load($: EngineInterface, path: string, file: string): Promise<Task[] | string> {
   try {
-    return parseRoadmap(await $.fs.read(path), file)
+    return parseRoadmap(await $.fs.read(path), file, prefixByPath.get(path))
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
@@ -3171,7 +3180,7 @@ async function loadParsed($: EngineInterface, path: string, file: string): Promi
   let stamp: string | undefined
   try {
     const st = await statOnce($, path)
-    stamp = `${st.mtimeMs}:${st.size}`
+    stamp = `${st.mtimeMs}:${st.size}:${prefixByPath.get(path) ?? ''}`
   } catch {
     stamp = undefined
   }
@@ -3609,7 +3618,7 @@ export async function withTaskFreshBackground($: EngineInterface, card: Record<s
     if (!source) return card
     const open = await load($, files(source).open, 'ROADMAP.md')
     const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
-    const label = card.title.replace(/^#\d+\s*·\s*/, '')
+    const label = card.title.replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*·\s*/, '')
     return withFreshBackground(card, taskCardBackground(source.name, task ?? { id, label }))
   } catch {
     return card
@@ -3637,7 +3646,7 @@ export async function missionCardOf($: EngineInterface, e: unknown): Promise<{ c
     if (typeof open === 'string') return undefined
     const task = open.find(t => t.id === id && !t.done)
     if (!task || isRoutine(task) || taskWork(source, task) !== 'projet') return undefined
-    const prompt = pending ?? (isMissionPrompt(card.prompt, id) ? card.prompt : missionCardPrompt({ project: source.name, id, label: task.label }))
+    const prompt = pending ?? (isMissionPrompt(card.prompt, id) ? card.prompt : missionCardPrompt({ project: source.name, id, label: task.label, ...(task.prefix ? { prefix: task.prefix } : {}) }))
     const { permission_mode: _, ...rest } = card
     // #510 (cas AAFES #653) : en contexte neuf, l'app exige un contexte de 80 caractères : celui du panneau si Claude n'en a pas donné.
     return { card: withFreshBackground({ ...rest, title: clientTitle(card.title, task, 'projet'), target: 'cloud', context: 'fresh', prompt }, missionCardBackground(source, id)), source, id }
@@ -3656,18 +3665,18 @@ export async function takeMissionOnCard($: EngineInterface, m: { source: Source;
     const error = await takeMissionNow($, m.source, m.id)
     if (error === undefined) await markMissionDeparture($, m.source, m.id)
     await setView($, () => ({ launchNote: error === undefined ? 'Mission lancée : la ligne est prise (qui:mission).' : `Mission lancée, mais la ligne n'est pas prise : ${error}` }))
-    return missionTakenText(m.id, error, true)
+    return missionTakenText(m.id, error, true, m.source.prefix)
   }
   await rememberMissionStart($, m.source, m.id)
   await setView($, () => ({ launchNote: MISSION_PROPOSED }))
-  return missionTakenText(m.id)
+  return missionTakenText(m.id, undefined, false, m.source.prefix)
 }
 
 /** La prise d'une mission à son départ (#510) : `qui:mission | lieu:cloud` ; déjà prise, rien à refaire. Rend l'erreur, sinon rien. */
 async function takeMissionNow($: EngineInterface, source: Source, id: string): Promise<string | undefined> {
   const { open } = files(source)
-  const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (#${id}, cloud)`, async () => {
-    const again = takeMissionLine(await $.fs.read(open), id, todayOf(await $.clock.now()))
+  const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (${taskLabel(id, source.prefix)}, cloud)`, async () => {
+    const again = takeMissionLine(await $.fs.read(open), id, todayOf(await $.clock.now()), source.prefix)
     // Maestro l'a déjà prise : rien à refaire.
     return 'error' in again ? (/déjà partie en mission/.test(again.error) ? ({} as Record<string, string>) : again) : { 'ROADMAP.md': again.text }
   }).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
@@ -3797,7 +3806,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
     const title = card.title.replace(/ · (?:cloud|local|Mac)$/, '')
     // #479 : le lieu choisi dans le panneau, que dit le brief du ▶ passé par Claude, l'emporte sur la reco.
     const chosen = panelChoiceIn(card.prompt)
-    return recoTargetRefusal({ id, cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
+    return recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
   } catch {
     return undefined
   }
@@ -4207,7 +4216,7 @@ export async function receiveFindings($: EngineInterface, full: boolean): Promis
     if (rest.length !== kept.length) await storeSet($, FINDINGS_KEY, rest)
     mine = rest.filter(k => k.lot === id)
   }
-  const d = findingsDelta(mine, ledger.open, await read($, findingsGivenAtom), full)
+  const d = findingsDelta(mine, ledger.open, await read($, findingsGivenAtom), full, source?.prefix)
   await update($, findingsGivenAtom, () => d.next)
   return d.text
 }
@@ -4294,6 +4303,7 @@ export async function sendCrossProject($: EngineInterface, answer: unknown): Pro
       projet: current?.nom ?? source?.name ?? 'inconnu',
       cle: current ? projectKey(current.dossier) : (currentKey ?? 'inconnu'),
       ...(tache !== undefined ? { tache } : {}),
+      ...(tache !== undefined && source?.prefix ? { prefixe: source.prefix } : {}),
       ...(own.id ? { session: own.id } : {}),
       ...(own.title !== '' ? { titre: own.title } : {}),
     }
@@ -5486,9 +5496,9 @@ export function setPaneCache(v: typeof paneCache): typeof paneCache {
   return (paneCache = v)
 }
 
-function parsePending(text: string, file: string): Task[] | string {
+function parsePending(text: string, file: string, prefix?: string): Task[] | string {
   try {
-    return parseRoadmap(text, file)
+    return parseRoadmap(text, file, prefix)
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
   }
@@ -5529,8 +5539,8 @@ export async function paneData($: EngineInterface, source: Source, version: stri
   // #520 : un fichier dont la date et la taille n'ont pas bougé ne se relit pas (`loadParsed`), quand seuls un titre ou le thème changent.
   const [palette, open, done, titles, live, ignored, bilan] = await Promise.all([
     paletteOf($),
-    pending?.open !== undefined ? parsePending(pending.open, 'ROADMAP.md') : loadParsed($, paths.open, 'ROADMAP.md'),
-    pending?.done !== undefined ? parsePending(pending.done, 'ROADMAP-fait.md') : loadParsed($, paths.done, 'ROADMAP-fait.md'),
+    pending?.open !== undefined ? parsePending(pending.open, 'ROADMAP.md', source.prefix) : loadParsed($, paths.open, 'ROADMAP.md'),
+    pending?.done !== undefined ? parsePending(pending.done, 'ROADMAP-fait.md', source.prefix) : loadParsed($, paths.done, 'ROADMAP-fait.md'),
     loadTitles($),
     loadLive($),
     loadIgnored($).catch(() => ({}) as Record<string, string[]>),
@@ -6579,8 +6589,8 @@ async function releaseCloudTake($: EngineInterface, own: Source | undefined, roo
   const source = sources.find(s => (s.root ?? s.dir) === root)
   if (!source) throw new Error('la roadmap de ce projet ne se lit pas d\'ici.')
   let branch: string | undefined
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release #${id} (cloud, retirée du Centre de contrôle)`, async () => {
-    const out = releaseCloudLine(await $.fs.read(files(source).open), id)
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release ${taskLabel(id, source.prefix)} (cloud, retirée du Centre de contrôle)`, async () => {
+    const out = releaseCloudLine(await $.fs.read(files(source).open), id, source.prefix)
     // pas prise en cloud, ou introuvable : rien à écrire, la ligne n'était rattachée que par sa PR
     if ('error' in out) return {}
     branch = out.branch
@@ -7610,7 +7620,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
   const id = task.id!
   const { open } = files(source)
   const branch = mission ? MISSION_QUI : cloudBranchOf(task)
-  const take = (text: string, today: string) => (mission ? takeMissionLine(text, id, today) : takeCloudLine(text, id, branch, today))
+  const take = (text: string, today: string) => (mission ? takeMissionLine(text, id, today, source.prefix) : takeCloudLine(text, id, branch, today, source.prefix))
   let card: Record<string, unknown> = {}
   let launch: { modelId?: string; effort?: string } = {}
   return {
@@ -7637,7 +7647,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
           context: 'fresh',
           target: 'cloud',
           title,
-          prompt: missionCardPrompt({ project: source.name, id, label: task.label }),
+          prompt: missionCardPrompt({ project: source.name, id, label: task.label, ...(task.prefix ? { prefix: task.prefix } : {}) }),
           background: missionCardBackground(source, id),
         }
         return { card, optional: [] }
@@ -7655,7 +7665,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       const root = source.root ?? source.dir
       const rel = open.startsWith(`${root}/`) ? open.slice(root.length + 1) : 'ROADMAP.md'
       const plan = task.spec ? await readOr($, `${root}/${task.spec.replace(/\/+$/, '')}/plan.md`) : undefined
-      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs })
+      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs })
       card = {
         tool: START_SESSION_TOOL,
         initiation: 'own_initiative',
@@ -7680,14 +7690,14 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       const background = String(card.background ?? '')
       if (mission) {
         pendingMissions.set(pendingKey(source, id), prompt)
-        queueSubmit($, missionAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, prompt, background }))
+        queueSubmit($, missionAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, ...(task.prefix ? { prefix: task.prefix } : {}), prompt, background }))
         await setView($, () => ({ launchNote: missionViaClaudeNote(refusals.length > 0) }))
         return
       }
       // Le brief imposé mot pour mot, avec la cible choisie (la reco ne la retient pas, #479).
       const asked = withTargetNote(prompt, 'cloud', recoOf(source, task))
       pendingClouds.set(pendingKey(source, id), asked)
-      queueSubmit($, cloudAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, branch, prompt: asked, background, ...launch }))
+      queueSubmit($, cloudAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, ...(task.prefix ? { prefix: task.prefix } : {}), branch, prompt: asked, background, ...launch }))
       await setView($, () => ({ launchNote: cloudViaClaudeNote() }))
     },
     // #510 (C4) : la carte posée ne prend rien ; la ligne se prend au départ de la session : sa branche poussée (#474)
@@ -7788,11 +7798,11 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
 async function takeWatchedLine($: EngineInterface, source: Source, w: CloudWatch): Promise<boolean> {
   const { open } = files(source)
   if (lineVerdict(await $.fs.read(open), w.id, w.branch) !== 'take') return true
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take ${w.branch.replace(/^feat\//, '')} (#${w.id}, cloud)`, async () => {
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take ${w.branch.replace(/^feat\//, '')} (${taskLabel(w.id, source.prefix)}, cloud)`, async () => {
     // Relue après le pull : Maestro, ou un autre panneau, est peut-être passé entre-temps.
     const text = await $.fs.read(open)
     if (lineVerdict(text, w.id, w.branch) !== 'take') return {}
-    const again = takeCloudLine(text, w.id, w.branch, todayOf(await $.clock.now()))
+    const again = takeCloudLine(text, w.id, w.branch, todayOf(await $.clock.now()), source.prefix)
     return 'error' in again ? again : { 'ROADMAP.md': again.text }
   })
   return !('error' in wrote)
@@ -8357,7 +8367,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
         try {
-          await runGh($, ['api', '-X', 'POST', `repos/${m.repo ?? repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id)}`])
+          await runGh($, ['api', '-X', 'POST', `repos/${m.repo ?? repo}/issues/${m.pr}/comments`, '-f', `body=${cadrageReminder(m.id, m.prefix)}`])
         } catch {
           // un rappel raté : la minute suivante réessaie
         }
@@ -8467,7 +8477,7 @@ async function checkHoldResume($: EngineInterface): Promise<void> {
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return
     const prises = livePrises(all, openTaskIds(tasks))
-    const due = resumeDue(prises, role, now, resumeTold)
+    const due = resumeDue(prises, role, now, resumeTold, source.prefix)
     if (due.length === 0) return
     for (const d of due) resumeTold.add(d.key)
     const gardienOpen = await gardienOpenFor($, role)
@@ -9205,7 +9215,7 @@ export async function archiveText($: EngineInterface): Promise<string> {
   // #558 : une session cloud close garde la main tant que le registre n'a pas la trace du relevé de sa PR.
   const traces = ledgerTraces(ledgerText)
   const cloud = cloudArchiveSessions(tasks, now).map(s => {
-    const id = sessionTitleId(s.title) ?? /^#(\d+)/.exec(s.title)?.[1]
+    const id = sessionTitleId(s.title) ?? /^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)/.exec(s.title)?.[1]
     const task = id !== undefined ? tasks.find(t => t.id === id) : undefined
     return task?.done ? { ...s, traced: traces.has(id as string) } : s
   })
@@ -9559,7 +9569,7 @@ export async function archiveSelf($: EngineInterface, source: Source, task: { id
   } catch {
     return await note('Roadmap illisible : archivage suspendu.')
   }
-  const refusal = selfArchiveRefusal(task.id ?? '?', state)
+  const refusal = selfArchiveRefusal(task.id ?? '?', state, task.prefix)
   if (refusal !== undefined) return await note(refusal)
   await archiveSession($, `session:${own.id}`, { sessionId: own.id, startedAt: Date.now(), title: own.title ?? task.id ?? '' })
 }
@@ -10375,7 +10385,9 @@ async function cloudHidden($: EngineInterface, now: number): Promise<Set<string>
 export async function cloudTasksOf($: EngineInterface, source: Source, tasks: readonly Task[], short: (t: Task) => string, now: number): Promise<BrandTask[]> {
   const missions = await missionTasksOf($, source, tasks, short, now)
   const cloud = await prCloudTasksOf($, source, tasks, short, now)
-  return missions.length === 0 ? cloud : [...cloud.filter(c => !missions.some(m => m.id === c.id)), ...missions]
+  const rows = missions.length === 0 ? cloud : [...cloud.filter(c => !missions.some(m => m.id === c.id)), ...missions]
+  // #813 : le préfixe du projet suit ses lignes cloud.
+  return source.prefix ? rows.map(r => ({ ...r, prefix: source.prefix as string })) : rows
 }
 
 /**
@@ -10480,7 +10492,7 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const root = source.root ?? source.dir
     // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
     const prises = await loadPrises($, root)
-    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
+    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
   } catch {
     return undefined
   }
@@ -10724,10 +10736,10 @@ async function closeTask(
     )
     if (out.exitCode !== 0) return { error: `cowork.py a refusé, rien n'a été écrit : ${lastLine(out.stderr || out.stdout)}` }
     // Le numéro sur la ligne close qu'imprime cowork.py, pas dans les avertissements qui la précèdent.
-    const id = /- \[x\][^\n]*\bid:(\d+)/.exec(out.stdout)?.[1] ?? task.id
+    const id = /- \[x\][^\n]*\bid:(?:[A-Z]{2,4}-)?(\d+)/.exec(out.stdout)?.[1] ?? task.id
     // cowork.py ne connaît pas `tous:` (#99) : il ferme la récurrente, et le panneau le dit.
     if (task.tous !== undefined && !abandon) return { id, note: 'récurrence non reconduite par cowork.py' }
-    return alone ? { id, note: `thème #${alone} à cocher : cowork.py ne le ferme pas` } : { id }
+    return alone ? { id, note: `thème ${taskLabel(alone, source.prefix)} à cocher : cowork.py ne le ferme pas` } : { id }
   }
   const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
   if (!isInsideRelative(config.log)) return { error: `Le journal des bilans « ${config.log} » sort du dossier de la roadmap : rien n'a été écrit.` }
@@ -10758,7 +10770,7 @@ async function closeTask(
   const out = closeWithParentInTexts(await $.fs.read(open), doneText, task, moment, kind, reason, projectSettings(source).cles)
   if ('error' in out) return out
   const closedParent = out.parent !== undefined && out.parent.next === undefined ? out.parent.id : undefined
-  const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `thème #${out.parent.id} reconduit au ${shortDate(out.parent.next)}` : `thème #${out.parent.id} fait aussi`
+  const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `thème ${taskLabel(out.parent.id, source.prefix)} reconduit au ${shortDate(out.parent.next)}` : `thème ${taskLabel(out.parent.id, source.prefix)} fait aussi`
   // Les faites d'abord : une ligne perdue entre les deux écritures ne se retrouve pas.
   await $.fs.write(done, out.done)
   await $.fs.write(open, out.open)
@@ -10770,7 +10782,7 @@ async function closeTask(
   const done1 = (id: string, note?: string) => ({ id, ...(note ? { note } : {}) })
   if (!inGit) return done1(out.id, parentNote)
   if (written.length > 2) await git('add', '--', config.log)
-  const commit = await git('commit', '-q', '-m', `roadmap: ${abandon ? 'abandon' : 'done'} #${out.id}${out.parent ? `, #${out.parent.id}` : ''}`, '--', ...written)
+  const commit = await git('commit', '-q', '-m', `roadmap: ${abandon ? 'abandon' : 'done'} ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent.id, source.prefix)}` : ''}`, '--', ...written)
   if (commit.exitCode !== 0) return { id: out.id, note: `${closed}, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream) return done1(out.id, parentNote)
   if ((await git('push', '-q')).exitCode === 0) return done1(out.id, parentNote)
@@ -10803,7 +10815,7 @@ export async function launchRoutine($: EngineInterface, source: Source, task: Ta
   await update($, retryAtom, v => v + 1)
   const next = task.due !== undefined && task.tous !== undefined ? nextDue(task.due, task.tous, today) : undefined
   try {
-    $.ui.toast(`${task.id ? `#${task.id}` : 'Routine'} lancée · cochée${next ? `, revient le ${next}` : ''}${out.note ? ` : ${out.note}` : ''}`)
+    $.ui.toast(`${task.id ? taskLabel(task.id, source.prefix) : 'Routine'} lancée · cochée${next ? `, revient le ${next}` : ''}${out.note ? ` : ${out.note}` : ''}`)
   } catch {
     // pas de toast sur cette surface : la carte suit
   }
@@ -10849,7 +10861,7 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
     await setView($, () => ({ cancelAsk: '', cancelNote: out.note ?? '', ...(settled ? {} : { selected: out.id ? `id:${out.id}` : '' }) }))
     await update($, retryAtom, v => v + 1)
     try {
-      $.ui.toast(`${out.id ? `#${out.id} ` : 'Task '}${kind === 'abandon' ? 'annulée' : 'faite'}${out.note ? ` : ${out.note}` : ''}`)
+      $.ui.toast(`${out.id ? `${taskLabel(out.id, source.prefix)} ` : 'Task '}${kind === 'abandon' ? 'annulée' : 'faite'}${out.note ? ` : ${out.note}` : ''}`)
     } catch {
       // pas de toast sur cette surface : le détail le montre
     }
@@ -10867,7 +10879,7 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
 async function reopenTask($: EngineInterface, source: Source, task: Task): Promise<{ id?: string; note?: string } | { error: string }> {
   await afterBackgroundWrites()
   if (await coworkPyFor($, source)) {
-    return { error: `cowork.py ne sait pas rouvrir une task : demande-le à Claude (« rouvre #${task.id ?? ''} »). Rien n'a été écrit.` }
+    return { error: `cowork.py ne sait pas rouvrir une task : demande-le à Claude (« rouvre ${task.id ? taskLabel(task.id, source.prefix) : '#'} »). Rien n'a été écrit.` }
   }
   const day = (task.fait ?? '').slice(0, 10)
   const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
@@ -10903,11 +10915,11 @@ async function reopenTask($: EngineInterface, source: Source, task: Task): Promi
     const after = [out.id, ...(out.parent ? [out.parent] : [])].reduce((text, id) => dropBilanCsv(text, id, day), before)
     if (after !== before) await $.fs.write(log, after)
   }
-  const note = out.parent ? `son thème #${out.parent} rouvert aussi` : undefined
+  const note = out.parent ? `son thème ${taskLabel(out.parent, source.prefix)} rouvert aussi` : undefined
   const result = { id: out.id, ...(note ? { note } : {}) }
   if (!inGit) return result
   await git('add', '--', config.log)
-  const commit = await git('commit', '-q', '-m', `roadmap: reopen #${out.id}${out.parent ? `, #${out.parent}` : ''}`, '--', ...written)
+  const commit = await git('commit', '-q', '-m', `roadmap: reopen ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent, source.prefix)}` : ''}`, '--', ...written)
   if (commit.exitCode !== 0) return { id: out.id, note: `rouverte, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return result
   const rebase = await git('pull', '--rebase', '-q')
@@ -10941,8 +10953,9 @@ async function checkByClaude($: EngineInterface, source: Source, task: Task, act
 }
 
 /** Ce qu'a donné une case de l'arbre, en toast ; l'arbre se relit. */
-async function afterCheck($: EngineInterface, out: { id?: string; note?: string } | { error: string }, said: string): Promise<void> {
-  const text = 'error' in out ? out.error : `${out.id ? `#${out.id} ` : ''}${said}${out.note ? ` : ${out.note}` : ''}`
+async function afterCheck($: EngineInterface, out: { id?: string; note?: string } | { error: string }, said: string, prefix?: string): Promise<void> {
+  // `id` peut dire « 3 tasks » (la vérification en lot) : seul un numéro seul prend le préfixe.
+  const text = 'error' in out ? out.error : `${out.id ? `${/^\d+$/.test(out.id) ? taskLabel(out.id, prefix) : `#${out.id}`} ` : ''}${said}${out.note ? ` : ${out.note}` : ''}`
   await update($, retryAtom, v => v + 1)
   try {
     $.ui.toast(text)
@@ -11263,7 +11276,7 @@ export async function caseClick($: EngineInterface, source: Source, task: Task, 
     const [step] = batchPlan(await batchTasks($, source), [taskKey(task)], { status: 'open' })
     if (step === undefined) return void (await afterCheck($, { error: 'a quitté la roadmap' }, ''))
     const whys = await runBatchStep($, source, step, await $.clock.now())
-    await afterCheck($, whys.length > 0 ? { error: `${task.id ? `#${task.id} ` : ''}${whys.join(' ; ')}` } : { id: task.id }, 'rouverte')
+    await afterCheck($, whys.length > 0 ? { error: `${task.id ? `${taskLabel(task.id, source.prefix)} ` : ''}${whys.join(' ; ')}` } : { id: task.id }, 'rouverte', source.prefix)
   } finally {
     batching = false
     checking = false
@@ -11325,7 +11338,7 @@ async function closeFamily($: EngineInterface, source: Source, mother: Task): Pr
     const head = await fresh(mother.id)
     if (head !== undefined) out = await closeTask($, source, head, 'done', '').catch((err: unknown) => ({ error: `Clôture impossible : ${err instanceof Error ? err.message : String(err)}` }))
     if ('error' in out) return void (await afterCheck($, out, ''))
-    await afterCheck($, { id: mother.id }, `faite, avec ses ${kids.length} étape${kids.length > 1 ? 's' : ''} ouverte${kids.length > 1 ? 's' : ''}`)
+    await afterCheck($, { id: mother.id }, `faite, avec ses ${kids.length} étape${kids.length > 1 ? 's' : ''} ouverte${kids.length > 1 ? 's' : ''}`, source.prefix)
   } finally {
     checking = false
   }
@@ -11490,7 +11503,7 @@ async function saveEdit(
   if (!out.changed) return done
   await $.fs.write(open, out.open)
   if (!inGit) return done
-  const commit = await git('commit', '-q', '-m', `roadmap: edit ${task.id ? `#${task.id}` : clip(task.label, 40)}`, '--', 'ROADMAP.md')
+  const commit = await git('commit', '-q', '-m', `roadmap: edit ${task.id ? taskLabel(task.id, source.prefix) : clip(task.label, 40)}`, '--', 'ROADMAP.md')
   if (commit.exitCode !== 0) return { ...done, note: `Enregistrée, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return done
   // Un autre clone a avancé : on se remet dessus, puis un seul nouvel essai.
@@ -11577,7 +11590,7 @@ function sayToast($: EngineInterface, text: string): void {
 export async function setVerified($: EngineInterface, source: Source, ids: readonly string[], on: boolean): Promise<void> {
   await afterBackgroundWrites()
   const today = todayOf(await $.clock.now())
-  const list = ids.map(id => `#${id}`).join(', ')
+  const list = ids.map(id => taskLabel(id, source.prefix)).join(', ')
   const out = await writeRoadmapFiles($, source, ['ROADMAP-fait.md'], `roadmap: ${on ? 'verify' : 'unverify'} ${list}`, async () => {
     const text = await readOr($, files(source).done)
     if (text === undefined) return { error: "ROADMAP-fait.md est introuvable : rien n'a été écrit." }
@@ -11591,7 +11604,7 @@ export async function setVerified($: EngineInterface, source: Source, ids: reado
     knownSource = undefined
     await setView($, v => ({ verifyPick: (v.verifyPick ?? []).filter(id => !ids.includes(id)) }))
   }
-  await afterCheck($, 'error' in out ? out : { note: out.note ?? '', id: ids.length === 1 ? ids[0] as string : `${ids.length} tasks` }, on ? 'vérifiée' : 'repassée non vérifiée')
+  await afterCheck($, 'error' in out ? out : { note: out.note ?? '', id: ids.length === 1 ? ids[0] as string : `${ids.length} tasks` }, on ? 'vérifiée' : 'repassée non vérifiée', source.prefix)
 }
 
 /**
@@ -11711,7 +11724,7 @@ export async function rollDayStepsOnStart($: EngineInterface, source: Source): P
   if (first.moves.length === 0) return
   const cowork = await coworkPyFor($, source)
   // Aucun script du projet ne se lance seul au démarrage : cowork.py et `ecriture` passent par Claude.
-  const route = rollRoute({ ecriture: source.ecriture, cowork, moves: first.moves })
+  const route = rollRoute({ ecriture: source.ecriture, cowork, moves: first.moves, ...(source.prefix ? { prefix: source.prefix } : {}) })
   if (route === undefined) return
   if (route.via === 'claude') return queueSubmit($, route.text)
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
@@ -11731,7 +11744,7 @@ export async function rollDayStepsOnStart($: EngineInterface, source: Source): P
   await $.fs.write(open, out.open)
   await update($, retryAtom, v => v + 1)
   if (!inGit) return
-  const ids = out.moves.map(m => (m.id ? `#${m.id}` : clip(m.label, 30))).join(', ')
+  const ids = out.moves.map(m => (m.id ? taskLabel(m.id, source.prefix) : clip(m.label, 30))).join(', ')
   if ((await git('commit', '-q', '-m', `roadmap: report des étapes de journée ${ids}`, '--', 'ROADMAP.md')).exitCode !== 0) return
   if (!upstream || (await git('push', '-q')).exitCode === 0) return
   // Un autre clone a avancé : on se remet dessus, puis un seul nouvel essai.
@@ -11774,7 +11787,7 @@ export async function confirmField($: EngineInterface, source: Source, task: Tas
         await setView($, () => ({ editOpen: '', editSaved: spec.field, editNote: note, editField: '', ...(out.id ? { selected: `id:${out.id}` } : {}) }))
       }
       await update($, retryAtom, v => v + 1)
-      sayToast($, out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
+      sayToast($, out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `${taskLabel(out.id, source.prefix)} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
     }
     const caught = (err: unknown) => ({ error: `Enregistrement impossible : ${err instanceof Error ? err.message : String(err)}` })
     if (!first || !first.changed || route.via === 'claude') {
@@ -11818,7 +11831,7 @@ export async function togglePriority($: EngineInterface, source: Source, task: T
     }))
     if (!('error' in out)) await update($, retryAtom, v => v + 1)
     try {
-      $.ui.toast('error' in out ? out.error : out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `#${out.id} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
+      $.ui.toast('error' in out ? out.error : out.asked ? `Demandé à Claude : ${out.asked}` : `${out.id ? `${taskLabel(out.id, source.prefix)} ` : 'Task '}enregistrée${out.note ? ` : ${out.note}` : ''}`)
     } catch {
       // pas de toast sur cette surface : la ligne redessinée le montre
     }
@@ -12575,6 +12588,7 @@ async function maestroTasksOf(
   return maestroBrandTasks(
     found.map(({ task: t, sessionId: sid }) => ({
       id: t.id as string,
+      ...(t.prefix ? { prefix: t.prefix } : {}),
       // #263 : le nom du titre de sa session, celui de la liste latérale de l'app.
       label: sessionName(rowTitle(sid) ?? '') ?? short(t),
       running: runningBySession.get(sid) ?? false,
@@ -12636,6 +12650,7 @@ export async function projectBandOthers($: EngineInterface, data: NonNullable<Aw
     const isMerged = runningBySession.get(sid) === false && status?.question === undefined && merged.has(t.id as string)
     return {
       id: t.id as string,
+      ...(t.prefix ? { prefix: t.prefix } : {}),
       label: sessionName(rowTitle(sid) ?? '') ?? data.short(t),
       state: isMerged ? 'live' : runningBySession.get(sid) === false ? stoppedState({ asking: status?.question !== undefined, ahead: aheadBySession.get(sid)?.ahead, status }) : 'live',
       ...(isMerged ? { merged: true as const } : {}),
@@ -12908,6 +12923,7 @@ export function brandTree(
           {stepsCard($, e, palette, {
             key: `steps-card:${keyPart(t.id)}`,
             id: t.id,
+            ...(t.prefix ? { prefix: t.prefix } : {}),
             status,
             now: steps.now,
             top: 2,
@@ -12935,7 +12951,7 @@ export function brandTree(
               {strut(row)}
               <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                  <Text size="footnote" tabular color={palette.text2}>{`#${t.id}`}</Text>
+                  <Text size="footnote" tabular color={palette.text2}>{taskLabel(t.id, t.prefix)}</Text>
                   <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     {laneName(t)}
                   </Box>
@@ -12998,7 +13014,7 @@ export function brandTree(
   const titleSize = variant === 'header' ? 'heading' : 'title'
   const plainTitle = (
     <Box flexDirection="row" gap={SPACE.row}>
-      {numbered && <Text size={titleSize} weight="semibold" color={accent}>{`#${brand.id}`}</Text>}
+      {numbered && <Text size={titleSize} weight="semibold" color={accent}>{taskLabel(brand.id, brand.prefix)}</Text>}
       <Box flexShrink={1} minWidth={0}>
         {slots?.title ?? <Text size={titleSize} weight="semibold" wrap="wrap" hover={onTitle?.hit ? { underline: true } : undefined}>{brand.label}</Text>}
       </Box>
@@ -13017,7 +13033,7 @@ export function brandTree(
     // Un bouton de l'app ne tient que du texte : le numéro et le titre, deux Text dedans.
     <Box key={`title:${onTitle.key}`} flexDirection="row" flexShrink={1} minWidth={0}>
       <Button key={onTitle.key} plain hover={{ underline: true }} onPress={onTitle.press}>
-        {numbered && <Text size={titleSize} weight="semibold" color={accent}>{`#${brand.id} `}</Text>}
+        {numbered && <Text size={titleSize} weight="semibold" color={accent}>{`${taskLabel(brand.id, brand.prefix)} `}</Text>}
         <Text size={titleSize} weight="semibold" wrap="wrap">{brand.label}</Text>
       </Button>
     </Box>
@@ -13383,7 +13399,7 @@ export function maestroBandTree(
   const bandPlaces: { where: 'cloud' | 'mac'; n: number }[] =
     bandCloud > 0 && bandMac > 0 ? [{ where: 'cloud', n: bandCloud }, { where: 'mac', n: bandMac }] : bandCloud > 0 ? [{ where: 'cloud', n: 0 }] : bandMac > 0 ? [{ where: 'mac', n: 0 }] : []
   // #468 : les colonnes de la grille, à la largeur du plus long texte montré ; ce qui part quand la place manque.
-  const bandNumberCells = Math.max(0, ...band.tasks.map(t => `#${t.id}`.length))
+  const bandNumberCells = Math.max(0, ...band.tasks.map(t => taskLabel(t.id, t.prefix).length))
   // Pour le calcul de place seulement : les colonnes se dessinent en px (#636).
   const bandWordCells = pxCells(wordPx)
   const bandDetailCells = pxCells(detailPx)
@@ -13544,7 +13560,7 @@ export function maestroBandTree(
               {placeMark(t.cloud !== undefined, `band-place:${keyPart(t.id)}`)}
               {/* Le numéro à sa largeur, à un écart du titre (#211) ; barré avec le titre quand la tâche est close. */}
               <Box flexShrink={0} {...(Svg ? { width: bandNumberCells } : {})} flexDirection="row" justifyContent="flex-end">
-                <Text size="caption" tabular color={done ? palette.finishedOn : palette.text3} {...(done ? { strikethrough: true } : {})}>{`#${t.id}`}</Text>
+                <Text size="caption" tabular color={done ? palette.finishedOn : palette.text3} {...(done ? { strikethrough: true } : {})}>{taskLabel(t.id, t.prefix)}</Text>
               </Box>
               {/* #468 : le titre seul grandit ; en très étroit, il part avant la durée, sa place reste. */}
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -14169,14 +14185,14 @@ function stepsCard(
   $: EngineInterface,
   e: RenderInput<'Pane'> | RenderInput<'UserMessage'>,
   palette: Palette,
-  card: { key: string; id?: string; status: ChildStatus; now: number; top?: number; pinned?: boolean; closed?: boolean; actions?: RenderElement },
+  card: { key: string; id?: string; prefix?: string; status: ChildStatus; now: number; top?: number; pinned?: boolean; closed?: boolean; actions?: RenderElement },
 ): RenderElement | null {
   const view = stepsView(card.status.steps, { now: card.now, at: card.status.at, closed: card.closed === true })
   if (!view) return null
   const { Box, Text } = $.ui.resolve(e)
   const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
   if (!Svg && !card.pinned) return null
-  const head = `${card.id ? `#${card.id} · ` : ''}${view.current ? `étape ${view.count}` : view.count} · ${view.age}`
+  const head = `${card.id ? `${taskLabel(card.id, card.prefix)} · ` : ''}${view.current ? `étape ${view.count}` : view.count} · ${view.age}`
   const question = card.status.question?.text
   return (
     // Sans clé : la Box à clé qui la porte (la voie) est la portée du survol.

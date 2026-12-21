@@ -6,7 +6,7 @@
 import type { EngineInterface, RenderElement } from 'claude-code'
 
 import { checkIcon, cloudIcon, laptopIcon, mixOver } from './icons'
-import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, roadmapAxes, shortAttend, type Bilan, type Sessions, type Task } from './parse'
+import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, roadmapAxes, shortAttend, taskLabel, type Bilan, type Sessions, type Task } from './parse'
 import { SIZE, SPACE, type Palette } from './tokens'
 
 /** La sorte d'une ligne : une tâche neuve, mise à jour, faite ou annulée. */
@@ -18,8 +18,8 @@ export type WrittenLine = { id: string; kind: WrittenKind; change: string; label
 /** Un morceau du message : du texte à garder tel quel, ou une pile de lignes à dessiner en cartes. */
 export type MessagePart = { kind: 'text'; text: string } | { kind: 'cards'; lines: WrittenLine[] }
 
-const LINE = /^- Roadmap : #(\S+) (.+)$/
-const NEW_SUFFIX = /\s+\((?:sous #(\d+))?(?:,\s*)?(?:due (\d{2}\/\d{2}))?\)$/
+const LINE = /^- Roadmap : (?:#|(?=[A-Z]{2,4}-\d))(?:[A-Z]{2,4}-)?(\S+) (.+)$/
+const NEW_SUFFIX = /\s+\((?:sous (?:#|(?=[A-Z]{2,4}-\d))(?:[A-Z]{2,4}-)?(\d+))?(?:,\s*)?(?:due (\d{2}\/\d{2}))?\)$/
 
 /** « - Roadmap : #375 ajoutée — Afficher le compteur (sous #367, due 12/11) » lue ; `undefined` pour toute autre ligne. */
 export function writtenLine(line: string): WrittenLine | undefined {
@@ -129,7 +129,7 @@ function dueOf(due: string, today: string): WrittenDue {
 /** Le numéro de la première prérequise (`après:`) encore ouverte. */
 function openPrereq(task: Task, tasks: readonly Task[]): string | undefined {
   for (const raw of (task.apres ?? '').split(',')) {
-    const n = /^\s*#?(\d+)\s*$/.exec(raw)?.[1]
+    const n = /^\s*#?(?:[A-Z]{2,4}-)?(\d+)\s*$/.exec(raw)?.[1]
     if (n && tasks.some(t => t.id === n && !t.done)) return n
   }
   return undefined
@@ -175,7 +175,7 @@ export type WrittenCardsOptions = {
 export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task[], o: WrittenCardsOptions): WrittenCard[] {
   return lines.map(line => {
     const task = line.id === '?' ? undefined : tasks.find(t => t.id === line.id)
-    const title = task ? o.short(task) : line.label || `#${line.id}`
+    const title = task ? o.short(task) : line.label || taskLabel(line.id, task?.prefix)
     const open = line.kind === 'new' || line.kind === 'upd'
     const live = task !== undefined && open && !task.done
     const dueIso = task ? (live ? task.due : undefined) : line.due ? isoOfDdmm(line.due, o.today) : undefined
@@ -194,7 +194,7 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
     if (live && line.kind === 'upd' && who) foot.push([{ text: who.text, ink: WHO_INK[who.tone] }])
     if (live) {
       const n = openPrereq(task, tasks)
-      if (n) foot.push([{ text: 'attend ', ink: 'text2' }, { text: `#${n}`, ink: 'text' }])
+      if (n) foot.push([{ text: 'attend ', ink: 'text2' }, { text: taskLabel(n, task.prefix), ink: 'text' }])
       else if (line.kind === 'new' && task.sansApres) foot.push([{ text: "n'attend rien", ink: 'text2' }])
     }
     if (line.kind === 'done' && task) {

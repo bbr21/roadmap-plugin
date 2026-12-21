@@ -10,6 +10,8 @@
 export type Task = {
   /** `<fichier>:<ligne>`, stable tant que le fichier ne bouge pas. */
   key: string
+  /** Le préfixe de projet (#813), posé à la lecture quand le projet en déclare un : `taskLabel(id, prefix)` l'écrit. */
+  prefix?: string
   done: boolean
   label: string
   axis: string
@@ -141,6 +143,8 @@ export type Source = {
   /** La nature déclarée par `travail` de roadmap.json (#482) : `code`, `projet` ou `hybride` ; une autre valeur s'ignore. */
   nature?: Nature
   requis?: string[]
+  /** `prefixe` (#813) : 2 à 4 lettres majuscules qui précèdent le numéro des tasks (`RM-815`) ; sans lui, `#815`. */
+  prefix?: string
   /** `requis_sur` (#176) : les champs exigés valent sur toute ouverte, ou sur une tâche lancée. */
   requisSur?: RequiredOn
   cles?: Record<string, string[]>
@@ -240,6 +244,8 @@ export type ProjectSettings = {
   /** Vrai quand `travail` est écrit dans roadmap.json (le doctor dit KO sinon). */
   natureDeclared: boolean
   requis: string[]
+  /** Le préfixe de projet (#813) ; absent : les numéros s'écrivent `#815`. */
+  prefix?: string
   requiredOn: RequiredOn
   cles: Record<string, string[]>
   relanceDays: number
@@ -312,6 +318,31 @@ export function forcedWork(source: Source): Travail | undefined {
   return forced && natureOf(source) !== 'hybride' ? taskWork(source) : undefined
 }
 
+/** Le préfixe de projet (#813) : 2 à 4 lettres majuscules, sinon rien. */
+export const PREFIX_RE = /^[A-Z]{2,4}$/
+export function prefixOf(v: unknown): string | undefined {
+  return typeof v === 'string' && PREFIX_RE.test(v) ? v : undefined
+}
+
+/**
+ * Une référence de task (#813), seule grammaire du module : `815`, `#815`, `RM-815` ou `#RM-815`, rendue en
+ * (préfixe ou rien, numéro). Qui compare au préfixe du projet décide si elle est la sienne.
+ */
+export function idRef(text: string): { prefix?: string; num: string } | undefined {
+  const m = /^#?(?:([A-Z]{2,4})-)?([1-9]\d*)$/.exec(text.trim())
+  return m ? { ...(m[1] ? { prefix: m[1] } : {}), num: m[2] as string } : undefined
+}
+
+/** Le numéro d'une task à l'écran (#813) : `RM-815` quand son projet a un préfixe, sinon `#815`. Le seul formateur. */
+export function taskLabel(id: string | number, prefix?: string): string {
+  return prefix ? `${prefix}-${id}` : `#${id}`
+}
+
+/** Une référence est-elle de ce projet ? Sans préfixe, ou le sien ; un préfixe étranger : non. Sans préfixe déclaré, tout passe (lecture tolérante). */
+export function refIsLocal(ref: { prefix?: string }, prefix?: string): boolean {
+  return ref.prefix === undefined || prefix === undefined || ref.prefix === prefix
+}
+
 export function projectSettings(source: Source): ProjectSettings {
   // #176 : les champs exigés ne suivent pas le travail détecté ; un ancien `mode: "projet"` garde
   // les siens, le reste se déclare. Plus de `vue` (#238) : le panneau s'ouvre par sujet partout.
@@ -321,6 +352,7 @@ export function projectSettings(source: Source): ProjectSettings {
     nature: natureOf(source),
     natureDeclared: source.nature !== undefined,
     requis: source.requis ?? [...(ancienProjet ? PROJECT_REQUIRED : CODE_REQUIRED)],
+    ...(prefixOf(source.prefix) ? { prefix: prefixOf(source.prefix) } : {}),
     // #80 : une idée du Prochain n'a ni échéance ni personne qui la tient.
     requiredOn: source.requisSur ?? (ancienProjet ? 'open' : 'launched'),
     cles: source.cles ?? {},
@@ -347,9 +379,9 @@ const FIELDS = ['attend', 'ouvert', 'due', 'fait', 'src', 'fiche', 'qui', 'branc
 // `[N]` garde ses crochets, seul le dernier bloc `[…]` de la ligne fait foi.
 export const LINE_RE = /^- \[([ xX])\]\s+(.*)\s+`\[([^`]+)\]`(.*)$/
 const FENCE_RE = /^\s*```/
-const ID_RE = /^[1-9]\d*$/
+const ID_RE = /^(?:[A-Z]{2,4}-)?[1-9]\d*$/
 /** `parent:12` ou `parent:#12`, comme `après:` : le numéro seul. */
-const PARENT_RE = /^#?([1-9]\d*)$/
+const PARENT_RE = /^#?(?:[A-Z]{2,4}-)?([1-9]\d*)$/
 const PRIO_RE = /^(oui|[123])$/
 const FEEDBACK_RE = /^\d+(,\d+)*$/
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|heic|heif|tiff?|bmp)$/i
@@ -624,8 +656,8 @@ const codeList = (paths: readonly string[]) => paths.map(p => `\`${p}\``).join('
  * La garde de l'envoi (#242) : un livrable de la tâche est une communication pas encore partie. Ni
  * l'archivage (`archive`) ni la clôture de la ligne (`close`) tant que son « Statut : » ne dit pas envoyé.
  */
-export function unsentRefusal(id: string | undefined, unsent: readonly string[], gesture: 'archive' | 'close'): string {
-  const task = id ? `ta tâche #${id}` : 'ta tâche'
+export function unsentRefusal(id: string | undefined, unsent: readonly string[], gesture: 'archive' | 'close', prefix?: string): string {
+  const task = id ? `ta tâche ${taskLabel(id, prefix)}` : 'ta tâche'
   const what = unsent.length > 1 ? `ces communications ne sont pas encore parties : ${codeList(unsent)}` : `${codeList(unsent)} n'est pas encore parti`
   const head =
     gesture === 'archive'
@@ -667,7 +699,7 @@ export function thumbSvg(base64: string, width: number, height: number): string 
 }
 const SECTION_RE = /^##\s+(.*)$/
 
-export function parseRoadmap(text: string, file: string): Task[] {
+export function parseRoadmap(text: string, file: string, prefix?: string): Task[] {
   const tasks: Task[] = []
   let inFence = false
   let section = ''
@@ -694,6 +726,7 @@ export function parseRoadmap(text: string, file: string): Task[] {
       axis: fields[0] ?? '',
       section,
       ...(note !== '' ? { note } : {}),
+      ...(prefix ? { prefix } : {}),
     }
     for (const field of fields.slice(1)) {
       const at = field.indexOf(':')
@@ -707,8 +740,12 @@ export function parseRoadmap(text: string, file: string): Task[] {
       // `-` veut dire « aucune » : ni prérequise, ni parent.
       else if (k === 'après' && v !== '' && v !== '-') task.apres = v
       else if (k === 'après' && v === '-') task.sansApres = true
-      else if (k === 'parent' && PARENT_RE.test(v)) task.parent = v.replace(/^#/, '')
-      else if (k === 'id' && ID_RE.test(v)) task.id = v
+      else if (k === 'parent' && PARENT_RE.test(v)) task.parent = PARENT_RE.exec(v)![1]
+      else if (k === 'id' && ID_RE.test(v)) {
+        const ref = idRef(v)!
+        // #813 : un préfixe étranger n'est jamais un numéro d'ici (seulement quand le projet déclare le sien).
+        if (refIsLocal(ref, prefix)) task.id = ref.num
+      }
       else if (k === 'nom') {
         if (v !== '' && v !== '-') task.nom = v
       }
@@ -923,6 +960,8 @@ export type LintRules = {
   /** `launched` : les champs exigés ne valent que sur une ligne qui porte `qui:` ou `branche:` (#80). */
   requiredOn: RequiredOn
   cles: Readonly<Record<string, readonly string[]>>
+  /** Le préfixe de projet (#813) : un `id:`, `parent:` ou `après:` à autre préfixe se refuse. */
+  prefix?: string
   /** Aujourd'hui, à l'heure locale (#201) : `fait:` et `ouvert:` ne tombent pas après ; sans lui, rien n'est comparé. */
   today?: string
   /**
@@ -942,6 +981,12 @@ function requiredExample(k: string): string {
   return '<valeur>'
 }
 
+/** Une référence à préfixe étranger (#813) : vrai seulement quand le projet déclare le sien et que celui-ci diffère. */
+function foreignRef(v: string, prefix?: string): boolean {
+  const ref = idRef(v)
+  return ref !== undefined && !refIsLocal(ref, prefix)
+}
+
 /** Les lignes de task hors grammaire, `done` disant si le fichier est `ROADMAP-fait.md`. */
 export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRules> = {}): LineProblem[] {
   const axes = rules.axes ?? declaredAxes(text)
@@ -949,12 +994,13 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
   const requiredOn = rules.requiredOn ?? 'open'
   const cles = rules.cles ?? {}
   const problems: LineProblem[] = []
+  const lbl = (id: string) => taskLabel(id, rules.prefix)
   // Les tâches ouvertes par numéro (#125) : les règles du modèle comparent une ligne à son parent et à ses prérequises.
   const openById = new Map<string, Task>()
   if (!done) for (const t of parseRoadmap(text, 'ROADMAP.md')) if (!t.done && t.id !== undefined && !openById.has(t.id)) openById.set(t.id, t)
   const lines = text.split('\n')
   // Les numéros des parents (#125) : leur date se calcule sur leurs enfants, `due:` ne s'y exige pas.
-  const parents = new Set([...text.matchAll(/^- \[ \].*\|\s*parent:\s*#?([1-9]\d*)\s*[|\]]/gm)].map(m => m[1] as string))
+  const parents = new Set([...text.matchAll(/^- \[ \].*\|\s*parent:\s*#?(?:[A-Z]{2,4}-)?([1-9]\d*)\s*[|\]]/gm)].map(m => m[1] as string))
   let inFence = false
   text.split('\n').forEach((raw, i) => {
     const line = raw.replace(/\r$/, '')
@@ -992,6 +1038,9 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       else if (DATE_KEYS.includes(k) && !DATE_RE.test(v)) say(`${k}: n'est pas une date AAAA-MM-JJ (« ${v} »)`)
       else if (k === 'parent' && v !== '' && v !== '-' && !PARENT_RE.test(v)) say(`parent: un numéro de task, ou - (« ${v} »)`)
       else if (k === 'resp' && v === '-') say('resp: un nom, pas - (réservé à parent: et après:)')
+      else if (k === 'id' && ID_RE.test(v) && !refIsLocal(idRef(v)!, rules.prefix)) say(`id:${v} : préfixe étranger, ce projet est ${rules.prefix}`)
+      else if (k === 'parent' && PARENT_RE.test(v) && foreignRef(v, rules.prefix)) say(`parent:${v} : préfixe étranger, ce projet est ${rules.prefix}`)
+      else if (k === 'après' && v.split(',').some(p => foreignRef(p, rules.prefix))) say(`après:${v} : préfixe étranger, ce projet est ${rules.prefix} ; après: ne relie que des tasks de ce projet`)
       else if (k === 'après' && v.includes(',') && prereqNumbers(v) === undefined) say(`après: des numéros séparés par des virgules, ou - (« ${v} »)`)
       else if (k === 'fait' && !DONE_RE.test(v)) say(`fait: n'est pas une date AAAA-MM-JJ, ou AAAA-MM-JJ HH:MM (« ${v} »)`)
       else if ((k === 'fait' || k === 'ouvert') && rules.today !== undefined && v.slice(0, 10) > rules.today)
@@ -1034,18 +1083,18 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       // Une sous-tâche n'a pas d'axe à elle (#190) : elle prend celui de sa mère ouverte, ou se refuse.
       if (parent !== undefined && AXIS_RE.test(axis) && parent.axis !== axis) {
         const parentText = (lines[Number(parent.key.slice(parent.key.lastIndexOf(':') + 1)) - 1] ?? '').replace(/\r$/, '')
-        say(`axe « ${axis} » différent de celui de son thème #${parentId} (« ${parent.axis} ») : une task rangée sous un thème prend l'axe de son thème`, false, parentText)
+        say(`axe « ${axis} » différent de celui de son thème ${lbl(parentId ?? '')} (« ${parent.axis} ») : une task rangée sous un thème prend l'axe de son thème`, false, parentText)
       }
       if (parentId !== undefined && parent === undefined && rules.closed !== undefined) {
-        say(rules.closed.has(parentId) ? `parent:${parentId} : #${parentId} est close ; rouvre-la d'abord, ou retire parent:` : `parent:${parentId} : aucune task #${parentId}`)
+        say(rules.closed.has(parentId) ? `parent:${parentId} : ${lbl(parentId)} est close ; rouvre-la d'abord, ou retire parent:` : `parent:${parentId} : aucune task ${lbl(parentId)}`)
       }
-      if (parent?.parent !== undefined) say(`parent:${parentId} : #${parentId} est déjà une task du thème #${parent.parent} ; deux niveaux au plus (thème › tasks)`)
+      if (parent?.parent !== undefined) say(`parent:${parentId} : ${lbl(parentId ?? '')} est déjà une task du thème ${lbl(parent.parent)} ; deux niveaux au plus (thème › tasks)`)
       for (const n of prereqNumbers(keys.get('après') ?? '') ?? []) {
         const pre = openById.get(n)
-        if (pre !== undefined && pre.parent !== parentId) say(`après:${n} : #${n} n'a pas le même thème ; après: relie deux tasks d'un même thème, ou deux thèmes`)
+        if (pre !== undefined && pre.parent !== parentId) say(`après:${n} : ${lbl(n)} n'a pas le même thème ; après: relie deux tasks d'un même thème, ou deux thèmes`)
       }
       const due = keys.get('due') ?? ''
-      if (parent?.due !== undefined && DATE_RE.test(due) && due > parent.due) say(`due: après l'échéance de son thème #${parentId} (${parent.due})`, true)
+      if (parent?.due !== undefined && DATE_RE.test(due) && due > parent.due) say(`due: après l'échéance de son thème ${lbl(parentId ?? '')} (${parent.due})`, true)
     }
     if (checked && !keys.has('fait')) say('task cochée sans fait:AAAA-MM-JJ HH:MM')
     if (!checked && keys.has('fait')) say('fait: sur une task non cochée')
@@ -1111,7 +1160,7 @@ export function nextFreeId(...texts: (string | undefined)[]): number {
  * entre les deux écritures du déplacement, l'ouverte de ROADMAP.md et la cochée de ROADMAP-fait.md,
  * ouvertes le même jour, le partagent sans erreur.
  */
-export function idProblems(open: string | undefined, done: string | undefined): { open: LineProblem[]; done: LineProblem[] } {
+export function idProblems(open: string | undefined, done: string | undefined, prefix?: string): { open: LineProblem[]; done: LineProblem[] } {
   const out = { open: [] as LineProblem[], done: [] as LineProblem[] }
   const files = [['open', open ?? '', 'ROADMAP.md'], ['done', done ?? '', 'ROADMAP-fait.md']] as const
   const all = files.flatMap(([which, text, file]) => {
@@ -1125,7 +1174,7 @@ export function idProblems(open: string | undefined, done: string | undefined): 
   for (const x of all) {
     const say = (why: string) => out[x.which].push({ line: Number(x.t.key.split(':').pop()), text: x.text, why })
     if (x.t.id === undefined) {
-      say(`id: manquant : ce dossier numérote ses tasks, ajoute id:${next} (le prochain libre ; le suivant ${next + 1}), juste après l'axe`)
+      say(`id: manquant : ce dossier numérote ses tasks, ajoute id:${prefix ? `${prefix}-` : ''}${next} (le prochain libre ; le suivant ${prefix ? `${prefix}-` : ''}${next + 1}), juste après l'axe`)
       continue
     }
     const twins = (byId.get(x.t.id) ?? []).filter(y => y !== x)
@@ -1136,7 +1185,7 @@ export function idProblems(open: string | undefined, done: string | undefined): 
       [x, twin].some(y => y.which === 'open' && !y.t.done) && [x, twin].some(y => y.which === 'done' && y.t.done)
     if (twins.length > 0 && !moving) {
       const where = twins.map(y => `${y.which === 'open' ? 'ROADMAP.md' : 'ROADMAP-fait.md'} L${y.t.key.split(':').pop()}`).join(', ')
-      say(`id:${x.t.id} déjà porté par ${where} : une task neuve prend id:${next}, une task existante garde le sien`)
+      say(`id:${x.t.id} déjà porté par ${where} : une task neuve prend id:${prefix ? `${prefix}-` : ''}${next}, une task existante garde le sien`)
     }
   }
   return out
@@ -1521,7 +1570,7 @@ export function fidelityGaps(html: string | undefined, imageFound: boolean): str
   const states = [...list.matchAll(/<li\b([^>]*)>([\s\S]*?)<\/li>/gi)]
     .map(m => ({ state: /data-ecart\s*=\s*["']([^"']*)["']/i.exec(m[1] ?? '')?.[1]?.trim().toLowerCase(), body: (m[2] ?? '').replace(/<[^>]+>/g, '') }))
     .filter((v): v is { state: string; body: string } => v.state !== undefined)
-    .map(v => (['ouvert', 'corrige', 'aucun'].includes(v.state) || (v.state === 'tache' && /#\d+/.test(v.body)) ? v.state : 'ouvert'))
+    .map(v => (['ouvert', 'corrige', 'aucun'].includes(v.state) || (v.state === 'tache' && /(?:#|\b[A-Z]{2,4}-)\d+/.test(v.body)) ? v.state : 'ouvert'))
   if (states.length === 0) out.push('aucun écart listé (« aucun » si la capture est fidèle)')
   const open = states.filter(v => v === 'ouvert').length
   if (open > 0) out.push(`${open} écart${open > 1 ? 's' : ''} encore ouvert${open > 1 ? 's' : ''}`)
@@ -1751,7 +1800,7 @@ const IDEA_OFFERS = [
 ]
 
 /** La réponse parle déjà d'ouvrir la ligne de l'idée : rien à rappeler. */
-const LINE_MENTIONED = /\b(?:ouvr|inscri|ajout|ecri|pos|cre)\w* (?:sa|la|une|leur|ta|cette|ma|ses|les|des|ces) (?:ligne|task|tache)s?\b|\bligne (?:de|dans|a) (?:la |ta |sa )?roadmap\b|\b(?:a|dans) (?:la |ta |sa )?roadmap\b|roadmap\.md|\bid:\d+|\bligne #\d+|\b(?:open|add) (?:a|the|its) (?:roadmap )?(?:line|task)\b/
+const LINE_MENTIONED = /\b(?:ouvr|inscri|ajout|ecri|pos|cre)\w* (?:sa|la|une|leur|ta|cette|ma|ses|les|des|ces) (?:ligne|task|tache)s?\b|\bligne (?:de|dans|a) (?:la |ta |sa )?roadmap\b|\b(?:a|dans) (?:la |ta |sa )?roadmap\b|roadmap\.md|\bid:(?:[A-Z]{2,4}-)?\d+|\bligne #(?:[A-Z]{2,4}-)?\d+|\b(?:open|add) (?:a|the|its) (?:roadmap )?(?:line|task)\b/
 
 /** Le texte sans ce qui n'est pas la prose de la réponse : code, citations « … » et “…”, lignes `>`. */
 function ownProse(text: string): string {
@@ -1907,7 +1956,7 @@ export type ClosingGap = 'conclusion' | 'bloque' | 'archiver' | 'ouverte' | 'eta
 export type OwnLine = { state: 'open' | 'closed' | 'absent'; fait?: string }
 
 /** Ce que les rappels disent de cette ligne : son numéro, le fichier ouvert, et si Maestro la tient. */
-export type OwnLineContext = OwnLine & { id: string; file: string; maestro: boolean }
+export type OwnLineContext = OwnLine & { id: string; file: string; maestro: boolean; prefix?: string }
 
 /**
  * La ligne `#N` du titre de la session (#124), lue dans la roadmap, jamais supposée : close l'emporte
@@ -1924,9 +1973,9 @@ export function ownLineState(id: string | undefined, openText: string | undefine
  * Le refus de l'archivage depuis la fiche (#336) : la ligne de la session doit être close dans la
  * roadmap au moment du clic. `closed` (état d'`ownLineState`) et `done` valent la même chose.
  */
-export function selfArchiveRefusal(id: string, state: OwnLine['state'] | 'done'): string | undefined {
-  if (state === 'open') return `#${id} est encore ouverte : Maestro la close d'abord.`
-  if (state === 'absent') return `#${id} introuvable dans la roadmap : archivage suspendu.`
+export function selfArchiveRefusal(id: string, state: OwnLine['state'] | 'done', prefix?: string): string | undefined {
+  if (state === 'open') return `${taskLabel(id, prefix)} est encore ouverte : Maestro la close d'abord.`
+  if (state === 'absent') return `${taskLabel(id, prefix)} introuvable dans la roadmap : archivage suspendu.`
   return undefined
 }
 
@@ -1935,17 +1984,17 @@ export function selfArchiveRefusal(id: string, state: OwnLine['state'] | 'done')
  * ROADMAP-fait, Maestro nommé quand c'est lui qui tient la ligne. « Maestro clôt la ligne », au
  * présent, avait fait douter Bertrand (#341, 2026-10-30).
  */
-export function closedStatePhrase(id: string, fait: string | undefined, maestro: boolean): string {
+export function closedStatePhrase(id: string, fait: string | undefined, maestro: boolean, prefix?: string): string {
   const day = (fait ?? '').slice(0, 10)
-  return `fini : #${id} close${maestro ? ' par Maestro' : ''}${day ? ` le ${day}` : ''}`
+  return `fini : ${taskLabel(id, prefix)} close${maestro ? ' par Maestro' : ''}${day ? ` le ${day}` : ''}`
 }
 
 /**
  * La garde de l'archivage (#124) : la session propose son archivage alors que sa ligne est encore
  * ouverte. Enfant de Maestro, il la coche à la fusion ; session seule, elle la coche d'abord.
  */
-export function lineOpenRefusal(id: string, file: string, maestro: boolean): string {
-  const head = `Plugin roadmap : ta tâche #${id} est encore ouverte dans \`${file}\` : ne propose pas l'archivage de cette session maintenant.`
+export function lineOpenRefusal(id: string, file: string, maestro: boolean, prefix?: string): string {
+  const head = `Plugin roadmap : ta tâche ${taskLabel(id, prefix)} est encore ouverte dans \`${file}\` : ne propose pas l'archivage de cette session maintenant.`
   if (maestro) {
     return [
       head,
@@ -1965,9 +2014,9 @@ export function archiveIntent(last: string | undefined, box: string): boolean {
 }
 
 /** Le titre de la conclusion (#243) : « ### ✅ #240 · … : c'est livré », « ### ⛔ #58 · … : bloquée », « ### ✅ Maestro · … ». */
-const CONCLUSION_HEAD = /^#{1,4}\s+(?:\*\*)?(?:[✅⛔]️?\s*)?(?:\*\*)?(?:#\d+|Maestro)\b/u
+const CONCLUSION_HEAD = /^#{1,4}\s+(?:\*\*)?(?:[✅⛔]️?\s*)?(?:\*\*)?(?:(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+|Maestro)\b/u
 /** Le titre de la conclusion d'une tâche, son numéro juste après l'icône : celle de Maestro, même s'il cite un #N, n'en est pas une. */
-const TASK_CONCLUSION_HEAD = /^#{1,4}\s+(?:\*\*)?(?:[✅⛔]\uFE0F?\s*)?(?:\*\*)?#\d+/u
+const TASK_CONCLUSION_HEAD = /^#{1,4}\s+(?:\*\*)?(?:[✅⛔]\uFE0F?\s*)?(?:\*\*)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+/u
 /** Une conclusion bloquée : le ⛔, ou « bloquée » après les deux-points. */
 const BLOCKED_HEAD = /⛔|:\s*bloqu/u
 /** La ligne de la conclusion d'une session bloquée (#128) : quoi, qui débloque, ce qui suit. */
@@ -2011,7 +2060,7 @@ const MAESTRO_CONCLUSION_FORMAT = [
 ]
 
 /** Une ligne du tableau des tâches de Maestro (#136) : « | #129 … | … | » devient « #129 … : … ». */
-const TASK_ROW = /^#\d+\b.*:/
+const TASK_ROW = /^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\b.*:/
 
 /**
  * Une ligne sans gras, puces, emoji de tête ni accents : « - **Bloque :** x » devient « bloque : x ».
@@ -2056,10 +2105,10 @@ export function closingBlockGaps(last: string | undefined, box: string, line?: O
  */
 export function closingBlockReminder(gaps: readonly ClosingGap[], line?: OwnLineContext, maestro = false): string {
   const lines = ['Plugin roadmap : ce tour finit une session sans sa conclusion complète (mode ADHD).']
-  if (gaps.includes('ouverte') && line) lines.push(lineOpenRefusal(line.id, line.file, line.maestro))
+  if (gaps.includes('ouverte') && line) lines.push(lineOpenRefusal(line.id, line.file, line.maestro, line.prefix))
   if (gaps.includes('etat-close') && line) {
     lines.push(
-      `Ta tâche #${line.id} est close (ROADMAP-fait.md). Ta conclusion le dit, dans sa ligne Livré, mot pour mot : « ${closedStatePhrase(line.id, line.fait, line.maestro)} ». Redonne seulement ta conclusion avec cette ligne ; ne réécris pas le reste du message.`,
+      `Ta tâche ${taskLabel(line.id, line.prefix)} est close (ROADMAP-fait.md). Ta conclusion le dit, dans sa ligne Livré, mot pour mot : « ${closedStatePhrase(line.id, line.fait, line.maestro, line.prefix)} ». Redonne seulement ta conclusion avec cette ligne ; ne réécris pas le reste du message.`,
     )
   }
   if (maestro && (gaps.includes('conclusion') || gaps.includes('taches'))) {
@@ -2114,7 +2163,7 @@ export function parseEndFiche(text: string): EndFiche | undefined {
   }
   if (head >= 0) return conclusionFiche(lines.slice(head), label)
   if (start < 0) return undefined
-  const id = /#(\d+)/.exec(TABLE_ROW.exec(lines[start]!)![2]!)?.[1]
+  const id = /(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)/.exec(TABLE_ROW.exec(lines[start]!)![2]!)?.[1]
   if (id === undefined) return undefined
   const fiche: Partial<EndFiche> = { id }
   for (const line of lines.slice(start + 1)) {
@@ -2133,7 +2182,7 @@ const RECIT_LABEL = /^ce qu['’]on a fait\s*[.:]\s*/i
 /** La conclusion (#243) lue en fiche : son titre donne le numéro et l'état, sa phrase la mission, son tableau le reste. */
 function conclusionFiche(lines: readonly string[], label: (line: string) => string | undefined): EndFiche | undefined {
   const title = lines[0]!.replace(/\*\*|__/g, '').trim()
-  const id = /#(\d+)/.exec(title)![1]!
+  const id = /(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)/.exec(title)![1]!
   const colon = title.lastIndexOf(' : ')
   const fiche: Partial<EndFiche> = { id }
   if (colon >= 0 && title.slice(colon + 3).trim() !== '') fiche.etat = title.slice(colon + 3).trim()
@@ -2388,7 +2437,7 @@ export function codeKeptWhole(md: string): string {
 
 /** Le Livré d'une conclusion sans sa redite de l'État (#307) : « roadmap 0.197.0, fini : #303 close par Maestro le … » devient « roadmap 0.197.0 ». */
 const withoutClosing = (livre: string): string => {
-  const cut = livre.replace(/[,;]\s*(?:fini\s*:\s*)?(?:#\d+\s+)?close\b.*$/u, '').trim()
+  const cut = livre.replace(/[,;]\s*(?:fini\s*:\s*)?(?:(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s+)?close\b.*$/u, '').trim()
   return cut === '' ? livre : cut
 }
 
@@ -2448,7 +2497,7 @@ export function pitchOf(value: unknown): StoredPitch | undefined {
   return { text: v.text.trim(), at: v.at }
 }
 
-const PITCH_HEAD = /^\s*\*\*\s*Ce qu['’]on va lancer\s*\(#(\d+)\)\s*[.:]?\s*\*\*\s*:?\s*(.*)$/i
+const PITCH_HEAD = /^\s*\*\*\s*Ce qu['’]on va lancer\s*\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\)\s*[.:]?\s*\*\*\s*:?\s*(.*)$/i
 
 /**
  * Les blocs « **Ce qu'on va lancer (#N).** … » d'un message de Claude (#341, C1) : quelques phrases simples
@@ -2505,7 +2554,7 @@ export function whyFresh(why: StoredWhy, label: string): boolean {
   return why.line === hashLabel(label)
 }
 
-const WHY_HEAD = /^\s*#{1,6}\s*#(\d+)\s*·/
+const WHY_HEAD = /^\s*#{1,6}\s*(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\s*·/
 const whyPlain = (text: string) => text.replace(/<br\s*\/?>/gi, ' ').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim()
 
 /**
@@ -2558,7 +2607,7 @@ export function finCard(o: { recap?: StoredRecap; task: Task; bilan?: Bilan; due
   const c = bilan ? conclusionOf(bilan, abandoned) : undefined
   const fromNote = livreOfNote(task.note)
   const day = (task.fait ?? '').slice(0, 10)
-  const closed = task.done ? `${abandoned ? 'annulée' : 'fini'} : ${task.id ? `#${task.id} ` : ''}close${day ? ` le ${day}` : ''}` : undefined
+  const closed = task.done ? `${abandoned ? 'annulée' : 'fini'} : ${task.id ? `${taskLabel(task.id, task.prefix)} ` : ''}close${day ? ` le ${day}` : ''}` : undefined
   const livre = recap?.livre !== undefined ? unbulleted(cellMarkdown(withoutClosing(recap.livre))) : fromNote.livre !== undefined ? livreMarkdown(fromNote.livre) : undefined
   const etat = recap?.etat !== undefined ? cellMarkdown(recap.etat) : closed
   const note = bilan && bilan.note !== '' ? bilan.note : undefined
@@ -3062,12 +3111,14 @@ export function parseSources(text: string): Source[] {
     )
     .map(s => {
       // `axes` (#286) s'écrit en français dans le fichier : relu comme celui de `.claude/roadmap.json`.
-      const { axes: raw, travail: declared, ...rest } = s as Source & { axes?: unknown; travail?: unknown }
+      const { axes: raw, travail: declared, prefixe: rawPrefix, ...rest } = s as Source & { axes?: unknown; travail?: unknown; prefixe?: unknown }
       const axes = axisStylesOf(raw)
       // #508 : `travail` d'une entrée est la nature déclarée, comme dans `.claude/roadmap.json` ; brute, elle prendrait
       // la place de la détection (`Source.travail`), que le panneau écrase ensuite. Une autre valeur s'ignore.
       const nature = NATURES.find(n => n === declared)
-      return { ...rest, ...(axes ? { axes } : {}), ...(nature ? { nature } : {}) }
+      // #813 : `prefixe` s'écrit en français comme dans `.claude/roadmap.json`.
+      const prefix = prefixOf(rawPrefix) ?? prefixOf(rest.prefix)
+      return { ...rest, ...(axes ? { axes } : {}), ...(nature ? { nature } : {}), ...(prefix ? { prefix } : {}) }
     })
 }
 
@@ -3152,7 +3203,7 @@ export function attendWho(attend: string): string {
 
 /** La pastille d'attente d'une ligne : le nom seul, `id:133` en « #133 », 16 caractères au plus. */
 export function shortAttend(attend: string): string {
-  return clip(attendWho(attend).replace(/\bid:([1-9]\d*)/g, '#$1'), 16)
+  return clip(attendWho(attend).replace(/\bid:(?:([A-Z]{2,4})-)?([1-9]\d*)/g, (_m, pre: string | undefined, n: string) => taskLabel(n, pre)), 16)
 }
 
 /**
@@ -3176,7 +3227,7 @@ export function heldByOther(task: Task, me: readonly string[]): boolean {
 export function isThirdParty(attend: string | undefined, me: readonly string[]): boolean {
   if (attend === undefined) return false
   const who = attendWho(attend)
-  if (who === '' || who === '-' || /^(?:id:|#)\d+$/.test(who)) return false
+  if (who === '' || who === '-' || /^(?:id:|#)(?:[A-Z]{2,4}-)?\d+$/.test(who)) return false
   const fold = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   return !me.some(m => fold(m) === fold(who))
 }
@@ -3523,7 +3574,7 @@ export function verifiedLabel(verifie: string | undefined): string {
   return verifie === 'non' ? 'non vérifiée' : `✓ vérifiée ${shortDate(verifie)}`
 }
 
-const idOfLine = (line: string): string | undefined => /\bid:(\d+)/.exec(line)?.[1]
+const idOfLine = (line: string): string | undefined => /\bid:(?:[A-Z]{2,4}-)?(\d+)/.exec(line)?.[1]
 
 /** `vérifié:non` → `vérifié:<date>` sur les lignes dont l'`id:` est dans `ids` ; le reste du texte ne bouge pas (#635). */
 export function verifyInText(text: string, ids: readonly string[], date: string): string {
@@ -3762,7 +3813,7 @@ export function chainGauge(
   all: readonly Task[],
   o: { isLive: (t: Task) => boolean; prereqsOf: (t: Task) => readonly Task[]; unlocksOf: (t: Task) => readonly Task[]; titleOf: (t: Task) => string },
 ): Gauge | undefined {
-  const name = (t: Task) => `${t.id ? `#${t.id} ` : ''}${o.titleOf(t)}`
+  const name = (t: Task) => `${t.id ? `${taskLabel(t.id, t.prefix)} ` : ''}${o.titleOf(t)}`
   const when = (iso?: string) => (iso ? ` · ${shortDate(iso)}` : '')
   const faites = (done: number, total: number) => `${done} faite${done > 1 ? 's' : ''} sur ${total}`
   const pres = o.prereqsOf(task)
@@ -3780,7 +3831,7 @@ export function chainGauge(
     const kind: GaugeKind = state === 'done' ? 'done' : state === 'cancelled' ? 'cancelled' : pres.includes(t) ? 'pre' : unlocks.includes(t) ? 'next' : 'open'
     const blocker = o.prereqsOf(t).find(p => !p.done)
     const sub =
-      state === 'done' ? `${STATE_WORDS.done}${when(t.fait)}` : state === 'cancelled' ? 'annulée' : state === 'live' ? 'en session' : state === 'blocked' && blocker ? `après ${blocker.id ? `#${blocker.id}` : o.titleOf(blocker)}` : `à faire${when(t.due)}`
+      state === 'done' ? `${STATE_WORDS.done}${when(t.fait)}` : state === 'cancelled' ? 'annulée' : state === 'live' ? 'en session' : state === 'blocked' && blocker ? `après ${blocker.id ? taskLabel(blocker.id, blocker.prefix) : o.titleOf(blocker)}` : `à faire${when(t.due)}`
     return { kind, title: name(t), sub, tone: kind === 'pre' ? 'block' : 'text' }
   }
   // Les faites d'abord, la plus ancienne en tête ; puis celle en session, puis les autres dans l'ordre de la mère.
@@ -3878,16 +3929,16 @@ export function familyOf(
           : state === 'live'
             ? 'en session'
             : state === 'blocked' && blocker
-              ? `après ${blocker.id ? `#${blocker.id}` : o.titleOf(blocker)}`
+              ? `après ${blocker.id ? taskLabel(blocker.id, blocker.prefix) : o.titleOf(blocker)}`
               : day(t.due)
     return { title: titles.get(t)!, right, state, here, tone: !here && state === 'blocked' && blocker ? 'block' : 'text', task: t }
   }
   const build = (tasks: readonly Task[]): FamilyRow[] => {
-    const full = tasks.map(t => `${t.id ? `#${t.id} ` : ''}${o.titleOf(t)}`)
+    const full = tasks.map(t => `${t.id ? `${taskLabel(t.id, t.prefix)} ` : ''}${o.titleOf(t)}`)
     // Le préfixe se cherche sur les titres seuls, le # restant en tête de chaque ligne.
     const bare = tasks.map(t => o.titleOf(t))
     const cut = sharedPrefix(bare).length
-    const titles = new Map(tasks.map((t, i) => [t, cut > 0 ? `${t.id ? `#${t.id} ` : ''}${bare[i]!.slice(cut)}` : full[i]!]))
+    const titles = new Map(tasks.map((t, i) => [t, cut > 0 ? `${t.id ? `${taskLabel(t.id, t.prefix)} ` : ''}${bare[i]!.slice(cut)}` : full[i]!]))
     return tasks.map(t => rowOf(t, titles))
   }
   // La mini-jauge de la mère suit l'ordre des lignes : la fiche, les faites, sa prérequise, ce qu'elle débloque.
@@ -3899,7 +3950,7 @@ export function familyOf(
   if (chain) {
     const rows = build(chain.sisters.map(x => x.task))
     const lead = { title: o.titleOf(chain.mother), right: `${chain.done}/${chain.total}`, done: chain.mother.done, kinds: kindsOf(rows), task: chain.mother, here: false }
-    return { head: `Thème #${chain.mother.id}`, count: gauge.count, lead, rows, tree: true }
+    return { head: `Thème ${taskLabel(chain.mother.id as string, chain.mother.prefix)}`, count: gauge.count, lead, rows, tree: true }
   }
   const kids = task.id === undefined ? [] : all.filter(t => t !== task && t.parent === task.id)
   if (kids.length > 0) {
@@ -3952,9 +4003,13 @@ export function normalizeTitle(text: string): string {
 }
 
 /** Les numéros de `après:N,M` : tous, ou rien si un morceau n'est pas un numéro (un libellé). */
-export function prereqNumbers(apres: string): string[] | undefined {
+export function prereqNumbers(apres: string, prefix?: string): string[] | undefined {
   const parts = apres.split(',').map(p => p.trim()).filter(p => p !== '')
-  const numbers = parts.map(p => /^#?([1-9]\d*)$/.exec(p)?.[1])
+  // #813 : `RM-12` vaut 12 ; un préfixe étranger (quand le projet déclare le sien) n'est pas un numéro d'ici.
+  const numbers = parts.map(p => {
+    const ref = idRef(p)
+    return ref && refIsLocal(ref, prefix) ? ref.num : undefined
+  })
   return parts.length > 0 && numbers.every(n => n !== undefined) ? (numbers as string[]) : undefined
 }
 
@@ -3966,7 +4021,7 @@ export function prereqNumbers(apres: string): string[] | undefined {
 export function prereqsOf(task: Task, tasks: readonly Task[], titleOf: (t: Task) => string | undefined = () => undefined): Task[] {
   if (task.apres === undefined) return []
   const others = tasks.filter(t => t !== task)
-  const numbers = prereqNumbers(task.apres)
+  const numbers = prereqNumbers(task.apres, task.prefix)
   if (numbers !== undefined) return numbers.map(n => others.find(t => t.id === n)).filter((t): t is Task => t !== undefined)
   const wanted = normalizeTitle(task.apres)
   if (wanted === '') return []

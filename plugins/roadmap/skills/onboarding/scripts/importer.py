@@ -33,7 +33,36 @@ META = re.compile(r"^(.*)\s+`\[([^`]+)\]`(.*)$")
 # Un bloc de code s'ouvre sur ``` ou ~~~ ; une ligne qui referme ses ``` est du code en ligne.
 FENCE = re.compile(r"^\s*(?:```(?!.*```)|~~~)")
 CLE_CHAMP = re.compile(r"^[a-zà-ÿ][a-zà-ÿ0-9-]*$")
-ID = re.compile(r"^[1-9]\d*$")
+# #813 : un numéro de task s'écrit nu (`815`) ou préfixé par son projet (`RM-815`) ; au-dedans, la clé reste le numéro.
+PREFIXE_RE = re.compile(r"^[A-Z]{2,4}$")
+REF_RE = re.compile(r"^(?:#|id:)?(?:([A-Z]{2,4})-)?([1-9]\d*)$")
+ID = re.compile(r"^(?:[A-Z]{2,4}-)?[1-9]\d*$")
+
+
+def ref_tache(texte):
+    """`(préfixe ou None, "numéro")` d'une référence de task (`815`, `#815`, `id:815`, `RM-815`, `#RM-815`,
+    `id:RM-815`), None si le texte n'en est pas une."""
+    m = REF_RE.match((texte or "").strip())
+    return (m.group(1), m.group(2)) if m else None
+
+
+def numero_local(texte, prefixe):
+    """Le numéro (« 815 ») d'une référence nue ou qui porte `prefixe` ; None si elle porte le préfixe d'un autre
+    projet, ou si elle est illisible."""
+    ref = ref_tache(texte)
+    if ref is None or (ref[0] is not None and ref[0] != prefixe):
+        return None
+    return ref[1]
+
+
+def etiquette(numero, prefixe):
+    """Comment un texte nomme la task : `RM-815` avec un préfixe, `#815` sans."""
+    return "%s-%s" % (prefixe, numero) if prefixe else "#%s" % numero
+
+
+def valeur_id(numero, prefixe):
+    """La valeur du champ `id:` (et de `parent:`, `après:`) : `RM-815` avec un préfixe, `815` sans."""
+    return "%s-%s" % (prefixe, numero) if prefixe else str(numero)
 
 
 def _champs(bloc):
@@ -116,9 +145,13 @@ def lire_checklist(texte):
 
 
 def champ(tache, cle):
-    """La valeur d'un champ d'une tâche, None s'il manque."""
+    """La valeur d'un champ d'une tâche, None s'il manque. `id` et `parent` se rendent toujours en numéro (`RM-815` → `815`,
+    #813) : la clé d'une task est son numéro."""
     for k, v in tache["champs"]:
         if k == cle:
+            if cle in ("id", "parent") and v:
+                m = re.match(r"^[A-Z]{2,4}-([1-9]\d*)$", v)
+                return m.group(1) if m else v
             return v
     return None
 
@@ -612,13 +645,24 @@ def _numeroter(taches):
         t.setdefault("id", champ(t, "id"))
 
 
-def _ligne_importee(t, taches, c):
+def prefixe_du_dossier(dossier):
+    """#813 : le `prefixe` de projet que déclare `.claude/roadmap.json` du dossier, ou None."""
+    try:
+        with open(os.path.join(dossier, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            p = json.load(f).get("prefixe")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return p if isinstance(p, str) and PREFIXE_RE.match(p) else None
+
+
+def _ligne_importee(t, taches, c, prefixe=None):
     """La ligne d'une tâche une fois numérotée : `id:` après l'axe, la correspondance appliquée,
     `parent:` vers la tâche mère d'une case indentée, puis les valeurs par défaut validées."""
     axe, champs = appliquer(t, c, avec_defauts=False)
     champs = [(k, v) for k, v in champs if k != "id"]
     presentes = {k for k, _ in champs}
-    parent = taches[t["mere"]]["id"] if t.get("mere") is not None else None
+    ecrit = (lambda n: "%s-%s" % (prefixe, n)) if prefixe else (lambda n: n)  # #813 : RM-N, la clé reste le numéro
+    parent = ecrit(taches[t["mere"]]["id"]) if t.get("mere") is not None else None
     ajouts = []
     for k, v in (c.get("defauts") or {}).items():
         if k in presentes or not v or not _defaut_vaut(k, t):
@@ -628,7 +672,7 @@ def _ligne_importee(t, taches, c):
         ajouts.append((k, v))
     if parent and "parent" not in presentes:
         ajouts.append(("parent", parent))
-    champs = [("id", t["id"])] + champs + ajouts
+    champs = [("id", ecrit(t["id"]))] + champs + ajouts
     t["fait_le"] = dict((k, v) for k, v in champs if v is not None).get("fait", "")
     return rendre_ligne(t["fait"], t["libelle"], axe, champs, t["note"])
 
@@ -777,11 +821,12 @@ def preparer(dossier, analyse, rdir=None, jour=None):
     if doubles:
         raise Erreur("numéros en double : %s" % " ; ".join(doubles))
     _numeroter(taches)
+    prefixe = prefixe_du_dossier(dossier)
     axes = []
     for t in taches:
         if t["origine"] == "cible":
             continue
-        t["rendu"] = _ligne_importee(t, taches, c)
+        t["rendu"] = _ligne_importee(t, taches, c, prefixe)
         a, _ = appliquer(t, c, avec_defauts=False)
         if a not in axes:
             axes.append(a)

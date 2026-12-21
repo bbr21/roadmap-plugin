@@ -141,8 +141,65 @@ def hors_main(dossier):
     return branche if branche and branche != "main" else None
 
 
+# #813 : une seule grammaire des numéros de task, écrite dans importer.py et reprise ici. Au-dedans, la clé d'une
+# task est son numéro en chaîne (« 815 ») : `RM-815`, `815`, `#815`, `id:RM-815` désignent la même task du projet.
+PREFIXE_RE, ref_tache, numero_local = im.PREFIXE_RE, im.ref_tache, im.numero_local
+etiquette, valeur_id = im.etiquette, im.valeur_id
+# Le préfixe du projet en cours de lecture ou d'écriture (`releve`, `_Preparation`) : None sans clé `prefixe`, où une
+# référence préfixée se lit comme du projet (la lecture des deux formes ne dépend pas de la config).
+PREFIXE_COURANT = None
+
+
+def prefixe_du_projet(dossier):
+    """Le préfixe de numéro que déclare `.claude/roadmap.json` (`prefixe`, 2 à 4 majuscules), None sans clé ou invalide."""
+    p = _cfg(dossier).get("prefixe")
+    return p if isinstance(p, str) and PREFIXE_RE.match(p) else None
+
+
+def fixer_prefixe(dossier):
+    """Pose `PREFIXE_COURANT` d'après le dossier du projet ; rend le préfixe."""
+    global PREFIXE_COURANT
+    PREFIXE_COURANT = prefixe_du_projet(dossier)
+    return PREFIXE_COURANT
+
+
+def nom_tache(numero):
+    """Comment un texte nomme une task d'ici (#813) : `RM-815` avec le préfixe du projet en cours, `#815` sans ; ce qui n'est pas un numéro garde son `#`."""
+    n = str(numero).strip().lstrip("#")
+    return etiquette(n, PREFIXE_COURANT) if n.isdigit() else "#" + n
+
+
+def _ref_locale(token):
+    """Le numéro d'une référence du projet (`815`, `#815`, `RM-815`), la référence telle quelle sinon (« - », un
+    préfixe étranger, un texte) : un `après:` vers un autre projet n'est jamais lu comme une task d'ici."""
+    ref = ref_tache(token)
+    if ref is None:
+        return token
+    if ref[0] is None or PREFIXE_COURANT is None or ref[0] == PREFIXE_COURANT:
+        return ref[1]
+    return token
+
+
+def _normaliser(cle, valeur):
+    """La valeur d'un champ `id:`, `parent:` ou `après:` en numéros (`RM-12, 13` → `12, 13`) ; les autres, telles quelles."""
+    if valeur is None or cle not in ("id", "parent", "après"):
+        return valeur
+    return ",".join(_ref_locale(x.strip()) for x in valeur.split(",")) if cle == "après" else _ref_locale(valeur.strip())
+
+
+def citations(texte, prefixe=None):
+    """Les numéros de task que cite un texte : `#12`, `id:12`, `#RM-12`, `id:RM-12`, et `RM-12` seul quand c'est
+    le préfixe du projet ; un préfixe étranger (`#AB-12`) n'est pas une task d'ici."""
+    trouves = []
+    for m in CITATION.finditer(texte or ""):
+        p, n = (m.group(1), m.group(2)) if m.group(2) else (m.group(3), m.group(4))
+        if p is None or prefixe is None and m.group(2) or p == prefixe:
+            trouves.append(n)
+    return trouves
+
+
 def _dico(t):
-    return {k: v for k, v in t["champs"] if v is not None}
+    return {k: _normaliser(k, v) for k, v in t["champs"] if v is not None}
 
 
 def _jours(de, a):
@@ -179,7 +236,7 @@ MOTS_GENERIQUES = frozenset("""
 qui quoi dont aujourd hui plus tout tous toute toutes chaque faire fait etre avoir comme une deux trois
 pas sans lors afin ainsi aussi deja encore puis tant fois
 """.split())
-CITATION = re.compile(r"(?:\bid:|#)(\d+)\b")
+CITATION = re.compile(r"(?:\bid:|#)(?:([A-Z]{2,4})-)?(\d+)\b|(?<![\w-])([A-Z]{2,4})-(\d+)\b")
 # Le complément d'agent : « par » et ce qui le suit, article compris, jusqu'aux mots en majuscule.
 PAR_QUI = re.compile(r"\bpar\s+(?:(?:le|la|les)\s+|l['’]\s*)?[^\W\d_]+(?:\s+[A-Z][^\W_]*)*")
 
@@ -223,7 +280,7 @@ def regroupements(taches, noms=frozenset()):
     est la mère), puis d'une expression partagée, la plus large d'abord (couverture gloutonne).
     Jamais à cheval sur deux axes."""
     ouvertes = {t["id"]: t for t in taches}
-    parent_de = {t["id"]: (t["parent"] or "").lstrip("#") or None for t in taches}
+    parent_de = {t["id"]: _normaliser("parent", t["parent"] or "") or None for t in taches}
     meres = {p for p in parent_de.values() if p}
     a_plat = [t for t in taches if not parent_de[t["id"]] and t["id"] not in meres]
     sortie = {"axes_a_plat": {}, "regroupements": [], "seules": {}}
@@ -237,7 +294,7 @@ def regroupements(taches, noms=frozenset()):
         # Les citations : une tâche de l'axe citée par deux tâches à plat ou plus en est la mère.
         citees = {}
         for t in plats:
-            for n in set(CITATION.findall(t["libelle"] + " " + (t["note"] or ""))):
+            for n in set(citations(t["libelle"] + " " + (t["note"] or ""), PREFIXE_COURANT)):
                 c = ouvertes.get(n)
                 if c and n != t["id"] and c["axe"] == axe and not parent_de[n]:
                     citees.setdefault(n, []).append(t["id"])
@@ -394,18 +451,18 @@ def questions_de_noms(familles, taches, jour):
     for f in familles:
         renommer = [x for x in f["filles"] if x["propose"]]
         if renommer:
-            premiere = {"label": "Renommer : " + ", ".join("#%s « %s »" % (x["id"], x["propose"]) for x in renommer)
+            premiere = {"label": "Renommer : " + ", ".join("%s « %s »" % (nom_tache(x["id"]), x["propose"]) for x in renommer)
                         + " (recommandé)",
                         "operations": [{"op": "update", "id": x["id"], "fields": {"nom": x["propose"]}}
                                        for x in renommer]}
         else:
             premiere = {"label": "Les nommer à la main (recommandé)", "operations": []}
-        redites = ", ".join("#%s « %s »" % (x["id"], x["nom"]) for x in f["filles"])
+        redites = ", ".join("%s « %s »" % (nom_tache(x["id"]), x["nom"]) for x in f["filles"])
         questions.append({
             "key": "noms-%s" % f["mere"], "task": f["mere"], "kind": "name",
             "priority": _priorite(par_id[f["mere"]], par_id), "asked": jour,
-            "question": "Les tasks du thème #%s « %s » redisent son nom (%s) : les nommer par ce qui les distingue ?"
-                        % (f["mere"], f["nom_mere"], redites),
+            "question": "Les tasks du thème %s « %s » redisent son nom (%s) : les nommer par ce qui les distingue ?"
+                        % (nom_tache(f["mere"]), f["nom_mere"], redites),
             "options": [premiere, {"label": "Garder les noms", "operations": []}]})
     return questions
 
@@ -506,7 +563,7 @@ CONTROLES = (
 # une tâche citée.
 SOURCE_TEXTE = re.compile(
     r"demande\s+de\b|demandé\s+par\b|retour\s+de\b|retour\s+d['’]un|vu\s+par\b|validé\s+par\b"
-    r"|\([^()]*,\s*\d{1,2}/\d{1,2}(?:/\d{4})?\s*\)|\d{4}-\d{2}-\d{2}|\b\d{1,2}/\d{1,2}\b|#\d+|\bid:\d+",
+    r"|\([^()]*,\s*\d{1,2}/\d{1,2}(?:/\d{4})?\s*\)|\d{4}-\d{2}-\d{2}|\b\d{1,2}/\d{1,2}\b|#(?:[A-Z]{2,4}-)?\d+|\bid:(?:[A-Z]{2,4}-)?\d+",
     re.I)
 VERDICTS = ("tenue", "ecarts", "sans_objet", "non_verifiee")
 VERDICTS_A_NOTE = ("ecarts", "non_verifiee")
@@ -578,7 +635,7 @@ def grain_du_projet(dossier, cfg):
 
 def _num(valeur):
     """Un numéro de tâche d'un `parent:` ou d'un `après:`, « # » de tête toléré ; None pour « - » ou vide."""
-    v = (valeur or "").strip().lstrip("#").strip()
+    v = _ref_locale((valeur or "").strip().lstrip("#").strip()) if valeur else ""
     return None if v in ("", "-") else v
 
 
@@ -645,18 +702,18 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
             elif p not in ids_ouverts:
                 ajouter(i, "parent_introuvable", "parent:%s introuvable" % p)
             if p in champs and parent[p]:
-                ajouter(i, "trois_niveaux", "parent:%s est lui-même rangé sous #%s : trois niveaux" % (p, parent[p]))
+                ajouter(i, "trois_niveaux", "parent:%s est lui-même rangé sous %s : trois niveaux" % (p, nom_tache(parent[p])))
             if p in ids_ouverts and t["axe"] and axe[p] and t["axe"] != axe[p]:
-                ajouter(i, "axe_autre_que_mere", "axe « %s » autre que celui de son thème #%s (« %s »)" % (t["axe"], p, axe[p]))
+                ajouter(i, "axe_autre_que_mere", "axe « %s » autre que celui de son thème %s (« %s »)" % (t["axe"], nom_tache(p), axe[p]))
         for n in apres[i]:
             if n not in ids_ouverts and n not in ids_clos:
                 ajouter(i, "apres_introuvable", "après:%s introuvable" % n)
             elif n in ids_ouverts and parent[n] != p:
-                ajouter(i, "apres_hors_famille", "après:%s pointe hors de son thème (#%s est %s)" % (
-                    n, n, "sous #%s" % parent[n] if parent[n] else "hors thème"))
+                ajouter(i, "apres_hors_famille", "après:%s pointe hors de son thème (%s est %s)" % (
+                    n, nom_tache(n), "sous %s" % nom_tache(parent[n]) if parent[n] else "hors thème"))
         boucle = _chemin_boucle(i, entre_ouvertes)
         if boucle:
-            ajouter(i, "apres_boucle", "après: revient sur lui-même (%s)" % " → ".join("#" + n for n in boucle))
+            ajouter(i, "apres_boucle", "après: revient sur lui-même (%s)" % " → ".join(nom_tache(n) for n in boucle))
         if len(filles_ouv.get(i, [])) > grain["filles_max"]:
             ajouter(i, "grain_trop_de_filles", "%d tasks ouvertes (%d au plus)" % (len(filles_ouv[i]), grain["filles_max"]))
         if filles_tot.get(i) and filles_tot[i] < grain["filles_min"]:
@@ -690,7 +747,7 @@ _TITRE_MD = re.compile(r"^#{1,6}\s")
 _LIGNE_LOT = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+([A-Z])\s+·\s+(.+?)(?:\s+—\s+fini quand\s*:\s*(.+?))?\s*$")
 _LIGNE_A_TOI = re.compile(r"^\s*À toi\s+·\s+lot\s+([A-Z])\s*:\s*(.+?)\s*$")
 # « lot B de #20 », « lot B de id:20 » (la lettre en majuscule, le reste insensible à la casse), ou « lot B » seul.
-_LOT_DE = re.compile(r"(?i:\blot)\s+([A-Z])\b(?:\s+(?i:de)\s+(?:#|(?i:id\s*:\s*))(\d+))?")
+_LOT_DE = re.compile(r"(?i:\blot)\s+([A-Z])\b(?:\s+(?i:de)\s+(?:#|(?i:id\s*:\s*))(?:[A-Z]{2,4}-)?(\d+))?")
 
 
 # #793 : `— après : A, C` (ou `-` : aucun prérequis), avant ou après `— fini quand`, tel un morceau de nom ou de critère.
@@ -824,6 +881,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
     jour = jour or datetime.date.today().isoformat()
     dossier, rdir, mode = situer(dossier, lecture=True)
     cfg = _cfg(dossier)
+    prefixe = fixer_prefixe(dossier)
     # Les champs exigés se déclarent (#176) ; un ancien `mode: "projet"` garde ceux du mode Projet.
     requis, requis_sur = ob.requis_du_dossier(dossier, cfg)
     relance = cfg.get("relance") if isinstance(cfg.get("relance"), int) else RELANCE_JOURS
@@ -908,7 +966,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
     return dict(regroupements(taches, noms), **({"lu_sur": branche} if branche else {}), **{
         "roadmap": os.path.join(rdir, FICHIER_OUVERT), "fait": os.path.join(rdir, FICHIER_FAIT),
         "dossier": dossier, "jour": jour, "mode": mode, "requis": requis, "me": me, "relance": relance,
-        "empreinte": empreinte(rdir), "taches": taches,
+        "prefixe": prefixe, "empreinte": empreinte(rdir), "taches": taches,
         "paquets": [t["id"] for t in taches if len(t["fragments"]) > 1],
         "trous": trous, "doublons_possibles": doublons, "heritage": sorted(heritage),
         "cles": sorted(declarees),
@@ -987,7 +1045,7 @@ def compte_rendu(releve, verdicts):
         for t in releve["taches"]:
             dits = [m["dit"] for m in conf["taches"].get(t["id"], []) if m["niveau"] == niveau]
             if dits:
-                lignes.append("- #%s %s : %s" % (t["id"], nom[t["id"]], " ; ".join(dits)))
+                lignes.append("- %s %s : %s" % (nom_tache(t["id"]), nom[t["id"]], " ; ".join(dits)))
         sortie += lignes or ["Rien."]
     sortie += ["", "## Règles", ""]
     if liste:
@@ -1119,7 +1177,7 @@ def questions_par_tache(taches, trous, pistes, jour):
         for i in ids:
             t = par_id[i]
             c = t["champs"]
-            nom = "« %s » (#%s)" % (t["libelle"], i)
+            nom = "« %s » (%s)" % (t["libelle"], nom_tache(i))
             lundi = lundi_apres(jour)
             dater = {"label": "%s au lundi %s" % ("Redater" if kind == "late" else "Dater", _jj_mm(lundi)),
                      "operations": [{"op": "reschedule", "id": i, "due": lundi}]}
@@ -1288,21 +1346,32 @@ class _Tache:
     def __init__(self, t=None, **kw):
         t = t or {}
         self.id = im.champ(t, "id") if t else kw.get("id")
+        # #813 : au-dedans, `id:`, `parent:` et `après:` sont des numéros ; `rendre` les écrit préfixés.
+        self.id_prefixe = bool(t) and bool(re.match(r"^[A-Z]{2,4}-", dict(t.get("champs", [])).get("id") or ""))
         self.fait = t.get("fait", False)
         self.libelle = t.get("libelle", kw.get("libelle", ""))
         self.origine = self.libelle
         self.note = t.get("note", kw.get("note", ""))
         self.axe = t.get("axe", kw.get("axe", ""))
-        self.champs = list(t.get("champs", kw.get("champs", [])))
+        self.champs = [(k, _normaliser(k, v)) for k, v in t.get("champs", kw.get("champs", []))]
         self.ligne = t.get("ligne")
         self.ancre = None  # pour une tâche créée : la ligne sous laquelle elle s'écrit
         self.brut = t.get("brut")
         self.touche = not t
+        self.origine_neuve = not t
 
     def get(self, k):
         return next((v for c, v in self.champs if c == k), None)
 
     def set(self, k, v):
+        v = _normaliser(k, v)
+        if k in ("parent", "après") and v:
+            avant = (self.get(k) or "").split(",")
+            for x in v.split(","):
+                ref = ref_tache(x)
+                if ref and ref[0] and ref[0] != PREFIXE_COURANT and x not in avant:
+                    raise Erreur("%s : %s est une task d'un autre projet (préfixe %s, ce projet : %s) : un lien "
+                                 "ne va jamais d'un projet à l'autre" % (k, x, ref[0], PREFIXE_COURANT or "aucun"))
         self.touche = True
         for n, (c, _) in enumerate(self.champs):
             if c == k:
@@ -1322,7 +1391,33 @@ class _Tache:
         if not self.touche:
             return self.brut
         retrait = self.brut[:len(self.brut) - len(self.brut.lstrip())] if self.brut else ""
-        return retrait + im.rendre_ligne(self.fait, self.libelle, self.axe, self.champs, self.note)
+        return retrait + im.rendre_ligne(self.fait, self.libelle, self.axe, self.champs_ecrits(), self.note)
+
+    def champs_ecrits(self):
+        """Les champs tels qu'ils s'écrivent (#813) : avec un préfixe de projet, `id:` d'une ligne neuve (ou déjà
+        préfixée), `parent:` et `après:` portent `RM-815` ; une ligne ancienne garde son `id:` nu."""
+        return ecrire_champs(self.champs, self.origine_neuve or self.id_prefixe)
+
+
+def ecrire_champs(champs, avec_id=True, prefixe=None):
+    """Les champs (id, parent, après en numéros) écrits avec le préfixe du projet ; `avec_id` faux laisse `id:` nu."""
+    prefixe = prefixe or PREFIXE_COURANT
+    if not prefixe:
+        return list(champs)
+
+    def un(x):
+        x = x.strip()
+        return valeur_id(x, prefixe) if x.isdigit() else x
+    sortie = []
+    for k, v in champs:
+        if v is not None and k == "id" and avec_id and v.isdigit():
+            v = valeur_id(v, prefixe)
+        elif v is not None and k == "parent":
+            v = un(v)
+        elif v is not None and k == "après":
+            v = ",".join(un(x) for x in v.split(","))
+        sortie.append((k, v))
+    return sortie
 
 
 def _propre(v):
@@ -1405,6 +1500,7 @@ class _Preparation:
     def __init__(self, releve, props):
         self.r, self.p = releve, props
         self.rdir = os.path.dirname(releve["roadmap"])
+        self.prefixe = PREFIXE_COURANT if releve.get("dossier") is None else fixer_prefixe(releve["dossier"])
         self.jour = releve["jour"]
         self.requis = releve.get("requis") or []
         self.me = releve.get("me") or []
@@ -1483,16 +1579,22 @@ class _Preparation:
 
     def tache(self, ref, quoi):
         ref = str(ref)
+        if ref not in self.cles:
+            r = ref_tache(ref)
+            if r and r[0] and r[0] != PREFIXE_COURANT:
+                raise Erreur("%s : %s est une task d'un autre projet (préfixe %s, ce projet : %s) : un lien ne va "
+                             "jamais d'un projet à l'autre" % (quoi, ref, r[0], PREFIXE_COURANT or "aucun"))
+            ref = _ref_locale(ref)
         t = self.cles.get(ref) or self.taches.get(ref)
         if t is None:
-            raise Erreur("%s : tâche #%s inconnue dans ROADMAP.md (ouverte)" % (quoi, ref))
+            raise Erreur("%s : tâche %s inconnue dans ROADMAP.md (ouverte)" % (quoi, nom_tache(ref)))
         if getattr(t, "retiree", False):
-            raise Erreur("%s : #%s est déjà fusionnée ou fermée par cet audit : vise la tâche gardée" % (quoi, t.id))
+            raise Erreur("%s : %s est déjà fusionnée ou fermée par cet audit : vise la tâche gardée" % (quoi, nom_tache(t.id)))
         return t
 
     def libre(self, t, quoi):
         if t.get("qui") and t.get("branche"):
-            raise Erreur("%s : #%s est prise par une session (qui:%s) : on n'y touche pas" % (quoi, t.id, t.get("qui")))
+            raise Erreur("%s : %s est prise par une session (qui:%s) : on n'y touche pas" % (quoi, nom_tache(t.id), t.get("qui")))
 
     def numero(self, cle):
         if not cle or cle in self.cles or cle.isdigit():
@@ -1534,12 +1636,12 @@ class _Preparation:
         """#125 : deux niveaux au plus ; une tâche qui a déjà un parent ne reçoit pas d'enfants."""
         p = (mere.get("parent") or "-").lstrip("#")
         if p != "-":
-            raise Erreur("%s : #%s est déjà rangée sous #%s, ses tasks feraient un troisième niveau "
-                         "(deux niveaux au plus : propose-les à côté d'elle, sous #%s)" % (quoi, mere.id, p, p))
+            raise Erreur("%s : %s est déjà rangée sous %s, ses tasks feraient un troisième niveau "
+                         "(deux niveaux au plus : propose-les à côté d'elle, sous %s)" % (quoi, nom_tache(mere.id), nom_tache(p), nom_tache(p)))
 
     def decouper(self, d):
         mere = self.tache(d.get("id"), "découpage")
-        quoi = "découpage de #%s" % mere.id
+        quoi = "découpage de %s" % nom_tache(mere.id)
         self.libre(mere, quoi)
         self.deux_niveaux(mere, quoi)
         frags = fragments(mere.libelle)
@@ -1625,17 +1727,17 @@ class _Preparation:
             self.bilan["nouvelles_meres"] += 1
         else:
             mere = self.tache(m, "regroupement")
-            enfants = [self.tache(e, "regroupement sous #%s" % mere.id) for e in g.get("children") or []]
+            enfants = [self.tache(e, "regroupement sous %s" % nom_tache(mere.id)) for e in g.get("children") or []]
             # Son parent parmi les enfants regroupés : une boucle, que la relecture nomme.
             if (mere.get("parent") or "-").lstrip("#") not in [e.id for e in enfants]:
-                self.deux_niveaux(mere, "regroupement sous #%s" % mere.id)
+                self.deux_niveaux(mere, "regroupement sous %s" % nom_tache(mere.id))
         for e in enfants:
             if e is mere:
-                raise Erreur("regroupement : #%s ne peut pas être son propre thème" % e.id)
+                raise Erreur("regroupement : %s ne peut pas être son propre thème" % nom_tache(e.id))
             if e.axe and mere.axe and e.axe != mere.axe:
-                raise Erreur("regroupement sous #%s : #%s est sur l'axe %s, son thème #%s sur %s : une task prend "
+                raise Erreur("regroupement sous %s : %s est sur l'axe %s, son thème %s sur %s : une task prend "
                              "l'axe de son thème (regroupe-le ailleurs, ou change son axe d'abord)"
-                             % (mere.id, e.id, e.axe, mere.id, mere.axe))
+                             % (nom_tache(mere.id), nom_tache(e.id), e.axe, nom_tache(mere.id), mere.axe))
             e.set("parent", mere.id)
             self.liens.add(e.id)
         self.bilan["regroupements"] += 1
@@ -1644,24 +1746,24 @@ class _Preparation:
         t.retiree = True
         champs = [(k, v) for k, v in t.champs if k != "fait"] + [("fait", self.jour)]
         libelle = t.libelle + suffixe
-        self.vers_fait.append(im.rendre_ligne(True, libelle, t.axe, champs, t.note))
+        self.vers_fait.append(im.rendre_ligne(True, libelle, t.axe, ecrire_champs(champs, t.origine_neuve or t.id_prefixe), t.note))
         self.bilans.append([self.jour, t.id, t.libelle, souci, "", "", "", ""])
 
     def fusionner(self, f):
         if str(f.get("drop")) in self.cles:
-            raise Erreur("fusion : #%s est créée par cet audit, elle ne se fusionne pas" % f.get("drop"))
+            raise Erreur("fusion : %s est créée par cet audit, elle ne se fusionne pas" % nom_tache(f.get("drop")))
         part = self.tache(f.get("drop"), "fusion")
-        garde = self.tache(f.get("keep"), "fusion de #%s" % part.id)
-        quoi = "fusion de #%s dans #%s" % (part.id, garde.id)
+        garde = self.tache(f.get("keep"), "fusion de %s" % nom_tache(part.id))
+        quoi = "fusion de %s dans %s" % (nom_tache(part.id), nom_tache(garde.id))
         if part is garde:
             raise Erreur("%s : une tâche ne se fusionne pas dans elle-même" % quoi)
         if part.id in self.decoupees:
-            raise Erreur("%s : #%s est déjà découpée" % (quoi, part.id))
+            raise Erreur("%s : %s est déjà découpée" % (quoi, nom_tache(part.id)))
         self.libre(part, quoi)
         raison = _propre(f.get("reason"))
         if not raison:
-            raise Erreur("%s : la raison manque (reason) : pourquoi #%s s'abandonne, écrite sur la tâche close "
-                         "et dans son bilan" % (quoi, part.id))
+            raise Erreur("%s : la raison manque (reason) : pourquoi %s s'abandonne, écrite sur la tâche close "
+                         "et dans son bilan" % (quoi, nom_tache(part.id)))
         if f.get("label"):
             nouveau = _propre(f["label"])
             manque = mots(garde.libelle) - mots(nouveau + " " + garde.note)
@@ -1675,8 +1777,8 @@ class _Preparation:
         perdus = sorted(_signifiants(part.libelle, 4, frozenset()) - mots(garde.texte()))
         if perdus:
             self.bilan["non_repris"][part.id] = perdus
-        self._clore(part, " (fusionnée dans #%s : %s)" % (garde.id, raison),
-                    "Fusionnée dans #%s par l'audit : %s" % (garde.id, raison))
+        self._clore(part, " (fusionnée dans %s : %s)" % (nom_tache(garde.id), raison),
+                    "Fusionnée dans %s par l'audit : %s" % (nom_tache(garde.id), raison))
         for t in self.ouvertes():
             for k in ("parent", "après"):
                 v = t.get(k)
@@ -1727,37 +1829,37 @@ class _Preparation:
         """`lots` : des lignes deviennent les lots d'une task (#792)."""
         ref = l.get("task")
         neuve = isinstance(ref, dict)
-        quoi = "lots de la task « %s »" % (_propre(ref.get("label"))[:40] if neuve else "#%s" % ref)
+        quoi = "lots de la task « %s »" % (_propre(ref.get("label"))[:40] if neuve else nom_tache(ref))
         if not neuve:
             task = self.tache(ref, quoi)
-            quoi = "lots de #%s" % task.id
+            quoi = "lots de %s" % nom_tache(task.id)
             self.libre(task, quoi)
         entrees = l.get("lots") or []
         if not entrees:
             raise Erreur("%s : aucun lot" % quoi)
         lots, vus = [], set()  # [(id, nom, fini_quand, ligne ouverte ou None, coche)]
         for e in entrees:
-            ident = str(e.get("id") if e.get("id") is not None else "").lstrip("#")
+            ident = _ref_locale(str(e.get("id") if e.get("id") is not None else "").lstrip("#"))
             if not ident:
                 raise Erreur("%s : un lot sans id" % quoi)
             if ident in vus:
-                raise Erreur("%s : lot #%s donné deux fois" % (quoi, ident))
+                raise Erreur("%s : lot %s donné deux fois" % (quoi, nom_tache(ident)))
             vus.add(ident)
             if not neuve and ident == task.id:
-                raise Erreur("%s : la task #%s ne peut pas être son propre lot" % (quoi, ident))
+                raise Erreur("%s : la task %s ne peut pas être son propre lot" % (quoi, nom_tache(ident)))
             if ident in self.ids_fait and ident not in self.taches:
                 c = self._close_lue(ident)
                 nom = e.get("name") or im.champ(c, "nom") or c["libelle"]
                 ouverte = None
             else:
                 if ident in self.cles:
-                    raise Erreur("%s : #%s est créée par cet audit, elle ne devient pas un lot" % (quoi, ident))
+                    raise Erreur("%s : %s est créée par cet audit, elle ne devient pas un lot" % (quoi, nom_tache(ident)))
                 ouverte = self.tache(ident, quoi)
                 self.libre(ouverte, quoi)
                 fils = self._fils_ouverts(ouverte)
                 if fils:
-                    raise Erreur("%s : #%s a des tasks ouvertes sous elle (#%s) : une ligne qui a des tasks "
-                                 "ne devient pas un lot" % (quoi, ident, fils[0].id))
+                    raise Erreur("%s : %s a des tasks ouvertes sous elle (%s) : une ligne qui a des tasks "
+                                 "ne devient pas un lot" % (quoi, nom_tache(ident), nom_tache(fils[0].id)))
                 nom = e.get("name") or ouverte.get("nom") or ouverte.libelle
             nom = re.sub(r"\s*—\s*", " - ", _propre(nom))
             fini = re.sub(r"\s*—\s*", " - ", _propre(e.get("done_when"))) or None
@@ -1785,7 +1887,7 @@ class _Preparation:
             self.cles[ref["key"]] = task
             self.avant_ligne.setdefault(min(o.ligne for o in ouverts), []).append(task)
             self.bilan["taches_a_lots_neuves"] += 1
-            quoi = "lots de #%s" % task.id
+            quoi = "lots de %s" % nom_tache(task.id)
         rel = task.get("fiche") or _propre(l.get("fiche"))
         if not rel:
             raise Erreur("%s : la task n'a pas de fiche: : donne fiche" % quoi)
@@ -1817,8 +1919,8 @@ class _Preparation:
                 if n not in ids_lots and n != task.id and n not in passent:
                     passent.append(n)
         for o in ouverts:
-            self._clore(o, " (devenue le lot %s de #%s)" % (lettres[o.id], task.id),
-                        "Devenue le lot %s de #%s par l'audit" % (lettres[o.id], task.id))
+            self._clore(o, " (devenue le lot %s de %s)" % (lettres[o.id], nom_tache(task.id)),
+                        "Devenue le lot %s de %s par l'audit" % (lettres[o.id], nom_tache(task.id)))
         if passent:
             nums = [x for x in _numeros(task.get("après"))]
             task.set("après", ",".join(nums + [n for n in passent if n not in nums]))
@@ -1845,22 +1947,22 @@ class _Preparation:
         for task in self.taches_a_lots:
             gardees = self._fils_ouverts(task)
             if gardees:
-                raise Erreur("lots de #%s : #%s garderait la task #%s hors de ses lots : verse-la aussi, ou "
-                             "range-la ailleurs (values parent)" % (task.id, task.id, gardees[0].id))
+                raise Erreur("lots de %s : %s garderait la task %s hors de ses lots : verse-la aussi, ou "
+                             "range-la ailleurs (values parent)" % (nom_tache(task.id), nom_tache(task.id), nom_tache(gardees[0].id)))
 
     def sortir(self, u):
         """`unlots` : un lot (pas coché) de la fiche d'une task redevient une task (#792)."""
         task = self.tache(u.get("task"), "lot sorti")
-        quoi = "lot %s sorti de #%s" % (u.get("letter"), task.id)
+        quoi = "lot %s sorti de %s" % (u.get("letter"), nom_tache(task.id))
         self.libre(task, quoi)
         lettre = u.get("letter")
         if not isinstance(lettre, str) or not re.fullmatch(r"[A-Z]", lettre):
             raise Erreur("%s : lettre de lot attendue (une majuscule, A à Z)" % quoi)
         if task.ligne is None:
-            raise Erreur("%s : #%s est créée par cet audit, elle n'a pas encore de fiche" % (quoi, task.id))
+            raise Erreur("%s : %s est créée par cet audit, elle n'a pas encore de fiche" % (quoi, nom_tache(task.id)))
         rel = task.get("fiche")
         if not rel:
-            raise Erreur("%s : #%s n'a pas de fiche:, donc pas de lots" % (quoi, task.id))
+            raise Erreur("%s : %s n'a pas de fiche:, donc pas de lots" % (quoi, nom_tache(task.id)))
         chemin, texte = self._fiche(rel, quoi)
         lots = _lots_de_fiche(texte)
         if lots is None:
@@ -1886,7 +1988,7 @@ class _Preparation:
         self.cles[u["key"]] = nouvelle
         self.apres_ligne.setdefault(task.ligne, []).append(nouvelle)
         self.liens.add(nouvelle.id)
-        nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task #%s : %s" % (lettre, nouvelle.id, lot["nom"]))
+        nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task %s : %s" % (lettre, nom_tache(nouvelle.id), lot["nom"]))
         self.fiches_audit[chemin] = nouveau
         restants = _lots_de_fiche(nouveau) or []
         if restants:
@@ -1898,16 +2000,16 @@ class _Preparation:
 
     def fermer(self, f):
         t = self.tache(f.get("id"), "fermeture")
-        quoi = "fermeture de #%s" % t.id
+        quoi = "fermeture de %s" % nom_tache(t.id)
         if t.id not in (self.r.get("trous") or {}).get("mere_sans_enfant_ouvert", []):
             raise Erreur("%s : seul un thème dont toutes les tasks sont faites se ferme par l'audit" % quoi)
         if t.id in self.decoupees:
-            raise Erreur("%s : #%s est déjà découpée" % (quoi, t.id))
+            raise Erreur("%s : %s est déjà découpée" % (quoi, nom_tache(t.id)))
         if t.id in self.gardes:
-            raise Erreur("%s : #%s vient de recevoir une fusion, son travail n'est pas fait" % (quoi, t.id))
+            raise Erreur("%s : %s vient de recevoir une fusion, son travail n'est pas fait" % (quoi, nom_tache(t.id)))
         ouverts = [e.id for e in self.ouvertes() if e is not t and e.get("parent") == t.id]
         if ouverts:
-            raise Erreur("%s : #%s a une task ouverte (#%s)" % (quoi, t.id, ouverts[0]))
+            raise Erreur("%s : %s a une task ouverte (%s)" % (quoi, nom_tache(t.id), nom_tache(ouverts[0])))
         self.libre(t, quoi)
         self._clore(t, "", "Close par l'audit : toutes ses tasks faites")
         self.bilan["fermetures"] += 1
@@ -1916,16 +2018,16 @@ class _Preparation:
         t = self.tache(a.get("id"), "dépendance")
         nums = [x.strip() for x in (t.get("après") or "-").split(",") if x.strip() not in ("-", "")]
         for ref in a.get("after") or []:
-            n = self.tache(ref, "dépendance de #%s" % t.id).id
+            n = self.tache(ref, "dépendance de %s" % nom_tache(t.id)).id
             if n == t.id:
-                raise Erreur("dépendance : #%s ne peut pas venir après elle-même" % t.id)
+                raise Erreur("dépendance : %s ne peut pas venir après elle-même" % nom_tache(t.id))
             if n not in nums:
                 nums.append(n)
         # #284 : `drop` retire un lien (vers une tâche d'une autre fratrie, par exemple).
         for ref in a.get("drop") or []:
-            n = self.cles[str(ref)].id if str(ref) in self.cles else str(ref).lstrip("#")
+            n = self.cles[str(ref)].id if str(ref) in self.cles else _ref_locale(str(ref).lstrip("#"))
             if n not in nums:
-                raise Erreur("dépendance : #%s n'est pas après #%s : rien à retirer" % (t.id, n))
+                raise Erreur("dépendance : %s n'est pas après %s : rien à retirer" % (nom_tache(t.id), nom_tache(n)))
             nums.remove(n)
         t.set("après", ",".join(nums) or "-")
         self.liens.add(t.id)
@@ -1934,7 +2036,7 @@ class _Preparation:
     def valoir(self, v):
         t = self.tache(v.get("id"), "valeur")
         k = v.get("field")
-        quoi = "valeur %s de #%s" % (k, t.id)
+        quoi = "valeur %s de %s" % (k, nom_tache(t.id))
         if k not in VALEURS_PERMISES:
             raise Erreur("%s : seuls %s se posent par l'audit" % (quoi, ", ".join(VALEURS_PERMISES)))
         val = self.champ_propose(k, v.get("value"), quoi, interdits=set())
@@ -1959,7 +2061,7 @@ class _Preparation:
 
         def visiter(n, chemin):
             if etat.get(n) == 1:
-                raise Erreur("boucle de dépendances : %s" % " → ".join("#" + x for x in chemin + [n]))
+                raise Erreur("boucle de dépendances : %s" % " → ".join(nom_tache(x) for x in chemin + [n]))
             if etat.get(n) == 2 or n not in apres:
                 return
             etat[n] = 1
@@ -1974,7 +2076,7 @@ class _Preparation:
             vus, x = [n], parents[n]
             while x and x != "-" and x in parents:
                 if x in vus:
-                    raise Erreur("boucle de thèmes : %s" % " → ".join("#" + y for y in vus + [x]))
+                    raise Erreur("boucle de thèmes : %s" % " → ".join(nom_tache(y) for y in vus + [x]))
                 vus.append(x)
                 x = parents[x]
 
@@ -1985,12 +2087,12 @@ class _Preparation:
         parent = lambda t: (t.get("parent") or "-").lstrip("#")  # noqa: E731
         for t in ouvertes.values():
             for n in (t.get("après") or "-").split(","):
-                c = ouvertes.get(n.strip().lstrip("#"))
+                c = ouvertes.get(_ref_locale(n.strip().lstrip("#")))
                 if c is None or not (t.id in self.liens or c.id in self.liens) or parent(t) == parent(c):
                     continue
-                raise Erreur("après : #%s après #%s relierait une task d'un thème à une tâche d'un autre (après: "
+                raise Erreur("après : %s après %s relierait une task d'un thème à une tâche d'un autre (après: "
                              "relie deux tasks d'un même thème, ou deux tâches hors thème) : rentre-les sous le même thème, ou "
-                             "retire le lien (after, drop)" % (t.id, c.id))
+                             "retire le lien (after, drop)" % (nom_tache(t.id), nom_tache(c.id)))
 
     # -- rendu et contrôles
 
@@ -2059,7 +2161,7 @@ class _Preparation:
         cassees = _references_cassees(apres_o, apres_f) - _references_cassees(self.texte_o, self.texte_f or "")
         if cassees:
             i, k, v = sorted(cassees)[0]
-            raise Erreur("#%s : %s:%s ne mène à aucune tâche" % (i, k, v))
+            raise Erreur("%s : %s:%s ne mène à aucune tâche" % (nom_tache(i), k, v))
         self.bilan["comptes"] = comptes
 
 
@@ -2108,7 +2210,7 @@ def _references_cassees(*textes):
     lues = [t for texte in textes for t in im.lire_checklist(texte)[0]]
     ids = {im.champ(t, "id") for t in lues}
     return {(im.champ(t, "id"), k, v.strip()) for t in lues for k in ("parent", "après")
-            for v in (im.champ(t, k) or "-").split(",") if v.strip() not in ("-", "") and v.strip() not in ids}
+            for v in (_normaliser(k, im.champ(t, k)) or "-").split(",") if v.strip() not in ("-", "") and v.strip() not in ids}
 
 
 def preparer(releve, props):
@@ -2268,9 +2370,9 @@ def afficher_bilan(bilan):
         print("  %s : %d ouvertes, %d closes avant ; %d ouvertes, %d closes après" % (
             nom, c["avant"]["ouvertes"], c["avant"]["closes"], c["apres"]["ouvertes"], c["apres"]["closes"]))
     for i, perdus in sorted(bilan.get("non_repris", {}).items()):
-        print("  Non repris de #%s (fusionnée) : %s" % (i, ", ".join(perdus)))
+        print("  Non repris de %s (fusionnée) : %s" % (nom_tache(i), ", ".join(perdus)))
     if bilan["ids_crees"]:
-        print("  Numéros créés : #%s" % ", #".join(bilan["ids_crees"]))
+        print("  Numéros créés : %s" % nom_tache(", #".join(bilan["ids_crees"])))
     print("  Numéros uniques, thèmes et dépendances valides, chaque ligne dans la grammaire.")
     e = bilan.get("ecriture")
     if e and any(bilan.get("lignes", {}).values()):

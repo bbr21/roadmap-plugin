@@ -221,6 +221,8 @@ import {
   isOverdue,
   matches,
   taskKey,
+  taskLabel,
+  idRef,
   searchSummary,
   searchTasks,
   searchTree,
@@ -665,9 +667,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box flexDirection="column" gap={SPACE.block} paddingX={SPACE.screen} paddingTop="sm">
         <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
           {SvgEl ? <SvgEl source={alertIcon(palette.late)} alt="introuvable" width={SIZE.icon.md} height={SIZE.icon.md} /> : <Text color="error">!</Text>}
-          <Text weight="semibold">{`#${titleId} introuvable`}</Text>
+          <Text weight="semibold">{`${taskLabel(titleId, source.prefix)} introuvable`}</Text>
         </Box>
-        <Text color={palette.text2} wrap="wrap">{`Cette session travaille sur #${titleId}, ${where}.`}</Text>
+        <Text color={palette.text2} wrap="wrap">{`Cette session travaille sur ${taskLabel(titleId, source.prefix)}, ${where}.`}</Text>
         <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} marginTop="sm">
           <Box key="missing-retry-row" paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
             {corners(RADIUS.control, palette.bg)}
@@ -692,7 +694,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const doneTasks = done.filter(t => t.done && !isAbandoned(t))
   const cancelledTasks = done.filter(t => t.done && isAbandoned(t))
   // Le # de l'arbre (#258) : sa colonne à la largeur du plus long numéro, contre la flèche.
-  const treeNumCells = treeNumberCells([...openTasks, ...doneTasks, ...cancelledTasks].flatMap(t => (t.id ? [t.id] : [])))
+  const treeNumCells = treeNumberCells([...openTasks, ...doneTasks, ...cancelledTasks].flatMap(t => (t.id ? [t.id] : [])), Math.max(0, ...[...openTasks, ...doneTasks, ...cancelledTasks].map(t => t.prefix?.length ?? 0)))
   // Toutes faites : les Done par jour, barre verte, plutôt qu'une liste vide (#202) ; la dernière
   // cochée compte encore le temps de son mouvement, dans les ouvertes (#182).
   const settling = doneTasks.filter(t => checkLingers(checkMoves.get(taskKey(t)), now)).length
@@ -754,7 +756,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (task === undefined || task.done) undoAwaiting.delete(key)
     else if (now >= until) {
       undoAwaiting.delete(key)
-      lapsed.push(task.id ? `#${task.id}` : `« ${clip(task.label, 30)} »`)
+      lapsed.push(task.id ? taskLabel(task.id, task.prefix) : `« ${clip(task.label, 30)} »`)
     }
   }
   if (lapsed.length > 0) {
@@ -852,13 +854,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // `pickIt` (#355, maquette C, survol C2) : le numéro d'une ligne sans session la choisit ; au survol, le fond
   // `liveTint` et l'encre `liveOn`, sans dessin ; choisie, sa pastille `live`. Sur le bureau, un bouton sans
   // encre posé dessus, sans zone de clic, dont le survol allume le numéro (même portée de survol).
-  const taskNumber = (id: string, open?: () => void, done = false, fit?: 'grow', pickIt?: { press: () => void; chosen: boolean }) => {
+  const taskNumber = (id: string, open?: () => void, done = false, fit?: 'grow', pickIt?: { press: () => void; chosen: boolean }, prefix?: string) => {
     // Une fois cliquable par dessin (#220) : la même tâche dessinée deux fois n'a qu'un numéro qui ouvre.
     const opens = open && (graphic ? numberZones.has(id) : true) && firstZone(`num:${id}`) ? open : undefined
     // Une tâche en session garde son numéro qui mène à sa session (#220) : elle se choisit par sa case.
     const picking = opens ? undefined : pickIt
     if (picking && Svg) ghostPressKeys.add(`pick:${id}`)
-    const chosenPill = pillIcon({ text: `#${id}`, bg: palette.live, fg: palette.onAxis, size: PX.text.caption, height: 18 })
+    const shown = taskLabel(id, prefix)
+    const chosenPill = pillIcon({ text: shown, bg: palette.live, fg: palette.onAxis, size: PX.text.caption, height: 18 })
     return (
       // Sa colonne (#198), calée à droite, sur toutes les lignes : les tags, l'échéance et le titre suivent,
       // alignés ; à la largeur du plus long numéro (#258), dans la liste comme dans la fiche (#259). Un
@@ -866,13 +869,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       // imposait sa taille de texte, 2026-10-23). Une faite : gris clair, barré.
       <Box key={`n:${id}`} {...(fit === 'grow' ? { flexGrow: 1 } : { width: treeNumCells })} flexDirection="row" justifyContent="flex-end" alignItems="center" flexShrink={0}>
         {opens && !graphic ? (
-          <Button key={`num:${id}`} plain dimColor onPress={opens}>{`#${id}`}</Button>
+          <Button key={`num:${id}`} plain dimColor onPress={opens}>{shown}</Button>
         ) : picking && !Svg ? (
-          <Button key={`pick:${id}`} plain dimColor onPress={picking.press}>{picking.chosen ? `[#${id}]` : `#${id}`}</Button>
+          <Button key={`pick:${id}`} plain dimColor onPress={picking.press}>{picking.chosen ? `[${shown}]` : shown}</Button>
         ) : picking?.chosen && Svg ? (
-          <Svg source={chosenPill.source} alt={`#${id} choisi`} width={chosenPill.width} height={chosenPill.height} />
+          <Svg source={chosenPill.source} alt={`${shown} choisi`} width={chosenPill.width} height={chosenPill.height} />
         ) : (
-          <Text size="caption" tabular color={done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens ? { hover: { underline: true } } : picking ? { hover: numberPickHover(id, palette) } : {})}>{numberLabel(id, pickIt !== undefined)}</Text>
+          <Text size="caption" tabular color={done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens ? { hover: { underline: true } } : picking ? { hover: numberPickHover(id, palette) } : {})}>{numberLabel(id, pickIt !== undefined, prefix)}</Text>
         )}
         {opens && hitOnce(`num:${id}`, opens, 1)}
         {picking && Svg ? (
@@ -1108,7 +1111,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const link = (x: Task, o: { here?: boolean; strong?: boolean; end?: RenderElement } = {}) => (
       <Box key={`link-row:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
         {icon(squareIcon(axisHex(x.axis)), x.axis, 16, '■', axisTheme(x.axis))}
-        {x.id && taskNumber(x.id)}
+        {x.id && taskNumber(x.id, undefined, false, undefined, undefined, x.prefix)}
         <Box key={`link-title:${x.key}`} flexShrink={1} minWidth={0}>
           {/* Chez un enfant de Maestro, le titre se lit sans mener à sa fiche (#233). */}
           {o.here || (inSession && child) ? (
@@ -1273,7 +1276,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         const mark = o.mother ? treeMotherRowIcon(axisHex(x.axis), true, palette.text2) : treeChildRowIcon(square, o.last === true, palette.border)
         const blocker = x.done || o.mother ? undefined : blockerFor(x)
         const due = !x.done && !o.mother && blocker === undefined && x.due !== undefined ? duePill(x.due, today, { short: true }) : undefined
-        const end = x.done ? (isAbandoned(x) ? 'annulée' : 'fait') : blocker?.pre ? `${blocker.parent ? 'parent ' : ''}après ${blocker.pre.id ? `#${blocker.pre.id}` : short(blocker.pre).titre}` : undefined
+        const end = x.done ? (isAbandoned(x) ? 'annulée' : 'fait') : blocker?.pre ? `${blocker.parent ? 'parent ' : ''}après ${blocker.pre.id ? taskLabel(blocker.pre.id, blocker.pre.prefix) : short(blocker.pre).titre}` : undefined
         // Seule la tâche de la fiche en demi-gras : la mère au poids normal, comme dans la liste (#447).
         const strong = here
         const title = <Text wrap="truncate-end" {...(strong ? { weight: 'semibold' as const } : {})} {...(x.done ? { strikethrough: true, color: palette.text3 } : {})}>{short(x).titre}</Text>
@@ -1286,7 +1289,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 <Text color={palette.text3}>{o.mother ? '⌄' : o.last ? '└' : '├'}</Text>
               )}
             </Box>
-            {x.id && taskNumber(x.id, undefined, x.done)}
+            {x.id && taskNumber(x.id, undefined, x.done, undefined, undefined, x.prefix)}
             <Box key={`chain-lead:${x.key}`} flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
               {/* Chez un enfant de Maestro, le titre se lit sans mener à sa fiche (#233). */}
               {here || (inSession && child) ? title : (
@@ -1319,7 +1322,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {treeLine(c.mother, { mother: true })}
           {c.sisters.map(({ task: x }, i) => treeLine(x, { last: i === c.sisters.length - 1 }))}
           {before.map((x, i) => field(i === 0 ? 'Avant' : '', link(x), `Avant:${x.key}`))}
-          {missing.map((n, i) => field(i === 0 && before.length === 0 ? 'Avant' : '', plain(`#${n} introuvable`), `Avant:#${n}`))}
+          {missing.map((n, i) => field(i === 0 && before.length === 0 ? 'Avant' : '', plain(`${taskLabel(n, current.prefix)} introuvable`), `Avant:#${n}`))}
           {after.map((d, i) => field(i === 0 ? 'Ensuite' : '', link(d), `Ensuite:${d.key}`))}
           {allTasks
             .filter(x => x !== current && current.id !== undefined && x.parent === current.id)
@@ -1659,7 +1662,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const cancel = () => void askReopen($, taskKey(current))
       return (
         <Box key="reopen-confirm" flexDirection="column" gap={SPACE.block} padding="sm" flexGrow={1} borderStyle="round" borderColor={palette.block}>
-          <Text weight="semibold" color={palette.blockOn} wrap="wrap">{`Attention\u00a0: désarchiver la session de #${current.id}\u00a0?`}</Text>
+          <Text weight="semibold" color={palette.blockOn} wrap="wrap">{`Attention\u00a0: désarchiver la session de ${taskLabel(current.id as string, current.prefix)}\u00a0?`}</Text>
           <Text size="caption" color={palette.text2} wrap="wrap">{`« ${row.title} » revient dans la liste de l'app et s'ouvre, avec tout son historique.`}</Text>
           <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
             {pressable(
@@ -2763,7 +2766,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const closed = folded('details')
       // Les rangées du récit, puis celles que le récit ne dit pas : prérequise introuvable, Attend, Dossier, Spec.
       const extras: [string, RenderElement | false | undefined, string][] = [
-        ...missingPrereqs(current, allTasks).map((n, i): [string, RenderElement, string] => [i === 0 ? 'Avant' : '', <Text key={`missing:${n}`} size="footnote" wrap="truncate-end">{`#${n} introuvable`}</Text>, `missing:${n}`]),
+        ...missingPrereqs(current, allTasks).map((n, i): [string, RenderElement, string] => [i === 0 ? 'Avant' : '', <Text key={`missing:${n}`} size="footnote" wrap="truncate-end">{`${taskLabel(n, current.prefix)} introuvable`}</Text>, `missing:${n}`]),
         [
           'Attend',
           current.attend !== undefined &&
@@ -2909,9 +2912,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Text weight="semibold" wrap="wrap">
           {closeKind === 'done'
             ? kidsOpen > 0
-              ? `Clore #${current.id} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
-              : `Marquer${current.id ? ` #${current.id}` : ''} « ${s.titre} » faite ?`
-            : `Annuler${current.id ? ` #${current.id}` : ''} « ${s.titre} » ?`}
+              ? `Clore ${taskLabel(current.id as string, current.prefix)} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
+              : `Marquer${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » faite ?`
+            : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
         </Text>
         <Text size="caption" color={palette.text2} wrap="wrap">
           {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
@@ -3187,9 +3190,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                         <Text weight="semibold" wrap="wrap">
                           {closeKind === 'done'
                             ? kidsOpen > 0
-                              ? `Clore #${current.id} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
-                              : `Marquer${current.id ? ` #${current.id}` : ''} « ${s.titre} » faite ?`
-                            : `Annuler${current.id ? ` #${current.id}` : ''} « ${s.titre} » ?`}
+                              ? `Clore ${taskLabel(current.id as string, current.prefix)} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
+                              : `Marquer${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » faite ?`
+                            : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
                         </Text>
                         <Text size="caption" color={palette.text2} wrap="wrap">
                           {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
@@ -3348,9 +3351,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   <Text weight="semibold" wrap="wrap">
                     {closeKind === 'done'
                       ? kidsOpen > 0
-                              ? `Clore #${current.id} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
-                              : `Marquer${current.id ? ` #${current.id}` : ''} « ${s.titre} » faite ?`
-                      : `Annuler${current.id ? ` #${current.id}` : ''} « ${s.titre} » ?`}
+                              ? `Clore ${taskLabel(current.id as string, current.prefix)} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
+                              : `Marquer${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » faite ?`
+                      : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
                   </Text>
                   <Text size="caption" color={palette.text2} wrap="wrap">
                     {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
@@ -3418,7 +3421,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Box flexDirection="column">
               {prereqsFor(current).map((x, i) => field(i === 0 ? 'Après' : '', link(x), `Après:${x.key}`))}
               {missingPrereqs(current, allTasks).map((n, i) =>
-                field(i === 0 && prereqsFor(current).length === 0 ? 'Après' : '', plain(`#${n} introuvable`), `Après:#${n}`),
+                field(i === 0 && prereqsFor(current).length === 0 ? 'Après' : '', plain(`${taskLabel(n, current.prefix)} introuvable`), `Après:#${n}`),
               )}
               {unlocks.map((d, i) => field(i === 0 ? 'Débloque' : '', link(d), `Débloque:${d.key}`))}
               {current.parent !== undefined &&
@@ -3427,7 +3430,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   return field(
                     'Thème',
                     // Son lien dit déjà « faite » (#86).
-                    mother ? link(mother) : plain(`#${current.parent} introuvable`),
+                    mother ? link(mother) : plain(`${taskLabel(current.parent, current.prefix)} introuvable`),
                   )
                 })()}
               {allTasks
@@ -3584,11 +3587,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       if (spec.field !== 'apres' && spec.field !== 'parent') return v
       return v
         .split(',')
-        .map(n => n.trim().replace(/^#/, ''))
+        .map(n => idRef(n)?.num ?? n.trim().replace(/^#/, ''))
         .filter(n => n !== '')
         .map(n => {
           const x = allTasks.find(y => y !== current && y.id === n)
-          return x ? `#${n} ${short(x).titre}` : `#${n}`
+          return x ? `${taskLabel(n, x.prefix)} ${short(x).titre}` : taskLabel(n, current.prefix)
         })
         .join(', ')
     }
@@ -4642,7 +4645,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ) : null
     // #583 : le numéro d'une ligne cloud du bloc ouvre sa conversation quand son lien est connu.
     const cloudLink = rowSession === undefined && block?.cloud ? cloudSessionLinkOf(block) : undefined
-    const number = t.id ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined) : undefined
+    const number = t.id ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
     return (
       <Box
         key={`hit:${t.key}`}
@@ -4768,7 +4771,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {locked && pre && (
           <Box key={`lock:${t.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
             {lock(blocker?.parent ? `Bloquée : son thème attend ${short(pre).titre}, pas encore faite` : `Bloquée : ${short(pre).titre} n'est pas encore faite`)}
-            <Text size="caption" color={palette.text2} wrap="end">{`${blocker?.parent ? 'parent ' : ''}après ${pre.id ? `#${pre.id}` : short(pre).titre}`}</Text>
+            <Text size="caption" color={palette.text2} wrap="end">{`${blocker?.parent ? 'parent ' : ''}après ${pre.id ? taskLabel(pre.id, pre.prefix) : short(pre).titre}`}</Text>
           </Box>
         )}
         {kept && (
@@ -4885,7 +4888,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // #596 : une mère et ses filles se disent d'un trait, et ce que la mère ferme sans qu'on l'ait demandé se nomme.
     const family = batchFamily(allTasks, asking)
     const held = heldKids(allTasks, asking, me)
-    const question = family ? `${familySay(family.mother, family.kids)} ?` : one ? `${one.id ? `#${one.id}` : `« ${clip(one.label, 30)} »`} faite ?` : `${n} tasks faites ?`
+    const question = family ? `${familySay(family.mother, family.kids)} ?` : one ? `${one.id ? taskLabel(one.id, one.prefix) : `« ${clip(one.label, 30)} »`} faite ?` : `${n} tasks faites ?`
     const okLabel = n === 1 ? '✓ Faite' : '✓ Faites'
     // #556 : rien ne s'écrit avant la fin du sursis de 10 s, que « Annuler » de l'encart coupe.
     const ok = () => void startUndo($, source, asking, 'lot')
@@ -5480,7 +5483,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box key={`verify-row:${keyPart(id)}`} flexDirection="row" alignItems="flex-start" gap={SPACE.row} paddingX={SPACE.indent} {...(on ? { backgroundColor: palette.liveTint } : { hover: { backgroundColor: palette.hover } })}>
               <Text color={on ? palette.live : palette.text3}>{on ? '☑' : '☐'}</Text>
               <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text wrap="truncate-end">{`#${id} ${short(t).titre}`}</Text>
+                <Text wrap="truncate-end">{`${taskLabel(id, t.prefix)} ${short(t).titre}`}</Text>
                 {t.essai !== undefined && <Text size="caption" color={palette.text2} wrap="truncate-end">{t.essai}</Text>}
               </Box>
               {graphic ? hit(`verify-pick:${keyPart(id)}`, toggle(id)) : <Button key={`verify-pick:${keyPart(id)}`} plain dimColor label={on ? 'Retirer' : 'Choisir'} onPress={toggle(id)} />}
@@ -5709,7 +5712,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             sans tâche lue, la cale la tient. Le numéro en `caption` comme `taskNumber`, le titre à la taille du corps. */}
         {Svg && task ? <Svg source={squareRowIcon(axisHex(task.axis))} alt={`axe ${task.axis}`} width={MARK_SQUARE_PX} height={SIZE.strut.row} /> : strut(SIZE.strut.row)}
         <Box flexShrink={0}>
-          <Text size="caption" tabular color={palette.text2}>{`#${s.id}`}</Text>
+          <Text size="caption" tabular color={palette.text2}>{taskLabel(s.id, task?.prefix ?? source.prefix)}</Text>
         </Box>
         <Box flexShrink={1} minWidth={0}>
           <Text wrap="truncate-end">{task ? short(task).titre : bareTitle(s.title)}</Text>

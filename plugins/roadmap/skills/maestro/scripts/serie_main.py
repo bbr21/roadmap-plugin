@@ -50,6 +50,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numeros  # noqa: E402
 
 SEP = "\x1f"
 DEBUT = "\x1e"  # début d'un enregistrement du `git log` de collecter
@@ -113,6 +114,7 @@ def lignes_roadmap(texte):
                 cles[k.strip()] = v.strip()
             elif n == 0:
                 axe = champ
+        numeros.normaliser_champs(cles)
         if "id" in cles:
             out[cles["id"]] = {"close": m.group(1) != " ", "nom": cles.get("nom") or reste[:i].strip(),
                                "axe": axe, "cles": cles}
@@ -120,10 +122,10 @@ def lignes_roadmap(texte):
 
 
 def _apres(cles):
-    return [a.strip().lstrip("#") for a in re.split(r"[,\s]+", cles.get("après", "")) if a.strip() not in ("", "-")]
+    return [numeros.numero(a.strip()) for a in re.split(r"[,\s]+", cles.get("après", "")) if a.strip() not in ("", "-")]
 
 
-def plan_serie(texte_roadmap, ids):
+def plan_serie(texte_roadmap, ids, prefixe=None):
     """Le plan d'une série : ordre, une suite, une publication (son message), une clôture par ligne."""
     lignes = lignes_roadmap(texte_roadmap)
     vus, retenues, refusees = set(), [], []
@@ -153,11 +155,13 @@ def plan_serie(texte_roadmap, ids):
                     break
             if place:
                 break
-    message = " ; ".join("%s : %s (#%s)" % (lignes[i]["axe"] or "roadmap", lignes[i]["nom"], i) for i in ordre)
+    message = " ; ".join("%s : %s (%s)" % (lignes[i]["axe"] or "roadmap", lignes[i]["nom"], numeros.etiquette(i, prefixe))
+                         for i in ordre)
     return {"ordre": ordre, "refusees": refusees, "suites": 1 if ordre else 0, "publications": 1 if ordre else 0,
             "message": message,
             "fusions": [{"id": i, "branche": lignes[i]["cles"].get("branche")} for i in ordre],
-            "clotures": [{"id": i, "nom": lignes[i]["nom"]} for i in ordre]}
+            "clotures": [{"id": i, "nom": lignes[i]["nom"]} for i in ordre],
+            **({"prefixe": prefixe} if prefixe else {})}
 
 
 def relancer_suite(ecoulee_s, typique_s):
@@ -178,19 +182,20 @@ def duree_typique(journal, projet, n=5):
 
 
 def texte_serie(p, depot):
+    nom = lambda i: numeros.etiquette(i, p.get("prefixe"))  # noqa: E731 : RM-815 avec un préfixe, #815 sans (#813)
     if not p["ordre"]:
-        return "Rien à livrer : " + ", ".join("#%s %s" % (r["id"], r["raison"]) for r in p["refusees"])
+        return "Rien à livrer : " + ", ".join("%s %s" % (nom(r["id"]), r["raison"]) for r in p["refusees"])
     out = ["Série de %d task(s), une suite de main et une publication pour toutes (#804) :" % len(p["ordre"])]
     for n, f in enumerate(p["fusions"], 1):
-        out.append("%d. #%s (%s) : prise_pr.py prendre, relecture, gh pr merge --match-head-commit, etape fusionnee"
-                   % (n, f["id"], f["branche"] or "branche ?"))
+        out.append("%d. %s (%s) : prise_pr.py prendre, relecture, gh pr merge --match-head-commit, etape fusionnee"
+                   % (n, nom(f["id"]), f["branche"] or "branche ?"))
     out.append("Puis une suite de main sur la tête de la série (suite_cloud.py brief, sinon rejouer_delais.py au Mac) ;"
                " rien ne se fusionne d'ici la publication (serie_main.py relancer pour une PR prête entre-temps).")
     out.append("Puis une publication : python3 tools/release.py release patch|minor \"%s\"" % p["message"])
-    out.append("Puis une clôture par ligne, même version : " + ", ".join("#" + c["id"] for c in p["clotures"])
+    out.append("Puis une clôture par ligne, même version : " + ", ".join(nom(c["id"]) for c in p["clotures"])
                + " (tasks.py, etape publiee, lacher), et une ligne à Maestro par task.")
     for r in p["refusees"]:
-        out.append("Hors série : #%s, %s." % (r["id"], r["raison"]))
+        out.append("Hors série : %s, %s." % (nom(r["id"]), r["raison"]))
     return "\n".join(out)
 
 
@@ -203,7 +208,7 @@ def _main_livrer(argv):
     for chemin in (os.path.join(a.depot, "roadmap", "ROADMAP.md"), os.path.join(a.depot, "ROADMAP.md")):
         if os.path.isfile(chemin):
             with open(chemin, encoding="utf-8") as f:
-                plan = plan_serie(f.read(), a.id)
+                plan = plan_serie(f.read(), a.id, numeros.prefixe_du_projet(a.depot))
             break
     else:
         print("roadmap introuvable dans %s" % a.depot, file=sys.stderr)

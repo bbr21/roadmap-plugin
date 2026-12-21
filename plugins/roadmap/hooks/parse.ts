@@ -85,7 +85,11 @@ import {
   shortDate,
   sinceMonday,
   spokenDate,
+  prefixOf,
   taskKey,
+  taskLabel,
+  idRef,
+  refIsLocal,
   taskWork,
   todaySections,
   unlocksOf,
@@ -408,9 +412,10 @@ export const NUMBER_CELLS = 6
  * La colonne du # dans l'arbre (#258, retouche de Bertrand) : à la largeur du plus long numéro de la
  * liste, pour que le # vienne contre la flèche ; un chiffre et le « # » comptent ~7,3 px en légende.
  */
-export function treeNumberCells(ids: readonly string[]): number {
+export function treeNumberCells(ids: readonly string[], prefixLength = 0): number {
   const digits = Math.max(2, ...ids.map(id => id.length))
-  return pxCells(7.3 * (1 + digits))
+  // #813 : « RM-815 » compte le préfixe et son tiret au lieu du « # ».
+  return pxCells(7.3 * ((prefixLength > 0 ? prefixLength + 1 : 1) + digits))
 }
 
 /** La colonne de l'âge d'une ligne, au moins (#198) : « 12 j » calé à droite ; « fait » ou un axe la dépassent. */
@@ -619,7 +624,7 @@ export function byTree(
     if (!ghost || rows.length > 0) {
       blocks.push({
         key: `arbre:${head.id ? `#${head.id}` : head.label}`,
-        label: `${head.id ? `#${head.id} ` : ''}${titleOf(head)} · ${direct.filter(x => x.done).length}/${direct.length}`,
+        label: `${head.id ? `${taskLabel(head.id, head.prefix)} ` : ''}${titleOf(head)} · ${direct.filter(x => x.done).length}/${direct.length}`,
         head,
         ghost,
         tasks: rows,
@@ -663,7 +668,7 @@ export function byTree(
       if (blocks.some(b => b.head?.id === m.id)) continue
       blocks.push({
         key: `arbre:#${m.id}`,
-        label: `#${m.id} ${titleOf(m)} · ${kids.length}/${kids.length}`,
+        label: `${taskLabel(m.id as string, m.prefix)} ${titleOf(m)} · ${kids.length}/${kids.length}`,
         head: m,
         ghost: false,
         tasks: [],
@@ -991,7 +996,7 @@ export function doneTree(
         kind: 'mother',
         block: {
           key: `${DONE_TREE_PREFIX}arbre:${head.id ? `#${head.id}` : head.label}`,
-          label: `${head.id ? `#${head.id} ` : ''}${titleOf(head)}`,
+          label: `${head.id ? `${taskLabel(head.id, head.prefix)} ` : ''}${titleOf(head)}`,
           head,
           ghost: !listed.has(head),
           tasks: [],
@@ -1393,7 +1398,7 @@ export function meaningfulWords(text: string): string[] {
  * 2026-10-23 ; « Roadmap #47 · » et « Roadmap · » (sans numéro) avant ; « <axe> #47 · » d'une tâche `projet` (#643).
  * « Tester #N · » est une session de test (`testTitle`), pas une session de la tâche.
  */
-const SESSION_PREFIX = /^(?:roadmap\s*(?:#([1-9]\d*)\s*)?|(?!tester\s+#)(?:([^#·\s][^#·\n]{0,39}?)\s+)?#([1-9]\d*)\s*)·\s*/i
+const SESSION_PREFIX = /^(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*)·\s*/i
 
 /** Le numéro lu par `SESSION_PREFIX` : celui de « Roadmap #N · » ou celui de « [axe] #N · ». */
 function prefixId(m: RegExpExecArray | null): string | undefined {
@@ -1403,6 +1408,14 @@ function prefixId(m: RegExpExecArray | null): string | undefined {
 /** Le numéro d'une tâche dans le titre d'une session lancée du panneau (« #47 · … », « Revlon #47 · … »). */
 export function sessionTitleId(title: string): string | undefined {
   return prefixId(SESSION_PREFIX.exec(title))
+}
+
+/** Le numéro de la tâche tel que le titre l'écrit (#813) : « RM-47 » ou « #47 » ; rien sans numéro. Le préfixe d'un titre suit la tâche. */
+export function sessionTitleRef(title: string): string | undefined {
+  const m = SESSION_PREFIX.exec(title)
+  if (prefixId(m) === undefined) return undefined
+  const ref = /(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)[1-9]\d*/i.exec(title.slice(0, m![0].length))?.[0]
+  return ref === undefined ? undefined : ref.replace(/^#(?=[A-Za-z])/, '')
 }
 
 /**
@@ -1428,9 +1441,9 @@ function nameWithoutAxis(axis: string, name: string): string {
 export function sessionTitleFor(task: Task, shortTitle: string, travail?: Travail): string {
   if (task.id && travail === 'projet' && task.axis) {
     const axis = task.axis.replace(/[#·\n]/g, ' ').trim().slice(0, 40)
-    if (axis !== '') return clip(`${axis} #${task.id} · ${nameWithoutAxis(axis, shortTitle)}`, 58)
+    if (axis !== '') return clip(`${axis} ${taskLabel(task.id, task.prefix)} · ${nameWithoutAxis(axis, shortTitle)}`, 58)
   }
-  return clip(task.id ? `#${task.id} · ${shortTitle}` : `Roadmap · ${shortTitle}`, 58)
+  return clip(task.id ? `${taskLabel(task.id, task.prefix)} · ${shortTitle}` : `Roadmap · ${shortTitle}`, 58)
 }
 
 /**
@@ -1667,7 +1680,7 @@ export function closedByTasksWrite(stdout: string): string[] {
   if (!/^Écrit\.\s*$/m.test(stdout)) return []
   const ids: string[] = []
   // « close en partie, à relancer » : un manque reste, la tâche n'est pas livrée ; sa session garde le clic de BBR.
-  for (const m of stdout.matchAll(/^\s*- Roadmap : #(\d+) (?:cochée|close(?! en partie))\b/gm)) if (!ids.includes(m[1])) ids.push(m[1])
+  for (const m of stdout.matchAll(/^\s*- Roadmap : (?:#|(?=[A-Z]{2,4}-\d))(?:[A-Z]{2,4}-)?(\d+) (?:cochée|close(?! en partie))\b/gm)) if (!ids.includes(m[1])) ids.push(m[1])
   return ids
 }
 
@@ -2071,7 +2084,7 @@ export function autoBypassNote(granted: boolean): string {
 
 /** La note au modèle quand une session Maestro ouvre des lignes : elle ne les code pas, elle les lance. */
 export function maestroTasksNote(tasks: readonly Task[]): string {
-  const named = tasks.map(t => (t.id ? `#${t.id}` : `« ${clip(t.label, 60)} »`)).join(', ')
+  const named = tasks.map(t => (t.id ? taskLabel(t.id, t.prefix) : `« ${clip(t.label, 60)} »`)).join(', ')
   return [
     `Roadmap — session Maestro : tu viens d'ouvrir ${named}.`,
     'Maestro ne code aucune tâche : lance une session par tâche (▶ du panneau, ou start_session avec la clause de Maestro), puis suis-les, priorise les fusions et donne la main sur les ressources uniques.',
@@ -2133,18 +2146,19 @@ const PARTIAL_CLOSE_CHILD =
  * attend encore un tiers. Rien quand elle propose déjà la clôture partielle, n'est pas finie, ou
  * n'attend personne d'autre.
  */
-export function partialCloseNote(o: { id: string; attend: string | undefined; me: readonly string[]; maestro: boolean; recap?: string; answer?: string }): string | undefined {
+export function partialCloseNote(o: { id: string; prefix?: string; attend: string | undefined; me: readonly string[]; maestro: boolean; recap?: string; answer?: string }): string | undefined {
   if (!isThirdParty(o.attend, o.me)) return undefined
   const w = childWake({ ...(o.recap !== undefined ? { recap: o.recap } : {}), ...(o.answer !== undefined ? { answer: o.answer } : {}) })
   const said = `${o.recap ?? ''}\n${o.answer ?? ''}`
   if (w.kind === 'partial') return undefined
   if (w.kind !== 'done' && w.kind !== 'ready' && !/t[âa]che finie|pr[êe]te? (?:à|a) clore/iu.test(said)) return undefined
   const tiers = attendWho(o.attend ?? '')
-  const lead = `Roadmap — tu dis ta tâche finie, mais ta ligne #${o.id} attend encore ${tiers} (attend:${o.attend}).`
+  const n = taskLabel(o.id, o.prefix)
+  const lead = `Roadmap — tu dis ta tâche finie, mais ta ligne ${n} attend encore ${tiers} (attend:${o.attend}).`
   if (o.maestro) {
-    return `${lead} ${PARTIAL_CLOSE_CHILD} Ici : « clôture partielle proposée : #${o.id}, suite chez ${tiers} ». Notre part pas encore faite (le message au tiers pas parti) : dis-le, ta tâche n'est pas finie.`
+    return `${lead} ${PARTIAL_CLOSE_CHILD} Ici : « clôture partielle proposée : ${n}, suite chez ${tiers} ». Notre part pas encore faite (le message au tiers pas parti) : dis-le, ta tâche n'est pas finie.`
   }
-  return `${lead} ${partialCloseRule('solo')} Ici : clos #${o.id} et ouvre sa suite chez ${tiers}, puis dis « #${o.id} close, la suite chez ${tiers} passe en #<suite> ». Notre part pas encore faite : dis-le, ta tâche n'est pas finie.`
+  return `${lead} ${partialCloseRule('solo')} Ici : clos ${n} et ouvre sa suite chez ${tiers}, puis dis « ${n} close, la suite chez ${tiers} passe en ${taskLabel('<suite>', o.prefix)} ». Notre part pas encore faite : dis-le, ta tâche n'est pas finie.`
 }
 
 // #366, retirée par #634 : une tâche publiée passait en test (carte « Tester #N · X.Y.Z », session de test qui
@@ -2152,7 +2166,7 @@ export function partialCloseNote(o: { id: string; attend: string | undefined; me
 // « c'est bon » pose `vérifié:<date>` (op verify de la skill tasks). Restent ici, pour les lignes encore ouvertes
 // « en test » : les titres de session de test, leurs règles de relais et leur lecture ; #635 retire leur affichage.
 
-const TEST_TITLE = /^\s*tester\s+#([1-9]\d*)\s*·\s*(\d+\.\d+\.\d+)\s*$/i
+const TEST_TITLE = /^\s*tester\s+(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*·\s*(\d+\.\d+\.\d+)\s*$/i
 
 /** Le numéro et la version d'un titre de session de test « Tester #N · X.Y.Z », sinon rien. */
 export function testTitle(title: string): { id: string; version: string } | undefined {
@@ -2170,7 +2184,7 @@ export function publishedRelease(output: string): { plugin: string; version: str
   const m = /^\s*Publié\s*:\s*(\S+)\s+(\d+\.\d+\.\d+)\s*\(était[^)]*\)\s*:\s*(.*)$/mu.exec(output)
   if (!m || m[1] === undefined || m[2] === undefined) return undefined
   const ids: string[] = []
-  for (const n of (m[3] ?? '').matchAll(/#([1-9]\d*)/g)) {
+  for (const n of (m[3] ?? '').matchAll(/(?:#(?:[A-Z]{2,4}-)?|\b[A-Z]{2,4}-)([1-9]\d*)/g)) {
     if (n[1] !== undefined && !ids.includes(n[1])) ids.push(n[1])
   }
   return { plugin: m[1], version: m[2], ids }
@@ -2204,17 +2218,17 @@ function testRelayRules(o: { id: string; version: string; origin?: string; maest
  * Le rappel à Maestro après une publication (#634, remplace la carte de test de #366) : les tâches du message se
  * closent à leur publication, `vérifié:non` et `essai:`, par `done` de la skill tasks. Rien sans tâche.
  */
-export function closeReminder(o: { version: string; tasks: { id: string; name: string; origin?: string }[] }): string | undefined {
+export function closeReminder(o: { version: string; tasks: { id: string; name: string; origin?: string; prefix?: string }[] }): string | undefined {
   if (o.tasks.length === 0) return undefined
   const p = person()
-  const ids = o.tasks.map(t => `#${t.id}`).join(', ')
+  const ids = o.tasks.map(t => taskLabel(t.id, t.prefix)).join(', ')
   return [
     `Roadmap — publication ${o.version} : ${ids} se ${o.tasks.length > 1 ? 'closent' : 'clôt'} à ${o.tasks.length > 1 ? 'leur' : 'sa'} publication (#634), sans session de test.`,
     `Dis « Nouvelle version ${o.version} : ${ids} » en une ligne, même sur un tour réveillé : c'est un besoin de ${p}.`,
-    ...o.tasks.map(t => `Clos #${t.id} maintenant par la skill tasks : done avec version: "${o.version}" et check: "<où regarder → quoi voir>", la ligne « À vérifier : … » du compte rendu de sa session (sinon écris-la d'après ce qui a changé) ; la ligne close porte vérifié:non et essai:.`),
+    ...o.tasks.map(t => `Clos ${taskLabel(t.id, t.prefix)} maintenant par la skill tasks : done avec version: "${o.version}" et check: "<où regarder → quoi voir>", la ligne « À vérifier : … » du compte rendu de sa session (sinon écris-la d'après ce qui a changé) ; la ligne close porte vérifié:non et essai:.`),
     `Ne pose aucune carte « Tester #N » : la règle #366 est retirée.`,
-    ...o.tasks.map(t => `Au « c'est bon » de ${p} sur #${t.id} : op verify. Un essai raté : une tâche de correctif (op add, après:-), #${t.id} reste close et vérifié:non.`),
-    ...o.tasks.filter(t => t.origin !== undefined).map(t => `Dis « #${t.id} close » à sa session (session ${t.origin}) : elle conclut et propose l'archivage.`),
+    ...o.tasks.map(t => `Au « c'est bon » de ${p} sur ${taskLabel(t.id, t.prefix)} : op verify. Un essai raté : une tâche de correctif (op add, après:-), ${taskLabel(t.id, t.prefix)} reste close et vérifié:non.`),
+    ...o.tasks.filter(t => t.origin !== undefined).map(t => `Dis « ${taskLabel(t.id, t.prefix)} close » à sa session (session ${t.origin}) : elle conclut et propose l'archivage.`),
   ].join('\n')
 }
 
@@ -2270,14 +2284,14 @@ export function releaseCommandIds(command: string): string[] {
   const at = command.search(/(?:^|[\s/])release\.py\s+(?:release|remote)(?=\s|$)/)
   if (at < 0) return []
   const ids: string[] = []
-  for (const n of command.slice(at).matchAll(/#([1-9]\d*)/g)) if (n[1] !== undefined && !ids.includes(n[1])) ids.push(n[1])
+  for (const n of command.slice(at).matchAll(/(?:#(?:[A-Z]{2,4}-)?|\b[A-Z]{2,4}-)([1-9]\d*)/g)) if (n[1] !== undefined && !ids.includes(n[1])) ids.push(n[1])
   return ids
 }
 
 /** Le rappel d'une publication lancée en arrière-plan (#634) : la clôture se fait quand sa sortie dit la version. */
-export function closeLaterReminder(ids: readonly string[]): string | undefined {
+export function closeLaterReminder(ids: readonly string[], prefix?: string): string | undefined {
   if (ids.length === 0) return undefined
-  const list = ids.map(id => `#${id}`).join(', ')
+  const list = ids.map(id => taskLabel(id, prefix)).join(', ')
   return `Roadmap — publication lancée en arrière-plan pour ${list} (#634) : à sa fin, quand sa sortie dit « Publié : <plugin> X.Y.Z … », dis « Nouvelle version X.Y.Z : ${list} » en une ligne et clos ${list} par la skill tasks : done avec version et check (« <où regarder → quoi voir> », la ligne « À vérifier : … » du compte rendu de sa session), vérifié:non et essai: sur la ligne close. Ne pose aucune carte « Tester #N » : la règle #366 est retirée.`
 }
 
@@ -2591,7 +2605,7 @@ export function ledgerFindings(text: string | undefined): { open: LedgerFinding[
  * Ce que Maestro lit à chaque message tant qu'un finding n'a pas son sort (#531) : ceux que ses sessions ont
  * écrits et qui ne sont pas encore au registre, puis ceux du registre sans sort. Rien quand tout est traité.
  */
-export function findingsText(pending: readonly { fromTitle: string; line: string }[], open: readonly LedgerFinding[]): string | undefined {
+export function findingsText(pending: readonly { fromTitle: string; line: string }[], open: readonly LedgerFinding[], prefix?: string): string | undefined {
   if (pending.length === 0 && open.length === 0) return undefined
   const more = (n: number) => (n > FINDINGS_SHOWN ? [`- … et ${n - FINDINGS_SHOWN} de plus (\`findings.py liste\`)`] : [])
   const out = [
@@ -2608,7 +2622,7 @@ export function findingsText(pending: readonly { fromTitle: string; line: string
   if (open.length > 0) {
     out.push(
       'Sans sort au registre :',
-      ...open.slice(0, FINDINGS_SHOWN).map(f => `- F${f.n} · de #${f.de} · ${f.sorte}${f.objet ? ` · ${f.objet}` : ''} · ${f.vu}${f.geste ? ` · geste de ${person()}` : ''}`),
+      ...open.slice(0, FINDINGS_SHOWN).map(f => `- F${f.n} · de ${taskLabel(f.de, prefix)} · ${f.sorte}${f.objet ? ` · ${f.objet}` : ''} · ${f.vu}${f.geste ? ` · geste de ${person()}` : ''}`),
       ...more(open.length),
       `Donne à chacun son sort, après rapprochement avec la roadmap (jamais deux lignes pour un même sujet) : \`findings.py sort <dépôt> F<n> --ligne <id>\` (sa ligne, ouverte par la skill tasks), \`--rattache <id>\` (une ligne le couvre déjà : complète-la) ou \`--ecarte "<raison>"\`. Un finding « geste de ${person()} » : dis-lui en une ligne ce qui l'attend. Dis ce que tu en as fait une seule fois, une ligne par finding, au prochain tour que ${person()} lance.`,
     )
@@ -2626,6 +2640,7 @@ export function findingsDelta(
   open: readonly LedgerFinding[],
   givenRaw: string,
   full: boolean,
+  prefix?: string,
 ): { text: string | undefined; next: string } {
   const pKey = (p: { line: string }) => `p:${p.line}`
   const oKey = (f: LedgerFinding) => `F${f.n}`
@@ -2637,7 +2652,7 @@ export function findingsDelta(
   } catch {
     // vide ou illisible : la liste se redonne en entier
   }
-  if (given === undefined || full) return { text: findingsText(pending, open), next }
+  if (given === undefined || full) return { text: findingsText(pending, open, prefix), next }
   const total = pending.length + open.length
   if (total === 0) return { text: undefined, next }
   const newPending = pending.filter(p => !given.has(pKey(p)))
@@ -2648,7 +2663,7 @@ export function findingsDelta(
     const parts = [...(pending.length > 0 ? [`${pending.length} à relever`] : []), ...(open.length > 0 ? [`${open.length} sans sort au registre`] : [])]
     return { text: `Roadmap — findings de tes sessions (#531, #654) : ${parts.join(', ')}, déjà donnés et inchangés depuis le tour d'avant ; la liste : ${list}.`, next }
   }
-  const head = findingsText(newPending, newOpen)!
+  const head = findingsText(newPending, newOpen, prefix)!
   const old = total - fresh
   return { text: old > 0 ? `${head}\nEt ${old} déjà donnés plus haut, inchangés (${list}).` : head, next }
 }
@@ -2772,7 +2787,7 @@ export function childWakeText(w: ChildWake, child: { id: string; title: string; 
   const head = `Roadmap — nouvelle de ta session « ${child.title || child.id} » (${child.id}${branch}) : ${w.kind === 'background' && w.waits ? w.waits : w.kind === 'ready' && closeVerdict(w.said) ? 'prête à clore' : WAKE_STATE()[w.kind]}. ${quote}`
   // #528 : la livraison est au gardien de son Maestro ; le début reste le même, `wakeTurn` y reconnaît le panneau.
   if (gardien) {
-    const done = id ? `#${id} livrée X.Y.Z` : '#N livrée X.Y.Z'
+    const done = id ? `${sessionTitleRef(child.title)} livrée X.Y.Z` : '#N livrée X.Y.Z'
     return [
       head,
       // #537 : le gardien fusionne, le bloc du compte rendu lui revient comme à Maestro.
@@ -3108,7 +3123,7 @@ function closedAtOf(fait: string | undefined): number | undefined {
 export function occurrencesBySrc(done: readonly Task[]): Map<string, string[]> {
   const out = new Map<string, string[]>()
   for (const t of done) {
-    const n = /^#(\d+)$/.exec((t.src ?? '').trim())?.[1]
+    const n = /^#(?:[A-Z]{2,4}-)?(\d+)$/.exec((t.src ?? '').trim())?.[1]
     if (n === undefined || t.fait === undefined) continue
     out.set(n, [...(out.get(n) ?? []), t.fait])
   }
@@ -3414,7 +3429,7 @@ export function archivedOpenText(list: readonly ArchivedOpen[]): string | undefi
     'Roadmap — sessions enfants archivées avant la clôture de leur ligne :',
     ...list.map(({ child, merged }) => {
       const branch = child.branch && merged !== undefined ? ` ; branche ${child.branch} ${merged ? 'fusionnée' : 'pas fusionnée'} dans sa base` : ''
-      return `- ${childName(child)} — ligne #${sessionTitleId(child.title)} encore ouverte${branch}`
+      return `- ${childName(child)} — ligne ${sessionTitleRef(child.title)} encore ouverte${branch}`
     }),
     '',
     'Ce que tu fais : archiver une session ne touche pas la roadmap, la clôture de sa ligne t\'attend (skill roadmap:maestro, § 6). Branche fusionnée : coche la ligne avec son bilan, tiré de son dernier compte rendu (search_session_transcripts le retrouve, archivées comprises). Pas fusionnée : sa branche reste après l\'archivage ; relis-la et fusionne-la (§ 5), ou désarchive la session (unarchive_session) s\'il lui reste du travail. Dis-le à ' + person() + ' en une ligne.',
@@ -3504,7 +3519,7 @@ function childName(c: ChildRow): string {
 
 /** « #76 et #81 » : le numéro de chaque titre, sinon son début. */
 function childShortList(children: readonly ChildRow[]): string {
-  const names = children.map(c => (sessionTitleId(c.title) ? `#${sessionTitleId(c.title)}` : `« ${clip(c.title, 30)} »`))
+  const names = children.map(c => sessionTitleRef(c.title) ?? `« ${clip(c.title, 30)} »`)
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} et ${names[names.length - 1]}` : (names[0] ?? '')
 }
 
@@ -3531,8 +3546,8 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
       const step = a.step ? `, ${a.step}` : ''
       if (a.kind === 'sleep') return `${name}attend la réponse de ${person()} depuis ${durationLabel(a.since)}, point de reprise gardé (« ${a.question ?? ''} ») : à mettre en sommeil`
       if (a.kind === 'question') return `${name}attend la réponse de ${person()} depuis ${durationLabel(a.since)}${step} : « ${a.question ?? ''} »${a.child.link ? ` — ${a.child.link}` : ''}`
-      if (a.kind === 'partial') return `${name}finie${step}, sa ligne #${a.line?.id ?? '?'} attend encore ${a.line?.tiers ?? 'un tiers'} : clôture partielle`
-      if (a.kind === 'ready') return `${name}prête${step}, depuis ${durationLabel(a.since)}${a.why ? ` : ${a.why}` : ''}${a.line && !a.why ? ` ; ligne #${a.line.id} encore ouverte` : ''}`
+      if (a.kind === 'partial') return `${name}finie${step}, sa ligne ${a.line?.id ? sessionTitleRef(a.child.title) ?? taskLabel(a.line.id) : '#?'} attend encore ${a.line?.tiers ?? 'un tiers'} : clôture partielle`
+      if (a.kind === 'ready') return `${name}prête${step}, depuis ${durationLabel(a.since)}${a.why ? ` : ${a.why}` : ''}${a.line && !a.why ? ` ; ligne ${sessionTitleRef(a.child.title) ?? taskLabel(a.line.id)} encore ouverte` : ''}`
       const relaunch = a.relaunched ? (a.answered ? ', relancée, a répondu, toujours au même point' : ', déjà relancée sans réponse') : ''
       return `${name}silencieuse depuis ${durationLabel(a.since)}${step || ', état inconnu'}${relaunch}`
     }),
@@ -3615,7 +3630,7 @@ export function launchInBox(
   selfId: string,
 ): { card: string[]; live: string[] } {
   if (!isLaunchAsk(box)) return { card: [], live: [] }
-  const named = [...new Set([...askAndButtons(box).matchAll(/#([1-9]\d*)(?!\d)/g)].map(m => `#${m[1]}`))]
+  const named = [...new Set([...askAndButtons(box).matchAll(/(?:#(?:[A-Z]{2,4}-)?|\b[A-Z]{2,4}-)([1-9]\d*)(?!\d)/g)].map(m => `#${m[1]}`))]
   type Row = { sessionId?: unknown; title?: unknown; isArchived?: unknown }
   const open = new Set(
     rows
@@ -3659,12 +3674,12 @@ export function oneTaskStep(
 
 /** La note au modèle quand la session « #own · … » ouvre une autre tâche. */
 export function otherTaskNote(own: string, task: Task, shortTitle: string): string {
-  const other = task.id ? `#${task.id}` : `« ${clip(task.label, 80)} »`
+  const other = task.id ? taskLabel(task.id, task.prefix) : `« ${clip(task.label, 80)} »`
   return [
-    `Roadmap — une session, une tâche : cette session porte #${own} et vient d'ouvrir ${other}.`,
+    `Roadmap — une session, une tâche : cette session porte ${taskLabel(own, task.prefix)} et vient d'ouvrir ${other}.`,
     `Selon la règle du plugin roadmap (une session, une tâche), ne code pas ${other} ici : propose une nouvelle session « ${sessionTitleFor(task, shortTitle)} »`,
     '(`start_session`, initiation `own_initiative`, brief complet : la ligne à relire, les mesures et fichiers déjà connus, ce que veut dire « fini », test compris).',
-    `Seule exception : un correctif du lot #${own} trouvé à son test, qui reste dans cette session.`,
+    `Seule exception : un correctif du lot ${taskLabel(own, task.prefix)} trouvé à son test, qui reste dans cette session.`,
     `${other} ne passe pas « en cours » pour cette session.`,
   ].join(' ')
 }
@@ -3751,13 +3766,15 @@ export function launchTitleRefusal(o: {
   const tail = 'Le titre se tire de la ligne écrite : relis la ligne dans ROADMAP.md, puis repose la carte.'
   const titled = (t: Task) => `« ${sessionTitleFor(t, t.nom ?? o.titleOf(t) ?? fallbackTitle(t.label))} »`
   const id = sessionTitleId(o.title)
+  // #813 : le préfixe du projet est celui de ses tasks.
+  const pfx = o.open[0]?.prefix ?? o.done[0]?.prefix
   if (id === undefined) {
-    return `${head} le titre « ${o.title} » ne commence pas par « #N · ». Ouvre d'abord la ligne de la tâche (elle reçoit son id:), puis titre la carte « #<id> · <son nom:> ». ${tail}`
+    return `${head} le titre « ${o.title} » ne commence pas par « ${taskLabel('N', pfx)} · ». Ouvre d'abord la ligne de la tâche (elle reçoit son id:), puis titre la carte « ${taskLabel('<id>', pfx)} · <son nom:> ». ${tail}`
   }
   const task = o.open.find(t => t.id === id)
   if (!task) {
     const closed = o.done.some(t => t.id === id)
-    return `${head} #${id} ${closed ? 'est close (ROADMAP-fait.md)' : "n'existe pas dans ROADMAP.md"}. Un numéro prévu ne vaut pas : celui de la ligne écrite fait foi. ${tail}`
+    return `${head} ${taskLabel(id, pfx)} ${closed ? 'est close (ROADMAP-fait.md)' : "n'existe pas dans ROADMAP.md"}. Un numéro prévu ne vaut pas : celui de la ligne écrite fait foi. ${tail}`
   }
   const name = sessionName(o.title) ?? ''
   const same = (a: string, b: string) => {
@@ -3778,9 +3795,9 @@ export function launchTitleRefusal(o: {
       })()
   if (!fits) {
     const other = taskForSessionTitle(`Roadmap · ${name}`, o.open.filter(t => t !== task), o.titleOf)
-    const owner = other?.id !== undefined ? ` Ce nom est celui de #${other.id} : ${titled(other)}.` : ''
+    const owner = other?.id !== undefined ? ` Ce nom est celui de ${taskLabel(other.id, other.prefix)} : ${titled(other)}.` : ''
     const written = task.nom !== undefined ? `porte nom:${task.nom}` : `est « ${clip(task.label, 80)} »`
-    return `${head} « ${name} » n'est pas le nom de #${id}, dont la ligne ${written} : son titre est ${titled(task)}.${owner} ${tail}`
+    return `${head} « ${name} » n'est pas le nom de ${taskLabel(id, task.prefix)}, dont la ligne ${written} : son titre est ${titled(task)}.${owner} ${tail}`
   }
   const kind = sessionTitleKind(o.title)
   // Une routine (#280) : une session par jour, celle d'hier ne bloque pas ; elle ne bloque ni n'est bloquée par le travail sur la tâche.
@@ -3789,14 +3806,14 @@ export function launchTitleRefusal(o: {
     sessionTitleId(s.title) === id &&
     (routine ? normalizeTitle(s.title) === normalizeTitle(o.title) : !isRoutineTitle(s.title) && sessionTitleKind(s.title) === kind))
   if (taken) {
-    return `${head} #${id} est déjà porté par la session ouverte « ${taken.title} ». Une tâche n'a qu'une session : reprends celle-là (SendMessage), ou archive-la avant d'en lancer une autre.`
+    return `${head} ${taskLabel(id, task.prefix)} est déjà porté par la session ouverte « ${taken.title} ». Une tâche n'a qu'une session : reprends celle-là (SendMessage), ou archive-la avant d'en lancer une autre.`
   }
   // #760 : la ligne fait foi, pas la liste des sessions. Une session cloud est invisible de Maestro quand Remote Control
   // est éteint (cas de #756 le 2026-12-09) : une ligne ouverte qui porte `branche:` d'une autre branche que celle de la
   // carte est déjà tenue. La branche de la carte qui tient la ligne (reprise, prise rejouée) passe.
   const held = task.branche?.trim()
   if (!routine && !o.resume && kind === 'work' && held && held !== o.branch?.trim()) {
-    return heldLineRefusal(id, held)
+    return heldLineRefusal(id, held, task.prefix)
   }
   return undefined
 }
@@ -3805,11 +3822,11 @@ export function launchTitleRefusal(o: {
  * Le refus d'une carte « #N · … » dont la ligne est déjà prise par une autre branche, pas close (#760) : la session
  * qui la tient tourne peut-être en cloud, invisible d'ici ; on lui écrit par sa PR.
  */
-export function heldLineRefusal(id: string, branch: string): string {
+export function heldLineRefusal(id: string, branch: string, prefix?: string): string {
   return [
-    `Carte refusée (#760, ligne déjà prise) : #${id} est tenue par la branche ${branch} (qui:, branche:) et n'est pas close.`,
+    `Carte refusée (#760, ligne déjà prise) : ${taskLabel(id, prefix)} est tenue par la branche ${branch} (qui:, branche:) et n'est pas close.`,
     `Sa session tourne peut-être en cloud, invisible d'ici quand Remote Control est éteint : la ligne fait foi, pas la liste des sessions.`,
-    `Un correctif ou une demande pour #${id} s'écrit à cette session par un commentaire de sa PR, la dernière PR de la branche ${branch}, fusionnée comprise (gh api "repos/<dépôt>/pulls?head=<compte>:${branch}&state=all").`,
+    `Un correctif ou une demande pour ${taskLabel(id, prefix)} s'écrit à cette session par un commentaire de sa PR, la dernière PR de la branche ${branch}, fusionnée comprise (gh api "repos/<dépôt>/pulls?head=<compte>:${branch}&state=all").`,
     `Une session endormie se relance par son point de reprise (#678), qui fait passer la carte ; une session qui n'existe plus : rends d'abord la ligne (prise levée), puis repose la carte.`,
     `Sa PR est fusionnée et il reste un geste ou une preuve (#772) : jamais une carte sur cette ligne ; clos-la par \`handoff\` avec \`missing\` (skill tasks), qui ouvre la ligne du reste, puis pose la carte de cette ligne-là.`,
   ].join(' ')
@@ -3882,7 +3899,7 @@ export function stoppedLotsTask(
 
 /** Le message de reprise d'une task à lots arrêtée (#774, lot B2) : envoyé à sa session, ou ajouté au brief d'une neuve. */
 export function resumeLotsText(task: Task, letter: string): string {
-  return `Reprends ${task.id ? `#${task.id} ` : ''}au lot ${letter} : relis le plan (spec:) et la fiche « Lots », repars au premier lot pas fait, rien ne se refait.`
+  return `Reprends ${task.id ? `${taskLabel(task.id, task.prefix)} ` : ''}au lot ${letter} : relis le plan (spec:) et la fiche « Lots », repars au premier lot pas fait, rien ne se refait.`
 }
 
 /** Les pastilles d'une ligne de la vue liste : sans le tiers attendu (#145, la liste était trop chargée) ; la fiche le garde. */
@@ -4069,8 +4086,8 @@ function missionHead(source: Source, task: Task, travail: Travail, maestro: stri
   // Le libellé commence par un verbe à l'infinitif : sa première proposition, avant le détail, est la mission.
   const raw = task.label.split(/\s[:;—]\s/)[0]!.trim().replace(/[.\s]+$/, '')
   const head = clip(/^\p{Lu}\p{Ll}/u.test(raw) ? raw[0]!.toLowerCase() + raw.slice(1) : raw, 120)
-  const where = task.id ? `tâche #${task.id} de ${source.name}` : `roadmap ${source.name}`
-  const line = task.id ? `la ligne #${task.id}` : 'la ligne'
+  const where = task.id ? `tâche ${taskLabel(task.id, task.prefix)} de ${source.name}` : `roadmap ${source.name}`
+  const line = task.id ? `la ligne ${taskLabel(task.id, task.prefix)}` : 'la ligne'
   const files = named.slice(0, HEAD_FILES).map(f => `\`${f}\``)
   const done =
     travail === 'projet'
@@ -4186,7 +4203,7 @@ function deliveredOf(t: Task, bilan: Bilan | undefined): string | undefined {
  */
 function chainPlace(prereqs: readonly Task[], unlocks: readonly Task[], stateOf: (t: Task) => string): string[] {
   if (prereqs.length === 0 && unlocks.length === 0) return []
-  const num = (t: Task) => (t.id ? `#${t.id}` : clip(t.label.replace(/`/g, ''), 60))
+  const num = (t: Task) => (t.id ? taskLabel(t.id, t.prefix) : clip(t.label.replace(/`/g, ''), 60))
   const before = prereqs.map(t => `${num(t)} (${t.done ? (isAbandoned(t) ? stateOf(t) : `livrée${t.fait ? ` le ${t.fait}` : ''}`) : `pas livrée : ${stateOf(t)}`})`)
   const parts = [...(before.length > 0 ? [`après ${listFr(before)}`] : []), ...(unlocks.length > 0 ? [`avant ${listFr(unlocks.map(num))}`] : [])]
   const open = prereqs.filter(t => !t.done)
@@ -4232,7 +4249,7 @@ export function treeContext(o: {
     return t.due && !t.attend ? `${state}, échéance ${t.due}` : state
   }
   // Sans accents graves : coupé, un libellé en laisserait un seul, qui casserait le Markdown du brief.
-  const entry = (t: Task) => `${t.id ? `#${t.id} ` : ''}${t.nom ?? clip(t.label.replace(/`/g, ''), 100)} · ${stateOf(t)} · ${pathOf(t)}`
+  const entry = (t: Task) => `${t.id ? `${taskLabel(t.id, t.prefix)} ` : ''}${t.nom ?? clip(t.label.replace(/`/g, ''), 100)} · ${stateOf(t)} · ${pathOf(t)}`
   const capped = (items: readonly string[]) =>
     items.length > TREE_MAX ? [...items.slice(0, TREE_MAX), `… et ${items.length - TREE_MAX} autres`] : items
   // Un élément peut porter des lignes de détail, sous lui (le « livré » d'une prérequise).
@@ -4262,7 +4279,7 @@ export function treeContext(o: {
   out.push(...rubric('Débloque', unlocks.map(entry)))
   // Les closes qui la nomment (« #N », `après:N`), hors celles déjà citées plus haut.
   const shown = new Set<Task>([...(mother ? [mother] : []), ...daughters, ...sisters, ...prereqs, ...unlocks])
-  const cite = task.id ? new RegExp(`#${task.id}(?!\\d)`) : undefined
+  const cite = task.id ? new RegExp(task.prefix ? `(?:#${task.prefix}-|\\b${task.prefix}-|#)${task.id}(?!\\d)` : `#${task.id}(?!\\d)`) : undefined
   const citing = cite
     ? others.filter(
         t => t.done && !shown.has(t) && ([t.label, t.note, t.src, t.attend].some(x => x !== undefined && cite.test(x)) || prereqsOf(t, all).includes(task)),
@@ -4283,7 +4300,7 @@ export function treeContext(o: {
   if (o.sessionsFail !== undefined) out.push(`- Sessions déjà passées sur elle : non lues (${o.sessionsFail})`)
   else out.push(...rubric('Sessions déjà passées sur elle', sessions))
   if (out.length === 0) return []
-  return [`${TREE_MARK}${task.id ? ` de la tâche #${task.id}` : ''} (relevé au lancement ; relis les chemins pour le détail) :`, ...out]
+  return [`${TREE_MARK}${task.id ? ` de la tâche ${taskLabel(task.id, task.prefix)}` : ''} (relevé au lancement ; relis les chemins pour le détail) :`, ...out]
 }
 
 /** Un brief complété par la section de l'arbre (#237), au bout, s'il ne l'a pas déjà. */
@@ -4508,7 +4525,7 @@ export function launchBrief(
       ]
   const prompt = [
     ...missionHead(source, task, travail, maestro, named),
-    `Prends en charge cette task de la roadmap ${source.name}${task.id ? ` (id:${task.id})` : ''} :`,
+    `Prends en charge cette task de la roadmap ${source.name}${task.id ? ` (id:${task.prefix ? `${task.prefix}-` : ''}${task.id})` : ''} :`,
     '',
     ...briefTask(task),
     '',
@@ -4556,7 +4573,7 @@ export function checkBrief(
         `- le code concerné, l'historique git (\`git log\`, \`git log --all --grep\`${task.branche ? `, la branche \`${task.branche}\`` : ''}) et les PR (\`gh pr list --state all --search\`).`,
       ]
   const prompt = [
-    `Vérifie si cette task de la roadmap ${source.name}${task.id ? ` (id:${task.id})` : ''} est encore à jour :`,
+    `Vérifie si cette task de la roadmap ${source.name}${task.id ? ` (id:${task.prefix ? `${task.prefix}-` : ''}${task.id})` : ''} est encore à jour :`,
     '',
     ...briefTask(task),
     '',
@@ -4652,7 +4669,7 @@ export function routineBrief(
 export function parseProjectConfig(text: string, base: string, defaults: { name: string; me: string[] }): Source | undefined {
   const data: unknown = JSON.parse(text)
   if (typeof data !== 'object' || data === null) return undefined
-  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown }
+  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown }
   const dir = typeof c.dir === 'string' && c.dir !== '' ? (c.dir.startsWith('/') ? c.dir : `${base}/${c.dir}`) : base
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   // Une valeur inconnue ou d'un mauvais type prend le défaut : le panneau s'ouvre quand même. `auto`
@@ -4704,6 +4721,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(nature ? { nature } : {}),
     ...(requis ? { requis } : {}),
     ...(requisSur ? { requisSur } : {}),
+    ...(prefixOf(c.prefixe) ? { prefix: prefixOf(c.prefixe) } : {}), // #813
     ...(Object.keys(cles).length > 0 ? { cles } : {}),
     ...(rangement ? { rangement } : {}),
     ...(Number.isInteger(c.relance) && (c.relance as number) > 0 ? { relance: c.relance as number } : {}),
@@ -5446,7 +5464,7 @@ export function editInTexts(
     }
     if (name === 'nom' && v.length > NAME_MAX) return { error: `nom: ${NAME_MAX} caractères au plus (${v.length}) : un nom court, clair`, field: 'nom' }
     if (name === 'due' && DATE_RE.test(v) && !isCalendarDate(v)) return { error: `due: « ${v} » n'est pas une date du calendrier (AAAA-MM-JJ)`, field: 'due' }
-    if (task.id !== undefined && name === 'parent' && v.replace(/^#/, '') === task.id) return { error: `parent:${v} : la task elle-même`, field: 'parent' }
+    if (task.id !== undefined && name === 'parent' && (idRef(v)?.num ?? v.replace(/^#/, '')) === task.id) return { error: `parent:${v} : la task elle-même`, field: 'parent' }
     if (task.id !== undefined && name === 'apres' && (prereqNumbers(v) ?? []).includes(task.id)) return { error: `après:${v} : la task elle-même`, field: 'apres' }
     const i = fields.findIndex((f, j) => j > 0 && f.startsWith(`${k}:`))
     const now = i >= 0 ? (fields[i] ?? '').slice(k.length + 1).trim() : undefined
@@ -5505,8 +5523,8 @@ export function entrustedNote(e: Ecriture): string {
 }
 
 /** La tâche nommée dans la demande à Claude : « #N », ou son libellé sans `id:`. */
-function taskRef(task: { id?: string; label: string }): string {
-  return task.id !== undefined ? `#${task.id}` : `« ${clip(task.label, 80)} »`
+function taskRef(task: { id?: string; label: string; prefix?: string }): string {
+  return task.id !== undefined ? taskLabel(task.id, task.prefix) : `« ${clip(task.label, 80)} »`
 }
 
 function writeRoute(o: { ecriture?: Ecriture; cowork: boolean }, text: () => string): WriteRoute {
@@ -5643,14 +5661,14 @@ export function heldKids(tasks: readonly Task[], keys: readonly string[], me: re
 
 /** Une tâche pour une phrase (#596) : « #585 », ou son libellé coupé entre guillemets quand elle n'a pas de numéro. */
 function sayTask(t: Task): string {
-  return t.id ? `#${t.id}` : `« ${clip(t.label, 30)} »`
+  return t.id ? taskLabel(t.id, t.prefix) : `« ${clip(t.label, 30)} »`
 }
 
 /** Ce que la question dit des filles tenues (#596) : « #585 en session, #586 attend Acme : cochées avec #583. » */
 export function heldKidsSay(held: readonly HeldKid[], mother?: Task): string {
   if (held.length === 0) return ''
   const names = held.map(h => `${sayTask(h.task)} ${h.why}`).join(', ')
-  return `${names} : ${held.length > 1 ? 'cochées' : 'cochée'} avec ${mother?.id ? `#${mother.id}` : 'leur thème'}.`
+  return `${names} : ${held.length > 1 ? 'cochées' : 'cochée'} avec ${mother?.id ? taskLabel(mother.id, mother.prefix) : 'leur thème'}.`
 }
 
 /**
@@ -5694,8 +5712,9 @@ export function undoSay(undo: DoneUndo, tasks: readonly Task[]): string {
   const n = undo.keys.length
   if (n !== 1) return `✓ ${n} tasks faites`
   const key = undo.keys[0] as string
-  const id = tasks.find(t => taskKey(t) === key)?.id ?? /^#(\d+)$/.exec(key)?.[1]
-  return id ? `✓ #${id} faite` : '✓ 1 task faite'
+  const found = tasks.find(t => taskKey(t) === key)
+  const id = found?.id ?? /^#(\d+)$/.exec(key)?.[1]
+  return id ? `✓ ${taskLabel(id, found?.prefix)} faite` : '✓ 1 task faite'
 }
 
 /** Le sursis est échu (#556) : l'horloge a atteint son échéance ; sans sursis, jamais. */
@@ -5716,8 +5735,9 @@ export function numberPickHover(id: string, p: { liveTint: string; liveOn: strin
  * espace d'un quart de cadratin de chaque côté (~3 px à 12 px), si bien que le fond pâle du survol déborde du
  * « # » et du dernier chiffre d'autant qu'en haut et en bas ; toutes les lignes l'ont, la colonne reste alignée.
  */
-export function numberLabel(id: string, padded: boolean): string {
-  return padded ? `\u2005#${id}\u2005` : `#${id}`
+export function numberLabel(id: string, padded: boolean, prefix?: string): string {
+  const shown = taskLabel(id, prefix)
+  return padded ? `\u2005${shown}\u2005` : shown
 }
 
 /** Les tâches choisies encore dans la roadmap (#316) : une tâche close ailleurs, renumérotée ou effacée sort de la sélection. */
@@ -5799,7 +5819,7 @@ export function batchPlan(tasks: readonly Task[], picked: readonly string[], cha
       // #596 : le fait de la mère ferme aussi ses filles, une fille prise comprise.
       const motherChosen = task.parent !== undefined && tasks.some(m => m.id === task.parent && m.id !== task.id && chosen.has(taskKey(m)))
       if (taken && !motherChosen) refused.push('prise par une session : seule sa date change')
-      else if (missing.length > 0) refused.push(`étape${missing.length > 1 ? 's' : ''} ${missing.map(k => `#${k.id ?? '?'}`).join(', ')} encore ouverte${missing.length > 1 ? 's' : ''}`)
+      else if (missing.length > 0) refused.push(`étape${missing.length > 1 ? 's' : ''} ${missing.map(k => (k.id ? taskLabel(k.id, k.prefix) : '#?')).join(', ')} encore ouverte${missing.length > 1 ? 's' : ''}`)
       else if (openKids.length > 0) motherWaits = true
       else close = true
     }
@@ -5923,13 +5943,13 @@ export function batchAskText(asks: readonly BatchAsk[]): string | undefined {
  * ne se lance seul ; Claude passe par ses permissions). Le texte ne porte que des numéros et des
  * dates, jamais un libellé de la roadmap ; sans étape numérotée, rien à demander (`undefined`).
  */
-export function rollRoute(o: { ecriture?: Ecriture; cowork: boolean; moves: readonly DayStepMove[] }): WriteRoute | undefined {
+export function rollRoute(o: { ecriture?: Ecriture; cowork: boolean; moves: readonly DayStepMove[]; prefix?: string }): WriteRoute | undefined {
   if (!o.cowork && o.ecriture === undefined) return { via: 'panel' }
   const moves = o.moves.filter(m => m.id !== undefined && /^\d+$/.test(m.id) && /^\d{4}-\d{2}-\d{2}$/.test(m.to))
   if (moves.length === 0) return undefined
   return {
     via: 'claude',
-    text: `Reporte par la skill tasks les étapes de journée passées : ${moves.map(m => `#${m.id} au ${m.to}`).join(', ')}`,
+    text: `Reporte par la skill tasks les étapes de journée passées : ${moves.map(m => `${taskLabel(m.id as string, o.prefix)} au ${m.to}`).join(', ')}`,
     note: o.ecriture ? entrustedNote(o.ecriture) : 'Confié à Claude : ce projet écrit sa roadmap par cowork.py',
   }
 }
@@ -6159,7 +6179,7 @@ export function bilanReminder(source: Source, config: BilanConfig, tasks: readon
   const fields = `"fait": "une ligne sur ce qui a été fait", "souci": "une ligne sur le souci rencontré, vide si tout a roulé", "ressenti": "${config.ressentis.join('|')}", "cause": "${config.causes.join('|')}", "corrections": N, "note": "une phrase"`
   return [
     `Plugin roadmap : ${tasks.length === 1 ? 'une task vient d\'être cochée' : `${tasks.length} tasks viennent d'être cochées`} sans bilan complet, que ${source.name} tient à chaque clôture (\`${path}\`), avant de proposer l'archivage :`,
-    ...tasks.map(t => `- #${t.id} ${clip(t.label, 100)}`),
+    ...tasks.map(t => `- ${taskLabel(t.id as string, t.prefix)} ${clip(t.label, 100)}`),
     viaCowork
       ? `Ajoute une ligne par task au log : \`cd "${source.dir}" && python3 _cowork/cowork.py log add . ${config.log} --rows-b64 <B64 d'une liste JSON>\`, chaque objet {"date": "AAAA-MM-JJ", "id": N, ${fields}}.`
       : `Ajoute une ligne CSV par task à \`${path}\` (crée-le avec l'en-tête \`${BILAN_HEADER}\` s'il n'existe pas ; un champ qui porte une virgule ou un guillemet se met entre guillemets doubles), selon les règles du projet pour sa roadmap (le même commit qu'elle si elle vit dans git) : {"date": "AAAA-MM-JJ", "id": N, ${fields}}.`,
@@ -6173,10 +6193,10 @@ export function bilanReminder(source: Source, config: BilanConfig, tasks: readon
  * Chantier fini, session à archiver (règle de Bertrand du 2026-10-23) : la tâche que porte la
  * session vient d'être cochée. Le modèle propose, seul le clic de Bertrand archive.
  */
-export function archiveReminder(id: string, fait?: string, maestro = false): string {
+export function archiveReminder(id: string, fait?: string, maestro = false, prefix?: string): string {
   return [
-    `Plugin roadmap : la tâche #${id}, celle que porte cette session, vient d'être cochée.`,
-    `Ta conclusion le dit, dans sa ligne Livré, lu dans ROADMAP-fait.md : « ${closedStatePhrase(id, fait, maestro)} ».`,
+    `Plugin roadmap : la tâche ${taskLabel(id, prefix)}, celle que porte cette session, vient d'être cochée.`,
+    `Ta conclusion le dit, dans sa ligne Livré, lu dans ROADMAP-fait.md : « ${closedStatePhrase(id, fait, maestro, prefix)} ».`,
     `Règle du plugin roadmap : chantier fini, la session se propose à l'archivage. Si plus rien n'est en attente (mergé ou publié, bilan écrit), termine ce tour par ${ARCHIVE_BOX}. La question seule, sans bouton, ne suffit pas. ${archiveThen()}`,
     "N'archive jamais sans ce clic de " + person() + ". S'il reste quelque chose à faire, dis ce qui reste au lieu de proposer l'archivage.",
   ].join('\n')
@@ -6210,8 +6230,8 @@ export function rangementReminder(id: string, r: Rangement): string {
 export function searchTasks(tasks: readonly Task[], query: string, titleOf: (t: Task) => string | undefined = () => undefined): Task[] {
   const q = query.trim()
   if (q === '') return []
-  const number = /^#?([1-9]\d*)$/.exec(q)?.[1]
-  if (number !== undefined) return tasks.filter(t => t.id === number)
+  const ref = idRef(q)
+  if (ref !== undefined) return tasks.filter(t => t.id === ref.num && refIsLocal(ref, t.prefix))
   const words = normalizeTitle(q).split(' ').filter(w => w !== '')
   return tasks.filter(t => {
     // Le responsable et les valeurs des clés déclarées se cherchent aussi (#76).
@@ -7124,7 +7144,7 @@ const CADRAGE_OPEN_RE = /a affiner avec|a trancher avec|reste a trancher|rien de
 export function cadrageBriefOf(text: unknown): { id: string; open: boolean } | undefined {
   if (typeof text !== 'string') return undefined
   if (!/^[\s>*_]*Mission\s*:/im.test(text)) return undefined
-  const id = /t[âa]che\s+#(\d+)/i.exec(text)?.[1] ?? /\bid:(\d+)/.exec(text)?.[1]
+  const id = /t[âa]che\s+(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)/i.exec(text)?.[1] ?? /\bid:(?:[A-Z]{2,4}-)?(\d+)/.exec(text)?.[1]
   if (!id) return undefined
   // Seules la ligne « Mission : » et la ligne citée (`> …`) disent la tâche : les règles du brief citent elles-mêmes
   // « à affiner avec … » (clause de Maestro, règle cloud) et ne sont pas un point ouvert.
@@ -7555,9 +7575,9 @@ export function cloudPrCommentReminder(): string {
 }
 
 const CLOSED_BY_MAESTRO = /close par maestro/i
-const CONCLUSION_HEAD = /^\s*#{1,4}\s*✅\s*#\d+/m
+const CONCLUSION_HEAD = /^\s*#{1,4}\s*✅\s*(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+/m
 const FINISHED_WORDS = /fini,\s*rien en attente/i
-const READY_END_LINE = /^#\d+ prête à fusionner, PR \d+$/m
+const READY_END_LINE = /^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+ prête à fusionner, PR \d+$/m
 
 /**
  * Ce qui manque à un compte rendu « prête à fusionner » de la VM (#484) : le bloc fixe de six puces (#537), le bloc
@@ -8035,7 +8055,7 @@ export function maestroCall(prompt: string, axes: readonly string[] = []): { go:
  * qu'une ponctuation de fin.
  */
 export function whyCall(prompt: string): { id: string } | undefined {
-  const m = /^\s*(?:why|pourquoi)\s+#?(\d+)\s*[?.!]?\s*$/i.exec(withoutReminders(prompt))
+  const m = /^\s*(?:why|pourquoi)\s+#?(?:[A-Z]{2,4}-)?(\d+)\s*[?.!]?\s*$/i.exec(withoutReminders(prompt))
   return m ? { id: m[1] as string } : undefined
 }
 
@@ -8198,7 +8218,7 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
   const rows: { row: ArchiveRow; n: number }[] = []
   for (const s of sessions) {
     const place = s.cloud ? 'cloud' : 'Mac'
-    const num = sessionTitleId(s.title) ?? /^\s*#(\d+)\b/.exec(s.title)?.[1]
+    const num = sessionTitleId(s.title) ?? /^\s*(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\b/.exec(s.title)?.[1]
     const task = (num !== undefined ? tasks.find(t => t.id === num) : undefined) ?? (s.branch ? tasks.find(t => t.branche === s.branch) : undefined)
     const name = task ? `#${task.id ?? '?'} ${archiveCell(task.nom ?? task.label)}` : archiveCell(s.title)
     const base = { session: `${name} · ${place}`, ...(task?.id ? { id: task.id } : {}) }
@@ -8519,7 +8539,7 @@ export function maestroRelaunchContext(o: { source: Source; tasks: readonly Task
  * plus (finie ou archivée), la tâche est toute finie (#145).
  */
 /** Une tâche de la bande et du bloc « En cours » de Maestro ; `since` : la création de sa session, pour la durée live (#385). */
-export type BrandTask = { id: string; label: string; state: 'wait' | 'live' | 'merge' | 'done'; merged?: true; sessionId?: string; closed?: true; /** Sa ligne est close, mais sa session a repris du travail depuis (#395, #582) : elle se montre au travail. */ resumed?: true; finished?: true; archivable?: true; launchedAt?: number; since?: number; cloud?: CloudPr; mission?: { state: MissionState; phrase?: string; session?: string } }
+export type BrandTask = { id: string; /** Le préfixe de projet (#813) : `RM-815` à l'écran. */ prefix?: string; label: string; state: 'wait' | 'live' | 'merge' | 'done'; merged?: true; sessionId?: string; closed?: true; /** Sa ligne est close, mais sa session a repris du travail depuis (#395, #582) : elle se montre au travail. */ resumed?: true; finished?: true; archivable?: true; launchedAt?: number; since?: number; cloud?: CloudPr; mission?: { state: MissionState; phrase?: string; session?: string } }
 
 // --- La cible recommandée d'une tâche (#416) ---------------------------------------------------------
 // Pour alléger le Mac, une tâche part en cloud ; seule une ressource du Mac (simulateur iOS, volet navigateur
@@ -8856,12 +8876,12 @@ export function cloudBranchOf(task: Task): string {
  * ou absente est refusée ; déjà prise en cloud par cette branche, elle reste telle quelle. Rend le texte réécrit et la
  * ligne prise (jumelle de `prendre_cloud.prendre`, #510).
  */
-export function takeCloudLine(text: string, id: string, branch: string, today: string): { text: string; line: string } | { error: string } {
-  return takeLine(text, id, today, fields => {
+export function takeCloudLine(text: string, id: string, branch: string, today: string, prefix?: string): { text: string; line: string } | { error: string } {
+  return takeLine(text, id, today, prefix, fields => {
     const held = fields.find(f => f.startsWith('branche:'))
     // #510 : la prise rejouée (le panneau au départ, puis Maestro au message de l'app) ne change rien, comme en Python.
     if (held && held.slice(8).trim() === branch && fields.includes('lieu:cloud')) return null
-    if (held) return { error: `#${id} est déjà tenue par ${held.slice(8)}` }
+    if (held) return { error: `${taskLabel(id, prefix)} est déjà tenue par ${held.slice(8)}` }
     return [`qui:${branch}`, `branche:${branch}`, 'lieu:cloud']
   })
 }
@@ -8871,15 +8891,15 @@ export function takeCloudLine(text: string, id: string, branch: string, today: s
  * autres champs restent dans leur ordre, et la ligne passe en tête de « ## Prochain » (sur place sans cette section).
  * Rend le texte réécrit, la ligne et la branche qu'elle tenait ; une ligne pas prise en cloud ou absente est refusée.
  */
-export function releaseCloudLine(text: string, id: string): { text: string; line: string; branch: string } | { error: string } {
+export function releaseCloudLine(text: string, id: string, prefix?: string): { text: string; line: string; branch: string } | { error: string } {
   const lines = text.split('\n')
-  const at = lines.findIndex(l => /^- \[ \] /.test(l) && new RegExp(`\\| id:${id}( |\\|)`).test(l.slice(l.lastIndexOf('`[')) + ' '))
-  if (at < 0) return { error: `#${id} introuvable dans la roadmap` }
+  const at = lines.findIndex(l => /^- \[ \] /.test(l) && new RegExp(`\\| id:(?:[A-Z]{2,4}-)?${id}( |\\|)`).test(l.slice(l.lastIndexOf('`[')) + ' '))
+  if (at < 0) return { error: `${taskLabel(id, prefix)} introuvable dans la roadmap` }
   const raw = lines[at]!
   const cut = raw.lastIndexOf('`[')
   const fields = raw.slice(cut + 2, raw.endsWith(']`') ? -2 : undefined).split('|').map(f => f.trim())
   const held = fields.find(f => f.startsWith('branche:'))
-  if (!held || !fields.includes('lieu:cloud')) return { error: `#${id} n'est pas prise en cloud` }
+  if (!held || !fields.includes('lieu:cloud')) return { error: `${taskLabel(id, prefix)} n'est pas prise en cloud` }
   const line = `${raw.slice(0, cut)}\`[${fields.filter(f => !/^(qui|branche|lieu):/.test(f)).join(' | ')}]\``
   lines.splice(at, 1)
   const head = lines.findIndex(l => /^## Prochain\s*$/.test(l))
@@ -8900,11 +8920,11 @@ export const MISSION_QUI = 'mission'
  * `lieu:cloud`, jamais de `branche:`, `après:-` si rien n'est dit, et la ligne monte au bas de « En cours ». Une ligne
  * déjà tenue (`branche:`), déjà en mission, close ou absente est refusée.
  */
-export function takeMissionLine(text: string, id: string, today: string): { text: string; line: string } | { error: string } {
-  return takeLine(text, id, today, fields => {
+export function takeMissionLine(text: string, id: string, today: string, prefix?: string): { text: string; line: string } | { error: string } {
+  return takeLine(text, id, today, prefix, fields => {
     const held = fields.find(f => f.startsWith('branche:'))
-    if (held) return { error: `#${id} est déjà tenue par ${held.slice(8)}` }
-    if (fields.includes(`qui:${MISSION_QUI}`)) return { error: `#${id} est déjà partie en mission` }
+    if (held) return { error: `${taskLabel(id, prefix)} est déjà tenue par ${held.slice(8)}` }
+    if (fields.includes(`qui:${MISSION_QUI}`)) return { error: `${taskLabel(id, prefix)} est déjà partie en mission` }
     return [`qui:${MISSION_QUI}`, 'lieu:cloud']
   })
 }
@@ -8914,10 +8934,10 @@ export function takeMissionLine(text: string, id: string, today: string): { text
  * `qui:`, `branche:`, `lieu:` à poser (les anciens `qui:` et `lieu:` partent), ajoute `ouvert:` et `après:-` s'ils
  * manquent, et monte la ligne au bas de « En cours ».
  */
-function takeLine(text: string, id: string, today: string, claim: (fields: string[]) => string[] | null | { error: string }): { text: string; line: string } | { error: string } {
+function takeLine(text: string, id: string, today: string, prefix: string | undefined, claim: (fields: string[]) => string[] | null | { error: string }): { text: string; line: string } | { error: string } {
   const lines = text.split('\n')
-  const at = lines.findIndex(l => /^- \[ \] /.test(l) && new RegExp(`\\| id:${id}( |\\|)`).test(l.slice(l.lastIndexOf('`[')) + ' '))
-  if (at < 0) return { error: `#${id} introuvable dans la roadmap` }
+  const at = lines.findIndex(l => /^- \[ \] /.test(l) && new RegExp(`\\| id:(?:[A-Z]{2,4}-)?${id}( |\\|)`).test(l.slice(l.lastIndexOf('`[')) + ' '))
+  if (at < 0) return { error: `${taskLabel(id, prefix)} introuvable dans la roadmap` }
   const raw = lines[at]!
   const cut = raw.lastIndexOf('`[')
   const fields = raw.slice(cut + 2, raw.endsWith(']`') ? -2 : undefined).split('|').map(f => f.trim())
@@ -8957,10 +8977,10 @@ const MISSION_ARTIFACT = '\n\nNe publie un Artifact que si la consigne le demand
  * « #N · retour » qui porte le numéro de session, la consigne tirée de la ligne (libellé aplati : accents graves en
  * apostrophes, blancs en un espace), puis la phrase de fin.
  */
-export function missionCardPrompt(o: { project: string; id: string; label: string }): string {
-  const reminder = `Avant tout, pose ton rappel de retour : appelle l'outil \`send_later\` du serveur claude-code-remote (charge-le par ToolSearch s'il est différé) avec name « #${o.id} · retour », delay_minutes ${MISSION_REMINDER_MINUTES} et message « Retour de la mission #${o.id} : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien.`
+export function missionCardPrompt(o: { project: string; id: string; label: string; prefix?: string }): string {
+  const reminder = `Avant tout, pose ton rappel de retour : appelle l'outil \`send_later\` du serveur claude-code-remote (charge-le par ToolSearch s'il est différé) avec name « ${taskLabel(o.id, o.prefix)} · retour », delay_minutes ${MISSION_REMINDER_MINUTES} et message « Retour de la mission ${taskLabel(o.id, o.prefix)} : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien.`
   const label = o.label.replace(/`/g, "'").replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
-  return `${reminder}\n\nMission #${o.id} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_END}`
+  return `${reminder}\n\nMission ${taskLabel(o.id, o.prefix)} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_END}`
 }
 
 /**
@@ -8968,7 +8988,7 @@ export function missionCardPrompt(o: { project: string; id: string; label: strin
  * `mission_cloud.py carte`) ? Une carte cloud qui l'a garde sa consigne ; sans lui, c'est un brief rédigé par Claude.
  */
 export function isMissionPrompt(prompt: unknown, id: string): boolean {
-  return typeof prompt === 'string' && prompt.includes('send_later') && prompt.includes(`« #${id} · retour »`)
+  return typeof prompt === 'string' && prompt.includes('send_later') && new RegExp(`« (?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)${id} · retour »`).test(prompt)
 }
 
 /**
@@ -8977,12 +8997,12 @@ export function isMissionPrompt(prompt: unknown, id: string): boolean {
  * rédigé ni bloc de réglages, et dit la prise `qui:mission | lieu:cloud`, que le plugin fait à la pose de la carte.
  * Sa première ligne seule se montre (`launchPrompt`, #140).
  */
-export function missionAskText(o: { title: string; id: string; prompt: string; background: string }): string {
+export function missionAskText(o: { title: string; id: string; prompt: string; background: string; prefix?: string }): string {
   return launchPrompt(
     o.title,
     [
       `Propose cette mission sous forme de carte (outil start_session, initiation own_initiative, contexte fresh, target cloud), titre « ${o.title} ». Son prompt est la consigne ci-dessous, mot pour mot, de sa première ligne à « Échec : … » : n'écris aucun brief à toi (ni « Background », ni « Task », ni « Mission : »), n'y ajoute aucun bloc (réglages, bypass, modèle, effort, arbre, dossier), et ne pose ni permission_mode, ni model, ni effort. Pose la carte sans essayer de la lancer, puis réponds en une phrase au plus.`,
-      `La ligne #${o.id} se prend au départ de la mission (#510) : quand l'app dit que la personne a cliqué Start, le plugin roadmap y écrit qui:mission | lieu:cloud, sans branche:. Ne touche pas à la roadmap toi-même.`,
+      `La ligne ${taskLabel(o.id, o.prefix)} se prend au départ de la mission (#510) : quand l'app dit que la personne a cliqué Start, le plugin roadmap y écrit qui:mission | lieu:cloud, sans branche:. Ne touche pas à la roadmap toi-même.`,
       '',
       o.prompt,
       '',
@@ -8997,11 +9017,12 @@ export function missionViaClaudeNote(refused: boolean): string {
 }
 
 /** #512 : ce que la réponse de la carte de mission dit à Claude de la ligne, prise ou non. */
-export function missionTakenText(id: string, error?: string, started = false): string {
-  if (started) return error === undefined ? `Plugin roadmap : la mission #${id} est lancée, sa ligne est prise (qui:mission | lieu:cloud).` : `Plugin roadmap : la ligne #${id} n'est pas prise (${error}). Prends-la toi-même si elle est libre : qui:mission | lieu:cloud, sans branche:.`
+export function missionTakenText(id: string, error?: string, started = false, prefix?: string): string {
+  const n = taskLabel(id, prefix)
+  if (started) return error === undefined ? `Plugin roadmap : la mission ${n} est lancée, sa ligne est prise (qui:mission | lieu:cloud).` : `Plugin roadmap : la ligne ${n} n'est pas prise (${error}). Prends-la toi-même si elle est libre : qui:mission | lieu:cloud, sans branche:.`
   return error === undefined
-    ? `Plugin roadmap : la ligne #${id} se prendra au départ de la mission (qui:mission | lieu:cloud), au message de l'app qui dit que la personne a cliqué Start (#510).`
-    : `Plugin roadmap : la ligne #${id} n'est pas prise (${error}). Prends-la toi-même si elle est libre : qui:mission | lieu:cloud, sans branche:.`
+    ? `Plugin roadmap : la ligne ${n} se prendra au départ de la mission (qui:mission | lieu:cloud), au message de l'app qui dit que la personne a cliqué Start (#510).`
+    : `Plugin roadmap : la ligne ${n} n'est pas prise (${error}). Prends-la toi-même si elle est libre : qui:mission | lieu:cloud, sans branche:.`
 }
 
 /**
@@ -9020,7 +9041,7 @@ export function isPanelOnlyRefusal(text: string): boolean {
  * `prompt`, sans brief rédigé ; la ligne se prend au départ de la session, quand sa branche paraît sur origin (#474).
  * Sa première ligne seule se montre (`launchPrompt`, #140).
  */
-export function cloudAskText(o: { title: string; id: string; branch: string; prompt: string; background: string; modelId?: string; effort?: string }): string {
+export function cloudAskText(o: { title: string; id: string; prefix?: string; branch: string; prompt: string; background: string; modelId?: string; effort?: string }): string {
   // #575 : la carte cloud porte le modèle et l'effort de la tâche (sans eux, elle prend ceux de la session qui la pose).
   const launch = [...(o.modelId ? [`model ${o.modelId}`] : []), ...(o.effort ? [`effort ${o.effort}`] : [])]
   const options = launch.length > 0 ? `, ${launch.join(', ')}` : ''
@@ -9028,7 +9049,7 @@ export function cloudAskText(o: { title: string; id: string; branch: string; pro
     o.title,
     [
       `Propose cette session sous forme de carte (outil start_session, initiation own_initiative, contexte fresh, target cloud${options}), titre « ${o.title} ». Son prompt est le brief ci-dessous, mot pour mot, de sa première ligne à sa dernière : n'écris aucun brief à toi (ni « Background », ni « Task »). Pose la carte sans essayer de la lancer, puis réponds en une phrase au plus.`,
-      `La ligne #${o.id} se prend au départ de la session : le plugin roadmap guette la branche ${o.branch} sur origin et y écrit qui:, branche: et lieu:cloud (#474). Ne touche pas à la roadmap toi-même.`,
+      `La ligne ${taskLabel(o.id, o.prefix)} se prend au départ de la session : le plugin roadmap guette la branche ${o.branch} sur origin et y écrit qui:, branche: et lieu:cloud (#474). Ne touche pas à la roadmap toi-même.`,
       '',
       o.prompt,
       '',
@@ -9106,7 +9127,7 @@ export function cloudProjectOf(text: string | undefined): string | undefined {
   if (!text) return undefined
   const first = text.split('\n').find(l => l.startsWith('Mission : '))
   if (!first) return undefined
-  const m = /^.*\(tâche #\d+ de (.+)\)\.?\s*$/.exec(first)
+  const m = /^.*\(tâche (?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+ de (.+)\)\.?\s*$/.exec(first)
   return m ? m[1].trim() : undefined
 }
 
@@ -9150,7 +9171,7 @@ export const CLOUD_ARTIFACT_RULE =
 
 /** Le numéro de la tâche dont une ligne « Prouver la fidélité de #N » prouve le rendu (#455), sinon rien. */
 export function proofOf(label: string): string | undefined {
-  return /^Prouver la fidélité de #(\d+)\b/.exec(label)?.[1]
+  return /^Prouver la fidélité de (?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\b/.exec(label)?.[1]
 }
 
 /** Le `spec:` de la ligne #id, cherché dans les textes donnés (ROADMAP.md, puis ROADMAP-fait.md) ; rien sinon. */
@@ -9160,7 +9181,7 @@ export function specOfLine(texts: readonly (string | undefined)[], id: string): 
       const block = /`\[([^`]*)\]`\s*$/.exec(raw)?.[1]
       if (block === undefined) continue
       const fields = block.split('|').map(f => f.trim())
-      if (!fields.includes(`id:${id}`)) continue
+      if (!fields.some(f => new RegExp(`^id:(?:[A-Z]{2,4}-)?${id}$`).test(f))) continue
       const spec = fields.find(f => f.startsWith('spec:'))?.slice(5).trim()
       return spec || undefined
     }
@@ -9191,7 +9212,8 @@ export function lineNameOf(line: string, label: string): string {
 }
 
 /** Le titre de la PR d'une session cloud (#639, F98), mot pour mot `regle_titre_pr` de `brief_cloud.py`. */
-export function cloudPrTitleRule(id: string, nom: string): string {
+export function cloudPrTitleRule(id: string, nom: string, prefix?: string): string {
+  if (prefix) return `Titre ta PR « ${taskLabel(id, prefix)} · ${nom} » (#639) : le numéro de ta tâche, préfixe compris, puis son nom ; jamais « N · … » ni « … (id:N) ».`
   return `Titre ta PR « #${id} · ${nom} » (#639) : « # », le numéro de ta tâche, puis son nom ; jamais « N · … » ni « … (id:N) ».`
 }
 
@@ -9200,7 +9222,7 @@ export function cloudPrTitleRule(id: string, nom: string): string {
  * `rel` : le chemin de la roadmap dans le projet ; `taken` : la ligne est déjà prise (sinon elle le sera au départ de
  * la session, #474) ; `files` : les fichiers que cite le plan de la spec (#194).
  */
-export function cloudBriefText(o: { project: string; id: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string } }): string {
+export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string } }): string {
   // #490, #575 : la carte porte le modèle et l'effort de la tâche ; le brief les redit, et comment s'y tenir.
   const modelLines = o.launch ? cloudModelLines(o.launch) : undefined
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
@@ -9215,12 +9237,12 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
       ? `Ta ligne, telle qu'elle sera prise pour toi dans ${rel} au départ de ta session (ne la modifie pas) :`
       : `Ta ligne, telle qu'écrite dans ${rel} (prise pour toi, ne la modifie pas) :`
   const proved = proofOf(o.label)
-  const chantier = o.proofSpec ?? `docs/plans/<type>-<slug>/ (le spec: de #${proved})`
+  const chantier = o.proofSpec ?? `docs/plans/<type>-<slug>/ (le spec: de ${taskLabel(proved as string, o.prefix)})`
   const done = proved
-    ? `la capture collée dans ta session est posée à côté de la maquette validée de #${proved} par fidelite.py, \`fidelite.py verifier ${chantier}\` est vert (chaque écart corrigé ou confié à sa tâche de correctif, \`data-ecart="tache"\` et son numéro, la tâche proposée sous « Hors de ma tâche : »), la page et sa capture committées, ${tests}`
-    : `ce que dit la ligne #${o.id} est livré, ${tests}`
+    ? `la capture collée dans ta session est posée à côté de la maquette validée de ${taskLabel(proved as string, o.prefix)} par fidelite.py, \`fidelite.py verifier ${chantier}\` est vert (chaque écart corrigé ou confié à sa tâche de correctif, \`data-ecart="tache"\` et son numéro, la tâche proposée sous « Hors de ma tâche : »), la page et sa capture committées, ${tests}`
+    : `ce que dit la ligne ${taskLabel(o.id, o.prefix)} est livré, ${tests}`
   return [
-    `Mission : ${o.label.replace(/\.+$/, '')} (tâche #${o.id} de ${o.project}).`,
+    `Mission : ${o.label.replace(/\.+$/, '')} (tâche ${taskLabel(o.id, o.prefix)} de ${o.project}).`,
     ...(o.files && o.files.length > 0 ? [`Fichiers : ${o.files.join(', ')}`] : []),
     `Fini quand : ${done} sur ta branche à jour de origin/main, la branche ${o.branch} est poussée et sa PR vers main ouverte, un commentaire y colle ces tests et leur résultat, le dernier porte ton compte rendu.`,
     ...(modelLines ? [modelLines.options] : []),
@@ -9232,7 +9254,7 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     '',
     `Travaille sur la branche \`${o.branch}\`, partie de \`origin/main\`.`,
     cloudDepartRule(o.branch),
-    cloudPrTitleRule(o.id, lineNameOf(o.line, o.label)),
+    cloudPrTitleRule(o.id, lineNameOf(o.line, o.label), o.prefix),
     '',
     'Tes règles : lis `docs/session-cloud.md` à la racine du dépôt avant tout geste ; elles remplacent les règles du Mac de CLAUDE.md.',
     '',
@@ -9265,16 +9287,16 @@ export function cloudBriefText(o: { project: string; id: string; label: string; 
     CLOUD_PERSON_BULLET_RULE,
     '',
     // #496, #559 : le bloc de fin que la personne colle dans Maestro, mot pour mot comme brief_cloud.py.
-    cloudEndBlockRule(o.id),
+    cloudEndBlockRule(o.id, o.prefix),
     '',
     // #709 : l'événement de fusion n'est pas la fin de la tâche, mot pour mot comme brief_cloud.py.
-    cloudCloseRule(o.id),
+    cloudCloseRule(o.id, o.prefix),
     '',
     // #693, #720 : écrire à Maestro par la PR, mot pour mot comme brief_cloud.py.
     cloudMaestroRule(o.project),
     '',
     proved
-      ? `Ta tâche est une preuve de fidélité (#455) : #${proved} est close et publiée, rien d'autre ne t'attend. Le chantier : \`${chantier}\`. Si la capture n'est pas encore dans ta session, écris la consigne de capture au gabarit (docs/session-cloud.md, « Une preuve de fidélité à part ») et attends-la ; un écart trouvé ouvre sa tâche de correctif, il ne rouvre pas #${proved}.`
+      ? `Ta tâche est une preuve de fidélité (#455) : ${taskLabel(proved as string, o.prefix)} est close et publiée, rien d'autre ne t'attend. Le chantier : \`${chantier}\`. Si la capture n'est pas encore dans ta session, écris la consigne de capture au gabarit (docs/session-cloud.md, « Une preuve de fidélité à part ») et attends-la ; un écart trouvé ouvre sa tâche de correctif, il ne rouvre pas #${proved}.`
       : CLOUD_RENDER_RULE,
     ...(proved ? [] : ['', CLOUD_PLANCHE_RULE, '', CLOUD_ARTIFACT_RULE]),
     ...(o.spec ? ['', `Ta spec et ton plan : \`${o.spec}\``] : []),
@@ -9699,10 +9721,10 @@ export function mergedLocalIds(tasks: readonly Task[], prs: unknown): Set<string
 export function cloudTitleId(title: unknown): string | undefined {
   if (typeof title !== 'string') return undefined
   const m =
-    title.match(/^\s*\[?#([1-9]\d*)(?![\d\w])/) ??
+    title.match(/^\s*\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])/) ??
     title.match(/^\s*([1-9]\d*)\s*·/) ??
-    title.match(/\(#([1-9]\d*)\)\s*$/) ??
-    title.match(/\(id:([1-9]\d*)\)\s*$/)
+    title.match(/\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\)\s*$/) ??
+    title.match(/\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\)\s*$/)
   return m?.[1]
 }
 
@@ -9876,6 +9898,8 @@ export type Brand =
       kind: 'task'
       project: string
       id: string
+      /** Le préfixe de projet (#813). */
+      prefix?: string
       label: string
       axis: string
       axisIndex: number
@@ -9893,7 +9917,7 @@ export type Brand =
 export function briefTaskOf(text: string): { id: string; maestro?: string } | undefined {
   const body = withoutReminders(text)
   // La tête du brief (#194) : mission, fichiers et « Fini quand », jusqu'au séparateur.
-  const m = /^\s*(?:Mission : [^\n]*\n(?:[^\n]*\n){0,4}?---\n\n)?Prends en charge cette task de la roadmap .*?\(id:([1-9]\d*)\) :/.exec(body)
+  const m = /^\s*(?:Mission : [^\n]*\n(?:[^\n]*\n){0,4}?---\n\n)?Prends en charge cette task de la roadmap .*?\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\) :/.exec(body)
   if (!m?.[1]) return undefined
   const maestro = /Tu travailles pour Maestro : la session qui t'a lancée, « ([^»]+) »/.exec(body)?.[1]?.trim()
   return maestro ? { id: m[1], maestro } : { id: m[1] }
@@ -10085,6 +10109,7 @@ export function bandState(t: Pick<BrandTask, 'state' | 'finished'> & { merged?: 
 export function maestroBrandTasks(
   entries: readonly {
     id: string
+    prefix?: string
     label: string
     running: boolean
     open: boolean
@@ -10116,6 +10141,7 @@ export function maestroBrandTasks(
     .map(e => ({ ...e, resumed: e.done && !stepsClosed(e.done, e.status?.steps, e.fait), done: stepsClosed(e.done, e.status?.steps, e.fait) }))
     .map(e => ({
       id: e.id,
+      ...(e.prefix ? { prefix: e.prefix } : {}),
       label: e.label,
       // #582 : la ligne close reprise le dit, pour que la bande et le bloc ne la cochent ni ne la barrent.
       ...(e.resumed ? { resumed: true as const } : {}),
@@ -10218,7 +10244,7 @@ export function paneFocus(
 
 /** La ligne de #N dans le texte d'une roadmap (#213) : son `id:N` dans le bloc de clés, pas un numéro cité ailleurs. */
 export function taskIdIn(text: string, id: string): boolean {
-  return new RegExp(`[[|]\\s*id:${id}\\s*[|\\]]`).test(text)
+  return new RegExp(`[[|]\\s*id:(?:[A-Z]{2,4}-)?${id}\\s*[|\\]]`).test(text)
 }
 
 /** Les mots qui comptent d'un titre ou d'un libellé, sans accents, réduits à leurs cinq premières lettres (« jointe », « joindre »). */
@@ -10317,6 +10343,7 @@ export function taskBrandOf(
     kind: 'task',
     project: source.name,
     id: task.id ?? '',
+    ...(task.prefix ? { prefix: task.prefix } : {}),
     label: o.label ?? task.label,
     axis: task.axis,
     axisIndex: axisPalette(order, source.axes).get(task.axis) ?? 0,
@@ -10377,7 +10404,7 @@ export function relaunchOf(t: Pick<Task, 'label' | 'note' | 'done'>): string | u
   if (!t.done) return undefined
   for (const text of [t.label, t.note]) {
     const m = /à relancer\s*:\s*([^;]*)/i.exec(text ?? '')
-    const what = m?.[1]?.replace(/\s+en\s+#\d+\s*$/i, '').trim()
+    const what = m?.[1]?.replace(/\s+en\s+(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*$/i, '').trim()
     if (what) return what
   }
   return undefined
@@ -11441,7 +11468,7 @@ export function lineTaskId(line: string): string | undefined {
   let id: string | undefined
   for (const m of line.matchAll(/\[([^\[\]]*)\]/g)) {
     for (const field of m[1]!.split('|')) {
-      const f = /^id:(\d+)$/.exec(field.trim())
+      const f = /^id:(?:[A-Z]{2,4}-)?(\d+)$/.exec(field.trim())
       if (f) id = f[1]
     }
   }
@@ -11740,7 +11767,7 @@ export function handWritesRoadmap(tool: string, input: unknown): boolean {
   if (tool === 'Write') return isRoadmap(str('file_path'))
   if (tool === 'Edit') {
     if (!isRoadmap(str('file_path'))) return false
-    const ids = (s: string) => new Set([...s.matchAll(/\bid:(\d+)/g)].map(m => m[1]))
+    const ids = (s: string) => new Set([...s.matchAll(/\bid:(?:[A-Z]{2,4}-)?(\d+)/g)].map(m => m[1]))
     const boxes = (s: string) => (s.match(/^\s*- \[[ xX]\]/gm) ?? []).length
     const before = ids(str('old_string'))
     return [...ids(str('new_string'))].some(id => !before.has(id)) || boxes(str('new_string')) > boxes(str('old_string'))
@@ -12457,7 +12484,7 @@ export function reportOf(changes: TaskChange[], waiting: Waiting[], me: readonly
     const t = c.after
     if (c.before !== undefined || !t || t.done || !t.id) return []
     const third = isThirdParty(t.attend, me)
-    return (t.apres ?? '').split(',').map(n => n.trim().replace(/^#/, '')).flatMap(n => {
+    return (t.apres ?? '').split(',').map(n => idRef(n)?.num ?? n.trim().replace(/^#/, '')).flatMap(n => {
       const closed = closedNow.get(n)
       const manque = closed ? relaunchOf(closed) : undefined
       if (!closed || (!manque && !third)) return []
@@ -12504,7 +12531,7 @@ export function newQuestions(before: string | undefined, after: string | undefin
   for (const q of pendingQuestions(after)) {
     const label = Array.isArray(q.options) ? q.options[0]?.label : undefined
     if (typeof q.key !== 'string' || old.has(q.key) || typeof q.question !== 'string' || typeof q.kind !== 'string' || typeof label !== 'string') continue
-    const task = typeof q.task === 'string' || typeof q.task === 'number' ? String(q.task).replace(/^#/, '') : ''
+    const task = typeof q.task === 'string' || typeof q.task === 'number' ? (idRef(String(q.task))?.num ?? String(q.task).replace(/^#/, '')) : ''
     out.push({ id: task === '' ? null : task, question: q.question, raison: REASONS[q.kind] ?? q.kind, recommande: label.replace('(recommandé)', '').trim() })
   }
   return out
@@ -12704,8 +12731,8 @@ export const CLOUD_ECONOMY ='Économie (#327) : le cadrage, la spec et le plan s
  * lignes que la personne colle dans Maestro. La première reste celle de #496, la seule que lit le panneau ; les
  * findings n'y sont qu'en compte et en commande, la PR reste leur seule source.
  */
-export function cloudEndBlockRule(id: string): string {
-  return `Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui, sinon, dans ton message de fin, le récap simple (#778) : \`#${id} prête à fusionner, PR <numéro>\` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis \`Findings : <n> à relever (findings.py relever --pr <numéro>)\` ou \`Findings : aucun\` ; puis \`Pour Maestro : <ce qui lui revient>\` ou \`Pour Maestro : rien\`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur seule source.`
+export function cloudEndBlockRule(id: string, prefix?: string): string {
+  return `Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui, sinon, dans ton message de fin, le récap simple (#778) : \`${taskLabel(id, prefix)} prête à fusionner, PR <numéro>\` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis \`Findings : <n> à relever (findings.py relever --pr <numéro>)\` ou \`Findings : aucun\` ; puis \`Pour Maestro : <ce qui lui revient>\` ou \`Pour Maestro : rien\`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur seule source.`
 }
 
 /** La règle du cadrage de départ du brief cloud (#303, #710), même texte que `REGLE_CADRAGE` de brief_cloud.py. */
@@ -12715,8 +12742,8 @@ export const CLOUD_CADRAGE_RULE = 'Ton cadrage de départ (#303, #710), avant to
  * La règle de clôture du brief cloud (#709), même texte que `regle_cloture` de brief_cloud.py : l'événement de fusion
  * (« désabonnée, issue finale ») n'est pas la fin ; la session se réabonne et pose un rappel qui relit sa PR.
  */
-export function cloudCloseRule(id: string): string {
-  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « #${id} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel \`send_later\` d'une minute nommé « #${id} · archivage », puis ta conclusion, la dernière chose du tour, après ton dernier outil (un texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour suivant, \`archive_session\` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi. Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression demande un clic à la personne et retient ta session ; un rappel encore posé se laisse.`
+export function cloudCloseRule(id: string, prefix?: string): string {
+  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « ${taskLabel(id, prefix)} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel \`send_later\` d'une minute nommé « ${taskLabel(id, prefix)} · archivage », puis ta conclusion, la dernière chose du tour, après ton dernier outil (un texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour suivant, \`archive_session\` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi. Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression demande un clic à la personne et retient ta session ; un rappel encore posé se laisse.`
 }
 
 /**
@@ -13518,7 +13545,7 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
   const [first] = o.waiting
   if (!first) return undefined
   if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tasks attendent (Remote Control bloque leur départ)`, bypass: false }
-  const name = (first.title ?? '').replace(/^#\S+\s*(?:·\s*)?/, '').trim()
+  const name = (first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:·\s*)?/, '').trim()
   return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (Remote Control bloque son départ)`, bypass: false }
 }
 
@@ -13586,7 +13613,7 @@ export function stuckEntries(
     if (e.kind === 'resume' || launchInFlight(e, o.now) || o.now - e.at < o.alertMs) return []
     const p = o.name(e.project)
     const maestro = `Maestro ${p}`
-    const base = { id: e.id, title: e.title.replace(/^#\S+\s*·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
+    const base = { id: e.id, title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
     // Le geste se fait dans un Maestro : sans Maestro ouvert du projet, il faut d'abord en ouvrir un.
     const said = (cause: string, act: string, where: string | undefined): StuckEntry[] => [{ ...base, cause, ...(where !== undefined ? { act, open: where } : { act: `ouvre un ${maestro}` }) }]
     if (e.failed?.remote) return said('Remote Control refuse le départ', `tape un mot dans ${maestro}`, holder(e))

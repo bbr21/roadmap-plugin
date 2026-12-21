@@ -8,7 +8,7 @@
 // à 2 h, 4 h, 8 h… tant que la ligne est ouverte ; un mot de Maestro ou du gardien repousse le rappel sans l'éteindre.
 
 import { bbrMergeNote, holdNote, resumeHead, touchesPermissions, type PrHold } from './prise-pr'
-import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, type Task } from './parse'
+import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
 
 /** La clé du store où vit l'état du réveil, par racine de projet. */
 export const CLOUD_WAKE_KEY = 'cloud-wake'
@@ -81,7 +81,7 @@ export function isMaestroComment(body: unknown): boolean {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-  return /^(?:maestro|gardien)\b/.test(line) || /^ligne close par maestro\b/.test(line) || /^#\d+\s+publiee\b/.test(line)
+  return /^(?:maestro|gardien)\b/.test(line) || /^ligne close par maestro\b/.test(line) || /^(?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)\d+\s+publiee\b/.test(line)
 }
 
 /** Une ligne sans accents ni majuscules, pour comparer à `WORDS`. */
@@ -93,7 +93,7 @@ function plain(line: string): string {
 }
 
 /** La ligne 1 du bloc de fin d'un compte rendu (#559) : `#N <état>, PR M`, la ligne entière. */
-const ENDING_LINE = /^#\d+\s+(prete a fusionner|bloquee|attend une reponse),\s*pr\s+\d+$/
+const ENDING_LINE = /^(?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)\d+\s+(prete a fusionner|bloquee|attend une reponse),\s*pr\s+\d+$/
 
 /**
  * Le mot d'état que dit un commentaire : en tête de texte, sinon (#621) sur une ligne entière du bloc de fin, de la
@@ -102,7 +102,7 @@ const ENDING_LINE = /^#\d+\s+(prete a fusionner|bloquee|attend une reponse),\s*p
  * (« Pour Maestro : prête à fusionner après #12 ») ne dit rien. `undefined` sinon.
  */
 export function wakeWordOf(body: unknown): Exclude<WakeWord, 'merged'> | undefined {
-  const line = plain(headLine(body).replace(/^#\d+\s*(?:[·:-]\s*)?/, ''))
+  const line = plain(headLine(body).replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*(?:[·:-]\s*)?/, ''))
   const head = WORDS.find(([start]) => line.startsWith(start))?.[1]
   if (head || typeof body !== 'string') return head
   let found: Exclude<WakeWord, 'merged'> | undefined
@@ -177,7 +177,7 @@ export function relayPrompt(events: readonly WakeEvent[], role: WakeRole, maestr
  * `merged` (#759) : l'événement d'une PR fusionnée dont la ligne reste ouverte ; jamais posé sur celui d'une PR ouverte.
  * `after` (#761) : sur une PR fusionnée, la session a écrit après la fusion un commentaire sans mot d'état.
  */
-export type WakeEvent = { id: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; perms?: true }
+export type WakeEvent = { id: string; prefix?: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; perms?: true }
 
 type RawPr = {
   headRefName?: unknown
@@ -193,7 +193,7 @@ type RawPr = {
   repo?: unknown
 }
 
-type WakeTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label'>
+type WakeTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label' | 'prefix'>
 
 /** Une PR « #N » (ou qui demande la clôture d'une ligne, #782) rattacherait-elle une tâche ouverte non prise ? `register.tsx` ne lit alors l'index des sessions du Mac (`held`) que dans ce cas. */
 export function cloudWakeAdopts(tasks: readonly WakeTask[], prs: unknown, now: number): boolean {
@@ -210,7 +210,7 @@ export function cloudWakeAdopts(tasks: readonly WakeTask[], prs: unknown, now: n
  */
 export function closureAskId(body: unknown): string | undefined {
   if (wakeWordOf(body) !== 'waiting') return undefined
-  return /(?:^|[^a-z])cloture de la ligne #([1-9]\d*)(?!\d)/.exec(plain(headLine(body)))?.[1]
+  return /(?:^|[^a-z])cloture de la ligne (?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)([1-9]\d*)(?!\d)/.exec(plain(headLine(body)))?.[1]
 }
 
 /**
@@ -449,7 +449,7 @@ export function cloudWakes(
     const isMerged = pr.state === 'MERGED'
     const mergedAt = isMerged ? Date.parse(String(pr.mergedAt)) : Number.NaN
     const n = prKey(pr)
-    const base = { id: t.id as string, title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) }
+    const base = { id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) }
     let woke = false
     const found = ownCommentOf(pr)
     if (found) {
@@ -482,7 +482,7 @@ export function cloudWakes(
 }
 
 /** Une « prête à fusionner » qui attend depuis `age` ms (#621) : son dernier compte rendu, ouverte toujours. */
-export type StaleReady = { id: string; title: string; pr: number; age: number; repo?: string; perms?: true }
+export type StaleReady = { id: string; prefix?: string; title: string; pr: number; age: number; repo?: string; perms?: true }
 
 /** Une prête à fusionner qui attend depuis 2 h se redit à Maestro (#621), puis à 4 h, 8 h, 16 h… */
 export const CLOUD_STALE_MS = 2 * 3_600_000
@@ -524,7 +524,7 @@ export function cloudReminders(
   // d'être prise, sa PR vient d'être rattachée : PR 210, le 2026-11-24) se redit dès cette lecture, sans attendre le
   // palier suivant.
   return readyOf(tasks, prs, now, held).flatMap(r =>
-    remindDue(now - r.said, known && !known.has(r.key) ? -1 : lastAt - r.said) ? [{ id: r.id, title: r.title, pr: r.pr, ...(r.repo ? { repo: r.repo } : {}), ...(r.perms ? { perms: true as const } : {}), age: now - r.said }] : [],
+    remindDue(now - r.said, known && !known.has(r.key) ? -1 : lastAt - r.said) ? [{ id: r.id, ...(r.prefix ? { prefix: r.prefix } : {}), title: r.title, pr: r.pr, ...(r.repo ? { repo: r.repo } : {}), ...(r.perms ? { perms: true as const } : {}), age: now - r.said }] : [],
   )
 }
 
@@ -534,15 +534,15 @@ export function readyPrs(tasks: readonly WakeTask[], prs: unknown, now: number, 
 }
 
 /** Les tâches rattachées dont la PR ouverte dit « prête à fusionner » en dernier compte rendu, avec la date de celui-ci. */
-function readyOf(tasks: readonly WakeTask[], prs: unknown, now: number, held: ReadonlySet<string>): { id: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] {
+function readyOf(tasks: readonly WakeTask[], prs: unknown, now: number, held: ReadonlySet<string>): { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] {
   const list = prList(prs)
   if (!list) return []
-  const out: { id: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] = []
+  const out: { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] = []
   for (const t of attachedTasks(tasks, list, now, held)) {
     const found = lastOwnComment(t, list)
     if (!found || wakeWordOf(found.last.body) !== 'ready') continue
     const said = Date.parse(found.at)
-    if (Number.isFinite(said)) out.push({ id: t.id as string, title: t.nom ?? t.label, pr: found.pr.number, said, key: prKey(found.pr), ...repoOf(found.pr), ...(touchesPermissions(found.pr) ? { perms: true as const } : {}) })
+    if (Number.isFinite(said)) out.push({ id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: found.pr.number, said, key: prKey(found.pr), ...repoOf(found.pr), ...(touchesPermissions(found.pr) ? { perms: true as const } : {}) })
   }
   return out
 }
@@ -552,7 +552,7 @@ export function remindLines(list: readonly StaleReady[]): string[] {
   return list.map(r => {
     const hours = Math.floor(r.age / 3_600_000)
     const since = hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} j`
-    return `#${r.id} prête à fusionner depuis ${since}, ${prText(r.pr, r.repo)}, toujours ouverte` + (r.perms ? bbrMergeNote(r.pr, r.repo, person()) : '')
+    return `${taskLabel(r.id, r.prefix)} prête à fusionner depuis ${since}, ${prText(r.pr, r.repo)}, toujours ouverte` + (r.perms ? bbrMergeNote(r.pr, r.repo, person()) : '')
   })
 }
 
@@ -574,7 +574,7 @@ export function wakePrompt(
   // fichier local écrit par `prise_pr.py`, seuls leurs champs validés (`parsePrises`) entrent.
   const lines = events.map(
     e =>
-      `#${e.id} ${PHRASES[e.word]}, ${prText(e.pr, e.repo)}` +
+      `${taskLabel(e.id, e.prefix)} ${PHRASES[e.word]}, ${prText(e.pr, e.repo)}` +
       (e.merged && e.word !== 'merged' ? ' (PR fusionnée, ligne ouverte)' : '') +
       (e.after ? ' (la session a écrit sur la PR après la fusion : lis ce commentaire)' : '') +
       (e.asks?.length ? ` ; sa puce « Pour ${person()} » demande à ${person()} un geste qui te revient (${e.asks.join(', ')}, #639) : corrige-la par un commentaire de la PR avant que ${person()} ne le fasse` : '') +
@@ -623,13 +623,13 @@ function hasCadrageLine(body: unknown): boolean {
 
 /** Le commentaire est-il déjà le rappel de `cadrageReminder` : « Maestro → session de #N : cadrage de départ manquant » en première ligne ? */
 export function cadrageReminderSent(body: unknown): boolean {
-  return /^maestro\s*(?:→|->)\s*session de #\d+\s*:\s*cadrage de depart manquant/.test(plain(headLine(body)))
+  return /^maestro\s*(?:→|->)\s*session de (?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)\d+\s*:\s*cadrage de depart manquant/.test(plain(headLine(body)))
 }
 
 /** Le rappel que Maestro poste sur la PR d'une session cloud qui travaille sans avoir cadré (#710, point 5). */
-export function cadrageReminder(id: string): string {
+export function cadrageReminder(id: string, prefix?: string): string {
   return [
-    `**Maestro → session de #${id} : cadrage de départ manquant (#303, #710).**`,
+    `**Maestro → session de ${taskLabel(id, prefix)} : cadrage de départ manquant (#303, #710).**`,
     '',
     'Ta PR montre du travail sans ligne « Cadrage : » ni question à la personne. Avant ton prochain geste : relis ta ligne et ton brief ; dis en commentaire de cette PR « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose ton formulaire si ta ligne laisse un point ouvert (« à affiner avec … », « à trancher »). Si tu as déjà avancé, dis ce que tu aurais demandé et ce que tu as choisi, puis continue. Ton compte rendu « prête » le redira sous « Méthode non suivie ».',
     '',
@@ -647,10 +647,10 @@ export function cadrageMissing(
   prs: unknown,
   now: number,
   held: ReadonlySet<string> = new Set(),
-): { id: string; title: string; pr: number; repo?: string }[] {
+): { id: string; prefix?: string; title: string; pr: number; repo?: string }[] {
   const list = prList(prs)
   if (!list) return []
-  const out: { id: string; title: string; pr: number; repo?: string }[] = []
+  const out: { id: string; prefix?: string; title: string; pr: number; repo?: string }[] = []
   for (const t of attachedTasks(tasks, list, now, held)) {
     const pr = openPrOf(t, list)
     const author = pr?.author?.login
@@ -664,7 +664,7 @@ export function cadrageMissing(
     if (!own.length) continue
     if (own.some(c => hasCadrageLine(c.body) || wakeWordOf(c.body) === 'waiting')) continue
     if (all.some(c => cadrageReminderSent(c.body))) continue
-    out.push({ id: t.id as string, title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) })
+    out.push({ id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) })
   }
   return out
 }

@@ -76,6 +76,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
+import numeros
 from findings import lire as lire_findings
 from mots_etat import ROUGES, mot_pr
 from prendre_cloud import branche_cloud
@@ -88,13 +89,13 @@ EN_ATTENTE = {"PENDING", "EXPECTED"}
 LIGNE = re.compile(r"^- \[( |x|X)\] (.*)$")
 # #445 : le « #N » d'un titre de PR, en tête (« #500 · … », « [#500] … ») ou « (#N) » en fin ; même règle que
 # `cloudTitleId` du panneau (hooks/parse.ts).
-TITRE_TETE = re.compile(r"^\s*\[?#([1-9]\d*)(?![\d\w])")
-TITRE_FIN = re.compile(r"\(#([1-9]\d*)\)\s*$")
+TITRE_TETE = re.compile(r"^\s*\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])")
+TITRE_FIN = re.compile(r"\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\)\s*$")
 # #621 : un numéro nu en tête suivi de « · » (« 428 · Solo mode … ») et « (id:N) » en fin (« … (id:429) »), comme `cloudTitleId`.
-TITRE_NU = re.compile(r"^\s*([1-9]\d*)\s*·")
-TITRE_ID_FIN = re.compile(r"\(id:([1-9]\d*)\)\s*$")
+TITRE_NU = re.compile(r"^\s*(?:[A-Z]{2,4}-)?([1-9]\d*)\s*·")
+TITRE_ID_FIN = re.compile(r"\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\)\s*$")
 # #621 : la ligne d'état du bloc de fin d'un compte rendu, entière : « #428 prête à fusionner, PR 50 ».
-LIGNE_ETAT = re.compile(r"^#\d+\s+(prete a fusionner|bloquee|attend une reponse)\s*,\s*pr\s+\d+$")
+LIGNE_ETAT = re.compile(r"^(?:#|[a-z]{2,4}-)\d+\s+(prete a fusionner|bloquee|attend une reponse)\s*,\s*pr\s+\d+$")
 MOTS_ETAT = {"prete a fusionner": "prête", "bloquee": "bloquée", "attend une reponse": "attend une réponse"}
 PRETE_APRES_S = 2 * 3600  # une prête plus vieille que ça dit son âge (#621)
 # #782 : `comments` et `author` pour la clôture qu'une PR demande (`id_cloture_demandee`).
@@ -140,7 +141,7 @@ def lire_ligne(texte):
         if ":" in champ:
             k, v = champ.split(":", 1)
             cles[k.strip()] = v.strip()
-    return {"close": m.group(1) != " ", "libelle": reste[:i].strip(), "cles": cles, "axe": axe, "brut": texte.rstrip()}
+    return {"close": m.group(1) != " ", "libelle": reste[:i].strip(), "cles": numeros.normaliser_champs(cles), "axe": axe, "brut": texte.rstrip()}
 
 
 def lignes_cloud(texte_roadmap):
@@ -289,7 +290,7 @@ def commentaire_maestro(corps):
         return True
     t = _tete(corps)
     return bool(re.match(r"(maestro|gardien)\b", t) or t.startswith("ligne close par maestro")
-                or re.match(r"#\d+\s+publiee\b", t))
+                or re.match(r"(?:#|[a-z]{2,4}-)\d+\s+publiee\b", t))
 
 
 def mot_du_compte_rendu(corps):
@@ -298,7 +299,7 @@ def mot_du_compte_rendu(corps):
     fin de la forme « #N prête à fusionner, PR M » (ou « bloquée », « attend une réponse »), sans Markdown ni accents :
     la première phrase d'un compte rendu ne dit pas toujours l'état (« L'étude #428 est livrée … »). Une ligne citée
     (`>`) ne compte pas. Jumelle de `wakeWordOf` de reveil-cloud.ts."""
-    t = re.sub(r"^#\d+\s*[·:-]?\s*", "", _tete(corps))
+    t = re.sub(r"^(?:#|[a-z]{2,4}-)\d+\s*[·:-]?\s*", "", _tete(corps))
     for debut, mot in (("attend une reponse", "attend une réponse"), ("bloquee", "bloquée"),
                        ("prete a fusionner", "prête")):
         if t.startswith(debut):
@@ -314,7 +315,7 @@ def mot_du_compte_rendu(corps):
     return trouve
 
 
-CLOTURE_DEMANDEE = re.compile(r"(?:^|[^a-z])cloture de la ligne #([1-9]\d*)(?!\d)")
+CLOTURE_DEMANDEE = re.compile(r"(?:^|[^a-z])cloture de la ligne (?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)([1-9]\d*)(?!\d)")
 
 
 def id_cloture_demandee(corps):
@@ -699,8 +700,9 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False):
         with ThreadPoolExecutor(max_workers=min(MAX_FILS, len(rattachees))) as pool:
             etats += list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), rattachees))
     rendu, relevees = [], prs_relevees(depot)
+    prefixe = numeros.prefixe_du_projet(depot)  # #813 : le nom d'une task à l'écran, « RM-413 » ou « #413 »
     for l, e in zip(cloud + rattachees, etats):
-        t = dict(l, **e)
+        t = dict(l, **e, **({"prefixe": prefixe} if prefixe else {}))
         # Le registre des findings est celui du dépôt principal : le numéro d'une PR d'un secondaire n'y vaut rien (#722).
         t["releve"] = t["numero"] in relevees if not t.get("depot") else None
         t["mot"], t["detail"] = mot_pr(t["etat"])
@@ -762,7 +764,7 @@ def ligne_texte(t, maintenant=None):
                 t["findings"], "s" if t["findings"] > 1 else "", t["numero"]))
         parts.append(t["url"] or t["branche"])
         return " · ".join(p for p in parts if p)
-    parts = ["#%d %s" % (t["id"], t["nom"])]
+    parts = ["%s %s" % (numeros.etiquette(t["id"], t.get("prefixe")), t["nom"])]
     if t.get("rattachee"):
         parts.append("sans ligne prise (%s)" % t["branche"])
     mot, detail = mot_pr(t["etat"])

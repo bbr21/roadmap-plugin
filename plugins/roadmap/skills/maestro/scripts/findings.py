@@ -210,7 +210,7 @@ def taches(dossier):
     for nom in ("ROADMAP.md", "ROADMAP-fait.md"):
         try:
             with open(os.path.join(dossier, nom), encoding="utf-8") as f:
-                ids.update(int(n) for n in re.findall(r"\bid:(\d+)\b", f.read()))
+                ids.update(int(n) for n in re.findall(r"\bid:(?:[A-Z]{2,4}-)?(\d+)\b", f.read()))
         except OSError:
             pass
     return ids

@@ -47,7 +47,7 @@ import tempfile
 PAGE = "fidelite.html"
 IMAGE = "capture-panneau.png"
 ETATS = ("ouvert", "corrige", "aucun", "tache")
-NUMERO = re.compile(r"#\d+")
+NUMERO = re.compile(r"#(?:[A-Z]{2,4}-)?\d+|\b[A-Z]{2,4}-\d+")
 CONSIGNE = ("la capture se prend par l'utilisateur, plus par la session (#377) : après la publication, écris-lui "
             "la consigne au gabarit references/consigne-capture.md de cette skill (#406 : la version du pied du "
             "panneau, les gestes, une étape par capture et ce qu'il doit y voir), qu'il colle dans le chat, puis "

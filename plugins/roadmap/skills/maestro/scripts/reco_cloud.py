@@ -63,6 +63,7 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "onboarding", "scripts"))
 import onboarding  # noqa: E402
 
+import numeros
 import prendre_cloud
 import suivi_cloud
 
@@ -249,15 +250,15 @@ def nom_sans_axe(axe, nom):
     return reste or nom
 
 
-def titre_carte(id_, nom, target, axe=None, projet=False):
+def titre_carte(id_, nom, target, axe=None, projet=False, prefixe=None):
     """Le titre de la carte, comme `sessionTitleFor` et `targetTitle` du panneau : « #N · nom · lieu » pour du code
     (#436) ; pour une tâche de projet (#643) « <axe> #N · nom », sans marque de lieu (sans axe « #N · nom »)."""
     if projet:
         axe = re.sub(r"[#·\n]", " ", axe or "").strip()[:40]
-        base = "%s#%s · %s" % (axe + " " if axe else "", id_, nom_sans_axe(axe, nom) if axe else nom)
+        base = "%s%s · %s" % (axe + " " if axe else "", numeros.etiquette(id_, prefixe), nom_sans_axe(axe, nom) if axe else nom)
         return base if len(base) <= 58 else base[:57].rstrip() + "…"
     marque = " · %s" % ("cloud" if target == "cloud" else "local")
-    base = "#%s · %s" % (id_, nom)
+    base = "%s · %s" % (numeros.etiquette(id_, prefixe), nom)
     place = 58 - len(marque)
     if len(base) > place:
         base = base[:place - 1].rstrip() + "…"
@@ -275,7 +276,7 @@ def carte(depot, id_, ligne, r, par):
     carte_ = {
         "id": id_,
         "target": target,
-        "titre": titre_carte(id_, nom, target, ligne.get("axe"), projet),
+        "titre": titre_carte(id_, nom, target, ligne.get("axe"), projet, numeros.prefixe_du_projet(depot)),
         "branche": prendre_cloud.branche_cloud(nom, id_) if target == "cloud" and not mission else None,
         "mission": mission,
         "reco": r["lieu"],
@@ -327,12 +328,12 @@ def main(argv=None):
         return 2
     for brut in texte.splitlines():
         ligne = suivi_cloud.lire_ligne(brut)
-        if ligne and ligne["cles"].get("id") == a.id.lstrip("#"):
+        if ligne and ligne["cles"].get("id") == numeros.numero(a.id.lstrip("#")):
             break
     else:
-        print("reco_cloud : #%s : ligne absente" % a.id.lstrip("#"), file=sys.stderr)
+        print("reco_cloud : #%s : ligne absente" % numeros.numero(a.id.lstrip("#")), file=sys.stderr)
         return 2
-    id_ = a.id.lstrip("#")
+    id_ = numeros.numero(a.id.lstrip("#"))
     r = verdict(a.depot, id_, ligne["libelle"])
     par = "jugée sur la tâche entière" if r else "règle des mots : pas encore jugée"
     r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]))
@@ -340,7 +341,7 @@ def main(argv=None):
     if a.carte:
         print(json.dumps(carte(a.depot, id_, ligne, r, par), ensure_ascii=False))
         return 0
-    print("#%s · %s · %s (%s)" % (id_, "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
+    print("%s · %s · %s (%s)" % (numeros.etiquette(id_, numeros.prefixe_du_projet(a.depot)), "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
     return 0
 
 

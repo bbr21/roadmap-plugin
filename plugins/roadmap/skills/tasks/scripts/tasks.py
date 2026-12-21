@@ -134,7 +134,20 @@ EXTENSIONS = r"py|tsx?|jsx?|mjs|cjs|md|json|sh|swift|csv|css|ya?ml|toml|html"
 FICHIER_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:%s))(?![\w-])" % EXTENSIONS)
 SYMBOLE_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*_[a-z0-9_]+)(?!\w)")
 CODE_RE = re.compile(r"`([^`\n]+)`")
-CITE_RE = re.compile(r"#(\d+)")
+CITE_RE = re.compile(r"#(?:[A-Z]{2,4}-)?(\d+)")
+
+
+def _cites(texte):
+    """Les numéros de task qu'un texte cite (#813) : `#12`, `id:12`, `#RM-12`, `RM-12` du projet ; jamais `AB-12`."""
+    return [n for n in audit.citations(texte, audit.PREFIXE_COURANT)]
+
+
+_nom = audit.nom_tache  # comment un texte nomme une task d'ici : `RM-12` avec un préfixe, `#12` sans (#813)
+
+
+def _ref(x):
+    """Le numéro d'une référence de task (`#12`, `RM-12`, `12`) : la clé au-dedans (#813)."""
+    return audit._ref_locale(str(x).strip().lstrip("#"))
 # Une tâche à part choisie par la personne (#288) : la raison que porte l'option « Tâche à part ».
 A_PART = "tâche à part, choisie par la personne"
 # Le titre court proposé à une mère sans `nom:` (#288) : ses premiers mots, comme `fallbackTitle` du panneau.
@@ -166,7 +179,7 @@ def _lire(chemin):
 
 
 def _sans_parent(t):
-    return (t.get("parent") or "-").lstrip("#")
+    return _ref(t.get("parent") or "-")
 
 
 def qui_attend(attend):
@@ -194,7 +207,7 @@ def etape_manquee(bilan, preuve):
 def est_un_tiers(attend, me):
     """Un tiers (#245) : une personne ou une organisation qui n'est ni un des noms `me`, ni une tâche."""
     qui = qui_attend(attend)
-    if qui in ("", "-") or re.match(r"^(id:|#)\d+$", qui):
+    if qui in ("", "-") or re.match(r"^(id:|#)(?:[A-Z]{2,4}-)?\d+$", qui):
         return False
     return audit._sans_accents(qui).lower() not in {audit._sans_accents(m).lower() for m in me}
 
@@ -237,8 +250,8 @@ def _remplacer_renvoi(texte, motif, nouveau, remplaces, gardes):
         d = texte.find(";", m.end())
         gauche = re.search(r"(?:\S+\s+){0,2}\S*$", texte[g:m.start()]).group(0)
         droite = re.match(r"\S*(?:\s+\S+){0,2}", texte[m.end():len(texte) if d < 0 else d]).group(0)
-        remplaces.append(((gauche + m.group(0) + droite).strip(), (gauche + "#" + nouveau + droite).strip()))
-        return "#" + nouveau
+        remplaces.append(((gauche + m.group(0) + droite).strip(), (gauche + _nom(nouveau) + droite).strip()))
+        return _nom(nouveau)
     return motif.sub(un, texte)
 
 
@@ -385,6 +398,7 @@ def contexte(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         # Le nom de la roadmap d'abord (#255) : `qui:` d'une ligne neuve le prend.
         "me": list(dict.fromkeys(me_projet + list(c.get("me") or []))),
         "prochain_id": max(ids or [0]) + 1,
+        "prochain_ref": audit.valeur_id(max(ids or [0]) + 1, audit.prefixe_du_projet(c["dossier"])),
         "axes": ob._axes_declares(texte_o),
         "sections": [l[3:].strip() for l in texte_o.split("\n")
                      if l.startswith("## ") and l[3:].strip() not in SECTIONS_FERMEES],
@@ -778,7 +792,7 @@ def _porte(c, lieu):
 def _lieux_et_chaine(texte, zone, apres):
     lieux = dict(lieux_de_zone(zone))
     lieux.update(lieux_du_texte(texte))
-    cites = set(CITE_RE.findall(texte or ""))
+    cites = set(_cites(texte))
     if apres not in (None, "", "-"):
         try:
             cites |= set(_refs(apres, "après"))
@@ -877,7 +891,7 @@ def en_cours_memes_fichiers(ctx, texte, zone=None, apres=None):
             continue
         mots = cible & audit.mots(c["texte"])
         score = round(sum(poids[w] for w in mots) / total, 2) if total else 0.0
-        meme_but = (t["id"] in cites or bool(cites & set(CITE_RE.findall(c["texte"])))
+        meme_but = (t["id"] in cites or bool(cites & set(_cites(c["texte"])))
                     or (score >= SEUIL_CONTEXTE and len(mots) >= 2))
         sortie.append({"id": t["id"], "libelle": t["libelle"], "branche": branche, "fichiers_communs": communs,
                        "meme_but": meme_but})
@@ -907,6 +921,7 @@ def lots(ctx):
     est la plus récente des deux libres, ou la libre quand l'autre est prise ; deux tâches prises, rien. #538 : deux
     feuilles au même sujet net (`meme_sujet` : le même parent compte pour une marque) qui partagent une marque à elles,
     autre que leur mère et ses marques, donnent la même question, qui dit alors leurs marques à la place des lieux."""
+    audit.PREFIXE_COURANT = ctx.get("prefixe")
     par_id = {t["id"]: t for t in ctx["taches"]}
     paires = {}
     _etat_marques(ctx)
@@ -947,21 +962,21 @@ def lots(ctx):
         options = []
         for r, raisons_r in recus:
             tr = par_id[r]
-            abandon = {"op": "drop", "id": v, "reason": "versée dans #%s" % r,
-                       "bilan": {"fait": "versée dans #%s" % r, "souci": "", "ressenti": "fluide", "cause": "aucune",
+            abandon = {"op": "drop", "id": v, "reason": "versée dans %s" % _nom(r),
+                       "bilan": {"fait": "versée dans %s" % _nom(r), "souci": "", "ressenti": "fluide", "cause": "aucune",
                                  "corrections": "0",
-                                 "note": ("Même endroit et même but que #%s : l'action y est versée (#320)." % r)
+                                 "note": ("Même endroit et même but que %s : l'action y est versée (#320)." % _nom(r))
                                  if lieux_communs(raisons_r) else
-                                 "Même sujet que #%s : l'action y est versée (#538)." % r}}
+                                 "Même sujet que %s : l'action y est versée (#538)." % _nom(r)}}
             if prise(tr):
-                options.append({"label": "Verser #%s dans #%s, tenue par la session de %s" % (v, r, prise(tr)),
+                options.append({"label": "Verser %s dans %s, tenue par la session de %s" % (_nom(v), _nom(r), prise(tr)),
                                 "operations": [abandon], "relay": {"id": r, "branche": prise(tr), "action": tv["libelle"]}})
                 continue
             op = {"op": "update", "id": r, "append": tv["libelle"]}
             src = tv["champs"].get("src")
             if src:
                 op["fields"] = {"src": "%s ; %s" % (tr["champs"]["src"], src) if tr["champs"].get("src") else src}
-            options.append({"label": "Verser #%s dans #%s" % (v, r), "operations": [op, abandon]})
+            options.append({"label": "Verser %s dans %s" % (_nom(v), _nom(r)), "operations": [op, abandon]})
         options[0] = dict(options[0], label=options[0]["label"] + " (recommandé)")
         options.append({"label": "Les garder à part", "operations": []})
         r0, raisons = recus[0]
@@ -972,8 +987,8 @@ def lots(ctx):
                 ["mots " + ", ".join(raisons["hors"])] if raisons["hors"] else []))
         questions.append({
             "key": "merge-%s" % v, "task": v, "kind": "merge",
-            "question": "#%s « %s » et #%s « %s » %s ; verser #%s dans #%s ?"
-                        % (v, _court(tv["libelle"]), r0, _court(par_id[r0]["libelle"]), quoi, v, r0),
+            "question": "%s « %s » et %s « %s » %s ; verser %s dans %s ?"
+                        % (_nom(v), _court(tv["libelle"]), _nom(r0), _court(par_id[r0]["libelle"]), quoi, _nom(v), _nom(r0)),
             "options": options})
     return questions
 
@@ -998,7 +1013,7 @@ def _sans_ref(v):
 def _refs_op(op):
     """Les numéros et clés qu'une opération vise : son parent et ses `après:`."""
     champs = op.get("fields") or {}
-    refs = {str(x).lstrip("#") for x in (op.get("parent"), champs.get("parent")) if not _sans_ref(x)}
+    refs = {_ref(x) for x in (op.get("parent"), champs.get("parent")) if not _sans_ref(x)}
     apres = champs.get("après")
     if apres is not None:
         try:
@@ -1024,7 +1039,7 @@ def _distinct_saute(distinct, ident):
     La mère d'un regroupement (#438) porte les mots de ses filles : elle passe, c'est le choix de la personne."""
     d = audit._propre(distinct)
     return bool(d) and (d in (A_PART, MERE_DE_GROUPE) or _norme(d).startswith("tache a part")
-                        or ident in CITE_RE.findall(d))
+                        or ident in _cites(d))
 
 
 def _pourquoi_sujet(c):
@@ -1095,7 +1110,7 @@ def un_sujet(ctx, operations, deja=frozenset()):
         if len(groupe) > 1:
             # Quelque chose du lot vise cet ajout (#288) : jamais d'office. Deux niveaux au plus : la cible est la mère.
             cible = m["parent"] if m["role"] == "enfant" and m["parent"] else m["id"]
-            enfants = [op for op in groupe if op is not a and str(op.get("parent") or "").lstrip("#") == k]
+            enfants = [op for op in groupe if op is not a and _ref(op.get("parent") or "") == k]
             if m["role"] == "seule":
                 # #552 : une tâche seule ne devient pas la mère. Une mère vide nouvelle reçoit la tâche (sauf si une
                 # session la tient), l'ajout et ses filles (deux niveaux au plus).
@@ -1110,15 +1125,15 @@ def un_sujet(ctx, operations, deja=frozenset()):
                     sous = rangement[2] + [dict(op, parent=cle_mere) if op in enfants else op for op in groupe[1:]]
                     questions.append({
                         "key": "subject-%s" % k, "about": libelle, "kind": "subject",
-                        "question": "« %s » : même sujet que #%s « %s », une tâche seule%s ; la regrouper avec #%s sous "
+                        "question": "« %s » : même sujet que %s « %s », une tâche seule%s ; la regrouper avec %s sous "
                                     "un nouveau thème « %s », ou en tâche à part ?"
-                                    % (_court(libelle), m["id"], _court(m["libelle"]), _tenues([noeuds[t["id"]]]),
-                                       m["id"], nom),
+                                    % (_court(libelle), _nom(m["id"]), _court(m["libelle"]), _tenues([noeuds[t["id"]]]),
+                                       _nom(m["id"]), nom),
                         "options": [{"label": ("Créer un nouveau thème « %s » pour l'ajout (recommandé)" % nom if prise
-                                               else "Regrouper #%s et l'ajout sous un nouveau thème « %s » (recommandé)"
-                                                    % (m["id"], nom)), "operations": sous},
+                                               else "Regrouper %s et l'ajout sous un nouveau thème « %s » (recommandé)"
+                                                    % (_nom(m["id"]), nom)), "operations": sous},
                                     {"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)] + groupe[1:]},
-                                    {"label": "Ne rien ajouter : #%s couvre déjà l'action" % m["id"],
+                                    {"label": "Ne rien ajouter : %s couvre déjà l'action" % _nom(m["id"]),
                                      "operations": []}]})
                     continue
             if enfants:
@@ -1129,11 +1144,11 @@ def un_sujet(ctx, operations, deja=frozenset()):
                 sous = [_op_sous(a, cible)] + groupe[1:]
             questions.append({
                 "key": "subject-%s" % k, "about": libelle, "kind": "subject",
-                "question": "« %s » : même sujet que #%s « %s » ; l'ajouter sous #%s, ou en tâche à part ?"
-                            % (_court(libelle), m["id"], _court(m["libelle"]), cible),
-                "options": [{"label": "Sous #%s (recommandé)" % cible, "operations": sous},
+                "question": "« %s » : même sujet que %s « %s » ; l'ajouter sous %s, ou en tâche à part ?"
+                            % (_court(libelle), _nom(m["id"]), _court(m["libelle"]), _nom(cible)),
+                "options": [{"label": "Sous %s (recommandé)" % _nom(cible), "operations": sous},
                             {"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)] + groupe[1:]},
-                            {"label": "Ne rien ajouter : #%s couvre déjà l'action" % m["id"], "operations": []}]})
+                            {"label": "Ne rien ajouter : %s couvre déjà l'action" % _nom(m["id"]), "operations": []}]})
             continue
         pourquoi = _pourquoi_sujet(m)
         fille = _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi)
@@ -1148,37 +1163,37 @@ def un_sujet(ctx, operations, deja=frozenset()):
             versees.append({"key": k, "id": m["id"], "comment": "sous" if m["role"] == "parent" else "versee",
                             "pourquoi": "même sujet : " + pourquoi})
             continue
-        ne_rien = {"label": "Ne rien ajouter : #%s couvre déjà l'action" % m["id"], "operations": []}
+        ne_rien = {"label": "Ne rien ajouter : %s couvre déjà l'action" % _nom(m["id"]), "operations": []}
         if m["net"] and m["branche"]:
-            notes = (audit._propre(a.get("note")), "suite de #%s" % m["id"])
+            notes = (audit._propre(a.get("note")), "suite de %s" % _nom(m["id"]))
             suite = dict(a, distinct=A_PART, note="; ".join(x for x in notes if x))
-            options = [{"label": "Tâche à part, suite de #%s (recommandé)" % m["id"], "operations": [suite]},
-                       {"label": "Verser dans #%s, tenue par la session de %s" % (m["id"], m["branche"]),
+            options = [{"label": "Tâche à part, suite de %s (recommandé)" % _nom(m["id"]), "operations": [suite]},
+                       {"label": "Verser dans %s, tenue par la session de %s" % (_nom(m["id"]), m["branche"]),
                         "operations": [], "relay": {"id": m["id"], "branche": m["branche"], "action": texte}},
                        ne_rien]
-            phrase = ("#%s est tenue par la session de %s, on ne la rouvre pas sans le dire : la verser dans #%s "
-                      "(renvoyée à sa session), ou en tâche à part, suite de #%s ?"
-                      % (m["id"], m["branche"], m["id"], m["id"]))
+            phrase = ("%s est tenue par la session de %s, on ne la rouvre pas sans le dire : la verser dans %s "
+                      "(renvoyée à sa session), ou en tâche à part, suite de %s ?"
+                      % (_nom(m["id"]), m["branche"], _nom(m["id"]), _nom(m["id"])))
         else:
             options = []
             for c in ouvertes[:CANDIDATES_MAX]:
                 if c["role"] == "parent":
-                    options.append({"label": "Sous #%s" % c["id"], "operations": [_op_sous(a, c["id"])]})
+                    options.append({"label": "Sous %s" % _nom(c["id"]), "operations": [_op_sous(a, c["id"])]})
                 elif c["branche"]:
-                    options.append({"label": "Verser dans #%s, tenue par la session de %s" % (c["id"], c["branche"]),
+                    options.append({"label": "Verser dans %s, tenue par la session de %s" % (_nom(c["id"]), c["branche"]),
                                     "operations": [],
                                     "relay": {"id": c["id"], "branche": c["branche"], "action": texte}})
                 else:
-                    options.append({"label": "Mettre à jour #%s" % c["id"],
+                    options.append({"label": "Mettre à jour %s" % _nom(c["id"]),
                                     "operations": [_op_verser(ctx, par_id[c["id"]], a, texte)]})
             options[0] = dict(options[0], label=options[0]["label"] + " (recommandé)")
             options += [{"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)]}, ne_rien]
             geste = "l'ajouter sous" if m["role"] == "parent" else "la verser dans"
-            phrase = "%s #%s, ou en tâche à part ?" % (geste, m["id"])
+            phrase = "%s %s, ou en tâche à part ?" % (geste, _nom(m["id"]))
         questions.append({
             "key": "subject-%s" % k, "about": libelle, "kind": "subject",
-            "question": "« %s » : même sujet que #%s « %s » (%s) ; %s"
-                        % (_court(libelle), m["id"], _court(m["libelle"]), pourquoi, phrase),
+            "question": "« %s » : même sujet que %s « %s » (%s) ; %s"
+                        % (_court(libelle), _nom(m["id"]), _court(m["libelle"]), pourquoi, phrase),
             "options": options})
     return retenues, questions, a_la_place, versees
 
@@ -1194,8 +1209,8 @@ def _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi):
         return None
     t = par_id[m["id"]]
     if m["role"] == "enfant" and m["parent"]:
-        premiere = {"label": "Sous #%s (recommandé)" % m["parent"], "operations": [_op_sous(a, m["parent"])]}
-        geste = "l'ajouter sous #%s, son thème" % m["parent"]
+        premiere = {"label": "Sous %s (recommandé)" % _nom(m["parent"]), "operations": [_op_sous(a, m["parent"])]}
+        geste = "l'ajouter sous %s, son thème" % _nom(m["parent"])
     else:
         noeuds = {t["id"]: dict(_noeud_tache(ctx, t, {t["id"]: contexte_tache(ctx["dossier"], t)}), parent=None),
                   k: dict(_noeud_ajout(a), ref=k)}
@@ -1203,23 +1218,23 @@ def _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi):
         if rangement is None:
             return None
         nom = rangement[2][0]["fields"]["nom"]
-        premiere = {"label": "Regrouper #%s et l'ajout sous un nouveau thème « %s » (recommandé)" % (m["id"], nom),
+        premiere = {"label": "Regrouper %s et l'ajout sous un nouveau thème « %s » (recommandé)" % (_nom(m["id"]), nom),
                     "operations": rangement[2]}
-        geste = "la regrouper avec #%s sous un nouveau thème « %s »" % (m["id"], nom)
+        geste = "la regrouper avec %s sous un nouveau thème « %s »" % (_nom(m["id"]), nom)
     return {"key": "subject-%s" % k, "about": libelle, "kind": "subject",
-            "question": "« %s » : même sujet que #%s « %s » (%s) ; %s, mettre à jour #%s, ou en tâche à part ?"
-                        % (_court(libelle), m["id"], _court(m["libelle"]), pourquoi, geste, m["id"]),
+            "question": "« %s » : même sujet que %s « %s » (%s) ; %s, mettre à jour %s, ou en tâche à part ?"
+                        % (_court(libelle), _nom(m["id"]), _court(m["libelle"]), pourquoi, geste, _nom(m["id"])),
             "options": [premiere,
-                        {"label": "Mettre à jour #%s" % m["id"], "operations": [_op_verser(ctx, t, a, texte)]},
+                        {"label": "Mettre à jour %s" % _nom(m["id"]), "operations": [_op_verser(ctx, t, a, texte)]},
                         {"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)]},
-                        {"label": "Ne rien ajouter : #%s couvre déjà l'action" % m["id"], "operations": []}]}
+                        {"label": "Ne rien ajouter : %s couvre déjà l'action" % _nom(m["id"]), "operations": []}]}
 
 
 def _a_part_suite(ctx, a, ident):
     """#566, `sessions : une par tâche` : l'ajout en tâche à part, à la suite de #ident : « suite de #N » en aparté,
     et `après:N` quand la tâche n'a pas de mère et que l'ajout n'a pas déjà son ordre (`après:` relie deux tâches
     sans parent, ou deux sœurs)."""
-    notes = (audit._propre(a.get("note")), "suite de #%s" % ident)
+    notes = (audit._propre(a.get("note")), "suite de %s" % _nom(ident))
     op = dict(a, distinct=A_PART, note="; ".join(x for x in notes if x))
     cible = next((t for t in ctx["taches"] if t["id"] == str(ident)), None)
     champs = dict(a.get("fields") or {})
@@ -1237,13 +1252,13 @@ def _question_suite(k, libelle, a, f, pourquoi, lien="touche le même endroit qu
     (l'ajout à part, avec « suite de #N » en aparté), « Déjà fait par #N : ne rien ajouter », « Tâche à part »."""
     return {
         "key": "followup-%s" % k, "about": libelle, "kind": "followup",
-        "question": "« %s » %s #%s « %s », close (%s) ; en est-ce la suite, ou est-ce déjà fait ?"
-                    % (_court(libelle), lien, f["id"], _court(f["libelle"]), pourquoi),
-        "options": [{"label": "Suite de #%s (recommandé)" % f["id"],
+        "question": "« %s » %s %s « %s », close (%s) ; en est-ce la suite, ou est-ce déjà fait ?"
+                    % (_court(libelle), lien, _nom(f["id"]), _court(f["libelle"]), pourquoi),
+        "options": [{"label": "Suite de %s (recommandé)" % _nom(f["id"]),
                      "operations": [dict(a, note="; ".join(x for x in (audit._propre(a.get("note")),
-                                                                     "suite de #%s" % f["id"]) if x),
+                                                                     "suite de %s" % _nom(f["id"])) if x),
                                          distinct=A_PART)]},
-                    {"label": "Déjà fait par #%s : ne rien ajouter" % f["id"], "operations": []},
+                    {"label": "Déjà fait par %s : ne rien ajouter" % _nom(f["id"]), "operations": []},
                     {"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)]}]}
 
 
@@ -1251,20 +1266,20 @@ def _question_memes_fichiers(k, libelle, texte, ajout, entrees, suite=None):
     """#366 : l'action touche les fichiers d'une tâche en cours (kind `merge`) : « Verser dans #N, tenue par la
     session de <branche> » (`relay`, sans opération) pour chacune, puis « Tâche à part » ; « (recommandé) » sur
     la première quand elle a le même but, sinon sur « Tâche à part »."""
-    options = [{"label": "Verser dans #%s, tenue par la session de %s" % (e["id"], e["branche"]),
+    options = [{"label": "Verser dans %s, tenue par la session de %s" % (_nom(e["id"]), e["branche"]),
                 "operations": [], "relay": {"id": e["id"], "branche": e["branche"], "action": texte}} for e in entrees]
     a_part = {"label": "Tâche à part", "operations": [dict(ajout, distinct=A_PART)]}
     if suite is not None:
         # #566, `sessions : une par tâche` : la question reste (deux sessions sur un fichier), la suite recommandée.
-        a_part = {"label": "Tâche à part, suite de #%s (recommandé)" % entrees[0]["id"], "operations": [suite]}
+        a_part = {"label": "Tâche à part, suite de %s (recommandé)" % _nom(entrees[0]["id"]), "operations": [suite]}
     elif entrees[0]["meme_but"]:
         options[0]["label"] += " (recommandé)"
     else:
         a_part["label"] += " (recommandé)"
     e = entrees[0]
     return {"key": "merge-%s" % k, "about": libelle, "kind": "merge",
-            "question": "« %s » touche les fichiers de #%s en cours (%s, session de %s) ; la verser dans #%s, ou en tâche à part ?"
-                        % (_court(libelle), e["id"], ", ".join(e["fichiers_communs"]), e["branche"], e["id"]),
+            "question": "« %s » touche les fichiers de %s en cours (%s, session de %s) ; la verser dans %s, ou en tâche à part ?"
+                        % (_court(libelle), _nom(e["id"]), ", ".join(e["fichiers_communs"]), e["branche"], _nom(e["id"])),
             "options": options + [a_part]}
 
 
@@ -1307,29 +1322,29 @@ def un_lot(ctx, operations, retenues):
         options = []
         for c in candidates:
             if c["branche"]:
-                options.append({"label": "Verser dans #%s, tenue par la session de %s" % (c["id"], c["branche"]),
+                options.append({"label": "Verser dans %s, tenue par la session de %s" % (_nom(c["id"]), c["branche"]),
                                 "operations": [], "relay": {"id": c["id"], "branche": c["branche"], "action": texte}})
                 continue
             op = {"op": "update", "id": c["id"], "append": texte}
             src = audit._propre((a.get("fields") or {}).get("src"))
             if src:
                 op["fields"] = {"src": "%s ; %s" % (c["src"], src) if c["src"] else src}
-            options.append({"label": "Verser dans #%s" % c["id"], "operations": [op]})
+            options.append({"label": "Verser dans %s" % _nom(c["id"]), "operations": [op]})
         meilleure = candidates[0]
         if _une_par_tache(ctx):
             # #566 : une ligne et une session par tâche ; verser reste offert.
-            options = [{"label": "Tâche à part, suite de #%s (recommandé)" % meilleure["id"],
+            options = [{"label": "Tâche à part, suite de %s (recommandé)" % _nom(meilleure["id"]),
                         "operations": [_a_part_suite(ctx_ouvert, a, meilleure["id"])]}] + options
         else:
             options[0] = dict(options[0], label=options[0]["label"] + " (recommandé)")
             options.append({"label": "Tâche à part", "operations": [dict(a, distinct=A_PART)]})
         pourquoi = ", ".join(meilleure["lieux_communs"] + meilleure["fichiers_communs"])
-        tenue = (" ; #%s est tenue par la session de %s : si elle est ouverte, l'action lui est renvoyée"
-                 % (meilleure["id"], meilleure["branche"]) if meilleure["branche"] else "")
+        tenue = (" ; %s est tenue par la session de %s : si elle est ouverte, l'action lui est renvoyée"
+                 % (_nom(meilleure["id"]), meilleure["branche"]) if meilleure["branche"] else "")
         questions.append({
             "key": "merge-%s" % k, "about": libelle, "kind": "merge",
-            "question": "« %s » touche le même endroit que #%s « %s » (%s)%s ; la verser dans #%s, ou en tâche à part ?"
-                        % (_court(libelle), meilleure["id"], _court(meilleure["libelle"]), pourquoi, tenue, meilleure["id"]),
+            "question": "« %s » touche le même endroit que %s « %s » (%s)%s ; la verser dans %s, ou en tâche à part ?"
+                        % (_court(libelle), _nom(meilleure["id"]), _court(meilleure["libelle"]), pourquoi, tenue, _nom(meilleure["id"])),
             "options": options})
         cles.add(k)
     return cles, questions
@@ -1346,7 +1361,7 @@ SEUIL_THEME = 0.25
 
 
 def _cites_de(texte, *ignores):
-    return set(CITE_RE.findall(texte or "")) - {i for i in ignores if i}
+    return set(_cites(texte)) - {i for i in ignores if i}
 
 
 def _noeud_tache(ctx, t, contextes):
@@ -1544,8 +1559,8 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
         if not ops:
             return None
         ranges = [n["ref"] for n in ajouts + libres]
-        quoi = "sous #%s" % cible if ajouts and not libres else "%s sous #%s" % (", ".join("#%s" % n["id"] for n in libres)
-                                                                                 + (" et l'ajout" if ajouts else ""), cible)
+        quoi = "sous %s" % _nom(cible) if ajouts and not libres else "%s sous %s" % (", ".join(_nom(n["id"]) for n in libres)
+                                                                                 + (" et l'ajout" if ajouts else ""), _nom(cible))
         return cible, "Ranger %s" % quoi, ops, ranges
     if len(ajouts) + len(libres) < minimum:
         return None
@@ -1593,7 +1608,7 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
 
 def _tenues(membres):
     prises = [n for n in membres if n["prise"]]
-    return "".join(" ; #%s est tenue par la session de %s : elle se range à sa clôture" % (n["id"], n["prise"])
+    return "".join(" ; %s est tenue par la session de %s : elle se range à sa clôture" % (_nom(n["id"]), n["prise"])
                    for n in prises)
 
 
@@ -1644,16 +1659,16 @@ def un_groupe(ctx, operations, retenues):
                 src = n_ajouts[0]["src"]
                 if src:
                     op["fields"] = {"src": "%s ; %s" % (t["src"], src) if t["src"] else src}
-                options.append({"label": "Verser dans #%s" % t["id"], "operations": [op]})
+                options.append({"label": "Verser dans %s" % _nom(t["id"]), "operations": [op]})
         options.append({"label": "Tâche à part" if len(n_ajouts) == 1 else "Tâches à part",
                         "operations": [dict(n["op"], distinct=A_PART) for n in n_ajouts]})
         if taches:
             options.append({"label": "Ne rien ajouter : le thème a déjà ses tâches (%s)"
-                                     % ", ".join("#%s" % n["id"] for n in taches), "operations": []})
+                                     % ", ".join(_nom(n["id"]) for n in taches), "operations": []})
         options = options[:4]
         quoi = " et ".join("« %s »" % _court(n["libelle"]) for n in n_ajouts)
-        avec = ", ".join("#%s « %s »" % (n["id"], _court(n["libelle"])) for n in taches)
-        but = ("ranger sous #%s" % cible) if cible else "les regrouper sous un thème commun"
+        avec = ", ".join("%s « %s »" % (_nom(n["id"]), _court(n["libelle"])) for n in taches)
+        but = ("ranger sous %s" % _nom(cible)) if cible else "les regrouper sous un thème commun"
         questions.append({
             "key": "group-%s" % k, "about": n_ajouts[0]["libelle"], "kind": "group",
             "question": "%s : même thème que %s (%s)%s ; %s, plutôt qu'en lignes à part ?"
@@ -1689,12 +1704,12 @@ def sous_une_feuille(ctx, operations, retenues):
         if op.get("op") not in ("add", "update") or (op.get("key") is not None and op["key"] in retenues):
             continue
         ref = op.get("parent") if op["op"] == "add" else (op.get("fields") or {}).get("parent")
-        i = str(ref).lstrip("#")
+        i = _ref(ref)
         seule = par_id.get(i)
         if _sans_ref(ref) or seule is None or seule.get("parent") or seule.get("enfants"):
             continue
         if op["op"] == "update":
-            cible = par_id.get(str(op.get("id")).lstrip("#"))
+            cible = par_id.get(_ref(op.get("id")))
             if cible is None or cible["id"] == i or cible.get("enfants"):
                 continue
         visees.setdefault(i, []).append(op)
@@ -1704,7 +1719,7 @@ def sous_une_feuille(ctx, operations, retenues):
         ajouts = [op for op in ops_visees if op["op"] == "add"]
         majs = [op for op in ops_visees if op["op"] == "update"]
         t = par_id[i]
-        taches = [t] + [par_id[str(op["id"]).lstrip("#")] for op in majs]
+        taches = [t] + [par_id[_ref(op["id"])] for op in majs]
         contextes = {x["id"]: contexte_tache(ctx["dossier"], x) for x in taches}
         par_ref = {x["id"]: dict(_noeud_tache(ctx, x, contextes), parent=None) for x in taches}
         noeuds_ajouts = []
@@ -1721,7 +1736,7 @@ def sous_une_feuille(ctx, operations, retenues):
         nom = ops[0]["fields"]["nom"]
         # Les `update` du lot gardent ce qu'ils changeaient en plus : le rangement leur ajoute le parent.
         for j, o in enumerate(ops):
-            origine = next((m for m in majs if o["op"] == "update" and str(m["id"]).lstrip("#") == o["id"]), None)
+            origine = next((m for m in majs if o["op"] == "update" and _ref(m["id"]) == o["id"]), None)
             if origine is not None:
                 champs = dict(o.get("fields") or {}, **(origine.get("fields") or {}))
                 champs["parent"] = cle_mere
@@ -1732,11 +1747,11 @@ def sous_une_feuille(ctx, operations, retenues):
         # Ce qui dépend d'un ajout retenu (ses filles, par `parent`) le suit tel quel.
         cles_ajouts = {a["key"] for a in ajouts if a.get("key")}
         dependants = [op for op in operations if all(op is not x for x in ops_visees)
-                      and str(op.get("parent") or "").lstrip("#") in cles_ajouts]
+                      and _ref(op.get("parent") or "") in cles_ajouts]
         prise = par_ref[i]["prise"]
         court = ["« %s »" % _court(n["libelle"]) for n in noeuds_ajouts] \
-            + ["#%s « %s »" % (x["id"], _court(x["libelle"])) for x in taches[1:]]
-        items = ([] if prise else ["#%s" % i]) + court
+            + ["%s « %s »" % (_nom(x["id"]), _court(x["libelle"])) for x in taches[1:]]
+        items = ([] if prise else [_nom(i)]) + court
         if len(items) > 1:
             quoi = ", ".join(items[:-1]) + " et " + items[-1]
             libelle = "Regrouper %s sous un nouveau thème « %s » (recommandé)" % (quoi, nom)
@@ -1745,9 +1760,9 @@ def sous_une_feuille(ctx, operations, retenues):
         a_part = [o for o in (_a_part_sans_parent(x) for x in ops_visees) if o is not None]
         questions.append({
             "key": "group-%s" % i, "about": (noeuds_ajouts or [par_ref[taches[1]["id"]]])[0]["libelle"], "kind": "group",
-            "question": "%s : à ranger sous #%s « %s », une tâche seule qui a son propre travail%s ; un thème reste vide : "
+            "question": "%s : à ranger sous %s « %s », une tâche seule qui a son propre travail%s ; un thème reste vide : "
                         "regrouper sous un nouveau thème « %s », ou en tâche à part ?"
-                        % (" et ".join(court), i, _court(t["libelle"]), _tenues([par_ref[i]]), nom),
+                        % (" et ".join(court), _nom(i), _court(t["libelle"]), _tenues([par_ref[i]]), nom),
             "options": [{"label": libelle, "operations": ops + dependants},
                         {"label": "Tâche à part" if len(ops_visees) == 1 else "Tâches à part",
                          "operations": a_part + dependants},
@@ -1762,6 +1777,7 @@ def groupes(ctx):
     a quelque chose à ranger (une tâche libre sans parent) devient une question (kind `group`, sur la première tâche à
     ranger) : « Ranger #a sous #P » quand une fille de la grappe a déjà sa mère, sinon « Regrouper #a, #b sous une mère
     nouvelle « X » » (recommandé), puis « Les laisser à part »."""
+    audit.PREFIXE_COURANT = ctx.get("prefixe")
     par_ref, grappes = _themes(ctx)
     questions = []
     for refs, communs in sorted(grappes, key=lambda g: min(_rang_ref(r) for r in g[0])):
@@ -1771,16 +1787,16 @@ def groupes(ctx):
             continue
         cible, libelle_opt, ops, ranges = rangement
         ranges = sorted(ranges, key=_rang_ref)
-        liste = ", ".join("#%s" % r for r in ranges)
+        liste = ", ".join(_nom(r) for r in ranges)
         if cible is None:
             libelle_opt = "Regrouper %s sous un nouveau thème « %s »" % (liste, ops[0]["label"])
         membres = [par_ref[r] for r in sorted(refs, key=_rang_ref)]
         questions.append({
             "key": "group-%s" % ranges[0], "task": ranges[0], "kind": "group",
             "question": "%s : même thème (%s)%s ; %s ?"
-                        % (", ".join("#%s « %s »" % (n["id"], _court(n["libelle"])) for n in membres),
+                        % (", ".join("%s « %s »" % (_nom(n["id"]), _court(n["libelle"])) for n in membres),
                            ", ".join(communs), _tenues(membres),
-                           "ranger %s sous #%s" % (liste, cible) if cible else "les regrouper sous un thème commun"),
+                           "ranger %s sous %s" % (liste, _nom(cible)) if cible else "les regrouper sous un thème commun"),
             "options": [{"label": libelle_opt + " (recommandé)", "operations": ops},
                         {"label": "Les laisser à part", "operations": []}]})
     return questions
@@ -1962,8 +1978,12 @@ def _titre_porte(titre, ident):
     if not isinstance(titre, str) or not re.fullmatch(r"[1-9]\d*", str(ident)):
         return False
     n = re.escape(str(ident))
+    # #813 : « RM-N » du projet (n'importe quel préfixe tant qu'aucun n'est déclaré) se lit comme « N »
+    pre = re.escape(audit.PREFIXE_COURANT) if audit.PREFIXE_COURANT else "[A-Z]{2,4}"
     return any(re.search(motif, titre) for motif in (
-        r"^\s*\[?#%s(?![\d\w])" % n, r"^\s*%s\s*·" % n, r"\(#%s\)\s*$" % n, r"\(id:%s\)\s*$" % n))
+        r"^\s*\[?#(?:%s-)?%s(?![\d\w])" % (pre, n), r"^\s*\[?%s-%s(?![\d\w])" % (pre, n),
+        r"^\s*%s\s*·" % n, r"\(#(?:%s-)?%s\)\s*$" % (pre, n), r"\((?:id:)?%s-%s\)\s*$" % (pre, n),
+        r"\(id:(?:%s-)?%s\)\s*$" % (pre, n)))
 
 
 def _poster_signal(dossier, signal):
@@ -1973,6 +1993,7 @@ def _poster_signal(dossier, signal):
     sans branche), dernier recours, la PR dont le titre porte « #<id> » (la plus récente, même ordre des dépôts) ; aucune :
     `sans_pr` et sa raison, que la sortie dit. Ne lève jamais : la roadmap est déjà écrite."""
     pr = signal.get("pr")
+    audit.fixer_prefixe(dossier)
     depot = signal.get("depot") if pr is not None else None  # #722 : la PR nommée dans un dépôt suivi
     principal = None
     lot = signal.get("lot")  # #795 : le mot d'un lot, sur la PR du lot (titre « #N · … · lot C »)
@@ -2001,7 +2022,7 @@ def _poster_signal(dossier, signal):
             if pr is None and ident:
                 for cible in cibles:
                     code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search",
-                                                      "#%s%s in:title" % (ident, " lot %s" % lot if lot else ""),
+                                                      "%s%s in:title" % (audit.etiquette(ident, audit.PREFIXE_COURANT), " lot %s" % lot if lot else ""),
                                                       "--json", "number,title,createdAt,state,mergedAt,isCrossRepository",
                                                       "--limit", "20"] + (["-R", cible] if cible else []))
                     if code != 0:
@@ -2014,11 +2035,11 @@ def _poster_signal(dossier, signal):
                         break
             if pr is None:
                 if ident and lot:
-                    return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour #%s lot %s (ni branche, ni "
-                            "titre « #%s · … · lot %s »)" % (ident, lot, ident, lot)}
+                    return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s lot %s (ni branche, ni "
+                            "titre « %s · … · lot %s »)" % (_nom(ident), lot, _nom(ident), lot)}
                 if ident:
                     return {"etat": "sans_pr", "pr": None,
-                            "raison": "aucune PR trouvée pour #%s (ni branche, ni titre « #%s »)" % (ident, ident)}
+                            "raison": "aucune PR trouvée pour %s (ni branche, ni titre « %s »)" % (_nom(ident), _nom(ident))}
                 return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s" % branche}
         if depot and principal and depot.lower() == principal.lower():
             depot = None  # #775 : le principal déclaré ne se dit pas comme un dépôt secondaire
@@ -2089,7 +2110,7 @@ _TITRE_FICHE = re.compile(r"^##\s+(.+?)\s*$")
 
 def chemin_fiche(dossier_roadmap, ident):
     """La fiche d'une task (#790) : `fiches/<id>.md`, à côté de la roadmap."""
-    return os.path.join(dossier_roadmap, DOSSIER_FICHES, "%s.md" % str(ident).lstrip("#"))
+    return os.path.join(dossier_roadmap, DOSSIER_FICHES, "%s.md" % _ref(ident))
 
 
 def _sections_fiche(texte):
@@ -2117,7 +2138,7 @@ def lire_fiche(texte):
 def texte_fiche(ident, nom, resume, notes="", ancien=None):
     """Le texte d'une fiche (#790) : son titre, « ## Résumé », puis « ## Notes » s'il y en a ; les autres sections
     d'une fiche déjà écrite (`ancien`) sont gardées telles quelles, après."""
-    blocs = ["# #%s · %s" % (str(ident).lstrip("#"), nom), "## Résumé\n\n" + resume.strip()]
+    blocs = ["# %s · %s" % (audit.etiquette(_ref(ident), audit.PREFIXE_COURANT), nom), "## Résumé\n\n" + resume.strip()]
     if notes and notes.strip():
         blocs.append("## Notes\n\n" + notes.strip())
     for titre, lignes in _sections_fiche(ancien)[1:]:
@@ -2205,7 +2226,7 @@ class _Tenue(audit._Preparation):
         for ref in _refs(refs, quoi):
             cible = self.tache(ref, quoi)
             if cible is t:
-                raise Erreur("%s : #%s ne peut pas venir après elle-même" % (quoi, t.id))
+                raise Erreur("%s : %s ne peut pas venir après elle-même" % (quoi, _nom(t.id)))
             if _sans_parent(cible) != _sans_parent(t):
                 raise Erreur("%s : après:%s relierait une task d'un thème à une tâche d'un autre "
                              "(après: relie deux tasks d'un même thème, ou deux tâches hors thème)" % (quoi, cible.id))
@@ -2233,8 +2254,8 @@ class _Tenue(audit._Preparation):
             e = {"etat": "inconnue", "raison": "état de la prise illisible : prise gardée"}
         raison = e.get("raison") or e["etat"]
         if e["etat"] != "morte":
-            raise Erreur("%s : #%s est prise par une session (qui:%s) : on n'y touche pas (%s)"
-                         % (quoi, t.id, t.get("qui"), raison))
+            raise Erreur("%s : %s est prise par une session (qui:%s) : on n'y touche pas (%s)"
+                         % (quoi, _nom(t.id), t.get("qui"), raison))
         t.champs = [(k, v) for k, v in t.champs if k not in ("qui", "branche", "lieu")]
         t.touche = True
         if not fermer and "qui" in self.requis and self.me:
@@ -2264,12 +2285,12 @@ class _Tenue(audit._Preparation):
         if p not in (None, "", "-"):
             p = str(p)
             if p in self.ids_fait:
-                raise Erreur("%s : le thème #%s est clos ; rouvre-le d'abord (une question)" % (quoi, p))
+                raise Erreur("%s : le thème %s est clos ; rouvre-le d'abord (une question)" % (quoi, _nom(p)))
             mere = self.tache(p, quoi)
             self.deux_niveaux(mere, quoi)
             champs["parent"] = mere.id
-            if p.lstrip("#") not in [r for r, _ in self.meres_du_lot]:
-                self.meres_du_lot.append((p.lstrip("#"), mere))
+            if _ref(p) not in [r for r, _ in self.meres_du_lot]:
+                self.meres_du_lot.append((_ref(p), mere))
             for k in self.heritage:
                 if k not in champs and mere.get(k):
                     champs[k] = mere.get(k)
@@ -2278,8 +2299,8 @@ class _Tenue(audit._Preparation):
         axe = audit._propre(op.get("axis")) or (mere.axe if mere else "")
         # Un enfant n'a pas d'axe à lui (#190) : il prend celui de son parent.
         if mere is not None and axe != mere.axe:
-            raise Erreur("%s : axe « %s » différent de celui du thème #%s (« %s ») : une task prend l'axe de son thème, omets axis"
-                         % (quoi, axe, mere.id, mere.axe))
+            raise Erreur("%s : axe « %s » différent de celui du thème %s (« %s ») : une task prend l'axe de son thème, omets axis"
+                         % (quoi, axe, _nom(mere.id), mere.axe))
         if not im.AXE.match(axe) or (self.axes and axe not in self.axes):
             raise Erreur("%s : axe « %s » inconnu (axes : %s)" % (quoi, axe, ", ".join(self.axes) or "minuscules, chiffres, tirets"))
         self.completer(champs, mere, quoi)
@@ -2330,7 +2351,7 @@ class _Tenue(audit._Preparation):
 
     def completer_tache(self, op):
         t = self.tache(op.get("id"), "complément")
-        quoi = "complément de #%s" % t.id
+        quoi = "complément de %s" % _nom(t.id)
         self.libre(t, quoi)
         self.poser_resume(t, op, quoi, exige=False)
         if "append" in op:
@@ -2353,14 +2374,14 @@ class _Tenue(audit._Preparation):
                 continue
             t.set(k, self.champ_propose(k, v, quoi, INTERDITS_COMPLETER))
         if parent is not None:
-            p = str(parent).lstrip("#")
+            p = _ref(parent)
             if p in ("", "-"):
                 t.set("parent", "-")
             else:
                 mere = self.tache(p, quoi)
                 self.deux_niveaux(mere, quoi)
                 if self.enfants_ouverts(t):
-                    raise Erreur("%s : #%s est un thème, elle ne se range pas sous un autre (deux niveaux au plus)" % (quoi, t.id))
+                    raise Erreur("%s : %s est un thème, elle ne se range pas sous un autre (deux niveaux au plus)" % (quoi, _nom(t.id)))
                 t.set("parent", mere.id)
                 # Rattachée, elle prend l'axe de son parent (#190).
                 t.axe = mere.axe
@@ -2382,7 +2403,7 @@ class _Tenue(audit._Preparation):
 
     def redater(self, op):
         t = self.tache(op.get("id"), "redate")
-        t.set("due", _date(op.get("due"), "redate de #%s" % t.id, "due"))
+        t.set("due", _date(op.get("due"), "redate de %s" % _nom(t.id), "due"))
         self.tenue["redatees"].append(t.id)
         self.changer(t, "redatée au %s" % _jj_mm(t.get("due")))
 
@@ -2448,9 +2469,10 @@ class _Tenue(audit._Preparation):
             champs.append(("annulée", "oui"))
         champs += list(extra)  # #634 : `vérifié:non` et `essai:`, juste après fait:
         libelle = "%s ; %s" % (t.libelle, raison) if raison else t.libelle
-        self.vers_fait.append(im.rendre_ligne(True, libelle + suffixe, t.axe, champs, t.note))
+        self.vers_fait.append(im.rendre_ligne(True, libelle + suffixe, t.axe,
+                                              audit.ecrire_champs(champs, t.origine_neuve or t.id_prefixe), t.note))
         rang = dict(bilan) if bilan else {"fait": t.libelle, "souci": souci}
-        rang.update(date=fait[:10], id=t.id)
+        rang.update(date=fait[:10], id=audit.valeur_id(t.id, audit.PREFIXE_COURANT) if t.origine_neuve or t.id_prefixe else t.id)
         if self.journal["comptable"] and not rang.get("lieu"):
             rang["lieu"] = "cloud" if dict(t.champs).get("lieu") == "cloud" else "mac"
         rang.update(self.cout_de(t))
@@ -2613,14 +2635,14 @@ class _Tenue(audit._Preparation):
 
     def verifier(self, op):
         """#634 : `vérifié:non` d'une ligne déjà close devient `vérifié:<date>`, sur place dans ROADMAP-fait.md."""
-        i = str(op.get("id") or "").lstrip("#")
-        quoi = "vérification de #%s" % i
+        i = _ref(op.get("id") or "")
+        quoi = "vérification de %s" % _nom(i)
         date = _date_fait(op.get("date"), quoi, "date")[:10]
         if date > self.jour:
             raise Erreur("%s : date dans le futur (%s)" % (quoi, date))
         ligne = next((x for x in im.lire_checklist(self.texte_f or "")[0] if im.champ(x, "id") == i), None)
         if ligne is None:
-            raise Erreur("%s : #%s n'est pas dans ROADMAP-fait.md (une tâche encore ouverte se clôt d'abord, #634)" % (quoi, i))
+            raise Erreur("%s : %s n'est pas dans ROADMAP-fait.md (une tâche encore ouverte se clôt d'abord, #634)" % (quoi, _nom(i)))
         etat = im.champ(ligne, "vérifié")
         if etat is None:
             raise Erreur("%s : rien à vérifier : ni publiée ni étiquetée (#634)" % quoi)
@@ -2634,8 +2656,8 @@ class _Tenue(audit._Preparation):
         """#774 : coche le lot `letter` dans la fiche de la tâche et récrit `lots:<cochés>/<total>` sur sa ligne, dans la
         même écriture. Elle ne clôt jamais la ligne, même au dernier lot : la clôture reste `done` ou `handoff`.
         Pas de `libre` : c'est la session qui tient la ligne qui coche son lot."""
-        t = self.tache(op.get("id"), "lot de #%s" % op.get("id"))
-        quoi = "lot de #%s" % t.id
+        t = self.tache(op.get("id"), "lot de %s" % _nom(op.get("id")))
+        quoi = "lot de %s" % _nom(t.id)
         lettre = op.get("letter")
         if not (isinstance(lettre, str) and re.fullmatch(r"[A-Z]", lettre)):
             raise Erreur("%s : letter est une seule lettre majuscule (A à Z), pas %r" % (quoi, lettre))
@@ -2674,7 +2696,7 @@ class _Tenue(audit._Preparation):
         l'opération, sinon celle de sa `branch` (celle du lot, jamais la `branche:` de la ligne, qui est celle de la
         task), sinon le titre « #N · … · lot C ». Le mot dit aussi la version publiée (`version`) et le compte, comme
         le gardien l'écrivait à la main : « lot C compté par Maestro le …, version X.Y.Z, lots:3/6 »."""
-        quoi = "lot de #%s" % t.id
+        quoi = "lot de %s" % _nom(t.id)
         pr, branche = op.get("pr"), op.get("branch")
         if pr is not None and (isinstance(pr, bool) or not isinstance(pr, int) or pr < 1):
             raise Erreur("%s : pr est un numéro de PR (un entier positif), pas %r" % (quoi, pr))
@@ -2701,7 +2723,7 @@ class _Tenue(audit._Preparation):
 
     def cocher(self, op):
         t = self.tache(op.get("id"), "clôture")
-        quoi = "clôture de #%s" % t.id
+        quoi = "clôture de %s" % _nom(t.id)
         date = _date_fait(op.get("date"), quoi, "date")
         preuve = audit._propre(op.get("proof"))
         if not preuve:
@@ -2722,7 +2744,7 @@ class _Tenue(audit._Preparation):
                          % (quoi, trouve[1], partie[0].lower() + partie[1:]))
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a une task ouverte (#%s)" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : %s a une task ouverte (%s)" % (quoi, _nom(t.id), _nom(ouverts[0].id)))
         if t.get("tous"):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
@@ -2737,22 +2759,22 @@ class _Tenue(audit._Preparation):
         if mere is None or getattr(mere, "retiree", False) or self.enfants_ouverts(mere):
             return
         if mere.get("tous"):
-            self.notes.append("#%s, récurrente (tous:%s), reste ouverte : ajoute les étapes de la période suivante"
-                              % (mere.id, mere.get("tous")))
+            self.notes.append("%s, récurrente (tous:%s), reste ouverte : ajoute les étapes de la période suivante"
+                              % (_nom(mere.id), mere.get("tous")))
             self.changer(mere, "reste ouverte (récurrente, tous:%s) : ajouter les étapes de la période suivante"
                          % mere.get("tous"))
             return
-        dernier = "Close avec sa dernière task #%s" % t.id
+        dernier = "Close avec sa dernière task %s" % _nom(t.id)
         self.fermer_tache(mere, date, "", dernier, bilan=dict(bilan, fait=dernier) if bilan else None)
         self.tenue["cochees"].append(mere.id)
-        self.changer(mere, "close avec sa dernière task #%s, le %s" % (t.id, _jj_mm(date)))
+        self.changer(mere, "close avec sa dernière task %s, le %s" % (_nom(t.id), _jj_mm(date)))
 
     def passer_la_main(self, op):
         """La clôture partielle (#245) : #A close sur ce qui est fait, sa suite #B ouverte chez le tiers
         attendu (même parent, après:A, attend:, src:, même fiche:), à la place de #A, et les renvois
         des lignes ouvertes à #A passés à #B ; jamais dans les lignes closes."""
         t = self.tache(op.get("id"), "clôture partielle")
-        quoi = "clôture partielle de #%s" % t.id
+        quoi = "clôture partielle de %s" % _nom(t.id)
         date = _date_fait(op.get("date"), quoi, "date")
         dits = {k: audit._propre(op.get(k)) for k in ("proof", "delivered", "label", "src", "waiting")}
         bilan = self.bilan_de(op, quoi)
@@ -2781,14 +2803,14 @@ class _Tenue(audit._Preparation):
         a_nous = ""
         if manque and not est_un_tiers(tiers, self.me):
             # #772 : un geste de la personne se voit dans ce qui l'attend ; une tâche ou « - » ne pose rien.
-            a_nous = "" if re.match(r"^(-|(id:|#)\d+)?$", qui_attend(tiers)) else tiers
+            a_nous = "" if re.match(r"^(-|(id:|#)(?:[A-Z]{2,4}-)?\d+)?$", qui_attend(tiers)) else tiers
             tiers = ""
         elif not est_un_tiers(tiers, self.me):
             raise Erreur("%s : attend:%s n'est pas un tiers (ni %s, ni une tâche) : coche la tâche (done) ou "
                          "laisse-la ouverte" % (quoi, tiers or "(vide)", ", ".join(self.me) or "toi"))
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a une task ouverte (#%s) : notre part n'est pas faite" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : %s a une task ouverte (%s) : notre part n'est pas faite" % (quoi, _nom(t.id), _nom(ouverts[0].id)))
         if t.get("tous"):
             raise Erreur("%s : tâche récurrente (tous:%s) : le bouton « Marquer faite » du panneau la reconduit"
                          % (quoi, t.get("tous")))
@@ -2822,14 +2844,14 @@ class _Tenue(audit._Preparation):
         self.bilan["enfants"] += 1
         chez = qui_attend(tiers) if tiers else None
         if manque:
-            relance = "à relancer : %s en #%s" % (manque, suite.id)
+            relance = "à relancer : %s en %s" % (manque, _nom(suite.id))
             self.fermer_tache(t, date, " ; %s ; livré : %s" % (relance, dits["delivered"]),
                               "Faite en partie : %s ; %s" % (dits["proof"], relance), bilan=bilan)
             self.changer(t, "close en partie le %s : %s ; %s" % (_jj_mm(date), dits["proof"], relance))
         else:
             self.fermer_tache(t, date, " ; livré : %s" % dits["delivered"],
-                              "Faite : %s ; suite chez %s en #%s" % (dits["proof"], chez, suite.id), bilan=bilan)
-            self.changer(t, "close le %s : %s ; suite chez %s en #%s" % (_jj_mm(date), dits["proof"], chez, suite.id))
+                              "Faite : %s ; suite chez %s en %s" % (dits["proof"], chez, _nom(suite.id)), bilan=bilan)
+            self.changer(t, "close le %s : %s ; suite chez %s en %s" % (_jj_mm(date), dits["proof"], chez, _nom(suite.id)))
         self.noter_signal(t, op, date, dits["proof"])
         self.tenue["cochees"].append(t.id)
         self.tenue["ajoutees"].append(suite.id)
@@ -2843,7 +2865,9 @@ class _Tenue(audit._Preparation):
     def remplacer_renvois(self, ancien, suite):
         """Dans les lignes ouvertes, `parent:`, `après:` et « #ancien » du libellé et de la note mènent à la suite.
         #775 : une référence GitHub « repo#ancien » ou « owner/repo#ancien » (le « # » collé à un nom) reste intacte."""
-        motif = re.compile(r"(?<![\w.-])#%s(?!\d)" % ancien)
+        # « #812 » comme « RM-812 » (#813) : les deux formes mènent à la suite, qui s'écrit à la façon du projet.
+        formes = "#" + ancien + (("|" + re.escape(audit.PREFIXE_COURANT) + "-" + ancien) if audit.PREFIXE_COURANT else "")
+        motif = re.compile(r"(?<![\w.-])(?:%s)(?!\d)" % formes)
         for o in self.ouvertes():
             if o is suite:
                 continue
@@ -2865,21 +2889,21 @@ class _Tenue(audit._Preparation):
                             + ["gardé, cité parmi des PR : « %s »" % g for g in gardes])
             if (o.libelle, o.note, o.get("parent"), o.get("après")) != avant:
                 o.touche = True
-                self.changer(o, "renvoi à #%s remplacé par #%s" % (ancien, suite.id) + (" : " + dit if dit else ""))
+                self.changer(o, "renvoi à %s remplacé par %s" % (_nom(ancien), _nom(suite.id)) + (" : " + dit if dit else ""))
             elif gardes:
-                self.changer(o, "renvoi à #%s laissé : %s" % (ancien, dit))
+                self.changer(o, "renvoi à %s laissé : %s" % (_nom(ancien), dit))
 
     def abandonner(self, op):
         t = self.tache(op.get("id"), "abandon")
-        quoi = "abandon de #%s" % t.id
+        quoi = "abandon de %s" % _nom(t.id)
         self.libre(t, quoi, fermer=True)
         raison = audit._propre(op.get("reason"))
         if not raison:
             raise Erreur("%s : la raison manque" % quoi)
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a une task ouverte (#%s) : abandonne ou coche d'abord ses tasks"
-                         % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : %s a une task ouverte (%s) : abandonne ou coche d'abord ses tasks"
+                         % (quoi, _nom(t.id), _nom(ouverts[0].id)))
         bilan = self.bilan_de(op, quoi)
         self.fermer_tache(t, self.jour, " (abandonné)", "Abandonnée : %s" % raison, raison, bilan, annulee=True)
         self.tenue["abandonnees"].append(t.id)
@@ -2889,7 +2913,7 @@ class _Tenue(audit._Preparation):
         """En pause (#159) : `due:` devient la date de reprise, la note le dit, et la tâche passe en
         « Plus tard » ; un enfant reste sous son parent."""
         t = self.tache(op.get("id"), "pause")
-        quoi = "pause de #%s" % t.id
+        quoi = "pause de %s" % _nom(t.id)
         self.libre(t, quoi)
         reprise = _date(op.get("until"), quoi, "until")
         raison = audit._propre(op.get("reason"))
@@ -2897,7 +2921,7 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : la raison manque" % quoi)
         ouverts = self.enfants_ouverts(t)
         if ouverts:
-            raise Erreur("%s : #%s a une task ouverte (#%s) : mets en pause ses tasks" % (quoi, t.id, ouverts[0].id))
+            raise Erreur("%s : %s a une task ouverte (%s) : mets en pause ses tasks" % (quoi, _nom(t.id), _nom(ouverts[0].id)))
         t.set("due", reprise)
         jour = datetime.date.fromisoformat(self.jour)
         t.libelle = _aparte(t.libelle, "en pause depuis le %s : %s" % (jour.strftime("%d/%m"), raison))
@@ -2921,14 +2945,14 @@ class _Tenue(audit._Preparation):
                 raise Erreur("%s : ni task (la tâche visée) ni about (l'action, sans tâche)" % quoi)
             num = None
         else:
-            ref = str(ref).lstrip("#")
+            ref = _ref(ref)
             t = self.cles.get(ref) or self.taches.get(ref)
             if t is not None:
                 num, libelle = t.id, t.libelle
             elif ref in self.closes:
                 num, libelle = ref, self.closes[ref]
             else:
-                raise Erreur("%s : tâche #%s inconnue (ni ouverte, ni ajoutée par ce lot, ni close)" % (quoi, ref))
+                raise Erreur("%s : tâche %s inconnue (ni ouverte, ni ajoutée par ce lot, ni close)" % (quoi, _nom(ref)))
         reco = q["options"][0]["label"].replace("(recommandé)", "").strip()
         self.compte["t_attendent"].append({"key": q["key"], "id": num, "libelle": _court(libelle),
                                            "raison": RAISONS[q["kind"]], "question": q["question"], "recommande": reco})
@@ -2944,8 +2968,8 @@ class _Tenue(audit._Preparation):
             nom = titre_court(mere.libelle)
             sortie.append({
                 "key": "name-%s" % ref, "task": ref, "kind": "name",
-                "question": "« %s » (#%s) reçoit sa première sous-tâche : quel titre court pour elle ?"
-                            % (_court(mere.libelle), mere.id),
+                "question": "« %s » (%s) reçoit sa première sous-tâche : quel titre court pour elle ?"
+                            % (_court(mere.libelle), _nom(mere.id)),
                 "options": [{"label": "« %s » (recommandé)" % nom,
                              "operations": [{"op": "update", "id": mere.id, "fields": {"nom": nom}}]},
                             {"label": "Garder le titre tiré du libellé", "operations": []}]})
@@ -2975,8 +2999,8 @@ class _Tenue(audit._Preparation):
             propose = audit.nom_distinct(nom_mere, nom)
             dit = ("est égal ou presque égal à celui de son thème" if confondu["egal"]
                    else "redit celui de son thème")
-            raise Erreur("#%s : le nom « %s » %s #%s « %s »%s ; nomme-la par ce qui la distingue%s"
-                         % (f.id, nom, dit, mere.id, nom_mere,
+            raise Erreur("%s : le nom « %s » %s %s « %s »%s ; nomme-la par ce qui la distingue%s"
+                         % (_nom(f.id), nom, dit, _nom(mere.id), nom_mere,
                             "" if confondu["egal"] else " (%s)" % ", ".join(confondu["repris"]),
                             " : « %s »" % propose if propose else ""))
 
@@ -3025,6 +3049,7 @@ def _verifier_operation(op):
 def preparer(ctx, props, maintenant=None):
     """Les fichiers préparés ({chemin: texte}) et le bilan ; `Erreur` au premier écart, rien d'écrit.
     `maintenant` donne l'heure d'une clôture du jour (`fait:AAAA-MM-JJ HH:MM`, #262)."""
+    audit.PREFIXE_COURANT = ctx.get("prefixe")  # le préfixe du projet de ce contexte : les messages nomment RM-815 (#813)
     rdir = os.path.dirname(ctx["roadmap"])
     if audit.empreinte(rdir) != ctx.get("empreinte"):
         raise Erreur("la roadmap a changé depuis le contexte : relance tasks.py context, puis refais les opérations")
@@ -3064,7 +3089,7 @@ def preparer(ctx, props, maintenant=None):
     if not isinstance(questions, list):
         raise Erreur("questions : une liste de questions (le format de l'audit)")
     for q in questions:
-        ref = str(q.get("task") or "").lstrip("#") if isinstance(q, dict) else ""
+        ref = _ref(q.get("task") or "") if isinstance(q, dict) else ""
         if ref in retenues:
             # Sa tâche attend la question du sujet (#288) : la question vise l'action, sans tâche.
             q = dict({c: v for c, v in q.items() if c != "task"},
@@ -3155,7 +3180,7 @@ def _lignes_signaux(signaux):
     for s in signaux:
         if s.get("ignore"):  # #775
             lignes.append("Signal de clôture : %s de la preuve ignoré, dépôt étranger au projet (ni `depot` ni `depots`) : "
-                          "la PR se cherche par la branche, puis par le titre « #%s »" % (s["ignore"], s.get("id")))
+                          "la PR se cherche par la branche, puis par le titre « %s »" % (s["ignore"], _nom(s.get("id"))))
         n = s.get("pr")
         de = " de %s" % s["depot"] if s.get("depot") else ""  # #722 : la PR d'un dépôt secondaire
         quoi = "la PR %s%s" % (n, de) if n else "sa PR"
@@ -3172,8 +3197,8 @@ def _lignes_signaux(signaux):
             lignes.append("Signal de clôture déjà sur la PR %s%s, pas reposté" % (n, de))
         elif s["etat"] == "sans_pr":  # #776
             lignes.append("Signal de clôture : %s : la session cloud, s'il y en a une, n'est pas prévenue ; trouve sa PR "
-                          "(gh pr list --state all --search \"#%s in:title\") et lance `%s`"
-                          % (s.get("raison") or "aucune PR trouvée pour #%s" % s.get("id"), s.get("id"),
+                          "(gh pr list --state all --search \"%s in:title\") et lance `%s`"
+                          % (s.get("raison") or "aucune PR trouvée pour %s" % _nom(s.get("id")), _nom(s.get("id")),
                              commande))
         else:
             trouver = "" if n else " (la PR : gh pr list --head %s --state all)" % (s.get("branche") or "<branche>")
@@ -3192,7 +3217,7 @@ def _ligne_mot_du_lot(s, n, de, quoi, commande):
         return "%s posté sur la PR %s%s : %s" % (nom, n, de, s["texte"])
     if s["etat"] == "deja":
         return "%s déjà sur la PR %s%s, pas reposté" % (nom, n, de)
-    trouver = "" if n else (' (la PR : gh pr list --state all --search "#%s lot %s in:title")' % (s.get("id"), s["lot"]))
+    trouver = "" if n else (' (la PR : gh pr list --state all --search "%s lot %s in:title")' % (_nom(s.get("id")), s["lot"]))
     return "%s NON posté (%s) : lance `%s`%s ; la session du lot attend ce mot pour finir" % (
         nom, s.get("raison") or "PR inconnue", commande, trouver)
 
@@ -3206,10 +3231,10 @@ def _lignes_conclusions(conclusions, ecrit):
         etat = "c'est livré en %s" % c["version"] if c.get("version") else "c'est fait"
         pr = ", sa PR %s fusionnée" % c["pr"] if c.get("pr") else ""
         reste = "Il reste à essayer : %s." % _plat(c["essai"]).rstrip(".") if c.get("essai") else "Rien ne reste à faire."
-        lignes += ["", "Conclusion à dire%s (#779), en récap simple, la dernière chose de ton message (la session de #%s "
+        lignes += ["", "Conclusion à dire%s (#779), en récap simple, la dernière chose de ton message (la session de %s "
                        "s'archive seule) ; remplace les deux premières puces par ce que la tâche change, en mots de tous "
-                       "les jours :" % ("" if ecrit else " à l'écriture", c["id"]),
-                   "**#%s · %s : %s.**" % (c["id"], _plat(c["nom"]), etat),
+                       "les jours :" % ("" if ecrit else " à l'écriture", _nom(c["id"])),
+                   "**%s · %s : %s.**" % (_nom(c["id"]), _plat(c["nom"]), etat),
                    "- <ce que la tâche change, en mots de tous les jours>",
                    "- <ce que ça change pour la personne>",
                    "- La ligne est close le %s%s." % (_jj_mm(c["date"]), pr),
@@ -3227,20 +3252,20 @@ def rendre_compte_rendu(cr, etat, jour, outil=None, sauvegarde=None):
     « > **Une question :** … ». Ni titre, ni rubrique, ni « rien ». `jour` reste pour la signature."""
     suites = cr.get("suites") or []
     closes = {s["close"] for s in suites}
-    lignes = [("- Roadmap : #%s close en partie, à relancer en #%s : %s" % (s["close"], s["suite"], s["manque"]))
+    lignes = [("- Roadmap : %s close en partie, à relancer en %s : %s" % (_nom(s["close"]), _nom(s["suite"]), s["manque"]))
               if s.get("manque") else
-              ("- Roadmap : #%s close, la suite chez %s passe en #%s" % (s["close"], s["tiers"], s["suite"]))
+              ("- Roadmap : %s close, la suite chez %s passe en %s" % (_nom(s["close"]), s["tiers"], _nom(s["suite"])))
               for s in suites]
     for a in cr["ajoutees"]:
         extra = [x for x in ("sous #" + a["parent"] if a["parent"] else "",
                              "d'office : " + a["d_office"] if a.get("d_office") else "",
                              "due " + _jj_mm(a["due"]) if a["due"] else "") if x]
-        lignes.append("- Roadmap : #%s ajoutée — %s%s" % (a["id"], _plat(a["libelle"]), " (%s)" % ", ".join(extra) if extra else ""))
+        lignes.append("- Roadmap : %s ajoutée — %s%s" % (_nom(a["id"]), _plat(a["libelle"]), " (%s)" % ", ".join(extra) if extra else ""))
     for m in cr["mises_a_jour"]:
         if m["id"] not in closes:
             a_part = " ; à part : redis-le avec distinct" if m.get("d_office") else ""
-            lignes.append("- Roadmap : #%s %s — %s%s" % (m["id"], _plat(m["change"]), _plat(m["libelle"]), a_part))
-    questions = ["> **Une question :** %s%s (%s) — recommandé : %s" % ("#%s " % q["id"] if q["id"] else "", _plat(q["question"]),
+            lignes.append("- Roadmap : %s %s — %s%s" % (_nom(m["id"]), _plat(m["change"]), _plat(m["libelle"]), a_part))
+    questions = ["> **Une question :** %s%s (%s) — recommandé : %s" % ("%s " % _nom(q["id"]) if q["id"] else "", _plat(q["question"]),
                                                                       q["raison"], _plat(q["recommande"])) for q in cr["t_attendent"]]
     if cr.get("grain"):
         # #566 : une puce de la section « Grain » ignorée se dit, la roadmap ne se bloque pas pour elle.
@@ -3304,7 +3329,7 @@ def migration_prio(ctx):
 
 FICHIERS_ROADMAP = ("ROADMAP.md", "ROADMAP-fait.md", "ROADMAP-bilans.csv")
 _GROUPE_CROCHETS = re.compile(r"\[([^\[\]]*)\]")
-_CHAMP_ID = re.compile(r"id:(\d+)")
+_CHAMP_ID = re.compile(r"id:(?:[A-Z]{2,4}-)?(\d+)")
 
 
 def _git(racine, *args, entree=None, ok=(0,)):
@@ -3324,7 +3349,8 @@ def _numero_de_ligne(chemin, ligne):
             champs = next(csv.reader([ligne.strip("\r\n")]))
         except (csv.Error, StopIteration):
             return set()
-        return {champs[1].strip()} if len(champs) > 1 and champs[1].strip().isdigit() else set()
+        ref = audit.ref_tache(champs[1]) if len(champs) > 1 else None
+        return {ref[1]} if ref else set()
     # le numéro de la ligne est le champ `id:N` de son bloc de champs, le dernier groupe `[…]` qui en porte un ;
     # un `id:N` cité dans le texte n'en est pas un (#738)
     for groupe in reversed(_GROUPE_CROCHETS.findall(ligne)):
@@ -3377,16 +3403,19 @@ def _lignes(n):
 def _liste_autres(autres):
     def cle(n):
         return (n == "sans numéro", int(n) if n.isdigit() else 0)
-    return ", ".join(("#%s" % n if n.isdigit() else n) + " (%s)" % _lignes(autres[n]) for n in sorted(autres, key=cle))
+    return ", ".join((audit.etiquette(n, audit.PREFIXE_COURANT) if n.isdigit() else n) + " (%s)" % _lignes(autres[n]) for n in sorted(autres, key=cle))
 
 
 def commit_lignes(dossier, ids, message):
     """Committe, dans les fichiers de roadmap du dossier, les seules lignes changées qui portent `ids` (#684) :
     le reste part tel qu'il est dans HEAD, les changements des autres lignes restent sur le disque, nommés au compte rendu.
     Écrit l'index sans toucher au dossier de travail ; ne pousse pas."""
-    ids = {str(i) for i in ids}
-    if not ids or not all(i.isdigit() for i in ids):
-        raise Erreur("commit : --ids attend des numéros de tâche (448 ou 448,450)")
+    # #813 : `815` et `RM-815` sont le même numéro ; un autre préfixe que celui du projet est refusé
+    prefixe = audit.fixer_prefixe(dossier)
+    refs = [audit.ref_tache(i) for i in ids]
+    if not ids or not all(refs) or any(r[0] and prefixe and r[0] != prefixe for r in refs):
+        raise Erreur("commit : --ids attend des numéros de tâche (448 ou 448,450, ou RM-448 avec le préfixe du projet)")
+    ids = {r[1] for r in refs}
     if not message or not message.strip():
         raise Erreur("commit : -m attend un message")
     racine = _git(dossier, "rev-parse", "--show-toplevel").stdout.strip()
@@ -3436,7 +3465,7 @@ def commit_lignes(dossier, ids, message):
                 plans.append((chemin, f.read()))
         except FileNotFoundError:
             _git(racine, "rm", "-q", "--cached", "--ignore-unmatch", "--", chemin)
-    etiquette = ", ".join("#" + i for i in sorted(ids, key=int))
+    etiquette = ", ".join(_nom(i) for i in sorted(ids, key=int))
     if not plans:
         reste = " ; autres changements : " + _liste_autres(autres_tot) if autres_tot else ""
         raise Erreur("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s" % (etiquette, reste))

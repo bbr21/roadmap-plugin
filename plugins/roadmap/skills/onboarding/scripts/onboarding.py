@@ -15,6 +15,8 @@ reconstitue au besoin la roadmap depuis l'historique du dépôt, et vérifie le 
   python3 onboarding.py analyser FICHIER [--fait F]        analyse une roadmap existante (checklist, CSV,
           [--dossier D] [--qui NOM] [--requis a,b]         Notion, tableau Markdown) : correspondance en JSON
   python3 onboarding.py importer DOSSIER --analyse A.json  l'importe : sauvegarde, numéros, bilan avant/après
+  python3 onboarding.py prefixe DOSSIER [--poser RM]       le préfixe de numéro (#813) : déclaré, proposé d'après le nom ;
+                                                           écrit dans .claude/roadmap.json seulement avec --poser
   python3 onboarding.py plugins DOSSIER [--couts]          le jeu de plugins du projet (#659) : ceux à couper, ceux à
           [--retirer id,id] [--garder id,id] [--appliquer]   choisir ; --appliquer écrit enabledPlugins du projet
   python3 onboarding.py connecteurs DOSSIER                les connecteurs claude.ai du dossier (#328), par nom, d'après les
@@ -1946,6 +1948,56 @@ def design(dossier, poser=None):
     return {"declare": valeur, "candidats": reperer_design(dossier)}
 
 
+# ---------------------------------------------------------------- le préfixe de numéro du projet (#813)
+
+PREFIXE_RE = re.compile(r"^[A-Z]{2,4}$")
+
+
+def proposer_prefixe(nom):
+    """Le préfixe de numéro qu'on propose pour un projet (#813) : les initiales de deux mots (« Split My Bill » → SM,
+    « ad Bricks » → AB), sinon les deux premières lettres du nom, en majuscules sans accents ; None si le nom n'en
+    donne pas deux."""
+    plat = "".join(c for c in unicodedata.normalize("NFD", nom or "") if not unicodedata.combining(c))
+    mots = re.findall(r"[A-Za-z]+", plat)
+    if len(mots) >= 2:
+        candidat = mots[0][0] + mots[1][0]
+    elif mots and len(mots[0]) >= 2:
+        candidat = mots[0][:2]
+    else:
+        return None
+    candidat = candidat.upper()
+    return candidat if PREFIXE_RE.match(candidat) else None
+
+
+def prefixe(dossier, poser=None):
+    """Le préfixe de numéro du projet (#813) : sans `poser`, ce que déclare `.claude/roadmap.json` et ce qu'on propose
+    d'après le nom du projet, rien d'écrit (un préfixe ne s'écrit que sur demande explicite) ; avec `poser` (2 à 4
+    majuscules), l'écrit dans `.claude/roadmap.json`, le reste du fichier gardé. Sans préfixe, les numéros restent nus."""
+    dossier = os.path.abspath(os.path.expanduser(dossier))
+    chemin = os.path.join(dossier, ".claude", "roadmap.json")
+    cfg = None
+    if os.path.isfile(chemin):
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                cfg = json.load(f)
+        except ValueError as e:
+            raise Erreur(".claude/roadmap.json illisible : %s" % e)
+        if not isinstance(cfg, dict):
+            raise Erreur(".claude/roadmap.json n'est pas un objet JSON")
+    nom = (cfg or {}).get("name") if isinstance((cfg or {}).get("name"), str) else os.path.basename(dossier)
+    if poser is None:
+        return {"declare": (cfg or {}).get("prefixe"), "propose": proposer_prefixe(nom)}
+    if cfg is None:
+        raise Erreur("pas de .claude/roadmap.json dans %s : onboarder le projet d'abord (init)" % dossier)
+    if not PREFIXE_RE.match(poser):
+        raise Erreur("--poser : le préfixe est de 2 à 4 lettres majuscules (RM), pas « %s »" % poser)
+    cfg["prefixe"] = poser
+    with open(chemin, "w", encoding="utf-8") as f:
+        f.write(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
+    print("Préfixe %s déclaré dans .claude/roadmap.json : les lignes neuves portent id:%s-N." % (poser, poser))
+    return {"declare": poser, "propose": proposer_prefixe(nom)}
+
+
 # ---------------------------------------------------------------- un jeu de plugins par projet (#659)
 
 PLUGINS_PAR_PROJET = os.path.join(os.path.dirname(HERE), "references", "plugins-par-projet.json")
@@ -2434,6 +2486,9 @@ def main(argv=None):
     pd = sub.add_parser("design")
     pd.add_argument("dossier")
     pd.add_argument("--poser")
+    pf = sub.add_parser("prefixe")
+    pf.add_argument("dossier")
+    pf.add_argument("--poser")
     pp = sub.add_parser("plugins")
     pp.add_argument("dossier")
     pp.add_argument("--couts", action="store_true")
@@ -2491,6 +2546,11 @@ def main(argv=None):
             importer.importer(a.dossier, a.analyse)
         elif a.cmd == "regles":
             poser_regles(a.dossier, outil=a.outil)
+        elif a.cmd == "prefixe":
+            if a.poser is None:
+                print(json.dumps(prefixe(a.dossier), ensure_ascii=False, indent=2))
+            else:
+                prefixe(a.dossier, a.poser)
         elif a.cmd == "design":
             if a.poser is None:
                 print(json.dumps(design(a.dossier), ensure_ascii=False, indent=2))

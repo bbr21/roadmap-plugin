@@ -25,6 +25,9 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numeros  # noqa: E402
+
 FICHIER = "roadmap-prises-pr.json"  # lu par le panneau (PRISES_PR_FILE de hooks/prise-pr.ts)
 FORMAT_DATE = "%Y-%m-%dT%H:%M:%SZ"
 NOMS = {"gardien": "le gardien", "maestro": "Maestro"}
@@ -67,7 +70,7 @@ def maintenant_de(valeur):
     return datetime.datetime.now(datetime.timezone.utc).strftime(FORMAT_DATE)
 
 
-def prendre(prises, pr, id_tache, par, reprendre, maintenant):
+def prendre(prises, pr, id_tache, par, reprendre, maintenant, prefixe=None):
     """Rend (prises, code, message d'erreur). Ne touche pas `prises` quand la prise est refusée."""
     cle = str(pr)
     actuelle = prises.get(cle)
@@ -80,8 +83,8 @@ def prendre(prises, pr, id_tache, par, reprendre, maintenant):
         return prises, 0, ""
     if not reprendre:
         return prises, 3, (
-            "prise_pr : la PR %s (#%s) est tenue par %s depuis %s, étape %s ; ne la fusionne pas. Fermé ? `--reprendre`."
-            % (cle, actuelle.get("id", id_tache), NOMS.get(actuelle.get("par"), actuelle.get("par")), actuelle.get("depuis"),
+            "prise_pr : la PR %s (%s) est tenue par %s depuis %s, étape %s ; ne la fusionne pas. Fermé ? `--reprendre`."
+            % (cle, numeros.etiquette(actuelle.get("id", id_tache), prefixe), NOMS.get(actuelle.get("par"), actuelle.get("par")), actuelle.get("depuis"),
                actuelle.get("etape"))
         )
     prises[cle] = {"id": id_tache, "par": par, "depuis": maintenant, "etape": "prise", "maj": maintenant,
@@ -147,12 +150,13 @@ def main(argv=None):
     maintenant = maintenant_de(args.maintenant)
     cle = str(args.pr)
     if args.commande == "prendre":
-        prises, code, erreur = prendre(prises, args.pr, args.id, args.par, args.reprendre, maintenant)
+        prises, code, erreur = prendre(prises, args.pr, args.id, args.par, args.reprendre, maintenant,
+                                         numeros.prefixe_du_projet(args.dossier))
         if code:
             print(erreur, file=sys.stderr)
             return code
         ecrire_prises(chemin, prises)
-        print("PR %s prise par %s (#%s)" % (cle, args.par, prises[cle]["id"]))
+        print("PR %s prise par %s (%s)" % (cle, args.par, numeros.etiquette(prises[cle]["id"], numeros.prefixe_du_projet(args.dossier))))
         return 0
     if args.commande == "etape":
         if cle not in prises:

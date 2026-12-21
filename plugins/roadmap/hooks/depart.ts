@@ -2,7 +2,7 @@
 // que dit la reco, cloud ou Mac ; le lieu que BBR choisit dans le panneau l'emporte (#479). Fonctions pures, sans
 // moteur : `register.tsx` les appelle.
 
-import { projectSettings, type Source } from './parse'
+import { projectSettings, taskLabel, type Source } from './parse'
 
 /** Le lieu d'une session : le cloud (une VM claude.ai) ou le Mac. */
 export type Place = 'cloud' | 'mac'
@@ -46,10 +46,10 @@ export function panelChoiceIn(prompt: unknown): Place | undefined {
  * ou lieu choisi dans le panneau (`chosen`, #479) : `undefined`. Seule la carte que Maestro pose de lui-même suit la reco ;
  * le lieu se change encore au Start de la carte, par la personne.
  */
-export function recoTargetRefusal(o: { id: string; cardTarget: Place; reco: Place; why: string; title: string; branch: string; chosen?: Place }): string | undefined {
+export function recoTargetRefusal(o: { id: string; prefix?: string; cardTarget: Place; reco: Place; why: string; title: string; branch: string; chosen?: Place }): string | undefined {
   if (o.cardTarget === o.reco || o.chosen === o.cardTarget) return undefined
   const why = o.why.trim() ? ` (${o.why.trim()})` : ''
-  const head = `Carte refusée (#465) : la reco de #${o.id} dit ${o.reco === 'cloud' ? 'cloud' : 'local'}${why}, et une carte que tu poses de toi-même part au lieu de la reco (seul un choix fait dans le panneau, que son brief dit, l'emporte).`
+  const head = `Carte refusée (#465) : la reco de ${taskLabel(o.id, o.prefix)} dit ${o.reco === 'cloud' ? 'cloud' : 'local'}${why}, et une carte que tu poses de toi-même part au lieu de la reco (seul un choix fait dans le panneau, que son brief dit, l'emporte).`
   if (o.reco === 'cloud') {
     return `${head} Repose-la avec start_session, target: "cloud", le titre « ${o.title} » et pour prompt la sortie de brief_cloud.py <dossier principal> ${o.id} --branche ${o.branch} (reco_cloud.py <dossier principal> ${o.id} --carte donne la même carte). La personne peut encore choisir le local au Start de la carte.`
   }
@@ -88,22 +88,22 @@ export function withFreshBackground(card: Record<string, unknown>, fallback: str
  * place dans la chaîne (`après:`, mère), et le renvoi à sa ligne de roadmap, qui fait foi. Toujours d'au moins
  * `FRESH_BACKGROUND_MIN` caractères, que l'app exige d'une carte en contexte neuf.
  */
-export function taskCardBackground(project: string, task: { id: string; label: string; nom?: string; apres?: string; parent?: string; section?: string }): string {
+export function taskCardBackground(project: string, task: { id: string; prefix?: string; label: string; nom?: string; apres?: string; parent?: string; section?: string }): string {
   // `après:` porte un numéro ou le début d'un libellé : seul un numéro prend son « # ».
-  const ref = (v: string) => (/^#?\d+$/.test(v.trim()) ? `#${v.trim().replace(/^#/, '')}` : `« ${v.trim()} »`)
+  const ref = (v: string) => (/^#?(?:[A-Z]{2,4}-)?\d+$/.test(v.trim()) ? (task.prefix ? taskLabel(v.trim().replace(/^#?(?:[A-Z]{2,4}-)?/, ''), task.prefix) : `#${v.trim().replace(/^#/, '')}`) : `« ${v.trim()} »`)
   const after = task.apres ? `elle vient après ${ref(task.apres)}` : "elle n'attend aucune autre tâche"
   const mother = task.parent ? `, mère ${ref(task.parent)}` : ''
-  const text = `Tâche #${task.id} du projet ${project} : ${task.nom ?? task.label}. Place dans la chaîne : ${after}${mother}. Carte lancée depuis la roadmap du plugin roadmap : sa ligne de ROADMAP fait foi.`
+  const text = `Tâche ${taskLabel(task.id, task.prefix)} du projet ${project} : ${task.nom ?? task.label}. Place dans la chaîne : ${after}${mother}. Carte lancée depuis la roadmap du plugin roadmap : sa ligne de ROADMAP fait foi.`
   return text.length >= FRESH_BACKGROUND_MIN ? text : text.padEnd(FRESH_BACKGROUND_MIN, '.')
 }
 
 /** Le contexte d'une carte de mission (#476), le même pour la carte du panneau et celle que pose Claude (#510). */
 export function missionCardBackground(source: Source, id: string): string {
-  return `Mission #${id} du projet ${source.name}, lancée en cloud depuis le panneau roadmap (#476) : sans branche ni PR ; Maestro la suit par mission_cloud.py retour puis fin (skill roadmap:maestro, § 2 ter).`
+  return `Mission ${taskLabel(id, source.prefix)} du projet ${source.name}, lancée en cloud depuis le panneau roadmap (#476) : sans branche ni PR ; Maestro la suit par mission_cloud.py retour puis fin (skill roadmap:maestro, § 2 ter).`
 }
 
 /** Le contexte d'une carte cloud de code (#416), le même pour la carte du panneau et celle que pose Claude (#510). */
 export function cloudCardBackground(source: Source, id: string): string {
   const depot = projectSettings(source).depot
-  return `Tâche #${id} du projet ${source.name}, lancée en cloud depuis le panneau roadmap (#416) : la session tourne dans une VM claude.ai où le plugin ne sert que par ses skills (#457) ; ses règles sont dans docs/session-cloud.md du dépôt${depot ? ` ${depot}` : ''}, Maestro la suit par sa PR sur le Mac.`
+  return `Tâche ${taskLabel(id, source.prefix)} du projet ${source.name}, lancée en cloud depuis le panneau roadmap (#416) : la session tourne dans une VM claude.ai où le plugin ne sert que par ses skills (#457) ; ses règles sont dans docs/session-cloud.md du dépôt${depot ? ` ${depot}` : ''}, Maestro la suit par sa PR sur le Mac.`
 }

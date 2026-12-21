@@ -1760,6 +1760,27 @@ def design_system(main):
     return ligne(OK, "Design system", ", ".join(e["chemin"] for e in entrees))
 
 
+def prefixe_du_projet(main):
+    """La ligne « Préfixe » (#813) : le préfixe de numéro que déclare `.claude/roadmap.json` (`prefixe`, 2 à 4
+    majuscules, `id:RM-815`). Déclaré et valide : OK ; déclaré et invalide : KO ; absent : une information, pas une
+    erreur (les numéros restent nus). Dans les deux modes."""
+    try:
+        with open(os.path.join(main, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return ligne(OK, "Préfixe", "aucun : les numéros restent nus (#815)")
+    declare = cfg.get("prefixe") if isinstance(cfg, dict) else None
+    if declare is None:
+        proposition = ob.proposer_prefixe(cfg.get("name") if isinstance(cfg.get("name"), str) else os.path.basename(main))
+        return ligne(OK, "Préfixe", "aucun : les numéros restent nus (#815)%s" % (
+            " ; pour qu'ils portent le projet (id:%s-815) : onboarding.py prefixe %s --poser %s" % (
+                proposition, main, proposition) if proposition else ""))
+    if not isinstance(declare, str) or not ob.PREFIXE_RE.match(declare):
+        return ligne(KO, "Préfixe", "« %s » : 2 à 4 lettres majuscules attendues (RM)" % declare,
+                     "corriger « prefixe » dans .claude/roadmap.json, ou le retirer (les numéros redeviennent nus)")
+    return ligne(OK, "Préfixe", "%s : les lignes neuves portent id:%s-N" % (declare, declare))
+
+
 def regles_du_projet(main):
     """Les règles de la roadmap (#167) et ce que le projet déclare sur elle (#158 : `regles`,
     `ecriture`, `preuves`), dans les deux modes. Le fichier des règles manque, ou une écriture
@@ -2177,6 +2198,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
                                cloud_du_projet(principal, home), permissions_cloud(principal, home), reglages_masques(principal, home),
                                annuaire_du_projet(principal, home, reparer)] if l]
         lignes.append(design_system(principal))
+        lignes.append(prefixe_du_projet(principal))
         lignes += plugins_et_skills(requis, plugins, home, requis["projet"]["skills"], facultatif=True)
         lignes += copies
         lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
@@ -2205,6 +2227,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
                            cloud_du_projet(main, home), permissions_cloud(main, home), reglages_masques(main, home),
                            annuaire_du_projet(main, home, reparer)] if l]
     lignes.append(design_system(main))
+    lignes.append(prefixe_du_projet(main))
     lignes += plugins_et_skills(requis, plugins, home)
     lignes += copies
     lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]

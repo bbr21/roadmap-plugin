@@ -37,6 +37,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import fidelite
+import numeros
 
 INTROUVABLE, RIEN, CONFLIT, INCONNU = "introuvable", "rien à fusionner", "conflit avec main", "conflits inconnus"
 ROUGES, A_LANCER, A_RELIRE, RETARD, PRETE = "tests rouges", "tests à lancer", "à relire", "à mettre à jour", "prête"
@@ -66,7 +67,7 @@ def ids_de(apres):
     ids = []
     for x in brut:
         try:
-            ids.append(int(x))
+            ids.append(int(numeros.numero(str(x).strip())))  # « 2 », « #2 » ou « RM-2 » (#813)
         except (TypeError, ValueError):
             continue
     return ids
@@ -83,6 +84,7 @@ def analyser(entree, faits, conflits):
     inconnu). Rend les tâches enrichies (etat, pret, partages), les fichiers touchés par deux
     branches ou en conflit entre deux, l'ordre de fusion et la boucle de dépendances s'il y en a."""
     base = entree.get("base") or "main"
+    prefixe = entree.get("prefixe") or None
     taches = [dict(t, apres=ids_de(t.get("apres"))) for t in entree["taches"]]
     for t in taches:
         t["faits"] = dict(vide(), **(faits.get(t["branche"]) or {}))
@@ -140,7 +142,7 @@ def analyser(entree, faits, conflits):
         elif fa["conflits_main"] is None:
             etat = INCONNU
         elif attend:
-            etat = "attend " + ", ".join("#%s" % i for i in attend)
+            etat = "attend " + ", ".join(numeros.etiquette(i, prefixe) for i in attend)
         elif tests == "rouges":
             etat = ROUGES
         elif tests != "verts":
@@ -166,7 +168,7 @@ def analyser(entree, faits, conflits):
 
     ordre, boucle = ordonner(taches)
     return {"base": base, "taches": taches, "chevauchements": chevauchements,
-            "ordre": ordre, "boucle": boucle, "conflits_inconnus": inconnus}
+            "ordre": ordre, "boucle": boucle, "conflits_inconnus": inconnus, **({"prefixe": prefixe} if prefixe else {})}
 
 
 def ordonner(taches):
@@ -344,10 +346,10 @@ def dans_l_ordre(analyse):
     return [(rang.get(t["id"]), t) for t in [par_id[i] for i in analyse["ordre"]] + [t for t in analyse["taches"] if t["id"] not in rang]]
 
 
-def verdict(f):
+def verdict(f, prefixe=None):
     """Le mot d'un fichier partagé : la ou les paires en conflit, sinon fusion propre ou inconnu."""
     if f["conflit"]:
-        return "conflit entre " + ", ".join("#%s et #%s" % tuple(p) for p in f["en_conflit"])
+        return "conflit entre " + ", ".join("%s et %s" % tuple(numeros.etiquette(i, prefixe) for i in p) for p in f["en_conflit"])
     return "conflit inconnu" if f["conflit"] is None else "fusion propre"
 
 
@@ -358,17 +360,18 @@ def cellule(x):
 def texte(analyse):
     """Le repli pour le terminal : le même état en tableau Markdown."""
     base = analyse["base"]
+    nom = lambda i: numeros.etiquette(i, analyse.get("prefixe"))  # noqa: E731 : RM-1 avec un préfixe, #1 sans (#813)
     out = ["| Ordre | Tâche | Titre | Branche | Face à %s | Tests | État |" % base, "|---|---|---|---|---|---|---|"]
     for rang, t in dans_l_ordre(analyse):
         fa = t["faits"]
         face = "introuvable" if not fa["existe"] else "+%d / -%d commits, +%d -%d lignes" % (fa["avance"], fa["retard"], fa["plus"], fa["moins"])
-        out.append("| %s | #%s | %s | %s | %s | %s | %s |" % (
-            rang or "-", t["id"], cellule(t.get("titre") or ""), cellule(t["branche"]), face, tests_dits(t), t["etat"]))
+        out.append("| %s | %s | %s | %s | %s | %s | %s |" % (
+            rang or "-", nom(t["id"]), cellule(t.get("titre") or ""), cellule(t["branche"]), face, tests_dits(t), t["etat"]))
     out.append("")
     if analyse["chevauchements"]:
         out.append("Fichiers touchés par deux branches :")
         for f in analyse["chevauchements"]:
-            out.append("- %s : %s (%s)" % (f["fichier"], ", ".join("#%s" % i for i in f["ids"]), verdict(f)))
+            out.append("- %s : %s (%s)" % (f["fichier"], ", ".join(nom(i) for i in f["ids"]), verdict(f, analyse.get("prefixe"))))
     else:
         out.append("Aucun fichier touché par deux branches.")
     out.append("")
@@ -378,11 +381,11 @@ def texte(analyse):
                    "ouvre sa preuve à part « Prouver la fidélité de #N sur la X.Y.Z » (attend:<personne>, après:-), renvoie la "
                    "version et ce numéro à la session pour la capture :")
         for t in sans_preuve:
-            out.append("- #%s : %s (%s)" % (t["id"], FIDELITE, " ; ".join(t["faits"]["fidelite"])))
+            out.append("- %s : %s (%s)" % (nom(t["id"]), FIDELITE, " ; ".join(t["faits"]["fidelite"])))
         out.append("")
-    out.append("Ordre de fusion proposé : %s" % (", ".join("#%s" % i for i in analyse["ordre"]) or "aucune branche à fusionner"))
+    out.append("Ordre de fusion proposé : %s" % (", ".join(nom(i) for i in analyse["ordre"]) or "aucune branche à fusionner"))
     if analyse["boucle"]:
-        out.append("Dépendances en boucle : %s" % ", ".join("#%s" % i for i in analyse["boucle"]))
+        out.append("Dépendances en boucle : %s" % ", ".join(nom(i) for i in analyse["boucle"]))
     if analyse["conflits_inconnus"]:
         out.append("Certains conflits sont inconnus : git 2.38 ou plus les calcule.")
     return "\n".join(out)
@@ -398,12 +401,12 @@ def lire_entree(chemin):
         return json.load(f)
 
 
-def doublon(taches):
+def doublon(taches, prefixe=None):
     """Le message d'une tâche ou d'une branche donnée deux fois, sinon None."""
     vus_ids, vues = set(), set()
     for t in taches:
         if t["id"] in vus_ids:
-            return "#%s donné pour deux tâches" % t["id"]
+            return "%s donné pour deux tâches" % numeros.etiquette(t["id"], prefixe)
         if t["branche"] in vues:
             return "branche %s donnée pour deux tâches" % t["branche"]
         vus_ids.add(t["id"])
@@ -428,7 +431,9 @@ def main(argv=None):
     if not taches or not all(isinstance(t, dict) and "id" in t and t.get("branche") for t in taches):
         print("%s : aucune tâche dans l'entrée (chaque tâche porte id et branche)" % a.entree, file=sys.stderr)
         return 2
-    double = doublon(taches)
+    # #813 : le préfixe de numéro du projet, que l'entrée peut aussi donner (`prefixe`) ; il vient du dépôt sinon
+    entree.setdefault("prefixe", numeros.prefixe_du_projet(a.depot)) if isinstance(entree, dict) else None
+    double = doublon(taches, entree.get("prefixe"))
     if double:
         print("%s : %s" % (a.entree, double), file=sys.stderr)
         return 2

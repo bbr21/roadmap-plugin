@@ -1,7 +1,9 @@
 // Qui tient la PR (#723, trou 8 de l'audit du gardien #592) : Maestro et son gardien ne fusionnent pas la même PR.
 // `prise_pr.py` (skill maestro) écrit `.git/roadmap-prises-pr.json` dans le dossier principal ; ce module le lit.
 // Fonctions pures, sans appel au moteur : le garde `gh pr merge`, les lignes du réveil et la reprise passent par
-// elles. Il n'importe rien (des types seulement) : `reveil-cloud.ts` l'importe, jamais l'inverse.
+// elles. Il n'importe que `lecture.ts` (qui n'importe rien) : `reveil-cloud.ts` l'importe, jamais l'inverse.
+
+import { taskLabel } from './lecture'
 
 export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
 
@@ -135,6 +137,8 @@ export function mergeHoldRefusal(o: {
   gardienOpen: boolean
   script: string
   dossier: string
+  /** Le préfixe du projet (#813) : la task se nomme `RM-700` dans le refus ; la commande garde le numéro. */
+  prefix?: string
 }): string | undefined {
   if (o.me === 'maestro' && !o.gardienOpen) return undefined
   const other: HoldRole = o.me === 'maestro' ? 'gardien' : 'maestro'
@@ -144,14 +148,14 @@ export function mergeHoldRefusal(o: {
     const h = o.prises[String(pr)]
     if (h && h.par === o.me) continue
     if (h && !o.openIds.has(h.id)) {
-      return `Refusé (#723) : la PR ${pr} est tenue par ${nameOf(other)} pour #${h.id} depuis ${h.depuis} (étape ${h.etape}), mais la ligne #${h.id} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${pr} est tenue par ${nameOf(other)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h && o.otherOpen) {
       const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
-      return `Refusé (#723) : la PR ${pr} (#${h.id}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h) {
-      return `Refusé (#723) : la PR ${pr} (#${h.id}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est fermé : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est fermé : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     return `Refusé (#723) : prends d'abord la PR ${pr}, pour qu'une seule session la tienne : \`${take(pr, '<N>', false)}\` (N : le numéro de sa tâche), puis relance la fusion. Après elle, \`etape … fusionnee\` ; après la publication, \`publiee\` ; à la clôture, \`lacher\`.`
   }
@@ -199,7 +203,7 @@ export function bbrMergeNote(pr: number, repo: string | undefined, who: string):
 }
 
 /** Les prises de `me` sans nouvelle étape depuis `RESUME_MS`, pas encore redites (`told` : clés `${pr}:${etape}`), par numéro de PR. */
-export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: number, told: ReadonlySet<string>): { key: string; line: string }[] {
+export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: number, told: ReadonlySet<string>, prefix?: string): { key: string; line: string }[] {
   const out: { pr: number; key: string; line: string }[] = []
   for (const [prKey, h] of Object.entries(prises)) {
     if (h.par !== me) continue
@@ -211,7 +215,7 @@ export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: num
     out.push({
       pr: Number(prKey),
       key,
-      line: `Reprends #${h.id} : PR ${prKey}, tenue par toi depuis ${h.depuis}, dernière étape « ${h.etape} » il y a ${minutes} min : finis-la avant le reste (fusion, publication, clôture, puis prise_pr.py lacher), ou lâche-la si elle n'est plus à toi.`,
+      line: `Reprends ${taskLabel(h.id, prefix)} : PR ${prKey}, tenue par toi depuis ${h.depuis}, dernière étape « ${h.etape} » il y a ${minutes} min : finis-la avant le reste (fusion, publication, clôture, puis prise_pr.py lacher), ou lâche-la si elle n'est plus à toi.`,
     })
   }
   return out.sort((a, b) => a.pr - b.pr).map(({ key, line }) => ({ key, line }))

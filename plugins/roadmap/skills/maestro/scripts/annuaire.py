@@ -32,6 +32,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numeros  # noqa: E402
+
 ID = re.compile(r"^[a-z0-9-]{1,64}$")
 CLE = re.compile(r"^[A-Za-z0-9-]+$")
 NUM = re.compile(r"^[0-9]{1,9}$")
@@ -300,10 +303,12 @@ def _repondre(base, dossier, home, origine, id_, item, quoi, valeur):
         return
     moi = _lire(os.path.join(base, "projet.json")) or {}
     nom = moi.get("nom") if isinstance(moi.get("nom"), str) else os.path.basename(_abs(dossier))
+    # #813 : chaque projet nomme ses tasks à sa façon : celle de la ligne ouverte ici, par le préfixe d'ici ; celle d'origine, par le sien
+    ici = numeros.prefixe_du_projet(dossier)
     if quoi == "ligne":
-        tete = "#%s ouverte chez %s" % (valeur, nom)
+        tete = "%s ouverte chez %s" % (numeros.etiquette(valeur, ici), nom)
     elif quoi == "rattache":
-        tete = "rattaché à #%s chez %s" % (valeur, nom)
+        tete = "rattaché à %s chez %s" % (numeros.etiquette(valeur, ici), nom)
     else:
         tete = "écarté chez %s : %s" % (nom, valeur)
     texte = str(item.get("texte", "")).strip().splitlines()
@@ -311,7 +316,8 @@ def _repondre(base, dossier, home, origine, id_, item, quoi, valeur):
     suite = " · " + texte[0].strip() if texte else ""
     tache = de.get("tache")
     if isinstance(tache, str) and tache.strip():
-        suite += " (tâche d'origine #%s)" % tache.strip().lstrip("#")
+        origine_prefixe = de.get("prefixe") if isinstance(de.get("prefixe"), str) and numeros.audit.PREFIXE_RE.match(de["prefixe"]) else None
+        suite += " (tâche d'origine %s)" % numeros.etiquette(tache.strip().lstrip("#"), origine_prefixe)
     rid = ("r-" + id_)[:64]
     if os.path.isfile(os.path.join(chez, "lus", rid + ".json")):
         return

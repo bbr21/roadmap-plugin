@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Les numéros de task des scripts de Maestro (#813) : nus (`815`) ou préfixés par le projet (`RM-815`).
+
+Une seule grammaire, celle de `audit.py` (importée, jamais recopiée). Au-dedans, la clé d'une task reste son numéro en
+chaîne (« 815 ») : `lire_ligne` et les lecteurs de ligne rendent `id:RM-815` comme `815`. Ce que les scripts ÉCRIVENT
+pour nommer une task passe par `etiquette(numero, prefixe)` : `RM-815` avec un préfixe déclaré, `#815` sans.
+
+Python 3.9 et plus, bibliothèque standard seulement."""
+
+import os
+import sys
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(ICI, "..", "..", "audit", "scripts"))
+import audit  # noqa: E402
+
+ref_tache, numero_local, etiquette, valeur_id = audit.ref_tache, audit.numero_local, audit.etiquette, audit.valeur_id
+prefixe_du_projet = audit.prefixe_du_projet
+# Le morceau de regex qui précède un numéro : un préfixe de projet facultatif.
+PRE = r"(?:[A-Z]{2,4}-)?"
+
+
+def numero(texte):
+    """Le numéro (« 815 ») d'une référence nue ou préfixée (`#815`, `id:RM-815`), le texte tel quel sinon (« - », vide)."""
+    ref = ref_tache(texte)
+    return ref[1] if ref else texte
+
+
+def normaliser_champs(cles):
+    """Les champs `id`, `parent` et `après` d'une ligne lue, ramenés à des numéros (`RM-12,13` → `12,13`)."""
+    for k in ("id", "parent", "après"):
+        if cles.get(k):
+            cles[k] = ",".join(numero(x.strip()) for x in cles[k].split(","))
+    return cles

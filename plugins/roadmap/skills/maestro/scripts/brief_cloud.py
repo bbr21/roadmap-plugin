@@ -57,6 +57,7 @@ import re
 import sys
 
 import lots_paralleles
+import numeros
 import prendre_cloud
 import reco_cloud
 import suivi_cloud
@@ -69,7 +70,7 @@ ENTETE_REGLAGES = "Tes réglages de session (lus au Mac au lancement"
 FIN_ENTETE_REGLAGES = ") : "
 CONSIGNE_REGLAGES = ". Leur consigne en cloud : `docs/session-cloud.md`, « La méthode et les réglages »."
 
-PREUVE = re.compile(r"^Prouver la fidélité de #(\d+)\b")
+PREUVE = re.compile(r"^Prouver la fidélité de (?:#|[A-Z]{2,4}-)(\d+)\b")
 REGLE_RENDU = (
     "Un rendu codé d'après une maquette : ta ligne se clôt à sa publication et sa preuve de fidélité part en tâche "
     "à part, « Prouver la fidélité de #N » (#455), qui ne retient ni ta tâche ni aucune autre (docs/session-cloud.md, "
@@ -224,6 +225,11 @@ REGLE_TITRE_PR = (
     "Titre ta PR « #%(id)s · %(nom)s » (#639) : « # », le numéro de ta tâche, puis son nom ; "
     "jamais « N · … » ni « … (id:N) »."
 )
+# #813 : avec un préfixe de projet, la tâche se nomme « RM-813 » partout, jamais « #813 ».
+REGLE_TITRE_PR_PREFIXE = (
+    "Titre ta PR « %(id)s · %(nom)s » (#639, #813) : le numéro de ta tâche avec son préfixe, puis son nom ; "
+    "jamais « #N · … », « N · … » ni « … (id:N) »."
+)
 NOM_DE_LIGNE = re.compile(r"\|\s*nom:([^|`]+?)\s*(?=\||`)")
 
 
@@ -233,7 +239,9 @@ def nom_de_ligne(brut, libelle):
     return m.group(1) if m else libelle.rstrip(".")
 
 
-def regle_titre_pr(ident, nom):
+def regle_titre_pr(ident, nom, prefixe=None):
+    if prefixe:
+        return REGLE_TITRE_PR_PREFIXE % {"id": numeros.etiquette(ident, prefixe), "nom": nom}
     return REGLE_TITRE_PR % {"id": ident, "nom": nom}
 
 
@@ -295,7 +303,9 @@ REGLE_BLOC_DE_FIN = (
 )
 
 
-def regle_bloc_de_fin(ident):
+def regle_bloc_de_fin(ident, prefixe=None):
+    if prefixe:
+        return REGLE_BLOC_DE_FIN.replace("`#%s", "`%s") % numeros.etiquette(ident, prefixe)
     return REGLE_BLOC_DE_FIN % ident
 
 
@@ -331,7 +341,10 @@ REGLE_CLOTURE = (
 )
 
 
-def regle_cloture(ident):
+def regle_cloture(ident, prefixe=None):
+    if prefixe:
+        n = numeros.etiquette(ident, prefixe)
+        return REGLE_CLOTURE.replace("« #%s", "« %s") % (n, n)
     return REGLE_CLOTURE % (ident, ident)
 
 
@@ -573,6 +586,9 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
         entree["lot"] = infos_lot
     if c.get("spec"):
         entree["spec"] = c["spec"]
+    prefixe = numeros.prefixe_du_projet(depot)
+    if prefixe:
+        entree["prefixe"] = prefixe
     repo = suivi_cloud.depot_github(depot)
     if repo:
         entree["depot"] = repo
@@ -602,7 +618,7 @@ def _infos_lot(depot, ident, lettre, branche_task, libelle):
     return {
         "lettre": lettre, "nom": trouve["nom"], "fini": trouve["fini_quand"] or "", "apres": trouve["apres"] or [],
         "branche": branche,
-        "consigne": lots_paralleles.consigne_lot(ident, task["nom_task"], trouve, branche),
+        "consigne": lots_paralleles.consigne_lot(ident, task["nom_task"], trouve, branche, numeros.prefixe_du_projet(depot)),
     }
 
 
@@ -617,11 +633,13 @@ def texte_brief(e):
     """Le brief d'une session cloud d'après son entrée (`entree_brief`), mot pour mot celui de `cloudBriefText`."""
     ident, branche, spec, repo = e["id"], e["branch"], e.get("spec"), e.get("depot")
     lot = e.get("lot")
+    pre = e.get("prefixe")
+    et = numeros.etiquette(ident, pre)  # « #813 » sans préfixe de projet, « RM-813 » avec (#813)
     if lot:
-        sortie = ["Mission : %s — lot %s · %s (tâche #%s de %s)." % (e["label"].rstrip("."), lot["lettre"], lot["nom"],
-                                                                      ident, e["project"])]
+        sortie = ["Mission : %s — lot %s · %s (tâche %s de %s)." % (e["label"].rstrip("."), lot["lettre"], lot["nom"],
+                                                                     et, e["project"])]
     else:
-        sortie = ["Mission : %s (tâche #%s de %s)." % (e["label"].rstrip("."), ident, e["project"])]
+        sortie = ["Mission : %s (tâche %s de %s)." % (e["label"].rstrip("."), et, e["project"])]
     if e["files"]:
         sortie.append("Fichiers : " + ", ".join(e["files"]))
     # #444 : une roadmap hors du dépôt de code (`depot` de roadmap.json) : les tests sont ceux du dépôt, et la
@@ -645,17 +663,17 @@ def texte_brief(e):
     if preuve:
         # #455 : la preuve de fidélité d'une tâche close à sa publication ; rien d'autre ne l'attend.
         rendu = preuve.group(1)
-        chantier = e.get("proofSpec") or "docs/plans/<type>-<slug>/ (le spec: de #%s)" % rendu
+        chantier = e.get("proofSpec") or "docs/plans/<type>-<slug>/ (le spec: de %s)" % numeros.etiquette(rendu, pre)
         livre = (
-            "la capture collée dans ta session est posée à côté de la maquette validée de #%s par fidelite.py, "
+            "la capture collée dans ta session est posée à côté de la maquette validée de %s par fidelite.py, "
             "`fidelite.py verifier %s` est vert (chaque écart corrigé ou confié à sa tâche de correctif, "
             "`data-ecart=\"tache\"` et son numéro, la tâche proposée sous « Hors de ma tâche : »), la page et sa "
-            "capture committées, %s" % (rendu, chantier, tests)
+            "capture committées, %s" % (numeros.etiquette(rendu, pre), chantier, tests)
         )
     elif lot:
-        livre = "le lot %s de la ligne #%s est livré, %s" % (lot["lettre"], ident, tests)
+        livre = "le lot %s de la ligne %s est livré, %s" % (lot["lettre"], et, tests)
     else:
-        livre = "ce que dit la ligne #%s est livré, %s" % (ident, tests)
+        livre = "ce que dit la ligne %s est livré, %s" % (et, tests)
     l = e["launch"]
     nom = NOMS_COURTS[l["model"]]
     sortie += [
@@ -673,7 +691,7 @@ def texte_brief(e):
         "Travaille sur la branche de ton lot, `%s`, partie de `origin/main`." % branche if lot
         else "Travaille sur la branche `%s`, partie de `origin/main`." % branche,
         (REGLE_DEPART_LOT if lot else REGLE_DEPART) % {"branche": branche},
-        regle_titre_pr(ident, nom_de_ligne(e["line"], e["label"]) + (" · lot %s" % lot["lettre"] if lot else "")),
+        regle_titre_pr(ident, nom_de_ligne(e["line"], e["label"]) + (" · lot %s" % lot["lettre"] if lot else ""), pre),
         "",
         "Tes règles : lis `docs/session-cloud.md` à la racine du dépôt avant tout geste ; elles remplacent les "
         "règles du Mac de CLAUDE.md.",
@@ -709,10 +727,10 @@ def texte_brief(e):
         REGLE_POUR_PERSONNE,
         "",
         # #496, #559 : le bloc de fin que la personne colle dans Maestro.
-        regle_bloc_de_fin(ident),
+        regle_bloc_de_fin(ident, pre),
         "",
         # #709 : l'événement de fusion n'est pas la fin de la tâche.
-        regle_cloture(ident),
+        regle_cloture(ident, pre),
         "",
         # #693 : écrire à Maestro par message direct.
         regle_maestro(e["project"]),
@@ -720,10 +738,10 @@ def texte_brief(e):
     ]
     if preuve:
         sortie.append(
-            "Ta tâche est une preuve de fidélité (#455) : #%s est close et publiée, rien d'autre ne t'attend. "
+            "Ta tâche est une preuve de fidélité (#455) : %s est close et publiée, rien d'autre ne t'attend. "
             "Le chantier : `%s`. Si la capture n'est pas encore dans ta session, écris la consigne de capture au "
             "gabarit (docs/session-cloud.md, « Une preuve de fidélité à part ») et attends-la ; un écart trouvé "
-            "ouvre sa tâche de correctif, il ne rouvre pas #%s." % (rendu, chantier, rendu)
+            "ouvre sa tâche de correctif, il ne rouvre pas %s." % (numeros.etiquette(rendu, pre), chantier, numeros.etiquette(rendu, pre))
         )
     else:
         sortie.append(REGLE_RENDU)
@@ -742,7 +760,7 @@ def main(argv=None):
     p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
     a = p.parse_args(argv)
     try:
-        ident = int(a.id)
+        ident = int(numeros.numero(a.id.lstrip("#")))
     except ValueError:
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2

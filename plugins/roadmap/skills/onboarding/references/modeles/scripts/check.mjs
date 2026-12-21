@@ -142,7 +142,29 @@ function declaredKeys() {
   }
 }
 
+// #813 : le préfixe de numéro que déclare .claude/roadmap.json (`prefixe`, 2 à 4 majuscules) ; une ligne neuve porte
+// id:RM-815, une ancienne id:815, et au-dedans la clé d'une task reste son numéro.
+function declaredPrefix() {
+  const file = '.claude/roadmap.json';
+  if (!existsSync(join(root, file))) return { prefix: null };
+  try {
+    const p = JSON.parse(read(file)).prefixe;
+    if (p === undefined) return { prefix: null };
+    return typeof p === 'string' && /^[A-Z]{2,4}$/.test(p) ? { prefix: p } : { prefix: null, bad: p };
+  } catch {
+    return { prefix: null };
+  }
+}
+// Le numéro d'une référence nue ou préfixée (815, #815, RM-815, #RM-815) ; foreign : le préfixe d'un autre projet.
+function taskRef(text) {
+  const m = /^#?(?:([A-Z]{2,4})-)?([1-9]\d*)$/.exec(text.trim());
+  return m ? { prefix: m[1] ?? null, num: m[2] } : null;
+}
+
 check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
+  const { prefix: PREFIX, bad: badPrefix } = declaredPrefix();
+  if (badPrefix !== undefined) err('.claude/roadmap.json', `prefixe:${JSON.stringify(badPrefix)} : 2 à 4 lettres majuscules attendues (RM)`);
+  const foreign = (ref) => ref.prefix !== null && ref.prefix !== PREFIX;
   const locks = knownLocks();
   const axes = knownAxes();
   if (!axes.size) err(OPEN, 'liste des axes introuvable (puce « - **axe** »)');
@@ -152,7 +174,8 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
   // id: unique sur les deux fichiers, gardé quand la ligne descend dans ROADMAP-fait.
   const ids = new Map();
   const nextId = 1 + Math.max(0, ...[OPEN, DONE]
-    .flatMap((f) => [...read(f).matchAll(/[[|]\s*id:(\d+)\s*[|\]]/g)].map((m) => Number(m[1]))));
+    .flatMap((f) => [...read(f).matchAll(/[[|]\s*id:(?:[A-Z]{2,4}-)?(\d+)\s*[|\]]/g)].map((m) => Number(m[1]))));
+  const nextRef = PREFIX ? `${PREFIX}-${nextId}` : String(nextId);
   // Les lignes ouvertes, pour comparer une sous-tâche à sa mère (#190).
   const open = [];
   // #308 : une roadmap dont la grammaire en tête (son exemple en bloc de code, ou sa prose) dit prio:oui est
@@ -225,11 +248,21 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         if (key === 'lots') { const m = /^(\d+)\/(\d+)$/.exec(value.trim()); if (!m || Number(m[2]) < 1 || Number(m[1]) > Number(m[2])) err(at, `lots:${value.trim()} : <faits>/<total> attendu, faits au plus total (#774)`); }
         if (key === 'skill' && !/^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$/.test(value.trim())) err(at, `skill:${value} : nom de skill attendu (nom ou plugin:nom)`);
         // parent: le numéro de la tâche mère (#12 compris), ou - ; après: un libellé, ou des numéros séparés par des virgules, ou -.
-        if (key === 'parent' && !/^(#?[1-9]\d*|-)$/.test(value.trim())) err(at, `parent:${value} : numéro de task, ou -, attendu`);
+        if (key === 'parent') {
+          const ref = taskRef(value);
+          if (value.trim() !== '-' && !ref) err(at, `parent:${value} : numéro de task, ou -, attendu`);
+          else if (ref && foreign(ref)) err(at, `parent:${value.trim()} : un autre projet que ${PREFIX ?? 'le projet (sans préfixe déclaré)'} : un lien ne va jamais d'un projet à l'autre`);
+        }
         // - ne dit « aucun » que pour parent: et après: ; un responsable est un nom.
         if (key === 'resp' && value.trim() === '-') err(at, 'resp:- : un nom attendu (- ne vaut que pour parent: et après:)');
-        if (key === 'après' && value.includes(',') && !/^\s*#?[1-9]\d*(\s*,\s*#?[1-9]\d*)*\s*$/.test(value)) {
+        if (key === 'après' && value.includes(',') && !/^\s*#?(?:[A-Z]{2,4}-)?[1-9]\d*(\s*,\s*#?(?:[A-Z]{2,4}-)?[1-9]\d*)*\s*$/.test(value)) {
           err(at, `après:${value} : numéros séparés par des virgules, ou -, attendus`);
+        }
+        if (key === 'après') {
+          for (const v of value.split(',')) {
+            const ref = taskRef(v);
+            if (ref && foreign(ref)) err(at, `après:${v.trim()} : un autre projet que ${PREFIX ?? 'le projet (sans préfixe déclaré)'} : un lien ne va jamais d'un projet à l'autre`);
+          }
         }
         if (key === 'feedback' && !/^\d+(,\d+)*$/.test(value.trim())) err(at, `feedback:${value} : numéros séparés par des virgules attendus`);
         // nom: le nom court choisi à la main (#235), 40 caractères au plus, ou - (aucun).
@@ -245,9 +278,11 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         // livré: les versions publiées de la tâche, <version>@<AAAA-MM-JJ>[#<PR>] ou une date seule <AAAA-MM-JJ> (mission de projet, #509), séparées par des virgules (#480).
         if (key === 'livré' && !value.split(',').every((v) => /^(\d+\.\d+\.\d+@\d{4}-\d{2}-\d{2}(#\d+)?|\d{4}-\d{2}-\d{2})$/.test(v.trim()))) err(at, `livré:${value.trim()} : <version>@<AAAA-MM-JJ>[#<PR>] ou <AAAA-MM-JJ>, séparés par des virgules attendus`);
         if (key === 'id') {
-          if (!/^[1-9]\d*$/.test(value)) err(at, `id:${value} : nombre entier attendu`);
-          else if (ids.has(value)) err(at, `id:${value} déjà porté par ${ids.get(value)} : une ligne neuve prend id:${nextId}`);
-          else ids.set(value, at);
+          const ref = taskRef(value);
+          if (!ref || value.trim().startsWith('#')) err(at, `id:${value} : nombre entier attendu (ou ${PREFIX ?? 'RM'}-815 avec le préfixe du projet)`);
+          else if (foreign(ref)) err(at, `id:${value} : préfixe ${ref.prefix} différent de celui du projet (${PREFIX ?? 'aucun déclaré'})`);
+          else if (ids.has(ref.num)) err(at, `id:${value} déjà porté par ${ids.get(ref.num)} : une ligne neuve prend id:${nextRef}`);
+          else ids.set(ref.num, at);
         }
         if (key === 'verrou') {
           for (const lock of value.split(',').map((v) => v.trim())) {
@@ -270,12 +305,12 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         open.push({
           at,
           axis: fields[0],
-          id: found.get('id'),
-          parent: (found.get('parent') ?? '').replace(/^#/, ''),
-          after: (found.get('après') ?? '').split(',').map((v) => v.trim().replace(/^#/, '')).filter((v) => /^[1-9]\d*$/.test(v)),
+          id: found.has('id') ? taskRef(found.get('id'))?.num : undefined,
+          parent: (() => { const v = found.get('parent') ?? ''; return taskRef(v)?.num ?? v.replace(/^#/, ''); })(),
+          after: (found.get('après') ?? '').split(',').map((v) => taskRef(v)).filter((r) => r && !foreign(r)).map((r) => r.num),
         });
       }
-      if (!found.has('id')) err(at, `champ id: absent : une ligne neuve prend id:${nextId}, juste après l'axe`);
+      if (!found.has('id')) err(at, `champ id: absent : une ligne neuve prend id:${nextRef}, juste après l'axe`);
       if (inDone && !found.has('fait')) err(at, 'champ fait:AAAA-MM-JJ absent');
       if (!inDone && found.has('fait')) err(at, 'champ fait: dans ROADMAP.md : la ligne part dans ROADMAP-fait');
       if (!inDone && found.has('annulée')) err(at, 'champ annulée: dans ROADMAP.md : la ligne part dans ROADMAP-fait');
@@ -296,7 +331,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
   // Les règles de structure que la skill tasks refuse à l'écriture (#125), refusées aussi à la main (#289) :
   // deux niveaux au plus, après: entre deux sœurs ou deux tâches sans parent, un parent ouvert.
   // Seules les lignes ouvertes se contrôlent : une ligne close garde son histoire.
-  const doneIds = new Set([...read(DONE).matchAll(/[[|]\s*id:(\d+)\s*[|\]]/g)].map((m) => m[1]));
+  const doneIds = new Set([...read(DONE).matchAll(/[[|]\s*id:(?:[A-Z]{2,4}-)?(\d+)\s*[|\]]/g)].map((m) => m[1]));
   const parentOf = (row) => (row.parent === '-' ? '' : row.parent);
   for (const row of open) {
     const p = parentOf(row);
@@ -323,7 +358,7 @@ check('Résumé de chaque task ouverte', (err) => {
   if (!existsSync(join(root, `${RM}fiches`))) return;
   for (const { line, n } of proseLines(read(OPEN))) {
     if (!/^\s*- \[ \] /.test(line)) continue;
-    const id = line.match(/[[|]\s*id:(\d+)\s*[|\]]/)?.[1];
+    const id = line.match(/[[|]\s*id:(?:[A-Z]{2,4}-)?(\d+)\s*[|\]]/)?.[1];
     if (!id) continue;
     const file = `${RM}fiches/${id}.md`;
     const text = existsSync(join(root, file)) ? read(file) : '';

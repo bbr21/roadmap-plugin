@@ -32,6 +32,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "scripts"))
 import tasks  # noqa: E402
+import numeros  # noqa: E402
 
 EXTENSIONS = ("py", "ts", "tsx", "md", "json", "mjs", "sh", "js", "css", "csv", "yml", "yaml", "swift", "html")
 FICHIER_RE = re.compile(r"/|\.(?:%s)$" % "|".join(EXTENSIONS))
@@ -69,7 +70,7 @@ def ordre(dossier, mere):
     """Le résultat décrit plus haut, ou None quand la mère est introuvable ; ValueError sans fille ouverte."""
     ctx = tasks.contexte(dossier)
     par_id = {t["id"]: t for t in ctx["taches"]}
-    m = par_id.get(str(mere).lstrip("#"))
+    m = par_id.get(numeros.numero(str(mere).lstrip("#")))
     if m is None:
         return None
     filles = [par_id[i] for i in m["enfants"] if i in par_id]
@@ -108,7 +109,7 @@ def ordre(dossier, mere):
                             "attend": sorted(attend[f], key=_numero)})
         if membres:
             vagues.append(membres)
-    return {
+    sortie = {
         "mere": {"id": m["id"], "nom": _nom(m)},
         "vagues": vagues,
         "apres_a_poser": [{"id": f, "apres": sorted(v["apres"], key=_numero), "fichiers": sorted(v["fichiers"])}
@@ -117,6 +118,9 @@ def ordre(dossier, mere):
                        for f in sorted(session, key=_numero)],
         "boucle": boucle,
     }
+    if ctx.get("prefixe"):
+        sortie["prefixe"] = ctx["prefixe"]  # #813 : le texte nomme les tasks par RM-N
+    return sortie
 
 
 def _placer(f, prereq, vague, parmi, fichiers, session, a_poser):
@@ -137,26 +141,31 @@ def _placer(f, prereq, vague, parmi, fichiers, session, a_poser):
 
 
 def texte(r):
+    pre = r.get("prefixe")
+
+    def e(n):
+        return numeros.etiquette(n, pre)
     lignes = []
     for n, membres in enumerate(r["vagues"], 1):
         morceaux = []
         for f in membres:
-            s = "#" + f["id"]
+            s = e(f["id"])
             dits = []
             if f["apres"]:
-                dits.append("après " + ", ".join("#" + a for a in f["apres"]))
+                dits.append("après " + ", ".join(e(a) for a in f["apres"]))
             if f["attend"]:
-                dits.append("attend " + ", ".join("#" + a for a in f["attend"]))
+                dits.append("attend " + ", ".join(e(a) for a in f["attend"]))
             morceaux.append(s + (" (%s)" % " ; ".join(dits) if dits else ""))
         tete = "Vague %d%s" % (n, " (en parallèle)" if len(membres) > 1 and n == 1 else "")
         lignes.append("%s : %s" % (tete, ", ".join(morceaux)))
     for p in r["apres_a_poser"]:
-        lignes.append("À poser : %s sur #%s (fichier commun : %s)" % (
-            ", ".join("après:#" + a for a in p["apres"]), p["id"], ", ".join(p["fichiers"])))
+        lignes.append("À poser : %s sur %s (fichier commun : %s)" % (
+            ", ".join("après:" + (numeros.valeur_id(a, pre) if pre else "#" + a) for a in p["apres"]), e(p["id"]),
+            ", ".join(p["fichiers"])))
     if r["en_session"]:
-        lignes.append("En session : " + ", ".join("#" + e["id"] for e in r["en_session"]))
+        lignes.append("En session : " + ", ".join(e(x["id"]) for x in r["en_session"]))
     if r["boucle"]:
-        lignes.append("Boucle d'après: : " + ", ".join("#" + b for b in r["boucle"]))
+        lignes.append("Boucle d'après: : " + ", ".join(e(b) for b in r["boucle"]))
     return "\n".join(lignes)
 
 
@@ -175,7 +184,7 @@ def main(argv=None):
         print(str(e), file=sys.stderr)
         return 2
     if r is None:
-        print("thème #%s introuvable dans les tâches ouvertes" % a.mere.lstrip("#"), file=sys.stderr)
+        print("thème #%s introuvable dans les tâches ouvertes" % numeros.numero(a.mere.lstrip("#")), file=sys.stderr)
         return 1
     print(json.dumps(r, ensure_ascii=False, indent=2) if a.json else texte(r))
     return 0

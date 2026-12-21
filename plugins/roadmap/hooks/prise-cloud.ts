@@ -90,7 +90,7 @@ export function lineVerdict(text: string, id: string, branch: string): 'take' | 
     const cut = raw.lastIndexOf('`[')
     if (cut < 0 || !/^- \[[ xX]\] /.test(raw)) continue
     const fields = raw.slice(cut + 2, raw.endsWith(']`') ? -2 : undefined).split('|').map(f => f.trim())
-    if (!fields.includes(`id:${id}`)) continue
+    if (!fields.some(f => new RegExp(`^id:(?:[A-Z]{2,4}-)?${id}$`).test(f))) continue
     if (!raw.startsWith('- [ ] ')) return 'gone'
     const held = fields.find(f => f.startsWith('branche:'))
     if (!held) return 'take'
