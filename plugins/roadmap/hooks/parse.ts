@@ -12665,7 +12665,11 @@ export function sweepNote(r: { local: readonly string[]; remote: readonly string
 
 // #327 : les modèles des sessions lancées. « Modèle qui cadre » (launchModel) pour la session de cadrage,
 // « Modèle qui code » (codeModel) pour celle qui code, jamais plus cher que le premier.
-export const MODEL_IDS: Readonly<Record<'opus' | 'sonnet', string>> = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' }
+/** La version de chaque famille, écrite ici seulement côté panneau : jumelle de VERSIONS de skills/maestro/scripts/modeles.py. */
+export const MODEL_VERSIONS: Readonly<Record<'opus' | 'sonnet', string>> = { opus: '5.6', sonnet: '5.6' }
+const modelId = (family: 'opus' | 'sonnet') => `claude-${family}-${MODEL_VERSIONS[family].replace('.', '-')}`
+export const MODEL_IDS: Readonly<Record<'opus' | 'sonnet', string>> = { opus: modelId('opus'), sonnet: modelId('sonnet') }
+export const MODEL_NAMES: Readonly<Record<'opus' | 'sonnet', string>> = { opus: `Opus ${MODEL_VERSIONS.opus}`, sonnet: `Sonnet ${MODEL_VERSIONS.sonnet}` }
 
 export function launchModelOf(option: unknown): 'opus' | 'sonnet' | 'hérite' {
   return option === 'sonnet' || option === 'hérite' ? option : 'opus'
@@ -12715,7 +12719,6 @@ export function chargeLaunch(charge: TaskCharge, launch: 'opus' | 'sonnet' | 'h�
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) }
 }
 
-export const MODEL_NAMES: Readonly<Record<'opus' | 'sonnet', string>> = { opus: 'Opus 5.5', sonnet: 'Sonnet 5.5' }
 const CHARGE_NAMES: Readonly<Record<TaskCharge, string>> = { retouche: 'une retouche', normale: 'une tâche normale', lourde: 'une tâche lourde' }
 /** Mêmes textes que OPTIONS_SUITE et CONSIGNE_327 de brief_cloud.py. */
 export const CLOUD_OPTIONS_TAIL = ', portés par la carte (#575) : rien à choisir dans Options.'

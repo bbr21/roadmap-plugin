@@ -39,8 +39,11 @@ import re
 import sys
 import uuid
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import modeles  # noqa: E402
+
 ENVIRONNEMENT = "env_011111111111111111111117"  # l'environnement cloud par défaut du compte (« Default »)
-MODELE = "claude-sonnet-5-5"
+MODELE = modeles.IDS["sonnet"]
 FIN_CONSIGNE = ("\n\nCe run n'est pas surveillé : ne pose aucune question. Ta dernière ligne, seule, est exactement "
                 "« Fait : … » (ce qui est fait, en une phrase) ou « Échec : … » (pourquoi, et ce qui n'a pas été "
                 "écrit).")

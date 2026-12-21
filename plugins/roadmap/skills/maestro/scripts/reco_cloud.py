@@ -34,8 +34,8 @@ vient alors de `mission_cloud.py carte`, la ligne se prend en `qui` « mission �
 
 #490 : la reco rend aussi la charge de la tâche, lue sur son libellé (`charge`) : « retouche » (un gras, une croix,
 un libellé, une couleur), « lourde » (architecture, refonte, migration, contrat ; elle l'emporte), sinon « normale ».
-Le modèle et l'effort en découlent (`modele`, MODELES) : Sonnet 5.5 en high pour une retouche, Opus 5.5 en medium
-pour une normale, en high pour une lourde. La carte les porte (`model`, `effort`, `charge`, et `options`, les mots à
+Le modèle et l'effort en découlent (`modele`, MODELES ; la version : modeles.py) : Sonnet en high pour une retouche,
+Opus en medium pour une normale, en high pour une lourde. La carte les porte (`model`, `effort`, `charge`, et `options`, les mots à
 choisir dans les Options d'une carte cloud, que `start_session` ne règle pas). Les mots sont ceux de
 TASK_CHARGE_MARKERS de hooks/parse.ts, les modèles ceux de CHARGE_MODELS.
 
@@ -63,6 +63,7 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "onboarding", "scripts"))
 import onboarding  # noqa: E402
 
+import modeles
 import numeros
 import prendre_cloud
 import suivi_cloud
@@ -92,11 +93,11 @@ CHARGES = [
 ]
 # Le modèle et l'effort de chaque charge (CHARGE_MODELS du panneau, avec les réglages par défaut).
 MODELES = {
-    "retouche": ("claude-sonnet-5-5", "high"),
-    "normale": ("claude-opus-5-5", "medium"),
-    "lourde": ("claude-opus-5-5", "high"),
+    "retouche": (modeles.IDS["sonnet"], "high"),
+    "normale": (modeles.IDS["opus"], "medium"),
+    "lourde": (modeles.IDS["opus"], "high"),
 }
-NOMS_MODELES = {"claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5"}
+NOMS_MODELES = {ident: modeles.NOMS[famille] for famille, ident in modeles.IDS.items()}
 CACHE = "roadmap-reco.json"
 # #614 : le même texte que NO_REPO_WHY du panneau (hooks/depart.ts).
 SANS_DEPOT = "aucun dépôt joignable (ni depot dans .claude/roadmap.json, ni remote GitHub) : le cloud ne peut pas prendre la tâche"
@@ -130,7 +131,7 @@ def modele(charge_):
 
 
 def options(charge_):
-    """Les mots des Options d'une carte cloud (#490) : « Model Sonnet 5.5, Effort high »."""
+    """Les mots des Options d'une carte cloud (#490) : « Model <nom du modèle>, Effort high »."""
     m, e = modele(charge_)
     return "Model %s, Effort %s" % (NOMS_MODELES[m], e)
 

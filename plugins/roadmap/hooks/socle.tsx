@@ -123,6 +123,7 @@ import {
   crossProjectSends,
   directoryRoot,
   parseBoxItem,
+  keptTitles,
   parseEntry,
   parseMaestroEntry,
   projectKey,
@@ -3212,6 +3213,41 @@ async function loadTitles($: EngineInterface, fresh = false): Promise<Record<str
 }
 
 let summarizing = false
+/** L'heure du dernier tri des titres de cette session (RM-819) : un par jour au plus. */
+let titlesPrunedAt: number | undefined
+
+/**
+ * Les tasks de chaque projet de l'annuaire (RM-819), `undefined` pour un projet illisible. Pas `readDirectory`, qui
+ * ignore un `projet.json` illisible ; ni `files`, qui pose le préfixe du projet. Cloud ou annuaire vide : illisible.
+ */
+async function directoryRoadmaps($: EngineInterface): Promise<(Task[] | undefined)[]> {
+  const root = (await inCloud($)) ? undefined : await directoryDir($)
+  if (!root) return [undefined]
+  const dirs = (await $.fs.list(root)).filter(d => d.kind === 'dir' && !d.name.startsWith('.'))
+  if (dirs.length === 0) return [undefined]
+  return Promise.all(
+    dirs.map(async d => {
+      const entry = parseEntry(await readOr($, `${root}/${d.name}/projet.json`))
+      if (!entry) return undefined
+      const [open, done] = await Promise.all(['ROADMAP.md', 'ROADMAP-fait.md'].map(file => load($, `${entry.roadmap}/${file}`, file)))
+      return Array.isArray(open) && Array.isArray(done) ? [...open, ...done] : undefined
+    }),
+  )
+}
+
+/** Retire de `titles` ceux qu'aucune task ne porte plus (RM-819), sauf ceux de ce passage ; en panne, tout reste. */
+async function pruneTitles($: EngineInterface, titles: Record<string, ShortTitle>, found: Record<string, ShortTitle>, own: Task[] | undefined): Promise<void> {
+  try {
+    const now = await clockOrDate($)
+    if (titlesPrunedAt !== undefined && now - titlesPrunedAt < 86_400_000) return
+    titlesPrunedAt = now
+    const kept = keptTitles(titles, [own, ...(await directoryRoadmaps($))])
+    if (!kept) return
+    for (const id of Object.keys(titles)) if (!kept[id] && !found[id]) delete titles[id]
+  } catch {
+    // annuaire ou horloge en panne : on garde tout
+  }
+}
 
 /** Demande au modèle un titre court et un sujet pour chaque libellé jamais vu, puis les garde. */
 export async function summarize($: EngineInterface, source: Source): Promise<void> {
@@ -3250,6 +3286,7 @@ export async function summarize($: EngineInterface, source: Source): Promise<voi
       const found = parseTitles(reply.text, source.subjects)
       if (Object.keys(found).length === 0) continue
       Object.assign(titles, found)
+      await pruneTitles($, titles, found, Array.isArray(openTasks) && Array.isArray(doneTasks) ? [...openTasks, ...doneTasks] : undefined)
       await storeSet($, STORE_KEY, titles)
       titlesMemo = { ...titles }
       await update($, titlesVersionAtom, v => v + 1)

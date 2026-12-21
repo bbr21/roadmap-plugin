@@ -57,6 +57,22 @@ export function parseEntry(text: string | undefined): ProjectEntry | undefined {
   return { nom, dossier: o.dossier, roadmap: o.roadmap, sujets }
 }
 
+/**
+ * Les titres courts encore portés par une task, ouverte ou close (RM-819) ; `roadmaps` a, par projet, ses tasks ou
+ * `undefined` s'il est illisible. `undefined` : rien à retirer, aussi dès qu'un projet est illisible ou sans task.
+ */
+export function keptTitles<T>(titles: Readonly<Record<string, T>>, roadmaps: readonly (readonly { label: string }[] | undefined)[]): Record<string, T> | undefined {
+  if (roadmaps.length === 0) return undefined
+  const live = new Set<string>()
+  for (const tasks of roadmaps) {
+    if (!tasks || tasks.length === 0) return undefined
+    for (const t of tasks) live.add(hashLabel(t.label))
+  }
+  const all = Object.entries(titles)
+  const kept = all.filter(([id]) => live.has(id))
+  return kept.length === all.length ? undefined : Object.fromEntries(kept)
+}
+
 export function sameEntry(a: ProjectEntry | undefined, b: ProjectEntry): boolean {
   return a !== undefined && a.nom === b.nom && a.dossier === b.dossier && a.roadmap === b.roadmap && a.sujets.length === b.sujets.length && a.sujets.every((s, i) => s === b.sujets[i])
 }

@@ -29,9 +29,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import modeles  # noqa: E402
 import reco_cloud  # noqa: E402
 
-MODEL = "claude-sonnet-5-5"
+MODEL = modeles.IDS["sonnet"]
 EFFORT = "high"
 
 

@@ -208,9 +208,11 @@ to it.
 
   | Charge | The task | Model, effort |
   |---|---|---|
-  | `retouche` | a bold, a cross, a label, a colour, an icon, a margin, a style, a rename, a typo | « Modèle qui code » (Sonnet 5.5), high |
-  | `normale` | everything else: a feature, a behaviour fix, a hook, a failing test | « Modèle qui cadre » (Opus 5.5), medium |
-  | `lourde` | architecture, refonte, migration, a contract, security (it wins over `retouche`); for the model, also a decision to weigh, a strategy, a document to build, several connectors (MCP, accounts, sources) to cross | « Modèle qui cadre » (Opus 5.5), high |
+  | `retouche` | a bold, a cross, a label, a colour, an icon, a margin, a style, a rename, a typo | « Modèle qui code » (Sonnet), high |
+  | `normale` | everything else: a feature, a behaviour fix, a hook, a failing test | « Modèle qui cadre » (Opus), medium |
+  | `lourde` | architecture, refonte, migration, a contract, security (it wins over `retouche`); for the model, also a decision to weigh, a strategy, a document to build, several connectors (MCP, accounts, sources) to cross | « Modèle qui cadre » (Opus), high |
+
+  The version of each family is written only in `scripts/modeles.py`, and its twin `MODEL_VERSIONS` of `hooks/parse.ts`.
 
   A Mac card carries `model` and `effort` as `--carte` gives them; if you judge the label misleads (a « retouche »
   that rewrites a hook), take the row that fits and say so in one line. A cloud card carries them too (#575): pass
@@ -1447,7 +1449,7 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
 
 - **Post its card with the first task card, in a code project.** `python3 "<skill folder>/scripts/gardien.py" carte
   <main folder> --maestro <your session id>` prints the card as JSON: `titre` (`Gardien · <project folder>`, the title
-  the panel recognises it by), `model` and `effort` (the « Modèle qui code », Sonnet 5.5, high: it follows a procedure
+  the panel recognises it by), `model` and `effort` (the « Modèle qui code », Sonnet, high: it follows a procedure
   and runs long), `use_worktree` false (it merges and publishes in the main folder) and `prompt`. Post it as it is:
   `start_session`, `own_initiative`, `fresh`. Launching keeps the person's click on Start, once per Maestro. **The
   panel reminds you**: the result of your first task card (`#N · …`) without an open gardien carries the instruction,

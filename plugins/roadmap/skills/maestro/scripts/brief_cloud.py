@@ -57,6 +57,7 @@ import re
 import sys
 
 import lots_paralleles
+import modeles
 import numeros
 import prendre_cloud
 import reco_cloud
@@ -556,9 +557,6 @@ def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, a
     return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso, lot))
 
 
-NOMS_COURTS = {"opus": "Opus 5.5", "sonnet": "Sonnet 5.5"}
-
-
 def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
                  lot=None):
     """Ce que le brief dit de la ligne #ident de DEPOT, lu une fois : l'entrée de `texte_brief`, la même que celle de
@@ -675,7 +673,7 @@ def texte_brief(e):
     else:
         livre = "ce que dit la ligne %s est livré, %s" % (et, tests)
     l = e["launch"]
-    nom = NOMS_COURTS[l["model"]]
+    nom = modeles.NOMS[l["model"]]
     sortie += [
         "Fini quand : %s sur ta branche à jour de origin/main, la branche %s "
         "est poussée et sa PR vers main ouverte, un commentaire y colle ces tests et leur résultat, "
