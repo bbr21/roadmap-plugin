@@ -4975,7 +4975,7 @@ let childNotesPurged = false
  * Les notes `child-status:` et `child-alerted:` d'une session archivée resteraient pour toujours (#90) :
  * une note sans écriture depuis une semaine (`CHILD_NOTE_MAX_MS`, #518) sort, illisible aussi ; des relances
  * sortent quand la plus récente attente relancée a plus d'une semaine. Le même passage retire ce que le store
- * n'a plus à porter (#518) : le journal de la sonde coupée (`surface-log`), et les relevés `timing:` et
+ * n'a plus à porter (#518) : le journal de la sonde coupée (`surface-log`), les relevés `perf` hors banc (#805), et les relevés `timing:` et
  * `changes:` du projet de cette session dont la tâche n'est plus ouverte ni close depuis moins de 14 jours.
  */
 export async function purgeChildNotes($: EngineInterface): Promise<void> {
@@ -4993,6 +4993,10 @@ export async function purgeChildNotes($: EngineInterface): Promise<void> {
       if (!ats.some(fresh)) await storeDelete($, key)
     } else if (key === SURFACE_LOG_KEY) {
       await storeDelete($, key)
+    } else if (key === PERF_KEY) {
+      // `perf` hors banc : laissé par les versions d'avant #805, plus écrit ni lu. Le banc se relit au store : une
+      // session qui n'a pas vu son départ (`session.start`) ne connaît pas `perfBench`.
+      if ((await storeGet($, PERF_BENCH_KEY)) !== true) await storeDelete($, key)
     }
   }
   const source = capture?.source
@@ -12034,8 +12038,6 @@ export function pressDone($: EngineInterface, shown: boolean): void {
 const PERF_KEY = 'perf'
 /** Au banc (`true` au store), les relevés partent après chaque dessin, pour que les budgets lisent le leur (#518). */
 export const PERF_BENCH_KEY = 'perf-banc'
-/** Hors banc, les relevés partent au store au plus une fois par minute (#518) : 8 écritures en 20 s avant. */
-export const PERF_FLUSH_MS = 60_000
 const PERF_ROWS = 40
 /**
  * Les déplacements de la fenêtre et du focus gardés en plus, à part (#111) : chaque cran redemande un
@@ -12296,8 +12298,13 @@ export function notePerf(t0: number, weight: ReturnType<typeof weighTree>, scrol
 
 let perfWritten = 0
 
-/** Les relevés au store, s'il y en a de nouveaux ; sans attendre l'écriture. */
+/**
+ * Les relevés au store, s'il y en a de nouveaux ; sans attendre l'écriture. Au banc seulement (#805) : hors banc,
+ * ils restent en mémoire du module, que rien du panneau ne relit ; une fois par minute, ils faisaient encore 14
+ * des 33 réécritures du store entier (1,45 Mo) mesurées en 120 s le 2026-12-21.
+ */
 export function writePerf($: EngineInterface): void {
+  if (!perfBench) return
   const last = perfRows[perfRows.length - 1]
   if (!last || last.at === perfWritten) return
   perfWritten = last.at

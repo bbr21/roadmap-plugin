@@ -1440,7 +1440,7 @@ guarded.
 `.claude/settings.local.json` (at the root or below) or `managed-settings.json` widens or narrows what Claude sessions
 may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.py`. The panel's wake reads the PR's files
 (`gh pr list --json files`) and says so on its ready line and on its reminders, with `gh pr merge N --merge`:
-« à fusionner par <person>, ni par toi ni par le gardien ». Tell the person once, with that command ready to copy, and do not ask again; then close the line once they have merged. Case of origin: bbr21/adbricks#1039,
+« à fusionner par <person>, ni par toi ni par le gardien »; `suivi_cloud.py` says it too (#808): « prête · à <person> : touche les permissions des sessions … ; gh pr merge N --merge », with `permissions: true` in `--json`. Tell the person once, with that command ready to copy, and do not ask again; then close the line once they have merged. Case of origin: bbr21/adbricks#1039,
 2026-12-20, announced ready like the others, refused by the gardien, and found late by the person.
 
 ### Maestro's side

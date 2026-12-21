@@ -154,7 +154,6 @@ import {
   PANE_MAX_KB,
   PANE_TARGET_KB,
   PERF_BENCH_KEY,
-  PERF_FLUSH_MS,
   PRESS,
   START_SESSION_TOOL,
   TICK_MS,
@@ -602,32 +601,20 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     if (await inCloud($)) return next(e)
-    // Les relevés de mesure partent au store une demi-seconde après un dessin, jamais pendant un
-    // clic : l'écriture relit d'abord le store, pour garder les relevés des autres sessions. #518 : ils
-    // restent en mémoire et partent au plus une fois par minute (`PERF_FLUSH_MS`), le store entier se
-    // réécrivant à chaque fois ; au banc (`perf-banc` au store), après chaque dessin, comme avant. Une
-    // seule minuterie à la fois, d'une demi-seconde : aucune minuterie longue ne s'arme (une par dessin
-    // s'armait, PR 112) ; un relevé retenu part avec la relecture suivante (`noteRefresh`, toutes les
-    // 15 s) ou à la fin de la session.
+    // Les relevés de mesure ne partent au store qu'au banc (`perf-banc` au store, #518, #805), une demi-seconde
+    // après chaque dessin : l'écriture relit d'abord le store, pour garder les relevés des autres sessions. Une seule
+    // minuterie à la fois, d'une demi-seconde (une par dessin s'armait, PR 112). Hors banc, ils restent en mémoire :
+    // une fois par minute, ils faisaient encore 14 des 33 réécritures du store entier en 120 s (#805).
     const bench = await storeGet($, PERF_BENCH_KEY).then(v => v === true, () => false)
     setPerfBench(bench)
     let armed = false
-    let lastFlush = Number.NEGATIVE_INFINITY
     setPerfFlush(() => {
-      if (armed) return
+      if (!bench || armed) return
       armed = true
-      void (async () => {
-        const now = bench ? undefined : await $.clock.now().catch(() => undefined)
-        if (now !== undefined && now - lastFlush < PERF_FLUSH_MS) {
-          armed = false
-          return
-        }
-        if (now !== undefined) lastFlush = now
-        $.clock.after(500, () => {
-          armed = false
-          writePerf($)
-        })
-      })()
+      $.clock.after(500, () => {
+        armed = false
+        writePerf($)
+      })
     })
     setPerfFlushNow(() => writePerf($))
     // La version de ce module, avant qu'une synchro de l'app ne réécrive son plugin.json (#138).

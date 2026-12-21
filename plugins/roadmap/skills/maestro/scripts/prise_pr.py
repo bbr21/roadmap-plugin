@@ -16,6 +16,10 @@ Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roa
 Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER (ou arguments invalides) ; 3 prise refusée (PR tenue par l'autre)
 ou étape d'une PR sans prise.
 
+#808 : `fichier_de_permissions` et `touche_permissions`, jumelles de `permissionFile` et `touchesPermissions` de
+`hooks/prise-pr.ts` (#807) : une PR qui touche les permissions des sessions n'est prise ni par Maestro ni par le
+gardien, elle revient à la personne ; `suivi_cloud.py` la dit « à BBR ».
+
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 
@@ -23,6 +27,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -31,6 +36,22 @@ import numeros  # noqa: E402
 FICHIER = "roadmap-prises-pr.json"  # lu par le panneau (PRISES_PR_FILE de hooks/prise-pr.ts)
 FORMAT_DATE = "%Y-%m-%dT%H:%M:%SZ"
 NOMS = {"gardien": "le gardien", "maestro": "Maestro"}
+
+# #808 : la même règle que `permissionFile` de hooks/prise-pr.ts (#807), `.claude/settings.json` ou
+# `.claude/settings.local.json` à la racine comme dans un sous-dossier, et `managed-settings.json`.
+PERMISSIONS = re.compile(r"(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json)\Z")
+
+
+def fichier_de_permissions(chemin):
+    """Le fichier règle-t-il ce que les sessions Claude ont le droit de faire ? Pas une chaîne : non."""
+    return isinstance(chemin, str) and PERMISSIONS.search(chemin) is not None
+
+
+def touche_permissions(pr):
+    """La PR (`gh pr list --json files` : `files: [{path}]`) touche-t-elle un fichier de permissions ? Illisible : non."""
+    fichiers = pr.get("files") if isinstance(pr, dict) else None
+    return isinstance(fichiers, list) and any(
+        isinstance(f, dict) and fichier_de_permissions(f.get("path")) for f in fichiers)
 
 
 def chemin_du(dossier):
