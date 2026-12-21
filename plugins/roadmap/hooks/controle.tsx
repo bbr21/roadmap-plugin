@@ -17,6 +17,7 @@ import {
   withoutQueueEntry,
   queueCardKey,
   STATE_WORDS,
+  taskLabel,
   queuedLine,
   queueRank,
   releasedEntry,
@@ -101,6 +102,8 @@ export type ControlDeps = {
   writeRetired: (next: ControlRetired) => Promise<void>
   /** #629 : lève la prise d'une ligne cloud muette dans la roadmap de ce projet ; rend sa branche, qui reste sur GitHub. Lève avec un mot lisible si l'écriture est refusée. */
   releaseCloud: (root: string, id: string) => Promise<{ branch?: string; note?: string }>
+  /** RM-816 : le préfixe que déclare chacune de ces racines de projet (#813), lu une fois ; absent, `#N`. */
+  prefixes?: (roots: readonly string[]) => Promise<(root: string) => string | undefined>
 }
 
 /** Tout ce que lit le volet en un passage : la liste, la file, les pauses, les marques et ce qui s'en déduit. */
@@ -134,7 +137,10 @@ export async function controlData(deps: ControlDeps): Promise<ControlData> {
   const statuses = new Map(pairs)
   const statusOf = (id: string) => statuses.get(id)
   const projectOf = deps.projectOf(queue)
-  const view = controlView({ rows, queue, pauses, marks, statusOf, createdOf: deps.createdOf, heavyBranches: heavy, maestros, projectOf, closed, cloud, retired })
+  // RM-816 : le préfixe de chaque projet des cartes (sessions, file, cloud), lu avant de les construire.
+  const roots = [...rows.map(r => (r as { cwd?: unknown }).cwd).flatMap(cwd => (typeof cwd === 'string' ? [projectOf(cwd)] : [])), ...queue.map(e => e.project), ...cloud.map(c => c.root)]
+  const prefixFor = deps.prefixes ? await deps.prefixes(roots).catch(() => undefined) : undefined
+  const view = controlView({ rows, queue, pauses, marks, statusOf, createdOf: deps.createdOf, heavyBranches: heavy, maestros, projectOf, closed, cloud, retired, ...(prefixFor ? { prefixFor } : {}) })
   const places = await deps.places(rows, statusOf, pauses)
   return { rows, note, pauses, queue, marks, own, projectOf, view, taken: places.taken, max: places.max }
 }
@@ -182,7 +188,7 @@ async function pauseNow($: EngineInterface, deps: ControlDeps, card: ControlCard
   if (d.pauses[id] !== undefined) return
   const here = await deps.ownIsMaestro().catch(() => false)
   const stopped = await pauseOne($, deps, d, id, here)
-  controlInfo = stopped ? `#${card.id} est arrêtée et passe en pause` : `#${card.id} : arrêt demandé, Maestro l'exécute à son pas`
+  controlInfo = stopped ? `${taskLabel(card.id, card.prefix)} est arrêtée et passe en pause` : `${taskLabel(card.id, card.prefix)} : arrêt demandé, Maestro l'exécute à son pas`
 }
 
 /** Une pause à la main sur une session (#383) : la demande, puis l'arrêt tout de suite quand l'app le permet. Arrêtée : `true`. */
@@ -230,7 +236,7 @@ async function resumeAll($: EngineInterface, deps: ControlDeps): Promise<void> {
 /** « Retirer » (#415) : l'entrée sort de la file, sans confirmation ; sa ligne de roadmap reste ouverte. */
 async function retire(deps: ControlDeps, card: ControlCard): Promise<void> {
   await deps.writeQueue(withoutQueueEntry(await deps.queue(), card.key))
-  controlInfo = `#${card.id} est sortie de la file ; sa ligne reste ouverte, son ▶ la relance`
+  controlInfo = `${taskLabel(card.id, card.prefix)} est sortie de la file ; sa ligne reste ouverte, son ▶ la relance`
 }
 
 /**
@@ -244,8 +250,8 @@ async function retireRunning($: EngineInterface, deps: ControlDeps, card: Contro
   const out = fresh.cloud?.tone === 'quiet' ? await deps.releaseCloud(cardRoot(d, fresh), fresh.id) : undefined
   await deps.writeRetired(withRetired(await deps.retired(), fresh, await $.clock.now()))
   controlInfo = out?.branch
-    ? `#${fresh.id} est retirée : sa ligne est remise à lancer, sa branche ${out.branch} reste sur GitHub, son ▶ la reprend${out.note ? ` · ${out.note}` : ''}`
-    : `#${fresh.id} est retirée d'« En cours » : sa session n'est ni arrêtée ni archivée, sa carte revient dès qu'elle bouge`
+    ? `${taskLabel(fresh.id, fresh.prefix)} est retirée : sa ligne est remise à lancer, sa branche ${out.branch} reste sur GitHub, son ▶ la reprend${out.note ? ` · ${out.note}` : ''}`
+    : `${taskLabel(fresh.id, fresh.prefix)} est retirée d'« En cours » : sa session n'est ni arrêtée ni archivée, sa carte revient dès qu'elle bouge`
 }
 
 /** Annuler la pause : une demande pas encore exécutée s'efface. */
@@ -308,9 +314,9 @@ async function reviveOrphan($: EngineInterface, deps: ControlDeps, d: ControlDat
   const here = await deps.ownIsMaestro().catch(() => false)
   const maestro = here ? await deps.ownId() : d.pauses[sessionId]?.maestro || (await deps.ownId())
   const root = card.orphan?.root ?? ''
-  const entry: GlobalQueued = { id: card.id, title: `#${card.id} · ${card.title}`, at: headAt(globalQueueOrder(d.queue), { at: now } as GlobalQueued, now), kind: 'resume', sessionId, maestro, project: root, match: root ? [root] : [], after: [] } as GlobalQueued
+  const entry: GlobalQueued = { id: card.id, title: `${taskLabel(card.id, card.prefix)} · ${card.title}`, at: headAt(globalQueueOrder(d.queue), { at: now } as GlobalQueued, now), kind: 'resume', sessionId, maestro, project: root, match: root ? [root] : [], after: [] } as GlobalQueued
   await deps.writeQueue([...(await deps.queue()), entry])
-  controlInfo = `#${card.id} reprend à son tour`
+  controlInfo = `${taskLabel(card.id, card.prefix)} reprend à son tour`
 }
 
 /**
@@ -329,7 +335,7 @@ async function moveByOne($: EngineInterface, deps: ControlDeps, key: string, by:
   const at = by < 0 ? queueAtBetween(group[j - 1]?.at, group[j].at, await $.clock.now()) : queueAtBetween(group[j].at, group[j + 1]?.at, await $.clock.now())
   await moveEntry(deps, entry, at)
   const rank = globalQueueOrder(await deps.queue()).findIndex(e => queueCardKey(e) === key) + 1
-  if (rank > 0) controlInfo = `#${entry.id} est maintenant ${queueRank(rank)}`
+  if (rank > 0) controlInfo = `${taskLabel(entry.id, d.view.queued.find(c => c.key === key)?.prefix)} est maintenant ${queueRank(rank)}`
 }
 
 /** La racine du projet d'une carte : celle de son entrée de la file, sinon celle du dossier de sa session (cloud : celle de sa clé). */
@@ -356,7 +362,7 @@ async function showFiche(deps: ControlDeps, d: ControlData, card: ControlCard): 
   const here = own ? `ce panneau ne lit que la roadmap ${ofName(own)}` : 'ce panneau ne lit aucune roadmap'
   const conversation = card.cloud?.session
   const next = card.sessionId || conversation ? 'sa session s\'ouvre, sa fiche est dans son panneau' : `sa fiche est dans le panneau ${ofName(card.project)}`
-  controlInfo = `#${card.id} est une task ${ofName(card.project)} : ${here} ; ${next}.`
+  controlInfo = `${taskLabel(card.id, card.prefix)} est une task ${ofName(card.project)} : ${here} ; ${next}.`
   // #583 : une session cloud s'ouvre par son lien, pas par la liste du Mac
   if (conversation) await deps.openUrl(conversation)
   else if (card.sessionId) await deps.open(card.sessionId, card.title, card.link)
@@ -519,10 +525,11 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
 
   /**
    * Le numéro « #N » et le titre (#386) : ils ouvrent la fiche de la tâche, deux textes sous une seule zone de clic
-   * (un `Button` du bureau décale son texte) ; au terminal, le numéro est un bouton.
+   * (un `Button` du bureau décale son texte) ; au terminal, le numéro est un bouton. RM-816 : le numéro porte le
+   * préfixe du projet de la carte (« RM-815 »), les cartes mêlant plusieurs projets ; sans préfixe, « #815 ».
    */
   const heading = (c: ControlCard) => {
-    const text = `#${c.id}`
+    const text = taskLabel(c.id, c.prefix)
     const zone = ficheZones.get(c.key)
     const title = (
       <Box flexGrow={1} flexShrink={1} minWidth={0}>

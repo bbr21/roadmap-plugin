@@ -13163,6 +13163,8 @@ export type ControlCard = {
   /** #415 : une session en pause sans entrée de reprise dans la file ; « Reprendre » la lui recrée. */
   orphan?: { root: string }
   id: string
+  /** RM-816 : le préfixe que déclare le projet de la carte (#813) ; `taskLabel(id, prefix)` écrit son numéro. */
+  prefix?: string
   title: string
   project: string
   tone: number
@@ -13238,9 +13240,15 @@ export function controlView(o: {
   cloud?: readonly CloudControlInput[]
   /** #629 : les cartes retirées du volet (`withRetired`) ; une carte dont la marque a le même `controlStamp` passe dans `hidden`. */
   retired?: ControlRetired
+  /** RM-816 : le préfixe que déclare le projet d'une racine (#813), absent sans préfixe ; chaque carte porte le sien. */
+  prefixFor?: (root: string) => string | undefined
 }): { running: ControlCard[]; queued: ControlCard[]; hidden: ControlCard[] } {
   const projectOf = o.projectOf ?? rootOfCwd
   const name = (root: string) => root.split('/').filter(Boolean).pop() ?? root
+  const prefixed = (root: string) => {
+    const prefix = prefixOf(o.prefixFor?.(root))
+    return prefix ? { prefix } : {}
+  }
   const running: ControlCard[] = []
   const orphans: { sessionId: string; id: string; title: string; root: string; by: SessionPause['by'] }[] = []
   const rowCwd = new Map<string, string>()
@@ -13268,6 +13276,7 @@ export function controlView(o: {
       key: `run:${r.sessionId}`,
       ...(typeof (raw as { link?: unknown }).link === 'string' ? { link: (raw as { link: string }).link } : {}),
       id,
+      ...prefixed(root),
       title: bareTitle(r.title),
       project,
       tone: toneOf(project),
@@ -13312,6 +13321,7 @@ export function controlView(o: {
       return {
         key: cloudCardKey(e.root, e.id),
         id: e.id,
+        ...prefixed(e.root),
         title: bareTitle(e.title),
         project,
         tone: toneOf(project),
@@ -13333,6 +13343,7 @@ export function controlView(o: {
     return {
       key: queueCardKey(e),
       id: e.id,
+      ...prefixed(e.project),
       title: bareTitle(e.title),
       project,
       tone: toneOf(project),
@@ -13353,6 +13364,7 @@ export function controlView(o: {
     queued.push({
       key: `q:${o2.sessionId}`,
       id: o2.id,
+      ...prefixed(o2.root),
       title: bareTitle(o2.title),
       project,
       tone: toneOf(project),
@@ -13578,7 +13590,7 @@ export function queueAlertMs(option: unknown): number {
  * durée en file, ce qui la retient (`cause`) et le geste qui la débloque (`act`) ; `open`, le Maestro où se fait le
  * geste, qu'un clic sur la ligne ouvre (sans Maestro ouvert du projet, rien).
  */
-export type StuckEntry = { id: string; title: string; project: string; at: number; since: string; cause: string; act: string; open?: string }
+export type StuckEntry = { id: string; /** RM-816 : le préfixe du projet de l'entrée (#813), absent sans préfixe. */ prefix?: string; title: string; project: string; at: number; since: string; cause: string; act: string; open?: string }
 
 /**
  * Les entrées de la file commune qui ne sont pas parties depuis `alertMs` (#400), tous projets compris, la plus
@@ -13596,6 +13608,8 @@ export function stuckEntries(
     gate: (e: GlobalQueued) => { go: boolean; why?: DoseWhy }
     places: (e: GlobalQueued) => { projectTaken: number; projectMax: number; macTaken: number; macMax: number; live?: number }
     name: (project: string) => string
+    /** RM-816 : le préfixe que déclare un projet (#813), absent sans préfixe. */
+    prefix?: (project: string) => string | undefined
   },
 ): StuckEntry[] {
   const open = (id: string) => {
@@ -13613,7 +13627,8 @@ export function stuckEntries(
     if (e.kind === 'resume' || launchInFlight(e, o.now) || o.now - e.at < o.alertMs) return []
     const p = o.name(e.project)
     const maestro = `Maestro ${p}`
-    const base = { id: e.id, title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
+    const prefix = prefixOf(o.prefix?.(e.project))
+    const base = { id: e.id, ...(prefix ? { prefix } : {}), title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
     // Le geste se fait dans un Maestro : sans Maestro ouvert du projet, il faut d'abord en ouvrir un.
     const said = (cause: string, act: string, where: string | undefined): StuckEntry[] => [{ ...base, cause, ...(where !== undefined ? { act, open: where } : { act: `ouvre un ${maestro}` }) }]
     if (e.failed?.remote) return said('Remote Control refuse le départ', `tape un mot dans ${maestro}`, holder(e))

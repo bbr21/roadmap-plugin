@@ -353,6 +353,7 @@ import {
   idProblems,
   taskKey,
   taskLabel,
+  prefixOf,
   parseRoadmap,
   partialCloseNote,
   parsePerso,
@@ -6709,6 +6710,11 @@ export function controlDeps($: EngineInterface): ControlDeps {
       controlRetiredMem = { at: await $.clock.now(), marks: next }
     },
     releaseCloud: async (root, id) => releaseCloudTake($, await ownSource().catch(() => undefined), root, id),
+    // RM-816 : le préfixe de chaque projet des cartes, lu une fois par chargement avec son nom (`projectNameOf`).
+    prefixes: async roots => {
+      for (const root of new Set(roots)) if (root !== '') await projectNameOf($, root)
+      return root => projectPrefixes.get(root)
+    },
   }
 }
 
@@ -7116,17 +7122,22 @@ export async function typedRelease($: EngineInterface): Promise<string | undefin
 let queueAlertSeen = '[]'
 /** #400 : le nom déclaré de chaque projet de la file (`name` de son `.claude/roadmap.json`), lu une fois par chargement. */
 const projectNames = new Map<string, string>()
+/** RM-816 : le préfixe déclaré de chaque projet lu par `projectNameOf` (`prefixe`, #813) ; absent, pas de préfixe. */
+const projectPrefixes = new Map<string, string | undefined>()
 
 async function projectNameOf($: EngineInterface, project: string): Promise<string> {
   const known = projectNames.get(project)
   if (known !== undefined) return known
   let name = baseName(project)
+  let prefix: string | undefined
   try {
-    const parsed = JSON.parse((await readOr($, `${project}/.claude/roadmap.json`)) ?? '{}') as { name?: unknown }
+    const parsed = JSON.parse((await readOr($, `${project}/.claude/roadmap.json`)) ?? '{}') as { name?: unknown; prefixe?: unknown }
     if (typeof parsed.name === 'string' && parsed.name.trim() !== '') name = parsed.name.trim()
+    prefix = prefixOf(parsed.prefixe)
   } catch {
-    // configuration illisible : le nom du dossier
+    // configuration illisible : le nom du dossier, sans préfixe
   }
+  projectPrefixes.set(project, prefix)
   projectNames.set(project, name)
   return name
 }
@@ -7151,6 +7162,7 @@ async function queueAlertOf($: EngineInterface, queue: readonly GlobalQueued[], 
     gate: e => gateFor(state, e.project, e.match, entryIsCloud(e)),
     places: e => ({ projectTaken: placesOf(state, e.project, e.match), projectMax: state.projectMax, macTaken: state.macTaken, macMax: state.macMax, ...(state.load?.live !== undefined ? { live: state.load.live } : {}) }),
     name: project => projectNames.get(project) ?? baseName(project),
+    prefix: project => projectPrefixes.get(project),
   })
 }
 
@@ -13352,7 +13364,7 @@ export function maestroBandTree(
           <Text size="caption" color={palette.block}>✋</Text>
         )}
         <Box flexShrink={0}>
-          <Text size="caption" tabular color={palette.text2}>{`#${s.id}`}</Text>
+          <Text size="caption" tabular color={palette.text2}>{taskLabel(s.id, s.prefix)}</Text>
         </Box>
         <Box flexShrink={0}>
           <Text size="caption" color={palette.text2}>{s.project}</Text>

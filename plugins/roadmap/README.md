@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.370.1 (2026-12-21)** : maestro : le Centre de contrôle et la rangée des bloquées écrivent le numéro avec le préfixe du projet de chaque carte (RM-816)
 - **0.370.0 (2026-12-21)** : tasks, maestro, onboarding, doctor : un préfixe de projet dans les numéros de task, RM-815 (#813)
 - **0.369.0 (2026-12-21)** : maestro, reglages-session : un défaut bloquant livre son plan dans le même tour, avec sa ligne pour Maestro (#811)
 - **0.368.2 (2026-12-21)** : maestro : la carte refusée sous Remote Control reste en file et part au mot tapé ou au ▶ (#810)
