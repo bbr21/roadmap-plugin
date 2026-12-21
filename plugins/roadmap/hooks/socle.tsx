@@ -577,6 +577,8 @@ import {
   findingReminder,
   sourceClaimReminder,
   sourceClaims,
+  blockingPlanGaps,
+  blockingPlanNote,
   findingsDelta,
   unreadableFindings,
   ledgerFindings,
@@ -2540,6 +2542,15 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   notes.push(findingReminder(unreadableFindings(last)))
   // Un envoi ou un état affirmé sans qu'une source ait été lue dans le tour (#680) ; pur, dans tout projet.
   notes.push(sourceClaimReminder(sourceClaims(last), sourceTurn.reads > 0))
+  // Un défaut bloquant sans son plan ni sa ligne pour Maestro (#811) ; pas chez Maestro, qui relaie celui d'une fille.
+  const blockingGaps = blockingPlanGaps(last)
+  if (blockingGaps.length > 0) {
+    try {
+      if (!(await maestroHere($))) notes.push(blockingPlanNote(blockingGaps))
+    } catch {
+      // session illisible : pas de rappel
+    }
+  }
   // La clôture partielle (#245) : finie, sa ligne attend encore un tiers.
   if (settings.capture && c) {
     try {

@@ -67,6 +67,17 @@ asserts a send or a state (« envoyé », « est parti », « en pause », « ac
 tool reading a source during the turn, the plugin reminds it once (`sourceClaimReminder`). Origin:
 Sharp Cowork #608, on 2026-11-30. It is not a setting: it cannot be turned off.
 
+The plugin also states, in every session, the rule **« Un défaut bloquant livre son plan »** (#811),
+repeated with every message the person types (`blockingPlanReminder`) and in the Maestro clause of
+briefs: a session that marks a blocking defect, or ends on « ne marche pas », reads in the code or
+the source what is missing, writes its plan in the same turn in the project folder (a table maillon /
+aujourd'hui / à faire, what is reused, what « fini » means), links it in its message and tells
+Maestro « Pour Maestro : lance #N, plan ici, ordre avec les autres tasks »; « ne rien corriger »
+forbids coding the fix, not writing this plan. At the end of a turn whose message says « bloquant »
+(not quoted, negated or in code) or whose verdict says « ne marche pas », without a plan link or that
+line, the plugin reminds it once (`blockingPlanNote`, not in Maestro). Origin: adBricks #804, on
+2026-12-21. It is not a setting: it cannot be turned off.
+
 The plugin also states, in every session, the rule of **gestures outside the code** (#82): a
 gesture a task requires outside the repo (scheduled task, setting of a service, form) is done by
 the session, first through an MCP connector or an API, otherwise in the browser pane, never as a

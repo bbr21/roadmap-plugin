@@ -335,6 +335,15 @@ to it.
     and those lines, never the rest of your conversation, and the panel makes you redo a turn that
     breaks this (adBricks #574, 2026-12-09: merged by the session, its after-merge points told only to
     the person);
+  - a blocking defect delivers its plan (#811): a defect you mark blocking, or a turn that ends on
+    « ne marche pas », is read in the code or the source, then its plan is written in the same turn
+    in the project folder (a table maillon / aujourd'hui / à faire, what is reused, what « fini »
+    means), linked in your message, which ends with the line
+    « Pour Maestro : lance #N, plan ici, ordre avec les autres tasks »;
+    « ne rien corriger » forbids coding the fix, not writing this plan; the panel
+    reminds a turn that breaks this (adBricks #804, 2026-12-21: a blocking defect of the Meta launch
+    from the Agent left as a card and a bilan, its plan written only after two prompts from the
+    person);
   - do not tick your line: your last report says what was done and the problem met;
   - your line closed (read in `ROADMAP-fait.md`, never assumed) and nothing left pending, your last
     turn ends on « fini, rien en attente », then your conclusion (#243): its title, then

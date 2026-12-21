@@ -695,6 +695,15 @@ remplaçant le précédent (#119) :
   à droite les mêmes colonnes en reco (budget, dépense par jour, livraison et KPI estimés) ; sous le
   tableau, une ligne « Hypothèse » dit d'où vient l'estimation ; les chiffres actuels se lisent sur
   la plateforme (#680). Exemple : Meta 10 000 $ et 90 % des impressions avant, 13 000 $ et 101 % après ;
+- un défaut bloquant livre son plan (#811, dit à toute session, pas un réglage, redit à chaque
+  message de Bertrand, repris dans la clause de Maestro) : une session qui marque un défaut bloquant,
+  ou finit sur « ne marche pas », lit dans le code ou la source ce qui manque et écrit dans le même
+  tour son plan dans le dossier du projet (un tableau maillon / aujourd'hui / à faire, ce qu'on
+  réutilise, ce que veut dire fini), puis le dit à Maestro : `Pour Maestro : lance #N, plan ici,
+  ordre avec les autres tasks` ; « ne rien corriger » interdit de coder la correction, pas d'écrire
+  ce plan. À la fin d'un tour dont le message dit « bloquant » (ni cité, ni nié, ni en code) ou dont
+  le verdict dit « ne marche pas », sans lien de plan ou sans cette ligne, le plugin le rappelle une
+  fois (pas chez Maestro). Cas d'origine : adBricks #804, le 2026-12-21 ;
 - `autonome` (#77, #105, avec ou sans code, éteint par défaut) : après le cadrage de départ
   (#303, ci-dessous), Claude suit sa recommandation au lieu de poser la question, jusqu'à la
   fusion, sauf un fait nouveau qui change la direction, comme une question d'architecture que le
@@ -909,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.369.0 (2026-12-21)** : maestro, reglages-session : un défaut bloquant livre son plan dans le même tour, avec sa ligne pour Maestro (#811)
 - **0.368.2 (2026-12-21)** : maestro : la carte refusée sous Remote Control reste en file et part au mot tapé ou au ▶ (#810)
 - **0.368.1 (2026-12-21)** : maestro : toute carte de task posée en contexte neuf reçoit un contexte tiré de sa ligne, l'app ne la refuse plus (#809)
 - **0.368.0 (2026-12-20)** : panneau : Carte native seule pour lancer (#495) ; sessions : PR de permissions annoncée à BBR (#807)

@@ -45,6 +45,7 @@ import {
   reviewSkillOf,
   offPrGaps,
   optimizationTableReminder,
+  blockingPlanReminder,
   parseProjectConfig,
   plancheGap,
   plancheReminder,
@@ -64,6 +65,8 @@ import {
   simpleModelReminder,
   sourceClaimReminder,
   sourceClaims,
+  blockingPlanGaps,
+  blockingPlanNote,
   sourceFirstReminder,
   unreadableFindings,
 } from './parse'
@@ -207,7 +210,7 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
     if (plan.full) {
       const reminder = sessionPrefsReminder(k.prefs)
       if (reminder !== undefined) texts.push(reminder)
-      texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder())
+      texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder(), blockingPlanReminder())
       if (roadmap) texts.push(proposeTaskText(kind, true), reviewLinkText(kind, true), crossProjectText(true))
     } else texts.push(...shortRules(false, k.prefs, roadmap, true))
   } catch {
@@ -431,6 +434,8 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   // Pur, dans tout projet : une ligne de finding illisible, un état affirmé sans source lue.
   notes.push(findingReminder(unreadableFindings(last)))
   notes.push(sourceClaimReminder(sourceClaims(last), turn.reads > 0))
+  // Un défaut bloquant sans son plan ni sa ligne pour Maestro (#811) ; pur.
+  notes.push(blockingPlanNote(blockingPlanGaps(last)))
   let root: string | undefined
   let now: string | undefined
   try {

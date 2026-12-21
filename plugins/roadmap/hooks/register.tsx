@@ -101,6 +101,7 @@ import {
   simpleModelReminder,
   sourceFirstReminder,
   optimizationTableReminder,
+  blockingPlanReminder,
   taskWork,
   readsSource,
   maestroPrefsReminder,
@@ -865,7 +866,7 @@ export const register: Register = (on, options) => {
         if (plan.full) {
           const reminder = maestro ? maestroPrefsReminder(current.prefs) : sessionPrefsReminder(current.prefs)
           if (reminder !== undefined) texts.push(reminder)
-          texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder())
+          texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder(), blockingPlanReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
         } else texts.push(...shortRules(maestro, current.prefs, current.roadmap))
       }

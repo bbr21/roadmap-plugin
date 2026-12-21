@@ -2344,6 +2344,9 @@ export function remoteControlOffOutcome(ran: { deny?: unknown; isError?: boolean
   }
 }
 
+/** La ligne de la clause de Maestro (#811) : un défaut bloquant livre son plan, et le dit à Maestro. */
+const BLOCKING_PLAN_CHILD = "Un défaut bloquant (ou une fin sur « ne marche pas ») livre son plan dans le même tour (#811) : lis dans le code ou la source ce qui manque, écris le plan dans le dossier du projet (un tableau maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), donne son lien et finis par `Pour Maestro : lance #N, plan ici, ordre avec les autres tasks` ; « ne rien corriger » interdit de coder la correction, pas d'écrire ce plan."
+
 export function maestroClause(maestro: string, travail: Travail = 'code'): string[] {
   // Sans code (#76, #176) : ni branche, ni PR, ni fusion ; la session se dit « prête à clore ».
   if (travail === 'projet') {
@@ -2362,6 +2365,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
       `- ${PARTIAL_CLOSE_CHILD}`,
       `- ${maestroClauseEnd()}`,
       `- ${STUDY_STEPS_CHILD}`,
+      `- ${BLOCKING_PLAN_CHILD}`,
       "- Dès qu'une idée neuve ou une action hors de ta tâche apparaît (suite, idée, défaut), pose ta carte dans le tour même, sans attendre qu'on te la demande et sans écrire sa ligne (#216). Une tâche que tu proposes, ou un lancement que " + person() + " te demande, remonte à Maestro : pose ta carte comme d'habitude (ou lance comme demandé), le panneau Roadmap la lui transmet au lieu de la laisser dans ton transcript, que " + person() + " ne regarde pas, et pour que la session créée soit sa fille directe ; Maestro ouvre sa ligne et pose la carte.",
     ]
   }
@@ -2387,6 +2391,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
     `- ${PARTIAL_CLOSE_CHILD}`,
     `- ${maestroClauseEnd()} Rien de non commité ne doit rester dans ton worktree.`,
     `- ${STUDY_STEPS_CHILD}`,
+    `- ${BLOCKING_PLAN_CHILD}`,
     "- Dès qu'une idée neuve ou une action hors de ta tâche apparaît (suite, idée, défaut), pose ta carte dans le tour même, sans attendre qu'on te la demande et sans écrire sa ligne (#216). Une tâche que tu proposes, ou un lancement que " + person() + " te demande, remonte à Maestro : pose ta carte comme d'habitude (ou lance comme demandé), le panneau Roadmap la lui transmet au lieu de la laisser dans ton transcript, que " + person() + " ne regarde pas, et pour que la session créée soit sa fille directe ; Maestro ouvre sa ligne et pose la carte.",
   ]
 }
@@ -7256,6 +7261,86 @@ export function optimizationTableReminder(): string {
   return "Le tableau avant/après (#682) : toute proposition d'optimisation (media surtout) montre un tableau, une ligne par plateforme et une ligne Total ; à gauche l'actuel (budget global, dépense par jour, livraison en % des impressions ou du budget, KPI de l'objectif : CPM, CPC, CPL, ROAS…), à droite les mêmes colonnes en reco (budget reco, dépense par jour reco, livraison et KPI estimés) ; sous le tableau, une ligne « Hypothèse » qui dit d'où vient l'estimation ; les chiffres actuels se lisent sur la plateforme (#680)."
 }
 
+/**
+ * Un défaut bloquant livre son plan (#811, BBR, 2026-12-21) : chez adBricks (#804), une session de test a trouvé un
+ * défaut bloquant du lancement Meta depuis l'Agent, l'a rendu en carte et en bilan, puis s'est arrêtée sans plan ni
+ * message à Maestro ; le plan n'est venu qu'après deux relances de BBR. Règle fixe, dite à toute session, avec ou
+ * sans code, comme #647, #680 et #682 ; reprise dans la clause de Maestro, gardée par `blockingPlanGaps` en fin de tour.
+ */
+export function blockingPlanText(): string {
+  return (
+    "- **Un défaut bloquant livre son plan** (règle fixe, avec ou sans code, #811) : une session (de test surtout) qui marque un défaut bloquant, ou finit sur « ne marche pas », lit dans le code ou la source ce qui manque, puis écrit dans le même tour son plan, dans le dossier du projet (projet de code : `docs/plans/fix-<slug>/plan.md`) : " +
+    "un tableau maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini (et son test). " +
+    "Elle le dit à Maestro, le lien du plan dans le message : `Pour Maestro : lance #N, plan ici, ordre avec les autres tasks` (#N : la task qui lève le blocage ; sans numéro, la task à ouvrir, en finding). " +
+    "« ne rien corriger » interdit de coder la correction, pas d'écrire ce plan. " +
+    `Exemple (adBricks #804, 2026-12-21) : le lancement Meta depuis l'Agent, défaut bloquant rendu en carte et en bilan, sans plan ni mot à Maestro ; le plan n'est venu qu'après deux relances de ${person()}.`
+  )
+}
+
+/** La règle du défaut bloquant, en une ligne, jointe à chaque message que tape la personne (#811). */
+export function blockingPlanReminder(): string {
+  return "Un défaut bloquant livre son plan (#811) : un défaut bloquant, ou une fin sur « ne marche pas », se lit dans le code ou la source, puis son plan s'écrit dans le même tour, dans le dossier du projet : un tableau maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini ; le message donne le lien du plan et la ligne `Pour Maestro : lance #N, plan ici, ordre avec les autres tasks` ; « ne rien corriger » interdit de coder la correction, pas d'écrire ce plan."
+}
+
+/** « bloquant » et ses accords, mot entier. */
+const BLOCKING_WORD = /(?<![\p{L}-])bloquant(?:e|s|es)?(?![\p{L}-])/giu
+/** Une négation juste avant le mot, dans la même phrase : « pas », « non », « aucun », « rien de », « plus », « ni », « sans ». */
+const BLOCKING_NEGATION = /(?:^|[^\p{L}])(?:pas|non|aucun|aucune|rien\s+de|plus|ni|sans|jamais)(?:[^\p{L}.!?;:]+[\p{L}'’]+){0,3}[^\p{L}.!?;:]*$/iu
+/** Un verdict qui dit que ça ne marche pas. */
+const NOT_WORKING = /ne\s+(?:marche|fonctionne)\s+(?:toujours\s+)?pas/i
+
+/** Le texte du message sans ce qui ne compte pas (#653) : blocs de code, citations, code en ligne, guillemets. */
+function blockingBody(text: string): string {
+  return text
+    .replace(/```[\s\S]*?(?:```|$)/g, '')
+    .split('\n')
+    .filter(l => !l.trimStart().startsWith('>'))
+    .join('\n')
+    .replace(/`[^`\n]*`/g, '')
+    .replace(/«[^»\n]*»/g, '')
+    .replace(/"[^"\n]*"/g, '')
+    .replace(/“[^”\n]*”/g, '')
+    .replace(/non-bloquant/giu, '')
+}
+
+/**
+ * Le message marque-t-il un défaut bloquant (#811) ? « bloquant » dit pour de vrai (ni cité, ni nié, ni en code, ni
+ * en citation : un mot seul en faisait beaucoup de faux, #653), ou un verdict (la première ligne) « ne marche pas ».
+ */
+export function blockingDefect(text: string | undefined): boolean {
+  if (text === undefined) return false
+  const body = blockingBody(text)
+  for (const m of body.matchAll(BLOCKING_WORD)) {
+    const before = body.slice(Math.max(0, (m.index ?? 0) - 40), m.index).split('\n').pop() ?? ''
+    if (!BLOCKING_NEGATION.test(before)) return true
+  }
+  const verdict = body.split('\n').find(l => l.trim() !== '') ?? ''
+  return NOT_WORKING.test(verdict)
+}
+
+/** Un lien ou un chemin de plan : un lien Markdown, une adresse, ou un chemin `….md`. */
+const PLAN_LINK = /\]\([^)\s]+\)|https?:\/\/\S+|[\w./-]+\.md\b/
+/** La ligne « Pour Maestro : … lance … » (gras admis). */
+const MAESTRO_LAUNCH = /Pour Maestro\**\s*\**\s*:[^\n]*\blance\b/i
+
+/** Ce qui manque à un message qui marque un défaut bloquant (#811) : le lien du plan, la ligne pour Maestro. */
+export function blockingPlanGaps(text: string | undefined): ('plan' | 'maestro')[] {
+  if (text === undefined || !blockingDefect(text)) return []
+  const gaps: ('plan' | 'maestro')[] = []
+  if (!PLAN_LINK.test(text)) gaps.push('plan')
+  if (!MAESTRO_LAUNCH.test(text)) gaps.push('maestro')
+  return gaps
+}
+
+/** Le rappel de fin de tour (#811), ou rien. */
+export function blockingPlanNote(gaps: readonly ('plan' | 'maestro')[]): string | undefined {
+  if (gaps.length === 0) return undefined
+  const parts: string[] = []
+  if (gaps.includes('plan')) parts.push("lis dans le code ou la source ce qui manque, puis écris son plan dans le dossier du projet (un tableau maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini) et donne son lien")
+  if (gaps.includes('maestro')) parts.push('ajoute la ligne `Pour Maestro : lance #N, plan ici, ordre avec les autres tasks`')
+  return `Plugin roadmap (#811) : ton message marque un défaut bloquant sans ${gaps.length === 2 ? 'plan ni ligne pour Maestro' : gaps[0] === 'plan' ? 'lien vers son plan' : 'ligne « Pour Maestro : lance #… »'}. Dans ce tour : ${parts.join(', puis ')}. « Ne rien corriger » interdit de coder la correction, pas d'écrire ce plan. Ne réécris pas tout le message.`
+}
+
 const SOURCE_CLAIM =/(?<![\p{L}])(?:est\s+parti|est\s+partie|sont\s+partis|sont\s+parties|en\s+pause|envoy[ée]e?s?|actifs?|actives?|d[ée]pens[ée]e?s?|sent|paused|spent)(?![\p{L}])/giu
 
 /**
@@ -7365,6 +7450,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(simpleModelText(prefs.questions))
   lines.push(sourceFirstText())
   lines.push(optimizationTableText())
+  lines.push(blockingPlanText())
   if (prefs.autonome) {
     lines.push(
       "- **Autonome** (avec ou sans code) : " + person() + " veut que le travail avance sans attendre ses réponses, quitte à corriger après. Après le cadrage de départ (ci-dessus), quand ta recommandation est claire, suis-la au lieu de poser la question, jusqu'à la fusion, et dis en une ligne ce que tu as choisi. Plus de question, sauf un fait nouveau qui change la direction ; un choix d'architecture que le cadrage n'a pas vu en est un : un choix qui s'écrirait dans `docs/decisions.md` (un contrat entre composants, comme le format d'un fichier, d'une donnée ou d'une API ; une nouvelle dépendance ou un service ; la vision ou un non-objectif touché). Ce réglage est son autorisation durable de fusionner et de publier : la fusion d'une branche prête, la publication (release d'un plugin, déploiement, push de `main`). Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Lancer une session et archiver gardent le clic de " + person() + " : pose la carte ou le bouton, ne lance ni n'archive toi-même. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
@@ -7419,6 +7505,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
   lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
   lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
+  lines.push(`- **Un défaut bloquant livre son plan** : un défaut bloquant, ou une fin sur « ne marche pas », écrit son plan dans le même tour (maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), son lien dans le message, et \`Pour Maestro : lance #N, plan ici\` (#811).`)
   const always =`Allumé ou non, attendent toujours ${p} : le cadrage de départ, un choix sur maquettes, lancer une session et archiver, un message en son nom ou un paiement.`
   lines.push(
     prefs.autonome
@@ -7784,7 +7871,7 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 
 /** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
 export function fixedRulesLine(roadmap: boolean, cloud = false): string {
-  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)']
+  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)', 'un défaut bloquant livre son plan et « Pour Maestro : lance #N » (#811)']
   if (roadmap && cloud) {
     rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
   } else if (roadmap) {
