@@ -211,6 +211,37 @@ def _aparte(libelle, texte):
     return "%s (%s)" % (libelle, texte) if texte else libelle
 
 
+_REF = r"(?:PRs?\s+)?(?:[\w.-]+/)?[\w.-]*#\d+"
+_GROUPE_REFS = re.compile(r"\(\s*%s(?:\s*,\s*%s)*\s*\)" % (_REF, _REF))
+_MARQUE_PR = re.compile(r"\bPRs?\b|[\w.-]#\d+")
+
+
+def _remplacer_renvoi(texte, motif, nouveau, remplaces, gardes):
+    """#806 : « #ancien » devient « #nouveau », sauf dans une parenthèse de seuls numéros, « (#801, #806) », dont
+    la phrase (entre deux « ; ») a une parenthèse de numéros qui dit une PR, « (PR owner/repo#749) », elle-même
+    comprise : ces numéros nus sont des PR. Chaque passage remplacé (avant, après) et chaque parenthèse gardée s'ajoutent aux listes."""
+    gardees, debut = [], 0
+    for phrase in texte.split(";"):
+        groupes = [(debut + g.start(), debut + g.end()) for g in _GROUPE_REFS.finditer(phrase)]
+        if any(_MARQUE_PR.search(texte[a:b]) for a, b in groupes):
+            gardees += groupes
+        debut += len(phrase) + 1
+
+    def un(m):
+        for a, b in gardees:
+            if a <= m.start() < b:
+                if texte[a:b] not in gardes:
+                    gardes.append(texte[a:b])
+                return m.group(0)
+        g = texte.rfind(";", 0, m.start()) + 1
+        d = texte.find(";", m.end())
+        gauche = re.search(r"(?:\S+\s+){0,2}\S*$", texte[g:m.start()]).group(0)
+        droite = re.match(r"\S*(?:\s+\S+){0,2}", texte[m.end():len(texte) if d < 0 else d]).group(0)
+        remplaces.append(((gauche + m.group(0) + droite).strip(), (gauche + "#" + nouveau + droite).strip()))
+        return "#" + nouveau
+    return motif.sub(un, texte)
+
+
 def _court(libelle, n=LIBELLE_COURT):
     if len(libelle) <= n:
         return libelle
@@ -2827,10 +2858,16 @@ class _Tenue(audit._Preparation):
                     if x not in nums and x != o.id:
                         nums.append(x)
                 o.set(k, ",".join(nums) or "-")
-            o.libelle, o.note = motif.sub("#" + suite.id, o.libelle), motif.sub("#" + suite.id, o.note)
+            remplaces, gardes = [], []
+            o.libelle = _remplacer_renvoi(o.libelle, motif, suite.id, remplaces, gardes)
+            o.note = _remplacer_renvoi(o.note, motif, suite.id, remplaces, gardes)
+            dit = "; ".join(["« %s » → « %s »" % p for p in remplaces]
+                            + ["gardé, cité parmi des PR : « %s »" % g for g in gardes])
             if (o.libelle, o.note, o.get("parent"), o.get("après")) != avant:
                 o.touche = True
-                self.changer(o, "renvoi à #%s remplacé par #%s" % (ancien, suite.id))
+                self.changer(o, "renvoi à #%s remplacé par #%s" % (ancien, suite.id) + (" : " + dit if dit else ""))
+            elif gardes:
+                self.changer(o, "renvoi à #%s laissé : %s" % (ancien, dit))
 
     def abandonner(self, op):
         t = self.tache(op.get("id"), "abandon")
