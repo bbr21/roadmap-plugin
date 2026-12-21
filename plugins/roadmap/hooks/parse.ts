@@ -4669,7 +4669,7 @@ export function routineBrief(
 export function parseProjectConfig(text: string, base: string, defaults: { name: string; me: string[] }): Source | undefined {
   const data: unknown = JSON.parse(text)
   if (typeof data !== 'object' || data === null) return undefined
-  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown }
+  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown; boite?: unknown }
   const dir = typeof c.dir === 'string' && c.dir !== '' ? (c.dir.startsWith('/') ? c.dir : `${base}/${c.dir}`) : base
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   // Une valeur inconnue ou d'un mauvais type prend le défaut : le panneau s'ouvre quand même. `auto`
@@ -4709,6 +4709,8 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
   // #277 : des `ref:` de coquilles ; une valeur qui n'est pas une chaîne d'une ligne s'ignore.
   const aPreuve = Array.isArray(c.a_preuve) ? c.a_preuve.map(path).filter((x): x is string => x !== undefined) : []
   const axes = axisStylesOf((data as { axes?: unknown }).axes)
+  // RM-822 : la boîte mail du projet passe dans la règle de la voix : une chaîne d'une ligne, sans accent grave, courte.
+  const boite = typeof c.boite === 'string' && !/[\r\n`]/.test(c.boite) && c.boite.trim() !== '' ? clip(c.boite.trim(), 40) : undefined
   const publier = c.publier === true ? 'Publier' : typeof c.publier === 'string' && !/[\r\n`]/.test(c.publier) && c.publier.trim() !== '' ? clip(c.publier.trim(), 40) : undefined
   return {
     name: typeof c.name === 'string' && c.name !== '' ? c.name : defaults.name,
@@ -4722,6 +4724,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(requis ? { requis } : {}),
     ...(requisSur ? { requisSur } : {}),
     ...(prefixOf(c.prefixe) ? { prefix: prefixOf(c.prefixe) } : {}), // #813
+    ...(boite ? { boite } : {}), // RM-822
     ...(Object.keys(cles).length > 0 ? { cles } : {}),
     ...(rangement ? { rangement } : {}),
     ...(Number.isInteger(c.relance) && (c.relance as number) > 0 ? { relance: c.relance as number } : {}),
@@ -7261,6 +7264,30 @@ export function sourceFirstReminder(): string {
 }
 
 /**
+ * La voix n'est pas une source (RM-822, AAFES #540, 2026-12-21) : l'appel vocal de Claude Code est un agent à part,
+ * que le plugin n'atteint pas ; la session reçoit son relevé (`VoiceCallRecord`) et ce qu'il fait suivre (origine
+ * `voice-call`) après coup. Règle fixe, avec ou sans code. Étude : `docs/plans/feat-voix-qui-lit-la-source/etude.md`.
+ * `boite` : la boîte mail du projet (`.claude/roadmap.json`), que la règle nomme.
+ */
+export function voiceCallText(boite?: string): string {
+  return (
+    "- **La voix n'est pas une source** (règle fixe, avec ou sans code, RM-822) : un relevé d'appel vocal (`VoiceCallRecord`) ou un message que l'assistant vocal fait suivre porte les réponses d'un autre agent, qui travaille sur un état peut-être ancien et avec ses propres outils (une autre boîte mail, par exemple). " +
+    "Un fait qu'il annonce (reçu, envoyé, réglé, « aucun email ») se relit à la source avant d'être repris (#680). " +
+    `Si la source ou le disque dit autre chose, contredis-le tout de suite, en tête de ton message, en une phrase : « La voix a dit … ; la source dit … » ; ce que tu n'as pas relu s'écrit « pas vérifié », jamais présenté comme un fait pour ${person()}. ` +
+    (boite ? `La boîte mail de ce projet est ${boite} : une recherche faite dans une autre boîte ne prouve pas qu'aucun email n'est arrivé. ` : '') +
+    "Exemple (AAFES #540, 2026-12-21) : la voix a rendu l'état du 18/12 alors que la session avait lu le 21/12 la réponse du client, puis a cherché dans Gmail au lieu d'Outlook et affirmé à tort « aucun email depuis 7 jours »."
+  )
+}
+
+/** La règle de la voix, en une ligne, jointe à chaque message que tape la personne (RM-822). */
+export function voiceCallReminder(boite?: string): string {
+  return (
+    "La voix n'est pas une source (RM-822) : un relevé d'appel vocal (`VoiceCallRecord`) ou un message passé par l'assistant vocal vient d'un autre agent, sur un état peut-être ancien ; un fait annoncé (reçu, envoyé, réglé, « aucun email ») se relit à la source ; si elle dit autre chose, contredis-le tout de suite, en tête de ton message (« La voix a dit … ; la source dit … ») ; ce qui n'a pas été relu s'écrit « pas vérifié »" +
+    (boite ? ` ; boîte mail du projet : ${boite}.` : '.')
+  )
+}
+
+/**
  * Le tableau avant/après des optimisations (#682, BBR, 2026-11-30) : toute proposition d'optimisation, media
  * surtout, se montre en un tableau, une ligne par plateforme et une ligne Total, l'actuel à gauche, la reco à
  * droite, et une ligne « Hypothèse » sous le tableau. Les chiffres actuels se lisent sur la plateforme (#680).
@@ -7469,6 +7496,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(cadrageText(prefs.questions))
   lines.push(simpleModelText(prefs.questions))
   lines.push(sourceFirstText())
+  lines.push(voiceCallText())
   lines.push(optimizationTableText())
   lines.push(blockingPlanText())
   if (prefs.autonome) {
@@ -7524,6 +7552,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne, sinon un seul formulaire d'une à quatre questions, obligatoire si un point reste ouvert (« à trancher »).`)
   lines.push(`- **Le modèle simple d'abord** : avant une question sur une anomalie, le petit tableau du sujet ; une question oui ou non, sans recommandation.`)
   lines.push(`- **Lire la source, jamais la mémoire** : ce qui a été envoyé, dit, réglé ou dépensé se lit à la source avant d'être affirmé, jamais d'après un brouillon, une note ou un brief ; ce qui n'a pas été lu s'écrit « pas vérifié ».`)
+  lines.push(`- **La voix n'est pas une source** : un fait annoncé par l'appel vocal (\`VoiceCallRecord\`) se relit à la source ; si elle dit autre chose, contredis-le tout de suite, en tête de ton message (RM-822).`)
   lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
   lines.push(`- **Un défaut bloquant livre son plan** : un défaut bloquant, ou une fin sur « ne marche pas », écrit son plan dans le même tour (maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), son lien dans le message, et \`Pour Maestro : lance #N, plan ici\` (#811).`)
   const always =`Allumé ou non, attendent toujours ${p} : le cadrage de départ, un choix sur maquettes, lancer une session et archiver, un message en son nom ou un paiement.`
@@ -7891,7 +7920,7 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
 
 /** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
 export function fixedRulesLine(roadmap: boolean, cloud = false): string {
-  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)', 'un défaut bloquant livre son plan et « Pour Maestro : lance #N » (#811)']
+  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'la voix n\'est pas une source : relire, contredire (RM-822)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)', 'un défaut bloquant livre son plan et « Pour Maestro : lance #N » (#811)']
   if (roadmap && cloud) {
     rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
   } else if (roadmap) {

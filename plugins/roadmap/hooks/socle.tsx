@@ -12345,7 +12345,7 @@ async function readPerso($: EngineInterface): Promise<{ me: string[]; sources: S
  * Les réglages de session du projet de la session (#102), son nom pour le bloc du démarrage, et le
  * design system que déclare son `.claude/roadmap.json` (#129), que cite la règle des maquettes.
  */
-export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: SessionPrefs; error?: string; project?: string; design?: Design; roadmap: boolean }> {
+export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: SessionPrefs; error?: string; project?: string; design?: Design; roadmap: boolean; boite?: string }> {
   await readPerso($)
   const file = await prefsFile($)
   const text = file && (await $.fs.exists(file.path)) ? await $.fs.read(file.path) : undefined
@@ -12353,7 +12353,7 @@ export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: Ses
   const source = await currentSource($)
   const design = source?.design
   // Un projet à roadmap reçoit la règle « Proposer une task » (#216).
-  const read = { ...sessionPrefs(text, project.key, project.home), ...(design ? { design } : {}), roadmap: source !== undefined }
+  const read = { ...sessionPrefs(text, project.key, project.home), ...(design ? { design } : {}), ...(source?.boite ? { boite: source.boite } : {}), roadmap: source !== undefined }
   return project.name === undefined ? read : { ...read, project: project.name }
 }
 

@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.371.0 (2026-12-21)** : roadmap-panel : la voix n'est pas une source, règle fixe et boîte mail du projet (RM-822)
 - **0.370.2 (2026-12-21)** : maestro : une PR de permissions se dit à la personne ; panneau : les relevés perf hors du store hors banc (RM-805, RM-808)
 - **0.370.1 (2026-12-21)** : maestro : le Centre de contrôle et la rangée des bloquées écrivent le numéro avec le préfixe du projet de chaque carte (RM-816)
 - **0.370.0 (2026-12-21)** : tasks, maestro, onboarding, doctor : un préfixe de projet dans les numéros de task, RM-815 (#813)

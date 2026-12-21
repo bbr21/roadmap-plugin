@@ -68,6 +68,7 @@ import {
   blockingPlanGaps,
   blockingPlanNote,
   sourceFirstReminder,
+  voiceCallReminder,
   unreadableFindings,
 } from './parse'
 import type { Design, SessionPrefs } from './parse'
@@ -80,7 +81,7 @@ type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?:
 
 let known: CloudKnown | undefined
 /** Le design system et la roadmap du dépôt, lus une fois (`.claude/roadmap.json`). */
-let repo: { design?: Design; roadmap: boolean } | undefined
+let repo: { design?: Design; roadmap: boolean; boite?: string } | undefined
 /** Le bloc entier déjà donné ('' : aucun). */
 let given = ''
 /** La mémoire de `rulesPlan` : les règles entières ou la ligne courte. */
@@ -165,20 +166,22 @@ async function learn($: EngineInterface, text: string | undefined): Promise<Clou
 }
 
 /** Le design system du dépôt (`.claude/roadmap.json`, lu comme au Mac) et la présence d'une roadmap ; lu une fois. */
-async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean }> {
+async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean; boite?: string }> {
   if (repo !== undefined) return repo
   let design: Design | undefined
   let found = false
+  let boite: string | undefined
   try {
     const root = await $.session.root()
     const text = await $.fs.read(`${root}/.claude/roadmap.json`)
     found = text !== undefined
     const source = text === undefined ? undefined : parseProjectConfig(text, root, { name: project ?? 'projet', me: [] })
     design = source?.design
+    boite = source?.boite
   } catch {
     // dépôt sans fichier, ou illisible : pas de design system lu
   }
-  repo = { ...(design ? { design } : {}), roadmap: found || project !== undefined }
+  repo = { ...(design ? { design } : {}), ...(boite ? { boite } : {}), roadmap: found || project !== undefined }
   return repo
 }
 
@@ -198,7 +201,7 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
   }
   try {
     const k = (await learn($, e.text)) ?? { prefs: { ...DEFAULT_SESSION_PREFS } }
-    const { design, roadmap } = await readRepo($, k.project)
+    const { design, roadmap, boite } = await readRepo($, k.project)
     const block = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true)
     if (block !== given) {
       texts.push(block)
@@ -210,7 +213,7 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
     if (plan.full) {
       const reminder = sessionPrefsReminder(k.prefs)
       if (reminder !== undefined) texts.push(reminder)
-      texts.push(simpleModelReminder(), sourceFirstReminder(), optimizationTableReminder(), blockingPlanReminder())
+      texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(boite), optimizationTableReminder(), blockingPlanReminder())
       if (roadmap) texts.push(proposeTaskText(kind, true), reviewLinkText(kind, true), crossProjectText(true))
     } else texts.push(...shortRules(false, k.prefs, roadmap, true))
   } catch {

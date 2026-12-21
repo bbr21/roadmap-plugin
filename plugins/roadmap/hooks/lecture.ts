@@ -145,6 +145,8 @@ export type Source = {
   requis?: string[]
   /** `prefixe` (#813) : 2 à 4 lettres majuscules qui précèdent le numéro des tasks (`RM-815`) ; sans lui, `#815`. */
   prefix?: string
+  /** `boite` (RM-822) : la boîte mail du projet (`outlook`, `gmail`…), que la règle de la voix nomme. */
+  boite?: string
   /** `requis_sur` (#176) : les champs exigés valent sur toute ouverte, ou sur une tâche lancée. */
   requisSur?: RequiredOn
   cles?: Record<string, string[]>

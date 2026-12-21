@@ -94,6 +94,7 @@ How sessions work and the roadmap's settings (#76, #176), optional too:
 - No `vue` any more (#238): the panel opens « Par sujet » in every project; a `vue` left in the
   file is ignored and the `doctor` skill says to remove it. « Par échéance » and « Par
   responsable » are offered only when an open task has `due:` or `resp:`.
+- `boite` (RM-822): the project's mailbox (`outlook`, `gmail`…), one short line of free text, no backtick; the fixed rule « La voix n'est pas une source » names it, so a search in another mailbox is never taken as proof that no email arrived.
 - `publier` (#191): in a code project, the step the panel adds after « Fusionner » to the steps of a
   launched session, ticked when the task's line is closed: `true` for « Publier », or a one-line
   label (« Déployer le VPS »). Without it, only « Fusionner » is added. Declare it when the project
