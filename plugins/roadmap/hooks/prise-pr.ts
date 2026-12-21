@@ -172,6 +172,32 @@ export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRol
   return ' ; libre : prends-la (prise_pr.py prendre) avant de fusionner'
 }
 
+// --- #807 : une PR qui touche les permissions des sessions revient à la personne -----------------------------------------
+
+/**
+ * Un fichier qui règle ce que les sessions Claude ont le droit de faire : `.claude/settings.json` ou
+ * `.claude/settings.local.json`, à la racine comme dans un sous-dossier, et `managed-settings.json`. Le gardien refuse
+ * d'en fusionner un changement (on n'élargit pas seul les permissions des sessions) : cas de la PR bbr21/adbricks#1039.
+ */
+export function permissionFile(path: unknown): boolean {
+  return typeof path === 'string' && /(?:^|\/)(?:\.claude\/settings(?:\.local)?\.json|managed-settings\.json)$/.test(path)
+}
+
+/** La PR (`gh pr list --json files` : `files: [{ path }]`) touche-t-elle un fichier de permissions ? Illisible : non. */
+export function touchesPermissions(pr: unknown): boolean {
+  const files = pr && typeof pr === 'object' ? (pr as { files?: unknown }).files : undefined
+  return Array.isArray(files) && files.some(f => !!f && typeof f === 'object' && permissionFile((f as { path?: unknown }).path))
+}
+
+/**
+ * Le suffixe d'une ligne de réveil « prête » d'une PR de permissions : ni Maestro ni le gardien ne la prennent, elle est
+ * à `who` (la personne), avec la commande prête à copier. Jamais un nom de fichier lu dans la PR : un libellé fixe.
+ */
+export function bbrMergeNote(pr: number, repo: string | undefined, who: string): string {
+  const cmd = `gh pr merge ${pr}${repo ? ` -R ${repo}` : ''} --merge`
+  return ` ; touche les permissions des sessions (.claude/settings.json) : à fusionner par ${who}, ni par toi ni par le gardien (#807) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
+}
+
 /** Les prises de `me` sans nouvelle étape depuis `RESUME_MS`, pas encore redites (`told` : clés `${pr}:${etape}`), par numéro de PR. */
 export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: number, told: ReadonlySet<string>): { key: string; line: string }[] {
   const out: { pr: number; key: string; line: string }[] = []

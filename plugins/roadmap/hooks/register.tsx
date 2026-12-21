@@ -7,14 +7,12 @@ import { axisColor } from './icons'
 import { SPACE } from './tokens'
 import {
   CLOSED_KEY,
-  NATIVE_KEY,
   closedKeys,
   drawWrittenMessage,
   keepClosed,
-  nativeKeys,
   splitWritten,
   withoutClosed,
-  withoutNative,
+  withoutNew,
   withoutUpdated,
   writtenCards,
 } from './cartes'
@@ -69,7 +67,6 @@ import {
   timingBash,
   timingTurnEnd,
   timingTurnStart,
-  isRoutine,
   maestroCall,
   whyCall,
   archiveCall,
@@ -139,6 +136,7 @@ import {
   awaitsPerson,
   person,
 } from './parse'
+import { isMother } from './parse'
 import type { Task, ChildWake } from './parse'
 import {
   ARCHIVE_SESSION_TOOL,
@@ -174,7 +172,6 @@ import {
   brandData,
   brandTree,
   capture,
-  cardStarts,
   childAlertContext,
   pinAsk,
   archiveOrdered,
@@ -241,7 +238,6 @@ import {
   launchAsk,
   launchPending,
   launchRefusal,
-  launchTargetOf,
   launchTurn,
   launchWithMode,
   learnCreated,
@@ -457,7 +453,6 @@ import {
   sourceNow,
   sourceTitle,
   startCapture,
-  startFromCard,
   stepList,
   stopTurn,
   storeGet,
@@ -1752,15 +1747,13 @@ export const register: Register = (on, options) => {
       if (typeof data.open === 'string') return next(e)
       const tasks = [...data.open, ...data.done]
       const now = await $.clock.now()
-      // Les cartes fermées par la croix et les natives posées se lisent dans la même passe : la lecture abonne le dessin, qui reprend à l'écriture.
-      const [storedClosed, storedNative] = await Promise.all([storeGet($, CLOSED_KEY), storeGet($, NATIVE_KEY)].map(r => r.catch(() => undefined)))
+      // Les cartes fermées par la croix se lisent dans la même passe : la lecture abonne le dessin, qui reprend à l'écriture.
+      const storedClosed = await storeGet($, CLOSED_KEY).catch(() => undefined)
       const fingerprint = hashLabel(e.props.text)
-      // #436 : une Nouvelle dont la carte native est posée (par Claude, ou par Start : « proposée ») ne se dessine plus.
-      const project = `${source.root ?? source.dir}|`
-      const natives = new Set([...nativeKeys(storedNative)].filter(k => k.startsWith(project)).map(k => k.slice(project.length)))
-      for (const [k, st] of cardStarts) if (st.state === 'proposed' && k.startsWith(project)) natives.add(k.slice(project.length))
       // #753 : une mise à jour ne se dessine plus (ni carte ni ligne) : la mémoire de l'avant n'a plus à se lire ici.
-      const parts = withoutUpdated(withoutNative(withoutClosed(whole, fingerprint, closedKeys(storedClosed)), natives))
+      // #495 : une « ajoutée » non plus, sauf la carte d'un thème (une mère ouverte) ; seule la carte native de l'app sert à lancer.
+      const isTheme = (id: string) => { const t = tasks.find(x => x.id === id); return t !== undefined && !t.done && isMother(t, tasks) }
+      const parts = withoutNew(withoutUpdated(withoutClosed(whole, fingerprint, closedKeys(storedClosed))), isTheme)
       // Qui tient la tâche : ce que le module sait déjà des sessions (jamais un nouvel appel d'outil).
       // La session qui tient chaque tâche : le bouton de sa carte l'ouvre, par le chemin de « Ouvrir la session » de la fiche.
       const sessions = new Map<string, LiveEntry>()
@@ -1771,12 +1764,12 @@ export const register: Register = (on, options) => {
         return found.entry.sessionId !== undefined && runningBySession.get(found.entry.sessionId) === false ? { text: "t'attend", tone: 'soon', session: true } : { text: 'en session', tone: 'live', session: true }
       }
       // Les bilans : ce que le panneau a déjà en mémoire (`paneData`), jamais une nouvelle lecture.
-      const cards = (lines: WrittenLine[]) => writtenCards(lines, tasks, { short: t => shownTitle(t, data.titles), today: todayOf(now), me: source.me, who, bilans: data.bilan.bilans, reco: (t: Task) => (isRoutine(t) ? 'mac' : launchTargetOf(source, t)) })
+      const cards = (lines: WrittenLine[]) => writtenCards(lines, tasks, { short: t => shownTitle(t, data.titles), today: todayOf(now), me: source.me, who, bilans: data.bilan.bilans })
       const openSessionOf = (id: string) => {
         const entry = sessions.get(id)
         void (entry ? openSession($, entry) : openTaskFiche($, source, id))
       }
-      return drawWrittenMessage($.ui.resolve(e), parts, cards, data.palette, { open: id => void openTaskFiche($, source, id), openSession: openSessionOf, start: id => { const t = tasks.find(x => x.id === id); if (t) void startFromCard($, source, id, shownTitle(t, data.titles)) }, started: id => cardStarts.get(`${source.root ?? source.dir}|${id}`), close: id => void storeGet($, CLOSED_KEY).catch(() => undefined).then(stored => storeSet($, CLOSED_KEY, keepClosed(stored, `${fingerprint}:${id}`) as StoreValue)).then(() => updateRetryAtom($, v => v + 1)) })
+      return drawWrittenMessage($.ui.resolve(e), parts, cards, data.palette, { open: id => void openTaskFiche($, source, id), openSession: openSessionOf, close: id => void storeGet($, CLOSED_KEY).catch(() => undefined).then(stored => storeSet($, CLOSED_KEY, keepClosed(stored, `${fingerprint}:${id}`) as StoreValue)).then(() => updateRetryAtom($, v => v + 1)) })
     } catch (err) {
       $.ui.log(`roadmap : cartes des tâches écrites non dessinées (${err instanceof Error ? err.message : String(err)})`, { to: 'debug' })
       return next(e)

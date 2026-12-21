@@ -50,8 +50,6 @@ import {
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
 import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
-import { NATIVE_KEY, keepNative } from './cartes'
-import type { WrittenStart } from './cartes'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
 import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
@@ -408,7 +406,6 @@ import {
   launchGate,
   projectTaken,
   globalQueueOrder,
-  sessionTitleFor,
   targetTitle,
   bareTitle,
   clientTitle,
@@ -3772,8 +3769,8 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
 }
 
 /**
- * #436 : la carte native d'une tâche est posée : sa carte Nouvelle ne se dessine plus (store `native-cards`,
- * `<projet>|<id>`), et les messages se redessinent. Sans numéro, sans projet ou store en panne : rien.
+ * La carte native d'une tâche est posée (#465) : on garde son lieu et son identifiant en attente de Start, pour qu'un départ
+ * ailleurs la retire. Elle ne touche plus aux messages (#495 : la carte Nouvelle ne se dessine plus). Sans numéro ou sans projet : rien.
  */
 export async function noteNativeCard($: EngineInterface, title: unknown, posted?: { target: Place; text: string | undefined }): Promise<void> {
   const id = typeof title === 'string' ? sessionTitleId(title) : undefined
@@ -3783,11 +3780,8 @@ export async function noteNativeCard($: EngineInterface, title: unknown, posted?
     if (!source) return
     // #465 : la carte en attente de Start, son lieu et son identifiant, pour qu'un départ ailleurs la retire.
     if (posted) pendingCards.set(pendingKey(source, id), { target: posted.target, ...(proposalIdIn(posted.text) ? { proposal: proposalIdIn(posted.text)! } : {}) })
-    const stored = await storeGet($, NATIVE_KEY).catch(() => undefined)
-    await storeSet($, NATIVE_KEY, keepNative(stored, `${source.root ?? source.dir}|${id}`) as StoreValue)
-    await update($, retryAtom, v => v + 1)
   } catch {
-    // une note perdue laisse la carte Nouvelle : le doublon d'avant, rien de cassé
+    // une note perdue : la carte en attente n'est pas retenue, rien de cassé
   }
 }
 
@@ -3961,72 +3955,6 @@ async function rootMaestroAndSelf($: EngineInterface): Promise<{ maestro: { id: 
   } catch {
     return undefined
   }
-}
-
-/** Le Maestro racine de cette session (#388, la même remontée que `forwardProposal`) : son numéro et son titre, ou rien. */
-async function rootMaestro($: EngineInterface): Promise<{ id: string; title: string } | undefined> {
-  return (await rootMaestroAndSelf($))?.maestro
-}
-
-/** Ce que « Start » d'une carte écrite a fait (#388), par `<projet>|<id>` : la carte le redit tant que le module vit. */
-export const cardStarts = new Map<string, WrittenStart>()
-/** Les « Start » en cours (#388) : un second clic pendant la lecture des sessions ne double rien. */
-const cardStarting = new Set<string>()
-
-/**
- * « Start » sur la carte d'une tâche nouvelle (#388). Sous un Maestro : la tâche entre dans la file commune à son nom
- * (sa relève la lancera à son tour, comme un ▶, sans message ni carte posée d'ici). Sans Maestro : le ▶ du panneau,
- * qui pose la carte « New session ». Un second clic ne fait rien ; la carte redessinée dit où en est la tâche.
- */
-export async function startFromCard($: EngineInterface, source: Source, id: string, shortTitle: string): Promise<void> {
-  const key = `${source.root ?? source.dir}|${id}`
-  if (cardStarts.has(key) || cardStarting.has(key)) return
-  cardStarting.add(key)
-  try {
-    const opened = await load($, files(source).open, 'ROADMAP.md')
-    const tasks = typeof opened === 'string' ? [] : opened
-    const task = tasks.find(t => t.id === id && !t.done)
-    if (!task) return
-    // #479 : Start part au lieu que dit la carte ; #510 : sous un Maestro, la file commune pour les deux cibles (une
-    // entrée cloud n'y attend que le plafond du projet), sinon le ▶, local ou cloud (`launchTask`).
-    await loadRepoReach($, source)
-    const target: Sessions = !isRoutine(task) && launchTargetOf(source, task) === 'cloud' ? 'cloud' : 'mac'
-    const maestro = await rootMaestro($)
-    if (maestro) {
-      const now = await $.clock.now()
-      const dose = doseProject()
-      const project = dose.project !== '' ? dose.project : (source.root ?? source.dir)
-      const match = dose.project !== '' ? dose.match : (source.match ?? [])
-      const queued = await writeOwnQueue($, maestro.id, own => {
-        const kept = own.filter(q => q.id !== id || q.kind === 'resume')
-        const before = own.find(q => q.id === id && q.kind !== 'resume')
-        const entry: GlobalQueued = {
-          id,
-          title: sessionTitleFor(task, shortTitle, taskWork(source, task)),
-          launch: { shortTitle, ...(target === 'cloud' ? { target } : {}) },
-          at: before?.at ?? now,
-          maestro: maestro.id,
-          project,
-          match,
-          after: [...prereqsIn(tasks)(id)],
-          ...(isPriority(task) ? { prio: true as const } : {}),
-        }
-        return [...kept, entry]
-      })
-      const order = globalQueueOrder(queued).filter(q => q.kind !== 'resume')
-      const rank = Math.max(1, order.findIndex(q => q.id === id && q.project === project) + 1)
-      cardStarts.set(key, { state: 'queued', rank, maestro: maestro.title || 'Maestro' })
-    } else {
-      await launchTask($, source, task, shortTitle, target)
-      const note = (await read($, viewAtom)).launchNote
-      if (!note.startsWith('Lancement impossible') && !note.startsWith('Lancement en cloud impossible')) cardStarts.set(key, { state: 'proposed' })
-    }
-  } catch {
-    // une panne : la carte garde son « Start », un nouveau clic réessaie
-  } finally {
-    cardStarting.delete(key)
-  }
-  await update($, retryAtom, v => v + 1)
 }
 
 /**

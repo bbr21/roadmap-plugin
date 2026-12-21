@@ -367,6 +367,13 @@ to it.
   or whose linked session is already running, is refused once, with the reason; Maestro posts it
   again with the recap alone.
 
+- **One card per new task, the app's own** (#495, the person's choice of 2026-12-20): the panel no longer draws a
+  « Nouvelle task » card under the line « - Roadmap : #N ajoutée … » of your message (no Start, no « Ouvrir la
+  task »; a theme keeps its « Nouveau thème » card, it has nothing to launch). So every new task you open to be
+  launched gets its native card from you (`start_session`, its target from `reco_cloud.py --carte`) in the same turn,
+  once: its Start launches the session in one click. A task you open without launching it now (waiting for a
+  prerequisite, for the person, or for later) gets no card; the panel's ▶ stays its way to start.
+
 - **Launching a theme's tasks** (#552, #774): a theme is an empty shell with nothing to deliver itself, and it has no ▶
   in the panel any more: its tasks each have their own. When the person asks in the conversation to launch all the
   open tasks of a theme (« lance les tasks du thème #N »), run `python3 "<skill folder>/scripts/ordre_filles.py"
@@ -1419,6 +1426,13 @@ passes. **The resume**: once a minute, the holder with a hold whose task is stil
 than 20 minutes old gets « Reprends #N : PR M … », once per hold, per step and per panel load: finish it before the
 rest. Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
 guarded.
+
+**A PR that touches the sessions' permissions is the person's (#807).** A ready PR that changes `.claude/settings.json`,
+`.claude/settings.local.json` (at the root or below) or `managed-settings.json` widens or narrows what Claude sessions
+may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.py`. The panel's wake reads the PR's files
+(`gh pr list --json files`) and says so on its ready line and on its reminders, with `gh pr merge N --merge`:
+« à fusionner par <person>, ni par toi ni par le gardien ». Tell the person once, with that command ready to copy, and do not ask again; then close the line once they have merged. Case of origin: bbr21/adbricks#1039,
+2026-12-20, announced ready like the others, refused by the gardien, and found late by the person.
 
 ### Maestro's side
 

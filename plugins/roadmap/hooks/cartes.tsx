@@ -6,7 +6,7 @@
 import type { EngineInterface, RenderElement } from 'claude-code'
 
 import { checkIcon, cloudIcon, laptopIcon, mixOver } from './icons'
-import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, queueRank, roadmapAxes, shortAttend, type Bilan, type Sessions, type Task } from './parse'
+import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, roadmapAxes, shortAttend, type Bilan, type Sessions, type Task } from './parse'
 import { SIZE, SPACE, type Palette } from './tokens'
 
 /** La sorte d'une ligne : une tâche neuve, mise à jour, faite ou annulée. */
@@ -101,8 +101,6 @@ export type WrittenCard = {
   change: string
   foot: FootRun[][]
   session?: true
-  /** #388 : une nouvelle tâche ouverte que personne ne tient : le pied porte « Start » à côté de « Ouvrir la task ». */
-  start?: true
   /** #436 : où tourne la tâche (`lieu:cloud`, sinon en local) ; absent pour une tâche introuvable. */
   lieu?: Sessions
   /**
@@ -166,8 +164,6 @@ export type WrittenCardsOptions = {
   me?: readonly string[]
   /** Les bilans de la roadmap (`ROADMAP-bilans.csv`, déjà en mémoire du panneau) : la description et la version d'une faite. */
   bilans?: ReadonlyMap<string, Bilan>
-  /** #479 : le lieu où part le Start d'une Nouvelle (la cible de l'interrupteur, sinon la reco) ; absent : celui de sa ligne. */
-  reco?: (t: Task) => Sessions | undefined
 }
 
 /**
@@ -221,7 +217,6 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
         mother: { done: kids.filter(k => k.done).length, total: kids.length },
       }
     }
-    const startable = line.kind === 'new' && live && !who?.session
     return {
       id: line.id,
       kind: line.kind,
@@ -229,14 +224,12 @@ export function writtenCards(lines: readonly WrittenLine[], tasks: readonly Task
       change,
       foot,
       ...(who?.session ? { session: true as const } : {}),
-      ...(startable ? { start: true as const } : {}),
-      // #479 : une Nouvelle que personne ne tient dit le lieu recommandé, celui où part son Start.
-      ...(task ? { lieu: task.lieu === 'cloud' ? ('cloud' as const) : startable ? (o.reco?.(task) ?? ('mac' as const)) : ('mac' as const) } : {}),
+      ...(task ? { lieu: task.lieu === 'cloud' ? ('cloud' as const) : ('mac' as const) } : {}),
     }
   })
 }
 
-// ── Les cartes fermées et les cartes natives (#371, #436) ───────────────────
+// ── Les cartes fermées et celles qui ne se dessinent plus (#371, #495, #753) ───────────────────
 
 /** La clé du store qui garde les cartes fermées par la croix : `<empreinte du texte du message>:<id>`, les plus récentes en dernier. */
 export const CLOSED_KEY = 'written-closed'
@@ -263,27 +256,14 @@ export function withoutClosed(parts: readonly MessagePart[], fingerprint: string
 }
 
 /**
- * #436 : la clé du store qui garde les tâches dont la carte native « New session » est posée : `<projet>|<id>`, les plus
- * récentes en dernier. Leur carte Nouvelle ne se dessine plus : la native la remplace, même quand le message se redessine.
+ * #495 (choix de BBR du 2026-12-20) : une ligne « ajoutée » ne se dessine plus, ni carte ni texte de repli : seule la carte
+ * native de l'app, posée par Maestro, sert à lancer. Reste la carte d'un thème (`isTheme(id)`, une mère ouverte) ; les
+ * autres sortes gardent leur place et une pile vidée disparaît. Le texte que lit le modèle ne change pas.
  */
-export const NATIVE_KEY = 'native-cards'
-
-/** Les clés de cartes natives posées lues du store, sans ce qui n'est pas du texte. */
-export function nativeKeys(stored: unknown): Set<string> {
-  return closedKeys(stored)
-}
-
-/** La liste des cartes natives posées avec une de plus : sans doublon, la plus récente en dernier, 200 au plus. */
-export function keepNative(stored: unknown, key: string): string[] {
-  return keepClosed(stored, key)
-}
-
-/** Les parts du message sans les cartes Nouvelle dont la carte native est posée (`ids` : les `#N` de ce projet) ; une pile vidée disparaît. */
-export function withoutNative(parts: readonly MessagePart[], ids: ReadonlySet<string>): MessagePart[] {
-  if (ids.size === 0) return [...parts]
+export function withoutNew(parts: readonly MessagePart[], isTheme: (id: string) => boolean): MessagePart[] {
   return parts.flatMap((part): MessagePart[] => {
     if (part.kind === 'text') return [part]
-    const lines = part.lines.filter(l => l.kind !== 'new' || !ids.has(l.id))
+    const lines = part.lines.filter(l => l.kind !== 'new' || isTheme(l.id))
     return lines.length > 0 ? [{ kind: 'cards', lines }] : []
   })
 }
@@ -327,14 +307,7 @@ export type WrittenDrawOptions = {
   open?: (id: string) => void
   openSession?: (id: string) => void
   close?: (id: string) => void
-  /** #388 : le clic sur « Start » d'une carte Nouvelle. */
-  start?: (id: string) => void
-  /** #388 : ce que le clic a fait de la carte (en file chez Maestro, ou carte « New session » proposée) ; sans état, « Start » reste cliquable. */
-  started?: (id: string) => WrittenStart | undefined
 }
-
-/** #388 : l'état d'une carte après « Start » : en file chez un Maestro (rang, 1 pour la prochaine), ou la carte « New session » posée. */
-export type WrittenStart = { state: 'queued'; rank: number; maestro: string } | { state: 'proposed' }
 
 /** L'encre du mot de la sorte : nouvelle bleue (#753), faite violette, annulée rouge (#753) ; la mise à jour, qui ne se dessine plus, garde le bleu. */
 const kindInk = (p: Palette, kind: WrittenKind): string => ({ new: p.liveOn, upd: p.liveOn, done: p.finishedOn, cancel: p.lateOn })[kind]
@@ -414,19 +387,6 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
         <Text size="footnote" color={palette.liveOn}>{`${c.mother.done}/${c.mother.total}`}</Text>
       </Box>
     )
-    const started = c.start ? o.started?.(c.id) : undefined
-    const note = started && (
-      <Box key={`written-note:${c.id}${suffix}`} paddingLeft="lg" paddingBottom="md">
-        {started.state === 'queued' ? (
-          <Text size="body" color={palette.text2}>
-            <Text color={palette.waitOn}>{`En file chez ${started.maestro}`}</Text>
-            <Text color={palette.text2}>{` · ${queueRank(started.rank)}, part seule à son tour`}</Text>
-          </Text>
-        ) : (
-          <Text size="body" color={palette.text2}>La carte « New session » est posée plus bas : Start pour lancer</Text>
-        )}
-      </Box>
-    )
     return (
       <Box key={`written:${c.id}${suffix}`} flexDirection="column" width="60%" borderStyle="round" borderColor={edge} paddingX={0} paddingY={0} {...(done ? { backgroundColor: palette.finishedTint } : {})}>
         {/* Le filet du bandeau est de la couleur de son fond : ses coins s'arrondissent dans ceux de la carte. */}
@@ -460,7 +420,7 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
           </Box>
           {c.change !== '' && <Text size="body" color={palette.text2} wrap="wrap">{clampDescription(c.change)}</Text>}
         </Box>
-        <Box key="written-foot" flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.block} paddingLeft="lg" paddingRight="md" paddingTop="xs" paddingBottom={note ? 'xs' : 'md'}>
+        <Box key="written-foot" flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.block} paddingLeft="lg" paddingRight="md" paddingTop="xs" paddingBottom="md">
           <Box key="written-foot-left" flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
             {foot.length > 0 && (
               <Text key={`written-meta:${c.id}${suffix}`} size="body" color={palette.text2} wrap="truncate-end">
@@ -471,21 +431,12 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
           <Box key="written-foot-actions" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
             <Button
               key={n === 0 ? `written-open:${c.id}` : `written-open:${c.id}${suffix}`}
-              {...(c.start ? { plain: true } : { variant: 'primary' as const })}
+              variant="primary"
               label={c.session ? 'Ouvrir la session' : 'Ouvrir la task'}
               onPress={() => (c.session ? o.openSession?.(c.id) : o.open?.(c.id))}
             />
-            {c.start && (
-              <Button
-                key={n === 0 ? `written-start:${c.id}` : `written-start:${c.id}${suffix}`}
-                {...(started ? {} : { variant: 'primary' as const })}
-                label={started ? (started.state === 'queued' ? `En file · ${queueRank(started.rank)}` : 'Proposée') : 'Start'}
-                onPress={() => (started ? undefined : o.start?.(c.id))}
-              />
-            )}
           </Box>
         </Box>
-        {note}
       </Box>
     )
   }

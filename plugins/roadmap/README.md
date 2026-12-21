@@ -909,6 +909,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.368.0 (2026-12-20)** : panneau : Carte native seule pour lancer (#495) ; sessions : PR de permissions annoncée à BBR (#807)
 - **0.367.2 (2026-12-20)** : tasks : au handoff, un « #N » nu cité parmi des PR reste intact (#806)
 - **0.367.1 (2026-12-19)** : panneau : clic plus court, roue à source fixe (#611)
 - **0.367.0 (2026-12-19)** : maestro : le gardien livre en série, une suite de main et une publication pour toutes les PR prêtes (#804)
