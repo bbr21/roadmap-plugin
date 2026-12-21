@@ -1058,10 +1058,11 @@ export const register: Register = (on, options) => {
       // #643 : une tâche `projet` prend le titre « <axe> #N · nom », sans marque.
       const shown = mission ? { card: e as Record<string, unknown>, travail: 'projet' as const } : await clientCard($, e as Record<string, unknown>)
       const posted = mission ? await next(withTargetTitle(shown.card, shown.travail) as typeof e) : await launchWithMode($, shown.card as typeof e, card => next(withTargetTitle(card, shown.travail) as typeof e))
-      if (dose.ownId && typeof cardTitle === 'string' && posted.deny === undefined && !posted.isError) await reserveCard($, cardTitle)
+      // #810 : « Nothing was proposed » ne pose aucune carte : pas de place à réserver.
+      if (dose.ownId && typeof cardTitle === 'string' && posted.deny === undefined && !posted.isError && !cardNotProposed(posted)) await reserveCard($, cardTitle)
       // #374 : la réponse de l'app règle l'entrée en file : acceptée, elle sort ; refusée, elle reste avec sa trace.
       if (dose.ownId && typeof cardTitle === 'string') {
-        const held = await settleQueued($, dose.ownId, cardTitle, posted).catch(() => false)
+        const held = await settleQueued($, dose.ownId, cardTitle, posted, shown.card as Record<string, unknown>).catch(() => false)
         // #382 : sous Remote Control, Maestro reçoit la consigne de dire le geste, à la place du refus de l'app.
         const heldId = sessionTitleId(cardTitle)
         if (held && heldId !== undefined) return { deny: remoteHeldText(heldId, await ownMode($)) }

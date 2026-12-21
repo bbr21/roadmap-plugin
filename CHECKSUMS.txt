@@ -1,15 +1,15 @@
-# roadmap 0.368.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.368.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-bbfd8979cd5c86ec893412d58b11d9d7f2da2247c5d1e2d240d3f16e763939fd  .claude-plugin/plugin.json
-a3dd19f2f09b8b800c22c8c48dd4b67cc629cf502ad2adc4ad1021a0498f5b3c  README.md
-f537141d1128e9969dc9dd1e81995ed2e2e3b98699cb3534c268712ed4b88def  SECURITE.md
+# roadmap 0.368.2 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.368.2) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+9ae0c045bf2d6bc0e01266cb70978911f01419af6d7745f3e21c0f92edc67b75  .claude-plugin/plugin.json
+d77b82bd517554f907c901786a2e664716b64609bf1555b453dc3ee1b5a054be  README.md
+aff6ab4437e33e0b055133041daeb66fd15f98ec413df7c529ef11480001b751  SECURITE.md
 4687de0d21b495c744a47b5b08633df534e24c73d2634991931c8404af4e96a2  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
 db116ddffef0897340a89b7ee8704c31f722eacde1e603dece61c0a1e0eed8b1  hooks/cartes.tsx
 082264f3b59e6569bbcf426a8b8af0afc69f2f925d9578da0631640d4e99c42e  hooks/cloud.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
-f3d6191563108c68c85b1a3e2aa0937a7f6388357ceaa127f6929929c8961bbf  hooks/controle.tsx
+22a0f7d60dfe8c04d85e60afbdff51cbf9f55952161cc72e8349b9194fc934b6  hooks/controle.tsx
 7cb471a8a9badf5c8a3bd28b829ffcc598fe217947404f18c75df7edfeffa230  hooks/courrier.ts
 1e06daa4a80b0b57cd5416077104adcb9763efa1a0dcec52be86428dccb5cb6c  hooks/depart.ts
 24387c7ebf678c8c7ed5c9cee4be7aa908712c43d03f08c0106f5342c16f823f  hooks/donut-hit.tsx
@@ -19,16 +19,16 @@ d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.js
 1a594efa97fd7ab98fabeb6358f1487e99054cceb9c7e891e3e434110a5e77c1  hooks/icons.ts
 825e63595b3a4fa64bcc090df77860cc011f98d4f5274312712afce2d8df7f15  hooks/lecture.ts
 ed2734b3886dd334c38796deae5285876cb8fc199b51f14f571abc61a18020e4  hooks/panneau.tsx
-ab6d47e209e63316cdb83473d105a4b2623bf2a06505389605270165f4306188  hooks/parse.ts
+90adf9f74b698000d3b0c82f84d44cb8e7722634037663d9bb64939a0e80b9c5  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 52b6b80acb84e20fe38bc8a9116af5078aaf7a925b8a58d9a4061c01e53e9d84  hooks/prise-cloud.ts
 b39de47c7def3de22012c0e4016003f981a3cf4cd5d2efca7a1c075395d10889  hooks/prise-pr.ts
-c370fdb22aed1c3c6d5579fe8ae80ecb1104a88bfab6b206f6a3b2e24d2d0e2e  hooks/register.tsx
+6121b18789774aa484cc8ebb1b690c81dea4f1e5d759171101cb7853a404d51d  hooks/register.tsx
 dce3ce69666ab424c049e81c49977b351d1d8e5b8d00904608737113f05e9283  hooks/reglages.tsx
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 4015b0b12a3ad33c97dc44f38aeeb92af4b7ed04552b6cb06b0f60eeca0f9e3b  hooks/reveil-cloud.ts
 c3ca17e4ee5c3b65a51e2e54a6e9c046864a1e0ff3b587e61025a1e0f8958de9  hooks/reveil-mission.ts
-d234c08e73edcdb7ceac32f66517d72364eef546c1da7d5abd8f17aa0c24f33f  hooks/socle.tsx
+025710c35b3915b68b6d16a5863771efc1f5a17c3e5926e9314c9985c5999dc3  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 adfc4c3214763ed1f9d2178ee3e84cce688d1654f079f1b0a6b2530b8049c265  hooks/titre.ts
 ee3e0d04f7d05c2d22300d69accad8bfedf06ecc1f86452e4537fc20ffe68905  hooks/tokens.ts

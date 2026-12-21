@@ -12722,6 +12722,12 @@ export function queueRetained(e: { held?: unknown; failed?: { remote?: true }; c
   return e.held !== undefined || e.failed?.remote === true || e.carded !== undefined
 }
 
+/** #810 : le ▶ de la personne ôte la retenue (held) et celle de Remote Control, pas la trace d'un autre échec. */
+export function releasedEntry<T extends { held?: unknown; failed?: { remote?: true } }>(e: T): T {
+  const { held: _held, failed, ...rest } = e
+  return (failed && !failed.remote ? { ...rest, failed } : rest) as unknown as T
+}
+
 /**
  * #393 : par où part la tête de file. Sous Remote Control, l'app refuse tout départ écrit par le panneau à Claude (#390) :
  * hors mode Auto, le panneau pose donc la carte lui-même, comme son ▶ (#87). En mode Auto, son contrôle refuse un appel
@@ -13438,7 +13444,7 @@ export function queuedLine(c: { launching?: boolean; held?: { at: number; reason
   if (c.failed) {
     const d = new Date(c.failed.at)
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-    if (c.failed.remote) return `retenue depuis ${hm} · Remote Control refuse un départ du panneau · tape go dans Maestro`
+    if (c.failed.remote) return `retenue depuis ${hm} · Remote Control refuse un départ du panneau · tape go dans Maestro ou clique ▶`
     return `départ raté à ${hm} · ${c.failed.reason} · réessaie à son tour`
   }
   return 'pas encore lancée · démarrera seule à son tour'

@@ -6114,13 +6114,25 @@ async function unreserveCard($: EngineInterface, title: string): Promise<void> {
  * La réponse de l'app à la carte `#N` de ce Maestro (#374) : acceptée, l'entrée `#N` sort de la file ; refusée
  * (Remote Control, mode auto), elle y reste, sans vol, avec la trace du refus, et sa place se rend.
  */
-export async function settleQueued($: EngineInterface, ownId: string, title: string, ran: ToolCallResult): Promise<boolean> {
+export async function settleQueued($: EngineInterface, ownId: string, title: string, ran: ToolCallResult, card?: Record<string, unknown>): Promise<boolean> {
   const id = sessionTitleId(title)
   if (id === undefined) return false
   const stored = await readGlobalQueue($)
   const mine = stored.find(q => q.maestro === ownId && q.id === id && q.kind !== 'resume')
-  if (!mine) return false
-  if (ran.deny === undefined && !ran.isError) {
+  // #810 : « Nothing was proposed » (#452) arrive sans `deny` ni `isError` : il compte comme un refus.
+  const refused = ran.deny !== undefined || !!ran.isError || cardNotProposed(ran)
+  if (!mine) {
+    if (!refused || !card || !isRemoteControlRefusal(ran.deny ?? ran.text ?? '')) return false
+    // #810 : la carte de Maestro, place libre, refusée sous Remote Control : retenue en file jusqu'au prochain mot tapé.
+    const at = await $.clock.now()
+    const { project, match } = doseProject()
+    const reason = clip((ran.deny ?? ran.text ?? '').replace(/\s+/g, ' ').trim(), 200)
+    await writeOwnQueue($, ownId, own => [...own.filter(q => q.id !== id || q.kind === 'resume'), { id, title, card, at, maestro: ownId, project, match, after: [], failed: { at, reason, remote: true as const } }])
+    await unreserveCard($, title)
+    doseSeenKey = ''
+    return true
+  }
+  if (!refused) {
     await writeOwnQueue($, ownId, own => own.filter(q => q.id !== id || q.kind === 'resume'))
     return false
   }
@@ -7017,7 +7029,7 @@ async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, 
   // Une entrée reprise d'un autre Maestro (#374) part dans le dossier de son projet.
   if (at.away) optional.push(['cwd', head.project, `dans ${head.project}`])
   const { ran } = await proposeCard($, { tool: START_SESSION_TOOL, initiation: 'own_initiative', context: 'fresh', title: brief.title, prompt: brief.prompt, background: brief.background }, optional, brief.travail)
-  if (ran.deny !== undefined || ran.isError) {
+  if (ran.deny !== undefined || ran.isError || cardNotProposed(ran)) {
     await settleQueued($, ownId, brief.title, ran)
     return readGlobalQueue($)
   }

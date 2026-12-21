@@ -19,6 +19,7 @@ import {
   STATE_WORDS,
   queuedLine,
   queueRank,
+  releasedEntry,
   sessionTitleId,
   type ChildStatus,
   type CloudControlInput,
@@ -268,8 +269,8 @@ async function moveEntry(deps: ControlDeps, entry: GlobalQueued, at: number, rel
     (await deps.queue()).map(e => {
       if (queueCardKey(e) !== key) return e
       // #383 : « Reprendre » vaut le ▶ de la personne : l'entrée retenue repart.
-      const { held: _held, ...rest } = e
-      return release ? { ...rest, at } : { ...e, at }
+      // #810 : le ▶ ôte aussi la retenue de Remote Control.
+      return release ? { ...releasedEntry(e), at } : { ...e, at }
     }),
   )
 }
