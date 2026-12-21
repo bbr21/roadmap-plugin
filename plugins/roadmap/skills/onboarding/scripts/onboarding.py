@@ -23,8 +23,10 @@ reconstitue au besoin la roadmap depuis l'historique du dépôt, et vérifie le 
           [--garder a,b] [--ajouter a,b] [--retirer a,b]   fiches de l'app ; --garder, --ajouter, --retirer ou --appliquer
           [--appliquer] [--connecteurs S.json]             écrivent la liste dans .claude/roadmap.json et les règles
           [--travail code|projet]                          mcp__<id> (tous les comptes) dans .claude/settings.json
-  python3 onboarding.py permissions DOSSIER [--appliquer]  la liste allow / deny des sessions cloud (#752) : ce qu'il manque
-                                                           à .claude/settings.json ; --appliquer l'y fusionne, rien retiré
+  python3 onboarding.py permissions DOSSIER [--appliquer]  la liste allow / ask / deny des sessions cloud (#752, #803) et
+                                                           le garde des gestes irréparables : ce qu'il manque à
+                                                           .claude/settings.json ; --appliquer l'y fusionne, retire
+                                                           les seuls anciens interdits du modèle, pose le garde
 
 La roadmap d'un nouveau projet vit dans `roadmap/` (ROADMAP.md, ROADMAP-fait.md, ROADMAP-bilans.csv et
 ROADMAP-REGLES.md, ses règles),
@@ -810,9 +812,9 @@ def modeles(roadmap=DOSSIER_ROADMAP, racine_modeles=MODELES):
     """(chemin du modèle, chemin dans le projet), triés."""
     out = []
     for base, dirs, files in os.walk(racine_modeles):
-        dirs.sort()
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")  # le cache d'un test qui importe le garde (#803)
         for f in sorted(files):
-            if f == ".DS_Store":
+            if f == ".DS_Store" or f.endswith(".pyc"):
                 continue
             rel = os.path.relpath(os.path.join(base, f), racine_modeles).replace(os.sep, "/")
             out.append((os.path.join(base, f), destination(rel, roadmap)))
@@ -1272,7 +1274,7 @@ def verifier(dossier):
                 perm = (json.loads(reglages).get("permissions") or {})
                 perm = perm if isinstance(perm, dict) else {}
                 manquent = sum(len([r for r in regles if r not in set(perm.get(cle) or [])])
-                               for cle, regles in zip(("allow", "deny"), permissions_du_modele()))
+                               for cle, regles in zip(("allow", "ask", "deny"), permissions_du_modele()))
             except (ValueError, AttributeError, TypeError):
                 manquent = 0
             if manquent:
@@ -2257,11 +2259,55 @@ def ecrire_connecteurs(dossier, couper=(), rallumer=()):
 
 
 def permissions_du_modele():
-    """(allow, deny) : la liste des sessions cloud que porte le `.claude/settings.json` du modèle (#752)."""
+    """(allow, ask, deny) : la liste des sessions cloud que porte le `.claude/settings.json` du modèle (#752) ; `ask`
+    porte les gestes irréparables, qui demandent l'accord (#803)."""
     chemin = os.path.join(MODELES, "dot-claude", "settings.json")
     with open(chemin, encoding="utf-8") as f:
         perm = json.load(f).get("permissions") or {}
-    return list(perm.get("allow") or []), list(perm.get("deny") or [])
+    return list(perm.get("allow") or []), list(perm.get("ask") or []), list(perm.get("deny") or [])
+
+
+GARDE = "scripts/garde-gestes.py"
+
+
+def permissions_retirees():
+    """Les règles `deny` du modèle de #752 qui freinaient le travail normal : #803 les retire d'un projet."""
+    with open(os.path.join(os.path.dirname(MODELES), "permissions-retirees.json"), encoding="utf-8") as f:
+        return list(json.load(f))
+
+
+def hook_du_garde():
+    """L'entrée `PreToolUse` du modèle qui lance le garde des gestes irréparables (#803)."""
+    with open(os.path.join(MODELES, "dot-claude", "settings.json"), encoding="utf-8") as f:
+        entrees = (json.load(f).get("hooks") or {}).get("PreToolUse") or []
+    return next(e for e in entrees if GARDE in json.dumps(e))
+
+
+def _texte(chemin):
+    """Le texte du fichier, ou None s'il manque ou ne se lit pas."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, ValueError):
+        return None
+
+
+def _garde_bash(cfg):
+    """« notre » si le hook du garde est posé, « a_soi » si un hook `PreToolUse` sur Bash lance un garde du projet
+    (« garde » ou « guard » dans sa commande, comme adBricks, #805 chez eux), sinon None : un hook de journal ou de
+    notification ne protège de rien."""
+    hooks = cfg.get("hooks") if isinstance(cfg.get("hooks"), dict) else {}
+    a_soi = None
+    for e in hooks.get("PreToolUse") or []:
+        if not isinstance(e, dict) or not re.search(r"\bBash\b|^(\*|\.\*)?$", str(e.get("matcher") or "")):
+            continue
+        for h in e.get("hooks") or []:
+            commande = str(h.get("command") or "") if isinstance(h, dict) else ""
+            if GARDE in commande:
+                return "notre"
+            if re.search(r"garde|guard", commande, re.I):
+                a_soi = "a_soi"
+    return a_soi
 
 
 def regles_du_dossier_principal(dossier, home=None):
@@ -2278,10 +2324,13 @@ def regles_du_dossier_principal(dossier, home=None):
 
 
 def permissions_du_projet(dossier, appliquer=False, home=None):
-    """Ce qu'il manque au `.claude/settings.json` du projet de la liste des sessions cloud (#752) : les règles du
-    modèle et, pour `deny`, celles du dossier principal, dans l'ordre du modèle. Sans `appliquer`, n'écrit rien ;
-    avec, les ajoute à la fin de `allow` et de `deny` sans rien retirer ni réordonner, et garde les autres clés
-    (un fichier qui n'est pas un objet JSON se refuse, rien n'est écrit). Rend un dict JSON."""
+    """Ce qu'il manque au `.claude/settings.json` du projet de la liste des sessions cloud (#752, resserrée par #803) :
+    les règles `allow` et `ask` du modèle, et pour `deny` celles du dossier principal, dans l'ordre du modèle ; les
+    anciens interdits du modèle à retirer (`a_retirer`) ; le garde des gestes irréparables (`garde` : son hook
+    `PreToolUse` et `scripts/garde-gestes.py`, sauf si le projet a déjà son propre garde sur Bash). Sans `appliquer`,
+    n'écrit rien ; avec, ajoute à la fin de `allow`, `ask` et `deny`, retire les anciens interdits, pose le garde, et
+    garde les autres clés et règles (un fichier qui n'est pas un objet JSON se refuse, rien n'est écrit). Rend un
+    dict JSON ; `ecarts` compte tout ce qui manque ou part."""
     dossier = os.path.abspath(os.path.expanduser(dossier))
     chemin = os.path.join(dossier, ".claude", "settings.json")
     cfg = {}
@@ -2294,18 +2343,41 @@ def permissions_du_projet(dossier, appliquer=False, home=None):
         if not isinstance(cfg, dict):
             raise Erreur("%s n'est pas un objet JSON, rien n'est écrit" % chemin)
     perm = cfg.get("permissions") if isinstance(cfg.get("permissions"), dict) else {}
-    allow_m, deny_m = permissions_du_modele()
-    voulues = {"allow": allow_m, "deny": deny_m + regles_du_dossier_principal(dossier, home)}
+    allow_m, ask_m, deny_m = permissions_du_modele()
+    voulues = {"allow": allow_m, "ask": ask_m, "deny": deny_m + regles_du_dossier_principal(dossier, home)}
     manque = {}
     for cle, regles in voulues.items():
         presentes = set(perm.get(cle) or [])
         manque[cle] = [r for r in regles if r not in presentes]
-    res = {"dossier": dossier, "chemin": chemin, "a_ajouter": manque,
-           "complet": not manque["allow"] and not manque["deny"]}
-    if appliquer and not res["complet"]:
-        for cle in ("allow", "deny"):
-            perm[cle] = list(perm.get(cle) or []) + manque[cle]
+    pose = _garde_bash(cfg)
+    # Un projet à garde propre garde ses interdits : on ne sait pas ce que son garde lit.
+    anciennes = set() if pose == "a_soi" else set(permissions_retirees()) - set(voulues["deny"])
+    retirer = {"deny": [r for r in (perm.get("deny") or []) if r in anciennes]}
+    script = os.path.join(dossier, GARDE)
+    with open(os.path.join(MODELES, GARDE), encoding="utf-8") as f:
+        garde_modele = f.read()
+    actuel = _texte(script)
+    garde = {"hook": pose is None, "script": pose != "a_soi" and actuel != garde_modele}
+    if garde["script"] and (os.path.islink(script) or (os.path.exists(script)
+                                                       and "plugin roadmap, #803" not in (actuel or ""))):
+        raise Erreur("%s existe et n'est pas le garde du plugin : le renommer d'abord, rien n'est écrit" % script)
+    garde["a_poser"] = garde["hook"] or garde["script"]
+    ecarts = sum(len(v) for v in manque.values()) + len(retirer["deny"]) + garde["hook"] + garde["script"]
+    res = {"dossier": dossier, "chemin": chemin, "a_ajouter": manque, "a_retirer": retirer, "garde": garde,
+           "ecarts": ecarts, "complet": not ecarts}
+    if appliquer and ecarts:
+        for cle in ("allow", "ask", "deny"):
+            perm[cle] = [r for r in (perm.get(cle) or []) if r not in retirer.get(cle, [])] + manque[cle]
         cfg["permissions"] = perm
+        if garde["hook"]:
+            hooks = cfg.get("hooks") if isinstance(cfg.get("hooks"), dict) else {}
+            hooks["PreToolUse"] = list(hooks.get("PreToolUse") or []) + [hook_du_garde()]
+            cfg["hooks"] = hooks
+        if garde["script"]:
+            os.makedirs(os.path.dirname(script), exist_ok=True)
+            with open(script, "w", encoding="utf-8") as f:
+                f.write(garde_modele)
+            os.chmod(script, os.stat(script).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         os.makedirs(os.path.dirname(chemin), exist_ok=True)
         with open(chemin, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)

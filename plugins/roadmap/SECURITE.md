@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.371.0
+Version décrite : roadmap 0.372.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -155,6 +155,9 @@ sont des fichiers de ton projet, que tu lis avant de les committer. Trois sont d
 - `skills/onboarding/references/modeles/scripts/session-start.sh` : le hook de début de session du projet,
   qui affiche les chantiers en cours ;
 - `skills/onboarding/references/modeles/scripts/new-session.sh` : crée la copie de travail d'une session.
+- `skills/onboarding/references/modeles/scripts/garde-gestes.py` : le hook posé avant chaque commande Bash du projet ;
+  il lit la commande sans la lancer, n'écrit rien, et demande ton accord avant un geste irréparable (push forcé,
+  suppression de `main`, `reset --hard`…, #803).
 
 Les mêmes interdits valent pour eux : le test les vérifie aussi.
 

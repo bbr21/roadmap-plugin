@@ -2084,13 +2084,12 @@ def permissions_cloud(main, home):
             a_voir.append("%s : aucun clone local, liste allow non vérifiée" % nom)
             continue
         try:
-            manque = ob.permissions_du_projet(clone, home=home)["a_ajouter"]
+            n = ob.permissions_du_projet(clone, home=home)["ecarts"]
         except ob.Erreur as e:
             a_voir.append("%s : %s" % (nom, e))
             continue
-        n = len(manque["allow"]) + len(manque["deny"])
-        if n:
-            a_voir.append("%s : %d règle(s) de la liste des sessions cloud manquent dans %s" % (nom, n, clone))
+        if n:  # règles à ajouter, anciens interdits à retirer, garde des gestes irréparables à poser (#803)
+            a_voir.append("%s : %d écart(s) à la liste des sessions cloud dans %s" % (nom, n, clone))
             a_completer.append(clone)
         else:
             ok.append(nom)

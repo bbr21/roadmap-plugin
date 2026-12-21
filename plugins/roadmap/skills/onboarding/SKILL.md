@@ -171,10 +171,13 @@ the plan, not the whole scoping.
    connector in `permissions.deny` of `.claude/settings.json`: commit both; sessions opened afterwards (once
    merged, for a worktree) no longer get their tools. `--connecteurs <file>` adds the answer of
    `session_connectors_status` when the app's own records cannot be read.
-   **Cloud permission list** (#752): `onboarding.py permissions <folder>` shows the allow / deny rules the
-   project's `.claude/settings.json` lacks and writes nothing. After the person's yes, run it with `--appliquer`:
-   it merges them, keeping every existing rule (the connectors' `mcp__<id>` deny included) and the other keys.
-   Commit it. The deny list applies everywhere, Mac bypass mode included. The list belongs in **every repository
+   **Cloud permission list** (#752, #803): `onboarding.py permissions <folder>` shows the allow / ask / deny rules
+   the project's `.claude/settings.json` lacks, the old model's denies to drop (`a_retirer`) and whether the guard
+   is missing (`garde`), and writes nothing. After the person's yes, run it with `--appliquer`: it merges the
+   rules, drops only those old denies, and adds the guard `garde-gestes.py` to the project's `scripts/`, with its
+   `PreToolUse` hook, which asks before an irreversible gesture (forced push, deleting `main`, `reset --hard`…) even inside `python3 -c`. Every
+   other rule (the connectors' `mcp__<id>` deny included) and key stays; a project whose Bash hook
+   is a guard of its own (« garde » or « guard » in its command) keeps it and its denies, and gets no second guard. Commit `.claude/settings.json` and the script. The list belongs in **every repository
    where the project's cloud sessions run** (#758), not only in its folder: after the doctor (step 5), for each repo
    its « Permissions cloud » line names, run `onboarding.py permissions <that repo's local clone>`, show what it
    lacks, and write it with `--appliquer` only after the person's yes; then commit and push it in that clone. A repo
