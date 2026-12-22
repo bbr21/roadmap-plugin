@@ -6,7 +6,7 @@
 
 import { isMissionTask, type MissionEntry, type Task } from './parse'
 
-/** La clé du store où vivent les rappels, par racine de projet. */
+/** Le nom de l'état des rappels (RM-817 : un fichier par projet) ; au store, sa clé, par racine de projet. */
 export const MISSION_WAKE_KEY = 'mission-wake'
 
 /** Les paliers de rappel, depuis le départ de la mission : 2, 5, 15, 30 puis 60 min. */
@@ -21,7 +21,7 @@ export type MissionWakeEntry = { since: number; sent: number; departed?: boolean
 /** L'état d'un projet : la dernière garde et ses missions suivies. */
 export type MissionWakeState = { at: number; missions: Record<string, MissionWakeEntry> }
 
-/** L'état d'un projet dans le store (`{ [racine]: état }`) ; mal formé : vide, une entrée mal formée est écartée. */
+/** L'état d'un projet (`{ [racine]: état }`) ; mal formé : vide, une entrée mal formée est écartée. */
 export function missionWakeStateOf(stored: unknown, root: string): MissionWakeState {
   const one = stored && typeof stored === 'object' ? (stored as Record<string, unknown>)[root] : undefined
   const o = one as { at?: unknown; missions?: unknown } | null | undefined

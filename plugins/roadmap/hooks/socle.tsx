@@ -134,6 +134,7 @@ import {
   unresolvedReminder,
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
+import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
 import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
@@ -825,6 +826,79 @@ function storeDelete($: EngineInterface, key: string): Promise<void> {
     await $.store.delete(key)
     noteSeen(storeSeen, key, undefined, Date.now())
   }, ms => engineWait($, ms))
+}
+
+/** Le fichier d'un état (RM-817) ; undefined sans HOME : tout reste alors au store. */
+export async function stateFile($: EngineInterface, kind: StateKind, key: string): Promise<string | undefined> {
+  const home = await homeDir($)
+  return home ? statePath(home, kind, key) : undefined
+}
+
+async function homeDir($: EngineInterface): Promise<string | undefined> {
+  try {
+    return (await $.env.get('HOME')) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** L'attente avant de relire un état : une horloge du moteur muette ne retient pas la lecture (la minuterie prend le relais). */
+function rereadWait($: EngineInterface, ms: number): Promise<unknown> {
+  if (typeof setTimeout !== 'function') return engineWait($, ms)
+  return Promise.race([engineWait($, ms), new Promise(resolve => setTimeout(resolve, ms * 4))])
+}
+
+/** L'état lu dans son fichier ; un texte coupé, lu pendant son écriture (`tornState`), se relit une fois après 50 ms. */
+export async function stateRead($: EngineInterface, kind: StateKind, key: string): Promise<StateRead> {
+  const path = await stateFile($, kind, key)
+  return path ? stateAt($, path, key) : { state: 'absent' }
+}
+
+/** `stateRead` d'un chemin déjà calculé : qui l'a demandé ne redemande pas HOME. */
+async function stateAt($: EngineInterface, path: string, key: string): Promise<StateRead> {
+  const text = await readOr($, path)
+  const read = parseState(text, key)
+  if (read.state !== 'broken' || !tornState(text ?? '')) return read
+  await rereadWait($, 50)
+  return parseState(await readOr($, path), key)
+}
+
+/** Écrit l'état, sauf si le fichier le dit déjà ; faux sans HOME ou si l'écriture échoue. */
+export async function stateWrite($: EngineInterface, kind: StateKind, key: string, value: unknown): Promise<boolean> {
+  const path = await stateFile($, kind, key)
+  if (!path) return false
+  const text = stateText(key, value)
+  if ((await readOr($, path)) === text) return true
+  try {
+    await $.fs.write(path, text)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** La valeur vue de chaque note d'enfant dont le fichier existe ou non (RM-817), gardée comme `storeGetKept`. */
+const noteSeenByFile: StoreSeen = new Map()
+
+/**
+ * La note d'une session (RM-817) : son fichier, sinon (absent, abîmé) la clé du store qu'écrit une version d'avant.
+ * Gardée une seconde et par pas de la minuterie, comme `storeGetKept` ; sans HOME, le store seul.
+ */
+export async function readChildNote($: EngineInterface, id: string): Promise<unknown> {
+  const key = `${CHILD_STATUS_PREFIX}${id}`
+  const fresh = keptTick.get(`file:${key}`) === pollTick ? freshSeen(noteSeenByFile, key, Date.now()) : undefined
+  if (fresh) return fresh.json === undefined ? undefined : JSON.parse(fresh.json)
+  const path = await stateFile($, 'child-status', id)
+  if (!path) return storeGetKept($, key)
+  const read = await stateAt($, path, id)
+  const value = read.state === 'ok' ? read.value : await storeGetKept($, key)
+  keepChildNote(key, value)
+  return value
+}
+
+function keepChildNote(key: string, value: unknown): void {
+  noteSeen(noteSeenByFile, key, value, Date.now())
+  keptTick.set(`file:${key}`, pollTick)
 }
 
 export const PANE = PANE_ID
@@ -3762,10 +3836,9 @@ export async function takeStartedLines($: EngineInterface, text: unknown): Promi
       await update($, liveVersionAtom, v => v + 1)
       continue
     }
-    const watched = watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined))
-    const w = watched.find(x => x.key === key)
+    const w = await watchedCard($, root, key)
     if (w && (await takeWatchedLine($, source, w))) {
-      await storeSet($, CLOUD_WATCH_KEY, watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined)).filter(x => x.key !== key) as unknown as StoreValue).catch(() => undefined)
+      await dropWatches($, root, new Set([key])).catch(() => undefined)
       await update($, liveVersionAtom, v => v + 1)
     }
   }
@@ -4658,11 +4731,19 @@ export function noteChild($: EngineInterface, change: (s: ChildStatus, now: numb
       const me = await ownParent($)
       if (!me) return
       const key = `${CHILD_STATUS_PREFIX}${me.id}`
-      const prev = childStatusOf(await storeGet($, key)) ?? { steps: [], at: 0 }
+      // Lu frais, sans la garde d'une seconde : le fichier (RM-817) et le store, qu'écrit une version d'avant ; la note
+      // la plus récente l'emporte, le fichier à égalité.
+      const read = await stateRead($, 'child-status', me.id)
+      const own = childStatusOf(read.state === 'ok' ? read.value : undefined)
+      const old = childStatusOf(await storeGet($, key))
+      const prev = (own && old && old.at > own.at ? old : (own ?? old)) ?? { steps: [], at: 0 }
       const now = await $.clock.now()
       const changed = change(prev, now)
       if (changed === prev) return
-      await storeSet($, key, { ...changed, at: opts.keepAt && prev.at > 0 ? prev.at : now })
+      const next = { ...changed, at: opts.keepAt && prev.at > 0 ? prev.at : now }
+      if (!(await stateFile($, 'child-status', me.id))) await storeSet($, key, next)
+      // Une écriture en panne perd la note cette fois : le store ne la reprend pas.
+      else if (await stateWrite($, 'child-status', me.id, next)) keepChildNote(key, next)
     } catch {
       // fiche, horloge ou store illisible : rien de noté, l'outil passe
     }
@@ -4854,7 +4935,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   await Promise.all(
     children.map(async child => {
       try {
-        statuses[child.id] = childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${child.id}`))
+        statuses[child.id] = childStatusOf(await readChildNote($, child.id))
       } catch {
         statuses[child.id] = undefined
       }
@@ -5015,6 +5096,7 @@ let childNotesPurged = false
  * sortent quand la plus récente attente relancée a plus d'une semaine. Le même passage retire ce que le store
  * n'a plus à porter (#518) : le journal de la sonde coupée (`surface-log`), les relevés `perf` hors banc (#805), et les relevés `timing:` et
  * `changes:` du projet de cette session dont la tâche n'est plus ouverte ni close depuis moins de 14 jours.
+ * Avec HOME (RM-817), la clé `cloud-prs` sort aussi, et les fichiers de notes de plus d'une semaine.
  */
 export async function purgeChildNotes($: EngineInterface): Promise<void> {
   if (childNotesPurged) return
@@ -5022,8 +5104,11 @@ export async function purgeChildNotes($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const fresh = (at: unknown) => !childNoteStale(at, now)
   const keys = await $.store.keys()
+  const home = await homeDir($)
   for (const key of keys) {
-    if (key.startsWith(CHILD_STATUS_PREFIX)) {
+    if (key === CLOUD_PRS_KEY && home) {
+      await storeDelete($, key)
+    } else if (key.startsWith(CHILD_STATUS_PREFIX)) {
       if (!fresh(childStatusOf(await storeGet($, key))?.at)) await storeDelete($, key)
     } else if (key.startsWith(CHILD_ALERTED_PREFIX)) {
       const value = await storeGet($, key)
@@ -5035,6 +5120,13 @@ export async function purgeChildNotes($: EngineInterface): Promise<void> {
       // `perf` hors banc : laissé par les versions d'avant #805, plus écrit ni lu. Le banc se relit au store : une
       // session qui n'a pas vu son départ (`session.start`) ne connaît pas `perfBench`.
       if ((await storeGet($, PERF_BENCH_KEY)) !== true) await storeDelete($, key)
+    }
+  }
+  if (home) {
+    try {
+      await $.process.run(['find', `${stateRoot(home)}/child-status`, '-name', '*.json', '-mtime', '+7', '-delete'], { timeoutMs: 5_000 })
+    } catch {
+      // les vieux fichiers attendent le prochain chargement
     }
   }
   const source = capture?.source
@@ -6258,7 +6350,7 @@ async function doseState($: EngineInterface, now: number, read?: Record<string, 
     return typeof r.sessionId === 'string' && typeof r.title === 'string' && r.isRunning !== true && sessionTitleId(r.title) !== undefined ? [r.sessionId] : []
   })
   const [notes, stored] = await Promise.all([
-    Promise.all(ids.map(id => storeGetKept($, `${CHILD_STATUS_PREFIX}${id}`).then(childStatusOf, () => undefined))),
+    Promise.all(ids.map(id => readChildNote($, id).then(childStatusOf, () => undefined))),
     loadMaestros($),
   ])
   ids.forEach((id, i) => statuses.set(id, notes[i]))
@@ -7767,9 +7859,11 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
 // --- La ligne prise au départ d'une carte cloud de Maestro (#474) -------------------------------------------------
 // Maestro pose sa carte cloud ; l'app ne lui dit son départ qu'au réveil suivant. Le brief fait pousser la branche
 // dans la première minute : le panneau la guette sur origin (une fois par minute au plus, toutes sessions confondues,
-// et seulement tant qu'une carte attend) et prend la ligne comme `prendre_cloud.py`. La liste vit au store, partagée :
-// un autre panneau ouvert, ou un module rechargé, reprend la garde ; la prise est la même partout, la seconde ne
-// change rien. La minuterie ne lit le store qu'une fois par minute, et plus du tout quand rien n'attend.
+// et seulement tant qu'une carte attend) et prend la ligne comme `prendre_cloud.py`. La liste vit dans un fichier par
+// projet (RM-817), `{ at, cartes }`, `at` = le dernier regard : un autre panneau ouvert, ou un module rechargé, reprend
+// la garde ; la prise est la même partout, la seconde ne change rien. La clé `cloud-watch` du store reste la place d'une
+// version d'avant (et des sessions sans HOME). La minuterie ne les lit qu'une fois par minute, et plus du tout quand
+// rien n'attend.
 
 /** Le module a des cartes à guetter (ou n'a pas encore relu le store une fois). */
 let cloudWatchArmed = false
@@ -7796,7 +7890,10 @@ export async function watchCloudCard($: EngineInterface, id: string, prompt: unk
     const heads = await remoteHeadsOf($, repo, [branch])
     const now = await $.clock.now()
     const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now }
-    await storeSet($, CLOUD_WATCH_KEY, addWatch(watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined)), entry) as unknown as StoreValue)
+    const own = await fileWatches($, root)
+    if (!own) await storeSet($, CLOUD_WATCH_KEY, addWatch(await storedWatches($), entry) as unknown as StoreValue)
+    // Un fichier abîmé récent n'est pas écrasé : la prise de Maestro au message de l'app reste le filet.
+    else if (!own.held) await stateWrite($, 'cloud-watch', root, { at: own.at, cartes: addWatch(own.cards, entry) })
     cloudWatchArmed = true
     cloudWatchLoaded = true
     cloudWatchNextAt = now + CLOUD_WATCH_EVERY_MS
@@ -7819,16 +7916,11 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
     cloudWatchNextAt = now + CLOUD_WATCH_EVERY_MS
     cloudWatchLoaded = true
     const root = source.root ?? source.dir
-    const { due, kept } = dueWatches(watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined)), now)
-    cloudWatchArmed = kept.length > 0
-    const mine = due.filter(w => w.root === root)
-    if (mine.length === 0) return
-    // La garde prise pour cette minute : un autre panneau ne regarde pas les mêmes cartes en même temps.
-    const claimed = new Set(mine.map(w => w.key))
-    await storeSet($, CLOUD_WATCH_KEY, kept.map(w => (claimed.has(w.key) ? { ...w, checkedAt: now } : w)) as unknown as StoreValue)
+    const { armed, waiting, look } = await claimWatches($, root, now)
+    cloudWatchArmed = armed
     const done = new Set<string>()
-    for (const repo of new Set(mine.map(w => w.repo))) {
-      const group = mine.filter(w => w.repo === repo)
+    for (const repo of new Set(look.map(w => w.repo))) {
+      const group = look.filter(w => w.repo === repo)
       const heads = await remoteHeadsOf($, repo, group.map(w => w.branch))
       if (!heads) continue
       for (const w of group) {
@@ -7837,15 +7929,105 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
       }
     }
     if (done.size === 0) return
-    const left = watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined)).filter(w => !done.has(w.key))
-    await storeSet($, CLOUD_WATCH_KEY, left as unknown as StoreValue)
-    cloudWatchArmed = left.length > 0
+    cloudWatchArmed = (await dropWatches($, root, done)) > 0 || waiting
     await update($, liveVersionAtom, v => v + 1)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
     cloudWatching = false
   }
+}
+
+/** Les cartes gardées au store : la place d'une version d'avant, et des sessions sans HOME. */
+async function storedWatches($: EngineInterface): Promise<CloudWatch[]> {
+  return watchList(await storeGet($, CLOUD_WATCH_KEY).catch(() => undefined))
+}
+
+/** Les cartes du fichier d'un projet ; `held` : fichier abîmé récent, à ne ni prendre ni écraser. Sans HOME : undefined. */
+async function fileWatches($: EngineInterface, root: string): Promise<{ at: number; cards: CloudWatch[]; held: boolean; torn: boolean } | undefined> {
+  const path = await stateFile($, 'cloud-watch', root)
+  if (!path) return undefined
+  const { file, fileAgeMs } = await leaseFile($, 'cloud-watch', root, path)
+  const value = file.state === 'ok' ? (file.value as { cartes?: unknown } | null) : undefined
+  return { at: atOf(value), cards: watchList(value?.cartes), held: brokenHeld(file, fileAgeMs), torn: file.state === 'broken' }
+}
+
+/** La carte d'une tâche : au fichier, sinon au store. */
+async function watchedCard($: EngineInterface, root: string, key: string): Promise<CloudWatch | undefined> {
+  return (await fileWatches($, root))?.cards.find(w => w.key === key) ?? (await storedWatches($)).find(w => w.key === key)
+}
+
+/** Ce que la minute a à faire, vu du fichier d'un projet et de ses entrées au store. */
+function watchPlan(root: string, inFile: readonly CloudWatch[], stored: readonly CloudWatch[], now: number) {
+  const own = stored.filter(w => w.root === root)
+  const alive = dueWatches(own, now).kept
+  // Une entrée regardée depuis moins de `OLD_QUIET_MS` reste à la version d'avant : ni regardée ni retirée.
+  const quiet = alive.filter(w => Math.abs(now - w.checkedAt) >= OLD_QUIET_MS)
+  const out = new Set([...quiet, ...own.filter(w => !alive.includes(w))].map(w => w.key))
+  let cards = dueWatches(inFile, now).kept
+  const dropped = inFile.length - cards.length
+  for (const w of quiet) if (!cards.some(c => c.key === w.key && c.at >= w.at)) cards = addWatch(cards, w)
+  const due = dueWatches(cards, now).due
+  const waiting = alive.length > quiet.length
+  return { cards, due, out, waiting, armed: cards.length > 0 || waiting, idle: due.length === 0 && out.size === 0 && dropped === 0 }
+}
+
+/**
+ * La prise de la minute (RM-817) : `look`, les cartes que ce panneau seul regarde ; `armed`, des cartes attendent encore ;
+ * `waiting`, une version d'avant en tient au store. La prise passe par le bail du fichier (`claimLease` sur l'`at` lu, puis
+ * relecture) ; les entrées muettes du store passent alors au fichier et sortent du store. Sans HOME : le store seul.
+ */
+export async function claimWatches($: EngineInterface, root: string, now: number): Promise<{ armed: boolean; waiting: boolean; look: CloudWatch[] }> {
+  const first = await fileWatches($, root)
+  if (!first) {
+    const { due, kept } = dueWatches(await storedWatches($), now)
+    const look = due.filter(w => w.root === root)
+    // La garde prise pour cette minute : un autre panneau ne regarde pas les mêmes cartes en même temps.
+    const claimed = new Set(look.map(w => w.key))
+    if (look.length > 0) await storeSet($, CLOUD_WATCH_KEY, kept.map(w => (claimed.has(w.key) ? { ...w, checkedAt: now } : w)) as unknown as StoreValue)
+    return { armed: kept.length > 0, waiting: false, look }
+  }
+  const seen = watchPlan(root, first.cards, await storedWatches($), now)
+  const nothing = { armed: first.held || seen.armed, waiting: seen.waiting, look: [] }
+  if (first.held || seen.idle || !(await claimLease($, 'cloud-watch', root, first.at))) return nothing
+  const again = await fileWatches($, root)
+  if (!again || again.held || again.at !== first.at) return nothing
+  // Relu après la prise : une entrée qu'une version d'avant vient d'écrire redevient la sienne.
+  const plan = watchPlan(root, again.cards, await storedWatches($), now)
+  const claimed = new Set(plan.due.map(w => w.key))
+  const cards = plan.cards.map(w => (claimed.has(w.key) ? { ...w, checkedAt: now } : w))
+  if (plan.idle || !(await claimHolds($, 'cloud-watch', root, now, first.at, again.torn))) return nothing
+  if (!(await stateWrite($, 'cloud-watch', root, { at: now, cartes: cards }))) return nothing
+  // Un store en panne garde ses entrées, que la minute suivante retire : le regard pris se fait quand même.
+  await dropStoredWatches($, plan.out).catch(() => undefined)
+  return { armed: plan.armed, waiting: plan.waiting, look: cards.filter(w => claimed.has(w.key)) }
+}
+
+/** Retire des cartes du store sans toucher aux autres ; la dernière retirée, la clé part ; rien à retirer, rien d'écrit. */
+async function dropStoredWatches($: EngineInterface, keys: ReadonlySet<string>): Promise<void> {
+  const all = await storedWatches($)
+  const left = all.filter(w => !keys.has(w.key))
+  if (left.length === all.length) return
+  if (left.length === 0) await storeDelete($, CLOUD_WATCH_KEY)
+  else await storeSet($, CLOUD_WATCH_KEY, left as unknown as StoreValue)
+}
+
+/**
+ * Retire des cartes (ligne prise, plus à prendre), l'état relu juste avant : une carte posée entre-temps ne se perd pas.
+ * Rend le nombre de cartes qui restent (du projet ; sans HOME, de la liste entière, comme avant ; fichier abîmé récent :
+ * au moins une, la garde reste armée).
+ */
+export async function dropWatches($: EngineInterface, root: string, keys: ReadonlySet<string>): Promise<number> {
+  const own = await fileWatches($, root)
+  if (!own) {
+    const left = (await storedWatches($)).filter(w => !keys.has(w.key))
+    await storeSet($, CLOUD_WATCH_KEY, left as unknown as StoreValue)
+    return left.length
+  }
+  const cards = own.cards.filter(w => !keys.has(w.key))
+  if (!own.held && cards.length < own.cards.length) await stateWrite($, 'cloud-watch', root, { at: own.at, cartes: cards })
+  await dropStoredWatches($, keys)
+  return own.held ? 1 : cards.length
 }
 
 /** La prise de la ligne guettée ; vrai quand la garde s'arrête (prise, déjà prise, plus à prendre). */
@@ -7865,7 +8047,7 @@ async function takeWatchedLine($: EngineInterface, source: Source, w: CloudWatch
 // --- Maestro réveillé par le cloud (#496) ---------------------------------------------------------------------------
 // L'app réveille Maestro quand une session du Mac finit un tour, jamais pour une session cloud, qui ne lui parle que par
 // les commentaires de sa PR (essai #503). Le panneau de la session Maestro lit, une fois par minute au plus et toutes
-// sessions confondues (store `cloud-wake`, par projet), les PR ouvertes des lignes `lieu:cloud`, par un seul `gh` ;
+// sessions confondues (état `cloud-wake`, par projet), les PR ouvertes des lignes `lieu:cloud`, par un seul `gh` ;
 // le dernier commentaire de l'auteur qui dit « prête à fusionner », « bloquée » ou « attend une réponse » dépose un
 // message dans la boîte d'envoi, que le dessin du panneau vide (un hook, comme `launchOutbox`, #140). Le message vient
 // du plugin, pas d'un clic : il part sans `asUser`, et le moteur l'encadre comme tel.
@@ -8240,13 +8422,187 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
   return { traced, running: fiche.isRunning === true, wroteSince }
 }
 
+// --- Les baux des réveils (RM-817) ------------------------------------------------------------------------------------
+// `cloud-wake` et `mission-wake` vivent dans leurs fichiers ; une version d'avant ne lit et n'écrit que le store, à la
+// clé du même nom (`{ [racine]: état }`). Dans le doute, une session ne prend pas : un réveil en retard vaut mieux que deux.
+
+type LeaseKind = 'cloud-wake' | 'mission-wake'
+/** Un bail lu : son fichier (`path` absent sans HOME) et l'entrée du projet au store ; pris, l'heure de la prise. */
+export type LeaseRead = { path?: string; file: StateRead; fileAgeMs?: number; entry: unknown; takenAt?: number }
+
+const LEASE_KEYS = { 'cloud-wake': CLOUD_WAKE_KEY, 'mission-wake': MISSION_WAKE_KEY } as const
+const LEASE_MARKS = { 'cloud-wake': 'seen', 'mission-wake': 'missions' } as const
+/** Au-delà de ce délai depuis sa prise, une session ne l'écrit plus : figée (veille du Mac), une autre a pu reprendre. */
+const CLAIM_HOLD_MS = 60_000
+/** L'instant du premier essai de prise, par sorte et projet, dans ce chargement. */
+const leaseTriedAt = new Map<string, number>()
+const asMap = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {})
+
+/** L'état d'un projet vu du fichier et du store, sous la forme `{ [racine]: état }` que lisent `wakeStateOf` et `missionWakeStateOf`. */
+function leaseMap(kind: LeaseKind, root: string, read: LeaseRead): Record<string, unknown> {
+  return { [root]: leaseState(LEASE_MARKS[kind], read.file, read.entry) }
+}
+
+/** Un fichier qui existe mais ne se lit pas est abîmé, pas absent : seul un fichier vraiment absent l'est. */
+export async function leaseRead($: EngineInterface, kind: LeaseKind, root: string): Promise<LeaseRead> {
+  const path = await stateFile($, kind, root)
+  const stored = storeGet($, LEASE_KEYS[kind])
+  if (!path) return { file: { state: 'absent' }, entry: asMap(await stored.catch(() => undefined))[root] }
+  // Avec HOME, un store en panne lève : sans lui, rien ne dit qu'une version d'avant se tait.
+  const entry = asMap(await stored)[root]
+  return { path, ...(await leaseFile($, kind, root, path)), entry }
+}
+
+/** Le fichier d'un bail, et son âge quand il est abîmé. */
+async function leaseFile($: EngineInterface, kind: StateKind, root: string, path: string): Promise<{ file: StateRead; fileAgeMs?: number }> {
+  let file = await stateRead($, kind, root)
+  if (file.state === 'absent' && (await $.fs.exists(path).catch(() => true))) file = { state: 'broken' }
+  if (file.state !== 'broken') return { file }
+  const now = await $.clock.now()
+  const fileAgeMs = await $.fs.stat(path).then(st => now - st.mtimeMs, () => undefined)
+  return { file, fileAgeMs }
+}
+
+/**
+ * La prise : un dossier nommé d'après l'`at` lu, en trois commandes sans shell, les chemins en arguments entiers. `find`
+ * retire d'abord les prises de ce bail de plus de 2 min (son échec, dossier absent compris, n'arrête rien) ; `mkdir -p`
+ * crée le dossier de la sorte ; le dernier `mkdir`, sans `-p`, ne réussit que pour une session.
+ */
+export async function claimLease($: EngineInterface, kind: StateKind, root: string, at: number): Promise<boolean> {
+  const path = await stateFile($, kind, root)
+  if (!path) return false
+  const base = path.replace(/\.json$/, '')
+  const cut = base.lastIndexOf('/')
+  const dir = base.slice(0, cut)
+  try {
+    await $.process.run(['find', dir, '-maxdepth', '1', '-type', 'd', '-name', `${base.slice(cut + 1)}.prise-*`, '-mmin', '+2', '-delete'], { timeoutMs: 5_000 })
+  } catch {
+    // les vieilles prises attendent la suivante
+  }
+  try {
+    if ((await $.process.run(['mkdir', '-p', dir], { timeoutMs: 5_000 })).exitCode !== 0) return false
+    return (await $.process.run(['mkdir', `${base}.${claimName(at)}`], { timeoutMs: 5_000 })).exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Prend le bail lu (`read`) : rend le bail relu après la prise, sinon undefined (tenu, déjà pris, ou changé entre-temps).
+ * La prise reste en place : elle arrête qui avait lu le même `at`. Sans HOME, le store comme avant.
+ */
+export async function leaseTake($: EngineInterface, kind: LeaseKind, root: string, read: LeaseRead, now: number): Promise<LeaseRead | undefined> {
+  if (!read.path) return read
+  const key = `${kind}:${root}`
+  let triedAt = leaseTriedAt.get(key)
+  if (triedAt === undefined || triedAt > now) leaseTriedAt.set(key, (triedAt = now))
+  const atRead = (r: LeaseRead) => (r.file.state === 'ok' ? atOf(r.file.value) : 0)
+  const open = (r: LeaseRead) => leaseView({ file: r.file, fileAgeMs: r.fileAgeMs, storedAt: atOf(r.entry), triedAt, now }) === 'open'
+  if (!open(read)) return undefined
+  // L'heure de la prise, et non `now` : une lecture de PR a pu s'intercaler depuis le début du pas.
+  const takenAt = await $.clock.now()
+  if (!(await claimLease($, kind, root, atRead(read)))) return undefined
+  const again = await leaseRead($, kind, root)
+  return atRead(again) === atRead(read) && atOf(again.entry) === atOf(read.entry) && open(again) ? { ...again, takenAt } : undefined
+}
+
+/**
+ * La prise tient-elle encore, juste avant d'écrire ? Elle a `CLAIM_HOLD_MS` au plus, et le fichier a toujours son `at` :
+ * ni repris par une autre, ni en cours d'écriture (`torn` : il était déjà abîmé à la prise).
+ */
+async function claimHolds($: EngineInterface, kind: StateKind, root: string, takenAt: number, at: number, torn: boolean): Promise<boolean> {
+  if (Math.abs((await $.clock.now()) - takenAt) > CLAIM_HOLD_MS) return false
+  const file = await stateRead($, kind, root)
+  if (file.state === 'broken' && !torn) return false
+  return (file.state === 'ok' ? atOf(file.value) : 0) === at
+}
+
+/** Écrit l'état du projet au store, sans toucher aux autres projets. */
+async function leaseStore($: EngineInterface, kind: LeaseKind, root: string, value: unknown): Promise<void> {
+  const all = asMap(await storeGet($, LEASE_KEYS[kind]))
+  await storeSet($, LEASE_KEYS[kind], { ...all, [root]: value } as unknown as StoreValue)
+}
+
+/** Réécrit un bail tenu : au fichier, au store sans HOME. */
+async function leaseWrite($: EngineInterface, kind: LeaseKind, root: string, value: unknown): Promise<boolean> {
+  if (await stateFile($, kind, root)) return stateWrite($, kind, root, value)
+  await leaseStore($, kind, root, value)
+  return true
+}
+
+/**
+ * L'écriture qui suit la prise : faux (prise qui ne tient plus, `claimHolds`, ou écriture refusée), rien n'est à faire.
+ * Puis l'entrée du projet sort du store, pour que le relais d'une version d'avant ne lise plus rien pour lui.
+ */
+export async function leaseCommit($: EngineInterface, kind: LeaseKind, root: string, value: unknown, taken: LeaseRead): Promise<boolean> {
+  if (taken.path) {
+    const at = taken.file.state === 'ok' ? atOf(taken.file.value) : 0
+    if (!(await claimHolds($, kind, root, taken.takenAt ?? 0, at, taken.file.state === 'broken'))) return false
+  }
+  if (!(await leaseWrite($, kind, root, value))) return false
+  if (!taken.path || taken.entry === undefined) return true
+  try {
+    const all = asMap(await storeGet($, LEASE_KEYS[kind]))
+    delete all[root]
+    if (Object.keys(all).length === 0) await storeDelete($, LEASE_KEYS[kind])
+    else await storeSet($, LEASE_KEYS[kind], all as unknown as StoreValue)
+  } catch {
+    // l'entrée reste : la prise suivante la retire
+  }
+  return true
+}
+
+/**
+ * Sans bail (relais perdu, départ d'une mission) : l'état vit encore au store tant que le projet n'a pas de fichier et
+ * que le store a une entrée ; ensuite au fichier. Faux : fichier abîmé (rien n'est écrasé) ou écriture refusée.
+ */
+async function leaseAmend($: EngineInterface, kind: LeaseKind, root: string, change: (map: Record<string, unknown>) => unknown): Promise<boolean> {
+  const read = await leaseRead($, kind, root)
+  const inStore = !read.path || (read.file.state === 'absent' && read.entry !== undefined)
+  if (!inStore && read.file.state === 'broken') return false
+  const next = change({ [root]: inStore ? read.entry : read.file.state === 'ok' ? read.file.value : undefined })
+  if (!inStore) return stateWrite($, kind, root, next)
+  await leaseStore($, kind, root, next)
+  return true
+}
+
+/** Des PR vues de plus, en cours de tour : l'état relu (`fallback`, le sien, si le fichier ne se lit pas), la minute et le lecteur gardés. */
+async function markSeen($: EngineInterface, root: string, marks: Record<string, string>, fallback: CloudWakeState): Promise<void> {
+  const read = await leaseRead($, 'cloud-wake', root)
+  const held = !read.path ? read.entry : read.file.state === 'ok' ? read.file.value : fallback
+  const cur = wakeStateOf({ [root]: held }, root)
+  await leaseWrite($, 'cloud-wake', root, { ...cur, seen: { ...cur.seen, ...marks } })
+}
+
+/**
+ * Les projets à relayer, `{ [racine]: état }` : ceux du store et ceux des fichiers de `cloud-wake/` (la racine est leur
+ * clé `cle` ; les dossiers de prise sont ignorés).
+ */
+async function relayCandidates($: EngineInterface): Promise<Record<string, unknown>> {
+  const found = asMap(await storeGet($, CLOUD_WAKE_KEY))
+  const home = await homeDir($)
+  if (!home) return found
+  const dir = `${stateRoot(home)}/cloud-wake`
+  for (const file of await $.fs.list(dir).catch(() => [])) {
+    if (file.kind !== 'file' || !file.name.endsWith('.json')) continue
+    const text = await readOr($, `${dir}/${file.name}`)
+    let root: unknown
+    try {
+      root = (JSON.parse(text ?? '') as { cle?: unknown } | null)?.cle
+    } catch {
+      continue // lu pendant son écriture : le passage suivant le reverra
+    }
+    if (typeof root !== 'string' || statePath(home, 'cloud-wake', root) !== `${dir}/${file.name}`) continue
+    found[root] = leaseState('seen', parseState(text, root), found[root])
+  }
+  return found
+}
+
 /** Un relais perdu (#729) : ses PR redeviennent à lire et la prise se libère ; cette session ne le reprend pas elle-même. */
-async function reopenRelay($: EngineInterface, carried: { root: string; prs: string[] }, sentAt: number): Promise<void> {
-  const stored = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-  const state = relayReopen(wakeStateOf(stored, carried.root), carried.prs, sentAt)
-  const all = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {}
-  await storeSet($, CLOUD_WAKE_KEY, { ...all, [carried.root]: state } as unknown as StoreValue)
+export async function reopenRelay($: EngineInterface, carried: { root: string; prs: string[] }, sentAt: number): Promise<boolean> {
+  if (!(await leaseAmend($, 'cloud-wake', carried.root, map => relayReopen(wakeStateOf(map, carried.root), carried.prs, sentAt)))) return false
   relayNextAt = (await $.clock.now()) + RELAY_REFUSED_MS
+  return true
 }
 
 /** Le prochain passage sur les relais orphelins, par projet : toutes les 10 min au plus, la liste des clés se relit. */
@@ -8304,7 +8660,8 @@ async function checkLostMail($: EngineInterface): Promise<void> {
       if (step === 'lost') {
         // #729 : un message porté ne réveille jamais l'envoyeur ; un relais perdu rouvre ses PR pour une autre session.
         if (mail.carried === undefined) told.push(lostMailText('lost', mail, person()))
-        else if (mail.carried.kind === 'relay') await reopenRelay($, mail.carried, mail.sentAt)
+        // RM-817 : l'état du réveil illisible, le message reste suivi.
+        else if (mail.carried.kind === 'relay' && !(await reopenRelay($, mail.carried, mail.sentAt))) kept.push(mail)
         continue
       }
       if (step === 'resend') {
@@ -8366,8 +8723,8 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     if (typeof tasks === 'string') return
     const root = source.root ?? source.dir
     // #580 : une tâche ouverte sans `branche:` peut se rattacher à une PR par son titre ou sa branche. Sans ligne cloud
-    // prise, le rattachement se décide sur `readCloudPrs` (#621, gardée 60 s en mémoire et au store, partagée avec la
-    // bande), jamais sur ce que la bande a déjà lu : chez un gardien ou une session sans bande récente, la mémoire
+    // prise, le rattachement se décide sur `readCloudPrs` (#621, gardée 60 s en mémoire et dans son fichier
+    // `cloud-prs`, partagée avec la bande), jamais sur ce que la bande a déjà lu : chez un gardien ou une session sans bande récente, la mémoire
     // manquait et la PR d'une tâche non prise ne réveillait personne. L'ordre des conditions garde le budget : avec une
     // ligne cloud prise, rien n'est lu ici.
     // #722 : avec des dépôts suivis (`depots`), la garde ne lit pas la bande, qui ne connaît que le principal : une PR
@@ -8381,20 +8738,24 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       if (!cloudWakeAdopts(tasks, known, now) && !closedSignalMaybe(closed, known, now)) return
     }
     if (!remindLoadedAt) remindLoadedAt = now
-    const stored = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-    let state = wakeStateOf(stored, root)
+    const lease = await leaseRead($, 'cloud-wake', root)
+    let state = wakeStateOf(leaseMap('cloud-wake', root, lease), root)
     // Une autre session du projet a pris cette minute ; derrière un gardien qui lit, Maestro attend (#528) : il ne lit
-    // alors que pour le rappel (#621), toutes les 10 minutes au plus.
-    const due = cloudWakeDue(state, now, role)
+    // alors que pour le rappel (#621), toutes les 10 minutes au plus. RM-817 : la minute n'est à lire qu'avec son bail.
+    const taken = cloudWakeDue(state, now, role) ? await leaseTake($, 'cloud-wake', root, lease, now) : undefined
+    const due = taken !== undefined
     const remind = role === 'maestro' && (due || now - (remindReadAt || remindLoadedAt) >= CLOUD_REMIND_EVERY_MS)
     if (!due && !remind) return
-    const all = (o: unknown) => (typeof o === 'object' && o !== null && !Array.isArray(o) ? { ...(o as Record<string, unknown>) } : {})
     // #759 : `who` dit quelle session lisait, pour le prochain réveil manqué.
     const who = ownSession.id !== undefined ? { who: ownSession.id } : {}
-    if (due) {
+    // Ce que cette session a écrit à sa prise : le repli des réécritures si le fichier se lit mal.
+    let claimed: CloudWakeState = state
+    if (taken) {
       const orphans = await takeOrphans($, root, now)
+      state = wakeStateOf(leaseMap('cloud-wake', root, taken), root)
       state = { ...state, seen: reopenSeen(state.seen, orphans.prs) }
-      await storeSet($, CLOUD_WAKE_KEY, { ...all(stored), [root]: { at: now, seen: state.seen, by: role, ...who } } as unknown as StoreValue)
+      claimed = { at: now, seen: state.seen, by: role, ...who }
+      if (!(await leaseCommit($, 'cloud-wake', root, claimed, taken))) return
       await orphans.drop()
     }
     let read = await readOpenCloudPrs($, root, projectSettings(source))
@@ -8444,26 +8805,19 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
           const ran = await sendTracked($, gardien.sessionId, wakePrompt(toGardien, 'gardien', ownSession.id, [], { prises, gardienOpen: true }), { kind: 'relay', root, prs: keys }).catch(() => undefined)
           // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis.
           if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
-            const after = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-            const cur = wakeStateOf(after, root)
             const marks: Record<string, string> = {}
             for (const k of keys) if (woke.seen[k] !== undefined) marks[k] = woke.seen[k]
-            await storeSet($, CLOUD_WAKE_KEY, { ...all(after), [root]: { ...cur, seen: { ...cur.seen, ...marks } } } as unknown as StoreValue)
+            await markSeen($, root, marks, claimed)
             events = events.filter(e => !goesToGardienEvent(e))
           }
         }
       }
       // #721 : sans événement, rien à remettre, les marques s'écrivent tout de suite ; avec, elles attendent l'envoi.
       if (events.length === 0) {
-        const again = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-        await storeSet($, CLOUD_WAKE_KEY, { ...all(again), [root]: { at: now, seen: woke.seen, by: role, ...who } } as unknown as StoreValue)
+        await leaseWrite($, 'cloud-wake', root, { at: now, seen: woke.seen, by: role, ...who })
       } else {
-        onSent = async () => {
-          const after = await storeGet($, CLOUD_WAKE_KEY).catch(() => undefined)
-          const cur = wakeStateOf(after, root)
-          // La minute et le lecteur d'après (une lecture suivante, le relais #716) se gardent : seules les PR vues changent.
-          await storeSet($, CLOUD_WAKE_KEY, { ...all(after), [root]: { ...cur, seen: { ...cur.seen, ...woke.seen } } } as unknown as StoreValue)
-        }
+        // La minute et le lecteur d'après (une lecture suivante, le relais #716) se gardent : seules les PR vues changent.
+        onSent = () => markSeen($, root, woke.seen, claimed)
       }
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
@@ -8579,22 +8933,32 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (await inCloud($)) return
     const me = ownSession.id
     const reads = knownSource && ((await isMaestroHere($)) || isGardienSession(ownSession.title))
-    const stored = await storeGet($, CLOUD_WAKE_KEY)
-    const root = relayRoot(stored, now, reads && knownSource ? (knownSource.root ?? knownSource.dir) : undefined)
-    if (root === undefined) return
-    const save = async (state: CloudWakeState) => {
-      const all = await storeGet($, CLOUD_WAKE_KEY)
-      await storeSet($, CLOUD_WAKE_KEY, { ...(all as Record<string, unknown>), [root]: state } as unknown as StoreValue)
+    const own = reads && knownSource ? (knownSource.root ?? knownSource.dir) : undefined
+    // RM-817 : un projet dont le bail est tenu (transition, prise perdue) laisse sa place au suivant.
+    const candidates = await relayCandidates($)
+    let root: string | undefined
+    let taken: LeaseRead | undefined
+    while (!taken) {
+      root = relayRoot(candidates, now, own)
+      if (root === undefined) return
+      const read = await leaseRead($, 'cloud-wake', root)
+      // Relu : une autre session a pu le lire depuis la liste.
+      if (relayRoot(leaseMap('cloud-wake', root, read), now, own) !== undefined) taken = await leaseTake($, 'cloud-wake', root, read, now)
+      delete candidates[root]
     }
+    if (root === undefined) return
     const orphans = await takeOrphans($, root, now)
-    const last = wakeStateOf(stored, root)
+    const last = wakeStateOf(leaseMap('cloud-wake', root, taken), root)
     const before = { ...last, seen: reopenSeen(last.seen, orphans.prs) }
-    await save({ at: now, seen: before.seen, by: 'relais', token: me })
+    const claimed: CloudWakeState = { at: now, seen: before.seen, by: 'relais', token: me }
+    if (!(await leaseCommit($, 'cloud-wake', root, claimed, taken))) return
     await orphans.drop()
-    // Ma prise tient-elle encore ? Une autre session, ou le gardien revenu, a pu la reprendre.
+    // Ma prise tient-elle encore ? Une autre session, ou le gardien revenu (une version d'avant écrit au store), a pu la reprendre.
+    const oldAt = atOf(taken.entry)
     const mine = async () => {
-      const s = wakeStateOf(await storeGet($, CLOUD_WAKE_KEY), root)
-      return s.at === now && s.token === me
+      const held = await leaseRead($, 'cloud-wake', root!)
+      const s = wakeStateOf({ [root!]: !held.path ? held.entry : held.file.state === 'ok' ? held.file.value : undefined }, root!)
+      return s.at === now && s.token === me && (!held.path || atOf(held.entry) === 0 || atOf(held.entry) === oldAt)
     }
     const directory = await directoryDir($)
     if (!directory) return
@@ -8646,8 +9010,7 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     }
     if (woke.events.length === 0 && Object.entries(woke.seen).every(([n, at]) => before.seen[n] === at)) return
     // Envoyé : vu, même si l'envoi a attendu et qu'une autre lecture a pris la suite.
-    const after = wakeStateOf(await storeGet($, CLOUD_WAKE_KEY), root)
-    await save({ ...after, seen: { ...after.seen, ...woke.seen } })
+    await markSeen($, root, woke.seen, claimed)
   } catch {
     // un regard raté : le suivant réessaie
   } finally {
@@ -8659,19 +9022,17 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
 // Rien ne dit à Maestro qu'une mission a fini : le panneau ne peut pas appeler `RemoteTrigger` (#509) et `list_sessions`
 // ne voit pas les sessions cloud. Tant qu'une ligne `qui:mission | lieu:cloud` ouverte n'a pas d'état final dans
 // `roadmap-missions.json`, le panneau de la session Maestro la lui rappelle à 2, 5, 15, 30 puis 60 min de son départ
-// (store `mission-wake`, par projet). Même boîte d'envoi que le réveil cloud : `queueWake`.
+// (état `mission-wake`, par projet). Même boîte d'envoi que le réveil cloud : `queueWake`.
 
 let missionWakeNextAt = 0
 let missionWaking = false
 
 /** Le départ d'une mission est connu (sa ligne vient d'être prise) : ses paliers de rappel partent de maintenant. */
-async function markMissionDeparture($: EngineInterface, source: Source, id: string): Promise<void> {
+export async function markMissionDeparture($: EngineInterface, source: Source, id: string): Promise<void> {
   try {
     const root = source.root ?? source.dir
-    const stored = await storeGet($, MISSION_WAKE_KEY).catch(() => undefined)
-    const state = missionDeparted(missionWakeStateOf(stored, root), id, await $.clock.now())
-    const others = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? { ...(stored as Record<string, unknown>) } : {}
-    await storeSet($, MISSION_WAKE_KEY, { ...others, [root]: state } as unknown as StoreValue)
+    const now = await $.clock.now()
+    await leaseAmend($, 'mission-wake', root, map => missionDeparted(missionWakeStateOf(map, root), id, now))
   } catch {
     // store en panne : la première garde verra la mission et prendra cet instant pour son départ
   }
@@ -8694,13 +9055,13 @@ async function checkMissionWake($: EngineInterface): Promise<void> {
     // Un envoi attend déjà : rien n'est lu ni marqué, la minute suivante réessaie.
     if (wakeOutbox !== undefined || launchOutbox !== undefined) return
     const root = source.root ?? source.dir
-    const stored = await storeGet($, MISSION_WAKE_KEY).catch(() => undefined)
-    const state = missionWakeStateOf(stored, root)
-    if (!missionWakeDue(state, now)) return
+    const lease = await leaseRead($, 'mission-wake', root)
+    if (!missionWakeDue(missionWakeStateOf(leaseMap('mission-wake', root, lease), root), now)) return
+    const taken = await leaseTake($, 'mission-wake', root, lease, now)
+    if (!taken) return
     const missions = await loadMissions($, source)
-    const next = missionWakes(tasks, missions, state, now)
-    const others = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? { ...(stored as Record<string, unknown>) } : {}
-    await storeSet($, MISSION_WAKE_KEY, { ...others, [root]: { at: now, missions: next.missions } } as unknown as StoreValue)
+    const next = missionWakes(tasks, missions, missionWakeStateOf(leaseMap('mission-wake', root, taken), root), now)
+    if (!(await leaseCommit($, 'mission-wake', root, { at: now, missions: next.missions }, taken))) return
     if (next.ids.length === 0) return
     queueWake($, missionWakePrompt(next.ids, next.minutes))
     // Le panneau se redessine et envoie le rappel.
@@ -9096,7 +9457,7 @@ export async function maestroText($: EngineInterface, go: boolean, only?: 'launc
     })
   }
   const statuses: Record<string, ChildStatus | undefined> = {}
-  for (const f of followed) if (f.id) statuses[f.id] = childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${f.id}`).catch(() => undefined))
+  for (const f of followed) if (f.id) statuses[f.id] = childStatusOf(await readChildNote($, f.id).catch(() => undefined))
   const me = ownSession?.id
   const { waiting, running, others } = maestroSplit({ tracked: followed, ...(me ? { me } : {}), openSessions: openSessionIds, statuses, now })
   // #76, #176 : une tâche qu'une autre personne porte (`resp:`) ne se lance pas, elle se relance.
@@ -10327,8 +10688,9 @@ async function runCloudGh($: EngineInterface, root: string, depot?: string): Pro
 }
 
 /**
- * Les PR du dépôt de `root`, gardées en mémoire et au store (`cloud-prs`, par dossier) 60 s : la minuterie de 3 s ne
- * relance jamais `gh`, et les sessions ouvertes se partagent la lecture. Jamais d'exception : `undefined` dit « inconnu ».
+ * Les PR du dépôt de `root`, gardées en mémoire et dans le fichier d'état `cloud-prs` du dossier (RM-817 ; sans HOME,
+ * au store) 60 s : la minuterie de 3 s ne relance jamais `gh`, et les sessions ouvertes se partagent la lecture.
+ * Jamais d'exception : `undefined` dit « inconnu ».
  */
 export async function readCloudPrs($: EngineInterface, root: string, depot?: string): Promise<unknown> {
   try {
@@ -10336,16 +10698,20 @@ export async function readCloudPrs($: EngineInterface, root: string, depot?: str
     if (cloudPrsMem && cloudPrsMem.root === root && now - cloudPrsMem.at < CLOUD_PRS_MS) return cloudPrsMem.value
     if (cloudPrsFlight && cloudPrsFlight.root === root) return await cloudPrsFlight.run
     const run = (async () => {
-      const stored = await storeGet($, CLOUD_PRS_KEY).catch(() => undefined)
-      const kept = typeof stored === 'object' && stored !== null ? ((stored as Record<string, unknown>)[root] as { at?: unknown; value?: unknown } | undefined) : undefined
+      const inFile = (await stateFile($, 'cloud-prs', root)) !== undefined
+      const read = inFile ? await stateRead($, 'cloud-prs', root) : undefined
+      const stored = inFile ? undefined : await storeGet($, CLOUD_PRS_KEY).catch(() => undefined)
+      const entry = read?.state === 'ok' ? read.value : typeof stored === 'object' && stored !== null ? (stored as Record<string, unknown>)[root] : undefined
+      const kept = (entry ?? undefined) as { at?: unknown; value?: unknown } | undefined
       if (kept && typeof kept.at === 'number' && now - kept.at >= 0 && now - kept.at < CLOUD_PRS_MS) {
         cloudPrsMem = { root, at: kept.at, value: kept.value }
         return kept.value
       }
-      // #518 : seuls les champs lus se gardent, en mémoire et au store (la sortie entière pesait 105 Ko).
+      // #518 : seuls les champs lus se gardent (la sortie entière pesait 105 Ko).
       const value = slimCloudPrs(await runCloudGh($, root, depot))
       cloudPrsMem = { root, at: now, value }
-      if (value !== undefined) {
+      if (value !== undefined && inFile) await stateWrite($, 'cloud-prs', root, { at: now, value })
+      else if (value !== undefined) {
         const all = typeof stored === 'object' && stored !== null ? { ...(stored as Record<string, unknown>) } : {}
         all[root] = { at: now, value }
         await storeSet($, CLOUD_PRS_KEY, all as StoreValue).catch(() => undefined)
@@ -13746,11 +14112,11 @@ export async function readFocusFacts($: EngineInterface, source: Source, task: T
   return focusFacts
 }
 
-/** La note d'étapes d'une session (`child-status:<id>`), écrite par une session lancée par Maestro ; illisible : rien. */
+/** La note d'étapes d'une session (`readChildNote`), écrite par une session lancée par Maestro ; illisible : rien. */
 export async function readSteps($: EngineInterface, sessionId: string | undefined): Promise<ChildStatus | undefined> {
   if (!sessionId) return undefined
   try {
-    return childStatusOf(await storeGetKept($, `${CHILD_STATUS_PREFIX}${sessionId}`))
+    return childStatusOf(await readChildNote($, sessionId))
   } catch {
     return undefined
   }

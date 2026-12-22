@@ -21,7 +21,7 @@ export type CloudWatch = {
   checkedAt: number
 }
 
-/** La clé du store où vivent les cartes surveillées, partagée par tous les panneaux ouverts. */
+/** La clé du store des cartes surveillées d'une version d'avant ou d'une session sans HOME (RM-817 : sinon un fichier par projet). */
 export const CLOUD_WATCH_KEY = 'cloud-watch'
 
 /** Le rythme du regard sur origin : une fois par minute au plus, toutes sessions confondues. */
@@ -39,7 +39,7 @@ export function briefBranchOf(prompt: unknown): string | undefined {
   return /Travaille sur la branche `([^`\s]+)`/.exec(prompt)?.[1]
 }
 
-/** La liste gardée au store, les entrées mal formées écartées. */
+/** La liste gardée (fichier ou store), les entrées mal formées écartées. */
 export function watchList(stored: unknown): CloudWatch[] {
   if (!Array.isArray(stored)) return []
   return stored.filter((w): w is CloudWatch => {

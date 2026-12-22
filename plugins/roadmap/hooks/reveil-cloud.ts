@@ -10,7 +10,7 @@
 import { bbrMergeNote, holdNote, resumeHead, touchesPermissions, type PrHold } from './prise-pr'
 import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
 
-/** La clé du store où vit l'état du réveil, par racine de projet. */
+/** Le nom de l'état du réveil (RM-817 : un fichier par projet) ; au store, sa clé, par racine de projet. */
 export const CLOUD_WAKE_KEY = 'cloud-wake'
 
 /** Le rythme de la lecture des PR : une fois par minute au plus, toutes sessions confondues. */
@@ -126,10 +126,10 @@ export function firstSentence(body: unknown): string {
   return ''
 }
 
-/** L'état gardé au store : la dernière lecture (`token` : la session qui relaie, #716) et, par PR, la date du dernier commentaire de l'auteur déjà vu. */
+/** L'état gardé : la dernière lecture (`token` : la session qui relaie, #716) et, par PR, la date du dernier commentaire de l'auteur déjà vu. */
 export type CloudWakeState = { at: number; seen: Record<string, string>; by?: WakeRole | 'relais'; token?: string; who?: string }
 
-/** L'état d'un projet dans le store (`{ [racine]: état }`), mal formé : `{ at: 0, seen: {} }`. */
+/** L'état d'un projet (`{ [racine]: état }`), mal formé : `{ at: 0, seen: {} }`. */
 export function wakeStateOf(stored: unknown, root: string): CloudWakeState {
   const one = stored && typeof stored === 'object' ? (stored as Record<string, unknown>)[root] : undefined
   const o = one as { at?: unknown; seen?: unknown; by?: unknown; token?: unknown; who?: unknown } | null | undefined
