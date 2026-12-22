@@ -1273,7 +1273,7 @@ def champs_exiges(rdir, requis, lancees=False):
         return ligne(KO, "Champs exigés", "ROADMAP.md illisible")
     quelles = "lancée(s)" if lancees else "ouverte(s)"
     # #125 : la date d'un parent se calcule sur ses enfants ; due: ne s'y exige pas, sauf récurrent.
-    parents = set(re.findall(r"\|\s*parent:\s*#?([1-9]\d*)\s*[|\]]", "\n".join(lignes)))
+    parents = set(re.findall(r"\|\s*parent:\s*#?(?:[A-Z]{2,4}-)?([1-9]\d*)\s*[|\]]", "\n".join(lignes)))
     comptees, incompletes, manquants = 0, 0, set()
     for l in lignes:
         bloc = re.findall(r"`\[([^`]*)\]`", l)
@@ -1284,7 +1284,8 @@ def champs_exiges(rdir, requis, lancees=False):
         if lancees and "qui" not in champs and "branche" not in champs:
             continue
         comptees += 1
-        parent = champs.get("id") in parents and "tous" not in champs
+        ref = ob.importer.ref_tache(champs.get("id"))  # #813 : « RM-2 » est la mère des filles `parent:2`
+        parent = bool(ref) and ref[1] in parents and "tous" not in champs
         absents = [k for k in requis if not champs.get(k) and not (k == "due" and parent)]
         if absents:
             incompletes += 1
@@ -1299,16 +1300,24 @@ def champs_exiges(rdir, requis, lancees=False):
 ENFANTS_MAX = 8
 
 
-def _champs_de(ligne_):
+def _champs_de(ligne_, prefixe=None):
+    """Les champs d'une ligne ; `id`, `parent` et `après` ramenés au numéro nu (#813), sauf le préfixe d'un autre
+    projet que `prefixe` (sans préfixe déclaré, tout préfixe se lit)."""
+    def nu(v):
+        ref = ob.importer.ref_tache(v)
+        return (ref and ob.importer.numero_local(v, prefixe or ref[0])) or v
     bloc = re.findall(r"`\[([^`]*)\]`", ligne_)
     champs = {}
     for f in (bloc[-1].split("|")[1:] if bloc else []):
         k, _, v = f.strip().partition(":")
-        champs[k.strip()] = v.strip().lstrip("#") if k.strip() == "parent" else v.strip()
+        champs[k.strip()] = v.strip()
+    for k in ("id", "parent", "après"):
+        if champs.get(k):
+            champs[k] = ",".join(nu(x.strip()) for x in champs[k].split(","))
     return champs
 
 
-def parents_enfants(rdir):
+def parents_enfants(rdir, prefixe=None):
     """#125 : les règles du modèle seule, parent, enfant, signalées sans rien refuser."""
     def lire(nom):
         try:
@@ -1316,8 +1325,8 @@ def parents_enfants(rdir):
                 return ob.lignes_de_taches(f.read())
         except OSError:
             return []
-    ouvertes = [_champs_de(l) for l in lire("ROADMAP.md") if l.startswith("- [ ]")]
-    faites = [_champs_de(l) for l in lire("ROADMAP-fait.md") if l.startswith("- [x]")]
+    ouvertes = [_champs_de(l, prefixe) for l in lire("ROADMAP.md") if l.startswith("- [ ]")]
+    faites = [_champs_de(l, prefixe) for l in lire("ROADMAP-fait.md") if l.startswith("- [x]")]
     par_id = {c["id"]: c for c in ouvertes if c.get("id")}
     parent_de = lambda c: c.get("parent") if c.get("parent") not in (None, "", "-") else None
     enfants = {}
@@ -1329,7 +1338,7 @@ def parents_enfants(rdir):
         p = par_id.get(parent_de(c) or "")
         if p and parent_de(p):
             soucis.append("troisième niveau : #%s sous #%s, lui-même rangé sous #%s" % (c.get("id", "?"), p["id"], parent_de(p)))
-        for n in re.findall(r"\d+", c.get("après", "")):
+        for n in re.split(r"[,\s]+", c.get("après", "")):
             if n in par_id and parent_de(par_id[n]) != parent_de(c):
                 soucis.append("après: hors du thème : #%s après #%s" % (c.get("id", "?"), n))
         if p and p.get("due") and c.get("due") and c["due"] > p["due"]:
@@ -1398,7 +1407,7 @@ def roadmap_projet(main):
     out.append(reglages)
     requis, sur = ob.requis_du_dossier(main, cfg)
     out.append(champs_exiges(rdir, requis, lancees=sur == "lancees"))
-    out.append(parents_enfants(rdir))
+    out.append(parents_enfants(rdir, cfg.get("prefixe") if isinstance(cfg, dict) else None))
     out.append(priorites(rdir))
     return out
 

@@ -1067,7 +1067,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
     // Les champs exigés : sur une tâche ouverte de ROADMAP.md seulement (lancée, en mode Code) ; vide compte comme absent.
     const launched = keys.has('qui') || keys.has('branche')
     if (!done && !checked && (requiredOn === 'open' || launched)) {
-      const parent = parents.has(keys.get('id') ?? '') && !keys.has('tous')
+      const parent = parents.has(idRef(keys.get('id') ?? '')?.num ?? '') && !keys.has('tous')
       for (const k of requis) if ((keys.get(k) ?? '') === '' && !(k === 'due' && parent)) say(`champ exigé absent : ${k}:${requiredExample(k)}`)
     }
     // #634 : l'étiquette se pose à la clôture, sur la ligne close de ROADMAP-fait ; les deux clés vont ensemble.

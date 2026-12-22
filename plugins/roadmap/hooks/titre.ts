@@ -2,7 +2,7 @@
 // `projet`. Fonctions pures, sans moteur : `register.tsx` les appelle (sorties de lui pour sa limite de taille).
 import { clientTitle, sessionName, sessionTitleId, sessionTitleKind, targetTitle, taskWork, type Source, type Task, type Travail } from './parse'
 
-/** #436 : la carte native avec sa cible au bout du titre (« · cloud » pour `target: 'cloud'`, « · local » sinon) ; aucune pour une tâche `projet` (#643). */
+/** #436 : la carte native avec son lieu dans le titre, après le numéro (« (C) » pour `target: 'cloud'`, « (L) » sinon ; RM-818) ; aucune pour une tâche `projet` (#643). */
 export function withTargetTitle(card: Record<string, unknown>, travail?: Travail): Record<string, unknown> {
   return typeof card.title === 'string' ? { ...card, title: targetTitle(card.title, card.target === 'cloud' ? 'cloud' : 'mac', travail) } : card
 }

@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.374.0 (2026-12-21)** : maestro : le lieu d'une session s'écrit en lettre après son numéro, et le rappel de bilan lit les numéros préfixés (RM-818, RM-821)
 - **0.373.0 (2026-12-21)** : maestro : les sessions se lancent en Opus 5.6 et Sonnet 5.6, et le panneau retire les titres courts morts (RM-825, RM-819)
 - **0.372.0 (2026-12-21)** : onboarding : permissions cloud resserrées, les gestes irréparables demandent ton accord (RM-803)
 - **0.371.0 (2026-12-21)** : roadmap-panel : la voix n'est pas une source, règle fixe et boîte mail du projet (RM-822)

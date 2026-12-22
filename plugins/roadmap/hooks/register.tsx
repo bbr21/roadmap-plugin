@@ -1043,7 +1043,7 @@ export const register: Register = (on, options) => {
         titleRefused = true
         return { deny: dose.refusal }
       }
-      // #436 : la cible finit le titre de la carte posée ; le titre lu ici (file, réservation) reste celui de la ligne.
+      // #436, RM-818 : la cible s’écrit au titre de la carte posée ; le titre lu ici (file, réservation) reste celui de la ligne.
       // #643 : une tâche `projet` prend le titre « <axe> #N · nom », sans marque.
       const shown = mission ? { card: e as Record<string, unknown>, travail: 'projet' as const } : await clientCard($, e as Record<string, unknown>)
       const posted = mission ? await next(withTargetTitle(shown.card, shown.travail) as typeof e) : await launchWithMode($, shown.card as typeof e, card => next(withTargetTitle(card, shown.travail) as typeof e))

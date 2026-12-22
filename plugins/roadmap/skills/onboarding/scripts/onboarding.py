@@ -1477,7 +1477,7 @@ def _axes_declares(texte):
 
 
 def _plus_grand_id(*textes):
-    ids = [int(x) for t in textes for x in re.findall(r"[\[|]\s*id:(\d+)\s*[|\]]", t)]
+    ids = [int(x) for t in textes for x in re.findall(r"[\[|]\s*id:(?:[A-Z]{2,4}-)?(\d+)\s*[|\]]", t)]
     return max(ids) if ids else 0
 
 

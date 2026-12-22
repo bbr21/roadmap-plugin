@@ -42,7 +42,7 @@ export function panelChoiceIn(prompt: unknown): Place | undefined {
 
 /**
  * Le refus d'une carte dont le lieu contredit la reco de sa ligne #N, avec l'appel juste : `target`, titre de la ligne
- * (sans la marque de cible, que le hook ajoute), et pour le cloud la branche et le brief de `brief_cloud.py`. Même lieu,
+ * (sans le lieu, que le hook écrit après le numéro), et pour le cloud la branche et le brief de `brief_cloud.py`. Même lieu,
  * ou lieu choisi dans le panneau (`chosen`, #479) : `undefined`. Seule la carte que Maestro pose de lui-même suit la reco ;
  * le lieu se change encore au Start de la carte, par la personne.
  */

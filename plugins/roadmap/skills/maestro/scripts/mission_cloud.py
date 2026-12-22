@@ -41,6 +41,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeles  # noqa: E402
+import numeros  # noqa: E402
 
 ENVIRONNEMENT = "env_011111111111111111111117"  # l'environnement cloud par défaut du compte (« Default »)
 MODELE = modeles.IDS["sonnet"]
@@ -235,6 +236,20 @@ def main(argv=None):
     if a.cmd == "fin" and bool(a.ecrire) != bool(a.racine):
         print("mission_cloud : --ecrire et --racine vont ensemble", file=sys.stderr)
         return 2
+    # #813 : « RM-694 » vaut « 694 » ; quand le dossier du projet est connu, le préfixe d'un autre projet est refusé.
+    ident = a.ecrire if a.cmd == "fin" else a.id
+    if ident:
+        dossier = a.racine if a.cmd == "fin" else getattr(a, "depot", None)
+        prefixe = numeros.prefixe_du_projet(dossier) if dossier else None
+        ref = numeros.ref_tache(ident)
+        if ref:
+            if prefixe and ref[0] and ref[0] != prefixe:
+                print("mission_cloud : « %s » porte le préfixe d'un autre projet que %s" % (ident, prefixe), file=sys.stderr)
+                return 2
+            if a.cmd == "fin":
+                a.ecrire = ref[1]
+            else:
+                a.id = ref[1]
     if a.cmd == "carte" and a.depot:
         import brief_cloud  # noqa: E402 : la ligne et le nom du projet, lus comme le brief cloud
         try:

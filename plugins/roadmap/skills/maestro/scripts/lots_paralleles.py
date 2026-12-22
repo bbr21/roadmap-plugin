@@ -159,6 +159,9 @@ def main(argv=None):
     b.add_argument("id")
     b.add_argument("lettre")
     arg = p.parse_args(argv)
+    ref = audit.ref_tache(arg.id)  # #813 : « RM-793 » vaut « 793 »
+    if ref:
+        arg.id = ref[1]
     try:
         task = lire_task(arg.depot, arg.id)
         lots = task["lots"]

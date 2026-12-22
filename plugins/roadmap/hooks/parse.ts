@@ -1397,8 +1397,9 @@ export function meaningfulWords(text: string): string[] {
  * Le préfixe des sessions lancées depuis le panneau (`launchBrief`) : « #47 · » depuis le
  * 2026-10-23 ; « Roadmap #47 · » et « Roadmap · » (sans numéro) avant ; « <axe> #47 · » d'une tâche `projet` (#643).
  * « Tester #N · » est une session de test (`testTitle`), pas une session de la tâche.
+ * RM-818 : la lettre du lieu, « (C) » ou « (L) », suit le numéro d'une tâche de code (« RM-825 (C) · »).
  */
-const SESSION_PREFIX = /^(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*)·\s*/i
+const SESSION_PREFIX = /^(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*(?:\([CL]\)\s*)?)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*(?:\([CL]\)\s*)?)·\s*/i
 
 /** Le numéro lu par `SESSION_PREFIX` : celui de « Roadmap #N · » ou celui de « [axe] #N · ». */
 function prefixId(m: RegExpExecArray | null): string | undefined {
@@ -1457,21 +1458,35 @@ export function clientTitle(title: string, task: Task, travail: Travail): string
   return sessionTitleFor(task, name, travail)
 }
 
-/** #436 : la marque de cible qui finit le titre d'une carte native (« · cloud », « · local »). « · Mac » d'un titre d'avant (#509) se lit encore. */
+/**
+ * La marque de lieu qui finissait le titre avant RM-818 (#436 : « · cloud », « · local » ; « · Mac » avant #509).
+ * Elle se lit encore ; le lieu s'écrit depuis en lettre après le numéro.
+ */
 const TARGET_MARK = /\s*·\s*(?:cloud|mac|local)\s*$/i
 
+/** La lettre du lieu au bout d'un préfixe lu par `SESSION_PREFIX`, juste avant son « · ». */
+const PLACE_LETTER = /\s*\([CL]\)(?=\s*·\s*$)/i
+
+/** Le titre d'une session sans son lieu, sous ses deux formes : la marque en fin et, après le numéro, la lettre (RM-818). */
+export function withoutPlace(title: string): string {
+  const base = title.replace(TARGET_MARK, '')
+  const m = SESSION_PREFIX.exec(base)
+  return prefixId(m) === undefined ? base : `${m![0].replace(PLACE_LETTER, '')}${base.slice(m![0].length)}`
+}
+
 /**
- * Le titre de la carte native « New session » avec sa cible au bout (#436, maquette A titre 1) :
- * « #439 · Afficher le compteur · cloud ». Le « #N · » reste en tête (`sessionTitleId` le lit toujours) ;
- * une marque déjà posée est remplacée, la base coupée pour que le tout tienne dans les 58 signes.
+ * Le titre de la carte native « New session » avec son lieu en lettre après le numéro (#436, RM-818) :
+ * « #439 (C) · Afficher le compteur » pour le cloud, « (L) » pour le Mac. Un lieu déjà dit, sous l'une ou
+ * l'autre forme, est remplacé ; le tout est coupé en fin pour tenir dans les 58 signes.
  * Un titre qui n'est pas celui d'une tâche ne change pas.
  */
 export function targetTitle(title: string, target: Sessions, travail?: Travail): string {
   if (sessionTitleId(title) === undefined) return title
+  const base = withoutPlace(title)
   // #643 : le titre d'une tâche `projet` (avec axe, ou sans axe quand l'appelant le dit) ne porte aucune marque de lieu.
-  if (travail === 'projet' || sessionTitleAxis(title) !== undefined) return title.replace(TARGET_MARK, '')
-  const mark = ` · ${target === 'cloud' ? 'cloud' : 'local'}`
-  return `${clip(title.replace(TARGET_MARK, ''), 58 - mark.length)}${mark}`
+  if (travail === 'projet' || sessionTitleAxis(title) !== undefined) return base
+  const at = base.indexOf('·')
+  return clip(`${base.slice(0, at).trimEnd()} (${target === 'cloud' ? 'C' : 'L'}) ${base.slice(at)}`, 58)
 }
 
 /** Après le préfixe, la marque d'une session de vérification (`checkBrief`) : « #47 · Vérifier · … ». */
@@ -3609,10 +3624,10 @@ function askAndButtons(box: { ask?: unknown; actions?: unknown }): string {
   return [box.ask, ...actions.flatMap(a => [a?.label, a?.message])].filter((t): t is string => typeof t === 'string').join('\n')
 }
 
-/** Une boîte de fin qui demande de lancer une session : le verbe, et un « #N » ou le mot « session » (#122). */
+/** Une boîte de fin qui demande de lancer une session : le verbe, et un numéro (« #N », « RM-N ») ou le mot « session » (#122, #813). */
 export function isLaunchAsk(box: { ask?: unknown; actions?: unknown }): boolean {
   const text = askAndButtons(box)
-  return LAUNCH_VERB.test(text) && (/#[1-9]\d*/.test(text) || /session/i.test(text))
+  return LAUNCH_VERB.test(text) && (/(?:#(?:[A-Z]{2,4}-)?|\b[A-Z]{2,4}-)[1-9]\d*/.test(text) || /session/i.test(text))
 }
 
 /**
@@ -3804,7 +3819,7 @@ export function launchTitleRefusal(o: {
   const routine = isRoutineTitle(o.title)
   const taken = o.sessions.find(s =>
     sessionTitleId(s.title) === id &&
-    (routine ? normalizeTitle(s.title) === normalizeTitle(o.title) : !isRoutineTitle(s.title) && sessionTitleKind(s.title) === kind))
+    (routine ? normalizeTitle(withoutPlace(s.title)) === normalizeTitle(withoutPlace(o.title)) : !isRoutineTitle(s.title) && sessionTitleKind(s.title) === kind))
   if (taken) {
     return `${head} ${taskLabel(id, task.prefix)} est déjà porté par la session ouverte « ${taken.title} ». Une tâche n'a qu'une session : reprends celle-là (SendMessage), ou archive-la avant d'en lancer une autre.`
   }
@@ -5135,7 +5150,9 @@ export function rollDaySteps(open: string, today: string, aPreuve: readonly stri
   for (const raw of lines) {
     const f = fieldsOf(raw)
     const id = f?.get('id')
-    if (f && id) byId.set(id, { parent: f.get('parent'), ref: f.get('ref') })
+    const parent = f?.get('parent')
+    // Les clés sont les numéros nus : `RM-812`, `812` et `#812` disent la même task (#813).
+    if (f && id) byId.set(idRef(id)?.num ?? id, { parent: idRef(parent ?? '')?.num ?? parent, ref: f.get('ref') })
   }
   // Une coquille « à preuve » dans la lignée ; une boucle de parents s'arrête où elle revient.
   const proven = (parent: string | undefined) => {
@@ -5153,7 +5170,7 @@ export function rollDaySteps(open: string, today: string, aPreuve: readonly stri
     if (!f || !f.open) return raw
     const tous = f.get('tous') as Recurrence | undefined
     const due = f.get('due')
-    const parent = f.get('parent')
+    const parent = idRef(f.get('parent') ?? '')?.num ?? f.get('parent')
     const routine = (f.get('routine') ?? '') !== ''
     // Un rythme hors de la grammaire (« quinzaine ») ne se reporte pas : il lèverait une date invalide.
     if (tous === undefined || !RECURRENCES.includes(tous) || !(routine || ROLLED.includes(tous)) || due === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(due)) return raw
@@ -5163,7 +5180,7 @@ export function rollDaySteps(open: string, today: string, aPreuve: readonly stri
     const to = firstNotBefore(due, tous, today)
     const line = raw.replace(/(\|\s*|\[)due:\s*\d{4}-\d{2}-\d{2}/, `$1due:${to}`)
     const id = f.get('id')
-    moves.push({ ...(id !== undefined ? { id } : {}), label: f.label, from: due, to, line: line.replace(/\r$/, '') })
+    moves.push({ ...(id !== undefined ? { id: idRef(id)?.num ?? id } : {}), label: f.label, from: due, to, line: line.replace(/\r$/, '') })
     return line
   })
   return moves.length === 0 ? { open, moves } : { open: out.join('\n'), moves }
@@ -5325,7 +5342,8 @@ export function titleOverlay(title: string): string {
 export function dropBilanCsv(existing: string | undefined, id: string, date: string): string {
   const lines = (existing ?? '').split('\n')
   for (let i = lines.length - 1; i >= 0; i--) {
-    if ((lines[i] ?? '').startsWith(`${date},${id},`)) {
+    const [day, written = '', ...rest] = (lines[i] ?? '').split(',')
+    if (day === date && rest.length > 0 && (idRef(written)?.num ?? written) === id) {
       lines.splice(i, 1)
       break
     }
@@ -6143,7 +6161,8 @@ export function parseBilans(text: string): Map<string, Bilan> {
   const at = (name: string) => header.indexOf(name)
   for (const r of rows) {
     const get = (name: string) => (at(name) >= 0 ? (r[at(name)] ?? '').trim() : '')
-    const id = get('id')
+    // La clé est le numéro nu : le log s'écrit `816` ou `RM-816` (#813).
+    const id = idRef(get('id'))?.num ?? get('id')
     if (id) {
       out.set(id, {
         date: get('date'), id, fait: get('fait'), souci: get('souci'),
@@ -11538,8 +11557,8 @@ export function roadmapDiffIds(diff: string): string[] {
       const id = lineTaskId(body)
       if (id !== undefined) ids.add(id)
     } else {
-      const id = body.split(',')[1]?.trim()
-      if (id !== undefined && /^\d+$/.test(id)) ids.add(id)
+      const id = idRef(body.split(',')[1] ?? '')?.num
+      if (id !== undefined) ids.add(id)
     }
   }
   return [...ids].sort((a, b) => Number(a) - Number(b))
@@ -13589,7 +13608,7 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
   const [first] = o.waiting
   if (!first) return undefined
   if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tasks attendent (Remote Control bloque leur départ)`, bypass: false }
-  const name = (first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:·\s*)?/, '').trim()
+  const name = (first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?(?:·\s*)?/, '').trim()
   return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (Remote Control bloque son départ)`, bypass: false }
 }
 
@@ -13660,7 +13679,7 @@ export function stuckEntries(
     const p = o.name(e.project)
     const maestro = `Maestro ${p}`
     const prefix = prefixOf(o.prefix?.(e.project))
-    const base = { id: e.id, ...(prefix ? { prefix } : {}), title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
+    const base = { id: e.id, ...(prefix ? { prefix } : {}), title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
     // Le geste se fait dans un Maestro : sans Maestro ouvert du projet, il faut d'abord en ouvrir un.
     const said = (cause: string, act: string, where: string | undefined): StuckEntry[] => [{ ...base, cause, ...(where !== undefined ? { act, open: where } : { act: `ouvre un ${maestro}` }) }]
     if (e.failed?.remote) return said('Remote Control refuse le départ', `tape un mot dans ${maestro}`, holder(e))

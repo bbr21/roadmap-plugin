@@ -17,6 +17,7 @@ import argparse
 import os
 import sys
 
+import numeros
 import suivi_cloud
 
 
@@ -28,11 +29,11 @@ def sans_cloud(brut):
     return tete + "|".join(champs) + "]`"
 
 
-def consigne(ident, branche):
-    return ("Reprise sur le Mac de #%s, partie en cloud : le cloud a calé. Ta branche de travail est `%s`, déjà "
+def consigne(nom, branche):
+    return ("Reprise sur le Mac de %s, partie en cloud : le cloud a calé. Ta branche de travail est `%s`, déjà "
             "poussée : `git fetch origin %s && git switch %s` (dans ton worktree), puis continue là où le dernier "
             "commentaire de sa PR s'arrête. La ligne garde cette branche ; ne la reprends pas sous une autre."
-            % (ident, branche, branche, branche))
+            % (nom, branche, branche, branche))
 
 
 def main(argv=None):
@@ -40,7 +41,10 @@ def main(argv=None):
     p.add_argument("depot")
     p.add_argument("id")
     a = p.parse_args(argv)
-    ident = a.id.lstrip("#")
+    prefixe = numeros.prefixe_du_projet(a.depot)  # #813 : « RM-416 » vaut « 416 »
+    ref = numeros.ref_tache(a.id)
+    ident = numeros.numero_local(a.id, prefixe or (ref and ref[0])) or a.id.lstrip("#")
+    nom = numeros.etiquette(ident, prefixe) if ident.isdigit() else ident
     for rel in (os.path.join("roadmap", "ROADMAP.md"), "ROADMAP.md"):
         chemin = os.path.join(a.depot, rel)
         if os.path.isfile(chemin):
@@ -55,16 +59,16 @@ def main(argv=None):
         if ligne and ligne["cles"].get("id") == ident:
             break
     else:
-        print("repli_mac : #%s : ligne absente" % ident, file=sys.stderr)
+        print("repli_mac : %s : ligne absente" % nom, file=sys.stderr)
         return 2
     c = ligne["cles"]
     if ligne["close"] or not c.get("branche") or c.get("lieu") != "cloud":
-        print("repli_mac : #%s : ligne ouverte, prise et en lieu:cloud attendue" % ident, file=sys.stderr)
+        print("repli_mac : %s : ligne ouverte, prise et en lieu:cloud attendue" % nom, file=sys.stderr)
         return 2
     lignes[i] = sans_cloud(brut)
     with open(chemin, "w", encoding="utf-8") as f:
         f.write("\n".join(lignes))
-    print(consigne(ident, c["branche"]))
+    print(consigne(nom, c["branche"]))
     return 0
 
 

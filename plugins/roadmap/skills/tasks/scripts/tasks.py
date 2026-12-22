@@ -425,11 +425,17 @@ def grain_de(ctx):
 
 def _livres(dossier, rdir):
     """Ce que chaque tâche close a livré, d'après son bilan (#262) : la colonne `fait`, la dernière ligne
-    l'emporte. Un journal absent ou illisible ne donne rien."""
+    l'emporte. Un journal absent ou illisible ne donne rien. Un id écrit `RM-816` vaut `816` (#813)."""
+    prefixe = audit.prefixe_du_projet(dossier)
+
+    def cle(i):
+        ref = audit.ref_tache(i)
+        return audit.numero_local(i, prefixe or (ref and ref[0])) or i
+
     try:
         chemin = journal_de_bilan(dossier, rdir)["chemin"]
         with open(chemin, encoding="utf-8", newline="") as f:
-            return {r.get("id", ""): (r.get("fait") or "").strip() for r in csv.DictReader(f) if (r.get("fait") or "").strip()}
+            return {cle(r.get("id") or ""): (r.get("fait") or "").strip() for r in csv.DictReader(f) if (r.get("fait") or "").strip()}
     except (OSError, Erreur, csv.Error, UnicodeDecodeError):
         return {}
 

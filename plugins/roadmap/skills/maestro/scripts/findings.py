@@ -14,6 +14,9 @@ le texte fait le lieu (ses accents graves ôtés) ; `brut` garde la ligne telle 
 sans trois champs, sans sorte connue ou sans lieu est illisible (`lisible` faux) : `relever` la nomme (« Illisible, non
 relevé ») au lieu de l'entrer, pour que sa session la réécrive.
 
+  `N` s'écrit 820, #820 ou RM-820 (#813) ; le registre garde l'entier. Quand DEPOT déclare un préfixe, celui d'un
+  autre projet (AB-820) est refusé.
+
   python3 findings.py relever DEPOT --de N [--source TEXTE] [FICHIER]   le compte rendu, d'un fichier ou de l'entrée
   python3 findings.py relever DEPOT --pr N [--de N]                     les commentaires de l'auteur d'une PR (cloud)
   python3 findings.py sort DEPOT F (--ligne N | --rattache N | --ecarte RAISON)
@@ -44,6 +47,9 @@ import os
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numeros  # noqa: E402
 
 REGISTRE = "ROADMAP-findings.json"
 SORTES = [("gain", "gain"), ("panne", "panne"), ("piège", "piège"), ("piege", "piège"), ("dette", "dette"),
@@ -216,6 +222,17 @@ def taches(dossier):
     return ids
 
 
+def _tache(depot, texte):
+    """L'entier d'une référence de task (#813) du projet de DEPOT ; None quand l'option n'est pas donnée."""
+    if texte is None:
+        return None
+    ref = numeros.ref_tache(texte)
+    n = numeros.numero_local(texte, numeros.prefixe_du_projet(depot) or (ref and ref[0]))
+    if n is None:
+        raise Erreur("« %s » n'est pas un numéro de tâche de ce projet (820, #820, RM-820)" % texte)
+    return int(n)
+
+
 def textes_pr(depot, numero, run):
     """Le titre, et les textes de l'auteur d'une PR (sa description, ses commentaires) : lui seul parle pour la
     session (même règle que suivi_cloud, #408)."""
@@ -243,6 +260,7 @@ def relever(a, run):
 
     dossier = dossier_roadmap(a.depot)
     registre = charger(dossier)
+    a.de = _tache(a.depot, a.de)
     if a.pr is not None:
         titre, textes, etat = textes_pr(a.depot, a.pr, run)
         de = a.de if a.de is not None else titre_id(titre)
@@ -300,7 +318,7 @@ def donner_sort(a):
             raise Erreur("un finding ne s'écarte qu'avec sa raison")
         entree["sort"] = {"quoi": "écartée", "raison": raison, "le": jour}
     else:
-        tache = a.ligne if a.ligne is not None else a.rattache
+        tache = _tache(a.depot, a.ligne if a.ligne is not None else a.rattache)
         if tache not in taches(dossier):
             raise Erreur("aucune tâche #%d dans la roadmap : ouvre sa ligne d'abord (skill tasks)" % tache)
         entree["sort"] = {"quoi": "ligne" if a.ligne is not None else "rattachée", "tache": tache, "le": jour}
@@ -325,15 +343,15 @@ def main(argv=None, run=None):
     r = sous.add_parser("relever")
     r.add_argument("depot")
     r.add_argument("fichier", nargs="?")
-    r.add_argument("--de", type=int)
+    r.add_argument("--de")
     r.add_argument("--pr", type=int)
     r.add_argument("--source")
     s = sous.add_parser("sort")
     s.add_argument("depot")
     s.add_argument("n", type=lambda v: int(v.lstrip("Ff")))
     g = s.add_mutually_exclusive_group(required=True)
-    g.add_argument("--ligne", type=int)
-    g.add_argument("--rattache", type=int)
+    g.add_argument("--ligne")
+    g.add_argument("--rattache")
     g.add_argument("--ecarte")
     li = sous.add_parser("liste")
     li.add_argument("depot")

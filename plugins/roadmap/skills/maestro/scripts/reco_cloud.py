@@ -20,8 +20,9 @@ La reco rend un profil de besoins (#461), liste fermée de BESOINS (celle de REC
 vrai rendu, ressource unique, secrets, maquettes, code seul ; le lieu en découle (`lieu_des_besoins`).
 
 Avec `--carte` (#458), la carte que Maestro pose, en JSON : `target` « cloud » quand la reco dit cloud, « mac » sinon
-(#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « #ID · <nom:> · cloud » (ou
-« · local »), coupé à 58 signes comme `targetTitle` du panneau ; `branche`, celle que nommeront le brief
+(#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « #ID (C) · <nom:> » (ou
+« (L) » pour le Mac : le lieu en lettre juste après le numéro, RM-818), coupé à 58 signes, le nom finissant par « … »,
+comme `targetTitle` du panneau ; `branche`, celle que nommeront le brief
 (`brief_cloud.py --branche`) et la prise (`prendre_cloud.py`) pour une carte cloud, sinon null ; `mission`, vrai pour
 une carte cloud dont le travail est « projet » (#476, #508, #776) : la nature que déclare `travail` dans
 DEPOT/.claude/roadmap.json (anciennes formes `cloud: "missions"` puis `mode`, sinon la détection du dossier ; même
@@ -252,18 +253,15 @@ def nom_sans_axe(axe, nom):
 
 
 def titre_carte(id_, nom, target, axe=None, projet=False, prefixe=None):
-    """Le titre de la carte, comme `sessionTitleFor` et `targetTitle` du panneau : « #N · nom · lieu » pour du code
-    (#436) ; pour une tâche de projet (#643) « <axe> #N · nom », sans marque de lieu (sans axe « #N · nom »)."""
+    """Le titre de la carte, comme `sessionTitleFor` et `targetTitle` du panneau : « #N (C) · nom » ou « #N (L) · nom »
+    pour du code (#436, RM-818) ; pour une tâche de projet (#643) « <axe> #N · nom », sans marque de lieu (sans axe
+    « #N · nom »)."""
     if projet:
         axe = re.sub(r"[#·\n]", " ", axe or "").strip()[:40]
         base = "%s%s · %s" % (axe + " " if axe else "", numeros.etiquette(id_, prefixe), nom_sans_axe(axe, nom) if axe else nom)
-        return base if len(base) <= 58 else base[:57].rstrip() + "…"
-    marque = " · %s" % ("cloud" if target == "cloud" else "local")
-    base = "%s · %s" % (numeros.etiquette(id_, prefixe), nom)
-    place = 58 - len(marque)
-    if len(base) > place:
-        base = base[:place - 1].rstrip() + "…"
-    return base + marque
+    else:
+        base = "%s (%s) · %s" % (numeros.etiquette(id_, prefixe), "C" if target == "cloud" else "L", nom)
+    return base if len(base) <= 58 else base[:57].rstrip() + "…"
 
 
 def carte(depot, id_, ligne, r, par):

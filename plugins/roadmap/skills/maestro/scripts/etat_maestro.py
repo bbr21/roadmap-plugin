@@ -85,7 +85,8 @@ def analyser(entree, faits, conflits):
     branches ou en conflit entre deux, l'ordre de fusion et la boucle de dépendances s'il y en a."""
     base = entree.get("base") or "main"
     prefixe = entree.get("prefixe") or None
-    taches = [dict(t, apres=ids_de(t.get("apres"))) for t in entree["taches"]]
+    # #813 : `id` comme `apres`, « RM-2 » vaut 2 ; un `id` qui n'est pas un numéro reste tel quel
+    taches = [dict(t, id=(ids_de(t["id"]) or [t["id"]])[0], apres=ids_de(t.get("apres"))) for t in entree["taches"]]
     for t in taches:
         t["faits"] = dict(vide(), **(faits.get(t["branche"]) or {}))
     ids_entree = {t["id"] for t in taches}

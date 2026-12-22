@@ -124,8 +124,8 @@ def entier_positif(texte):
 
 
 def chiffres(texte):
-    if not texte.isdigit():
-        raise argparse.ArgumentTypeError("« %s » n'est pas un numéro de tâche (chiffres seuls)" % texte)
+    if not texte.isdigit() and not numeros.ref_tache(texte):
+        raise argparse.ArgumentTypeError("« %s » n'est pas un numéro de tâche (700, #700, RM-700)" % texte)
     return texte
 
 
@@ -171,6 +171,12 @@ def main(argv=None):
     maintenant = maintenant_de(args.maintenant)
     cle = str(args.pr)
     if args.commande == "prendre":
+        ref = numeros.ref_tache(args.id)  # #813 : « RM-700 » et « #700 » gardent « 700 » dans la prise
+        if ref:
+            args.id = numeros.numero_local(args.id, numeros.prefixe_du_projet(args.dossier) or ref[0])
+            if args.id is None:
+                print("prise_pr : « %s-%s » porte le préfixe d'un autre projet" % ref, file=sys.stderr)
+                return 2
         prises, code, erreur = prendre(prises, args.pr, args.id, args.par, args.reprendre, maintenant,
                                          numeros.prefixe_du_projet(args.dossier))
         if code:

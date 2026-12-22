@@ -220,12 +220,15 @@ def lire(dossier, jour=None, jours=JOURS, seuil=SEUIL, maxi=MAXI, etat=None):
     out["couvertes"] = couvertes
     exemples = _exemples_reco(dossier)
     causes = set(j["causes"]) - PAS_UNE_FRICTION
+    prefixe = audit.prefixe_du_projet(dossier)
 
     groupes, hors = collections.OrderedDict(), collections.OrderedDict()
     for r in sorted(rangs, key=lambda r: (r.get("date") or "")[:10]):
         date = (r.get("date") or "")[:10]
         cause = (r.get("cause") or "").strip()
         ident = (r.get("id") or "").strip()
+        ref = audit.ref_tache(ident)  # #813 : « RM-816 » au journal vaut « 816 »
+        ident = audit.numero_local(ident, prefixe or (ref and ref[0])) or ident
         if not re.match(r"\d{4}-\d{2}-\d{2}$", date) or date <= out["fenetre"] or date > jour:
             continue
         if cause in PAS_UNE_FRICTION or (not cause and (r.get("ressenti") or "").strip() in ("", "fluide")):

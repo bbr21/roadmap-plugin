@@ -412,6 +412,7 @@ import {
   projectTaken,
   globalQueueOrder,
   targetTitle,
+  withoutPlace,
   bareTitle,
   clientTitle,
   liveQueue,
@@ -3572,7 +3573,7 @@ function cardReason(r: ToolCallResult): string {
 async function proposeCard($: EngineInterface, raw: Record<string, unknown>, optional: [field: string, value: unknown, note: string][], travail?: Travail): Promise<{ ran: ToolCallResult; refusals: string[] }> {
   const refusals: string[] = []
   const fields = [...optional]
-  // #436 : la cible (cloud ou Mac) finit le titre de la carte native.
+  // #436, RM-818 : la cible (cloud ou Mac) se dit en lettre après le numéro, au titre de la carte native.
   const card = withTargetTitle(raw, travail)
   const withFields = () => ({ ...card, ...Object.fromEntries(fields.map(([field, value]) => [field, value])) }) as Parameters<EngineInterface['tool']['call']>[0]
   // #575 : le refus « needs a person's approval » (`isPanelOnlyRefusal`) ne tient à aucun champ non plus : la carte ne
@@ -3656,7 +3657,7 @@ export async function withTaskFreshBackground($: EngineInterface, card: Record<s
     if (!source) return card
     const open = await load($, files(source).open, 'ROADMAP.md')
     const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
-    const label = card.title.replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*·\s*/, '')
+    const label = card.title.replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*(?:\([CL]\)\s*)?·\s*/, '')
     return withFreshBackground(card, taskCardBackground(source.name, task ?? { id, label }))
   } catch {
     return card
@@ -3841,7 +3842,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
     const docs: string[] = []
     for (const doc of briefDocs(source, task, found)) docs.push((await readOr($, doc)) ?? '')
     const reco = reachableReco(maestroReco(task, cache, docs), repo)
-    const title = card.title.replace(/ · (?:cloud|local|Mac)$/, '')
+    const title = withoutPlace(card.title)
     // #479 : le lieu choisi dans le panneau, que dit le brief du ▶ passé par Claude, l'emporte sur la reco.
     const chosen = panelChoiceIn(card.prompt)
     return recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })

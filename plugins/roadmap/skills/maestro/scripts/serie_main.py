@@ -130,7 +130,8 @@ def plan_serie(texte_roadmap, ids, prefixe=None):
     lignes = lignes_roadmap(texte_roadmap)
     vus, retenues, refusees = set(), [], []
     for i in ids:
-        i = str(i).lstrip("#")
+        ref = numeros.ref_tache(str(i))  # #813 : « RM-795 » vaut « 795 » ; un préfixe d'un autre projet est refusé
+        i = (ref and numeros.numero_local(str(i), prefixe or ref[0])) or str(i).lstrip("#")
         if i in vus:
             continue
         vus.add(i)
@@ -182,7 +183,8 @@ def duree_typique(journal, projet, n=5):
 
 
 def texte_serie(p, depot):
-    nom = lambda i: numeros.etiquette(i, p.get("prefixe"))  # noqa: E731 : RM-815 avec un préfixe, #815 sans (#813)
+    # RM-815 avec un préfixe, #815 sans (#813) ; une référence refusée (autre préfixe) se cite telle quelle
+    nom = lambda i: numeros.etiquette(i, p.get("prefixe")) if i.isdigit() else i  # noqa: E731
     if not p["ordre"]:
         return "Rien à livrer : " + ", ".join("%s %s" % (nom(r["id"]), r["raison"]) for r in p["refusees"])
     out = ["Série de %d task(s), une suite de main et une publication pour toutes (#804) :" % len(p["ordre"])]
