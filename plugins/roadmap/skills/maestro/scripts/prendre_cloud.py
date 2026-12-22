@@ -115,16 +115,18 @@ def prendre_mission(texte, ident, aujourdhui, prefixe=None):
     return _deplacer(texte, ident, aujourdhui, revendiquer, prefixe)
 
 
-def id_de(texte):
+def id_de(texte, prefixe=None):
     """Le numéro de tâche d'un « 458 », « #458 » ou d'un titre « #458 (C) · … » (lieu en lettre, RM-818), « #458 · … »
-    (l'ancienne forme) ou « Revlon #458 · … » ; None sans numéro."""
+    (l'ancienne forme) ou « Revlon #458 · … » ; None sans numéro ; `numeros.NumeroEtranger` pour le numéro d'un autre
+    projet que `prefixe` (RM-829)."""
     t = texte.strip()
-    m = re.fullmatch(r"(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)?(\d+)", t)
-    if m:
-        return m.group(1)
+    m = re.fullmatch(r"#?(?:([A-Z]{2,4})-)?(\d+)", t)
     # #643 : un axe facultatif devant « #N · » (sans « # » ni « · », 40 signes au plus), comme `SESSION_PREFIX` du panneau.
-    m = re.match(r"^(?:[^#·\s][^#·\n]{0,39}?\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\s*(?:\([CL]\)\s*)?·", t)
-    return m.group(1) if m else None
+    m = m or re.match(r"^(?:[^#·\s][^#·\n]{0,39}?\s+)?(?=[#A-Z])#?(?:([A-Z]{2,4})-)?(\d+)\s*(?:\([CL]\)\s*)?·", t)
+    if not m:
+        return None
+    numeros.refuser_etranger(m.group(1), m.group(2), prefixe)
+    return m.group(2)
 
 
 def branche_cloud(nom, ident):
@@ -150,14 +152,18 @@ def main(argv=None):
     p.add_argument("branche", nargs="?", help="la branche du brief ; absente avec --mission")
     p.add_argument("--mission", action="store_true", help="une mission (#476, #510) : qui:mission, sans branche")
     a = p.parse_args(argv)
-    ident = id_de(a.id)
+    prefixe = numeros.prefixe_du_projet(a.depot)  # #813 : « RM-458 » dans les textes, `id:458` reste dans la ligne
+    try:
+        ident = id_de(a.id, prefixe)
+    except numeros.NumeroEtranger as e:
+        print("prendre_cloud : %s" % e, file=sys.stderr)
+        return 2
     if ident is None:
         print("prendre_cloud : « %s » ne donne aucun #N" % a.id, file=sys.stderr)
         return 2
     if bool(a.mission) == bool(a.branche):
         print("prendre_cloud : une BRANCHE, ou --mission sans branche", file=sys.stderr)
         return 2
-    prefixe = numeros.prefixe_du_projet(a.depot)  # #813 : « RM-458 » dans les textes, `id:458` reste dans la ligne
     nom = numeros.etiquette(ident, prefixe)
     try:
         rel = chemin_roadmap(a.depot)

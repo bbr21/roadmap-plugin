@@ -758,7 +758,10 @@ def main(argv=None):
     p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
     a = p.parse_args(argv)
     try:
-        ident = int(numeros.numero(a.id.lstrip("#")))
+        ident = int(numeros.numero_du_projet(a.id.lstrip("#"), numeros.prefixe_du_projet(a.depot)))
+    except numeros.NumeroEtranger as e:
+        print("brief_cloud : %s" % e, file=sys.stderr)
+        return 2
     except ValueError:
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2

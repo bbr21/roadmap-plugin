@@ -325,14 +325,19 @@ def main(argv=None):
     except suivi_cloud.ErreurDepot as e:
         print("reco_cloud : %s" % e, file=sys.stderr)
         return 2
+    prefixe = numeros.prefixe_du_projet(a.depot)
+    try:
+        id_ = numeros.numero_du_projet(a.id.lstrip("#"), prefixe)
+    except numeros.NumeroEtranger as e:
+        print("reco_cloud : %s" % e, file=sys.stderr)
+        return 2
     for brut in texte.splitlines():
         ligne = suivi_cloud.lire_ligne(brut)
-        if ligne and ligne["cles"].get("id") == numeros.numero(a.id.lstrip("#")):
+        if ligne and ligne["cles"].get("id") == id_:
             break
     else:
-        print("reco_cloud : #%s : ligne absente" % numeros.numero(a.id.lstrip("#")), file=sys.stderr)
+        print("reco_cloud : %s : ligne absente" % numeros.etiquette(id_, prefixe), file=sys.stderr)
         return 2
-    id_ = numeros.numero(a.id.lstrip("#"))
     r = verdict(a.depot, id_, ligne["libelle"])
     par = "jugée sur la tâche entière" if r else "règle des mots : pas encore jugée"
     r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]))
@@ -340,7 +345,7 @@ def main(argv=None):
     if a.carte:
         print(json.dumps(carte(a.depot, id_, ligne, r, par), ensure_ascii=False))
         return 0
-    print("%s · %s · %s (%s)" % (numeros.etiquette(id_, numeros.prefixe_du_projet(a.depot)), "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
+    print("%s · %s · %s (%s)" % (numeros.etiquette(id_, prefixe), "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
     return 0
 
 

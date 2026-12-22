@@ -28,6 +28,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 sys.path.insert(0, os.path.join(ICI, "..", "..", "audit", "scripts"))
 import audit  # noqa: E402
+import numeros  # noqa: E402
 import prendre_cloud  # noqa: E402
 import suivi_cloud  # noqa: E402
 
@@ -106,6 +107,10 @@ def consigne_lot(ident, nom_task, lot, branche, prefixe=None):
 
 def lire_task(depot, ident):
     """La task #ident de DEPOT : {ligne, fiche, lots, branche_task, nom_task} ; ErreurLots si elle ne se lit pas."""
+    try:
+        ident = numeros.numero_du_projet(str(ident), numeros.prefixe_du_projet(depot))  # #813, RM-829
+    except numeros.NumeroEtranger as e:
+        raise ErreurLots(str(e))
     for rel in ("roadmap/ROADMAP.md", "ROADMAP.md"):
         chemin = os.path.join(depot, rel)
         if os.path.isfile(chemin):
@@ -115,7 +120,7 @@ def lire_task(depot, ident):
     with open(chemin, encoding="utf-8") as f:
         for brut in f.read().splitlines():
             ligne = suivi_cloud.lire_ligne(brut)
-            if ligne and ligne["cles"].get("id") == (audit.ref_tache(str(ident)) or (None, str(ident)))[1]:
+            if ligne and ligne["cles"].get("id") == ident:
                 break
         else:
             raise ErreurLots("#%s : ligne absente de %s" % (ident, rel))
@@ -159,11 +164,9 @@ def main(argv=None):
     b.add_argument("id")
     b.add_argument("lettre")
     arg = p.parse_args(argv)
-    ref = audit.ref_tache(arg.id)  # #813 : « RM-793 » vaut « 793 »
-    if ref:
-        arg.id = ref[1]
     try:
         task = lire_task(arg.depot, arg.id)
+        arg.id = numeros.numero(arg.id)  # #813 : « RM-793 » vaut « 793 »
         lots = task["lots"]
         if arg.cmd == "prets":
             en_cours = [x.strip().upper() for x in arg.en_cours.split(",") if x.strip()]

@@ -5065,7 +5065,7 @@ export function abandonInTexts(
   moment: string,
   reason: string,
   cles: LintRules['cles'] = {},
-): { open: string; done: string; line: string; id: string } | { error: string } {
+): { open: string; done: string; line: string; id: string; ref: string } | { error: string } {
   return closeInTexts(open, done, task, moment, 'abandon', reason, cles)
 }
 
@@ -5186,6 +5186,10 @@ export function rollDaySteps(open: string, today: string, aPreuve: readonly stri
   return moves.length === 0 ? { open, moves } : { open: out.join('\n'), moves }
 }
 
+/**
+ * Dans un projet à préfixe (`task.prefix`, RM-829), tout numéro neuf s'écrit `RM-N` ; une ligne ancienne garde son
+ * `id:` nu. `id` rend le numéro seul, `ref` la forme écrite dans la ligne close, celle du bilan (comme `tasks.py`).
+ */
 export function closeInTexts(
   open: string,
   done: string,
@@ -5194,7 +5198,7 @@ export function closeInTexts(
   kind: CloseKind,
   reason = '',
   cles: LintRules['cles'] = {},
-): { open: string; done: string; line: string; id: string } | { error: string } {
+): { open: string; done: string; line: string; id: string; ref: string } | { error: string } {
   const lines = open.split('\n')
   const at = Number(task.key.slice(task.key.lastIndexOf(':') + 1)) - 1
   const raw = (lines[at] ?? '').replace(/\r$/, '')
@@ -5210,19 +5214,20 @@ export function closeInTexts(
   const fields = all.filter(f => !f.startsWith('attend:') && !(recurring && /^(tous|relance|src|id):/.test(f)))
   let id = task.id
   let kept: string | undefined
+  const numbered = (n: string) => `id:${task.prefix ? taskLabel(n, task.prefix) : n}`
   if (recurring) {
     // Une récurrente sans numéro en reçoit un : son occurrence doit pouvoir la citer.
     const own = task.id ?? String(nextFreeId(open, done))
     id = String(Number(own) >= nextFreeId(open, done) ? Number(own) + 1 : nextFreeId(open, done))
-    fields.splice(1, 0, `id:${id}`, `src:#${own}`)
+    fields.splice(1, 0, numbered(id), `src:#${task.prefix ? taskLabel(own, task.prefix) : own}`)
     const due = nextDue(base as string, task.tous as Recurrence, moment.slice(0, 10))
     const keptFields = all.filter(f => !f.startsWith('relance:')).map(f => (f.startsWith('due:') ? `due:${due}` : f))
-    if (task.id === undefined) keptFields.splice(1, 0, `id:${own}`)
+    if (task.id === undefined) keptFields.splice(1, 0, numbered(own))
     kept = `- [ ] ${task.label} \`[${keptFields.join(' | ')}]\`${(m[4] ?? '').trim() !== '' ? ` ${(m[4] ?? '').trim()}` : ''}`
   }
   if (id === undefined) {
     id = String(nextFreeId(open, done))
-    fields.splice(1, 0, `id:${id}`)
+    fields.splice(1, 0, numbered(id))
   }
   const after = fields.findIndex(f => f.startsWith('ouvert:'))
   const abandon = kind === 'abandon'
@@ -5234,7 +5239,7 @@ export function closeInTexts(
     .filter(n => n !== '')
     .join(' ; ')
   const line = `- [x] ${label} \`[${fields.join(' | ')}]\`${note !== '' ? ` ${note}` : ''}`
-  const problems = lintRoadmap(line, true, { axes: declaredAxes(open), cles })
+  const problems = lintRoadmap(line, true, { axes: declaredAxes(open), cles, prefix: task.prefix })
   if (problems.length > 0) {
     return { error: `La ligne ${abandon ? 'annulée' : 'faite'} serait hors grammaire (${problems[0]?.why}) : rien n'a été écrit.` }
   }
@@ -5244,7 +5249,8 @@ export function closeInTexts(
   const rest = done.slice(cut).replace(/^\n+/, '')
   if (kept !== undefined) lines.splice(at, 1, kept)
   else lines.splice(at, 1)
-  return { open: lines.join('\n'), done: `${done.slice(0, cut)}\n\n${line}\n${rest}`, line, id }
+  const ref = fields.find(f => f.startsWith('id:'))?.slice('id:'.length).trim() ?? id
+  return { open: lines.join('\n'), done: `${done.slice(0, cut)}\n\n${line}\n${rest}`, line, id, ref }
 }
 
 /** Une ligne faite (ou annulée) redevenue ouverte : ni `fait:`, ni « (abandonné) », ni la note de clôture (#163). */
@@ -5377,17 +5383,17 @@ export function closeWithParentInTexts(
   kind: CloseKind,
   reason = '',
   cles: LintRules['cles'] = {},
-): { open: string; done: string; line: string; id: string; parent?: { id: string; next?: string } } | { error: string } {
+): { open: string; done: string; line: string; id: string; ref: string; parent?: { id: string; ref: string; next?: string } } | { error: string } {
   const out = closeInTexts(open, done, task, moment, kind, reason, cles)
   if ('error' in out || kind !== 'done' || task.parent === undefined) return out
-  const fresh = parseRoadmap(out.open, 'ROADMAP.md')
+  const fresh = parseRoadmap(out.open, 'ROADMAP.md', task.prefix)
   if (fresh.some(t => !t.done && t.parent === task.parent)) return out
   const parent = fresh.find(t => !t.done && t.id === task.parent)
   if (parent === undefined) return out
   const closed = closeInTexts(out.open, out.done, parent, moment, 'done', '', cles)
   if ('error' in closed) return out
   const next = parent.tous !== undefined ? parseRoadmap(closed.open, 'ROADMAP.md').find(t => t.id === parent.id)?.due : undefined
-  return { open: closed.open, done: closed.done, line: out.line, id: out.id, parent: { id: task.parent, ...(next ? { next } : {}) } }
+  return { open: closed.open, done: closed.done, line: out.line, id: out.id, ref: out.ref, parent: { id: task.parent, ref: closed.ref, ...(next ? { next } : {}) } }
 }
 
 /**

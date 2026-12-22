@@ -26,6 +26,25 @@ def numero(texte):
     return ref[1] if ref else texte
 
 
+class NumeroEtranger(ValueError):
+    """La référence porte le préfixe d'un autre projet."""
+
+
+def refuser_etranger(lu, n, prefixe):
+    """NumeroEtranger si `lu`, le préfixe lu devant le numéro `n` (ou None), n'est pas `prefixe`, celui du projet
+    (RM-829) : `AB-820` n'est pas la 820 d'un projet RM. Sans préfixe déclaré, tout passe (lecture tolérante, #813)."""
+    if lu and prefixe and lu != prefixe:
+        raise NumeroEtranger("%s est une task d'un autre projet, celui-ci numérote en %s" % (etiquette(n, lu), prefixe))
+
+
+def numero_du_projet(texte, prefixe):
+    """`numero(texte)`, mais NumeroEtranger, qui le dit, quand la référence est celle d'un autre projet."""
+    ref = ref_tache(texte)
+    if ref:
+        refuser_etranger(ref[0], ref[1], prefixe)
+    return numero(texte)
+
+
 def normaliser_champs(cles):
     """Les champs `id`, `parent` et `après` d'une ligne lue, ramenés à des numéros (`RM-12,13` → `12,13`)."""
     for k in ("id", "parent", "après"):

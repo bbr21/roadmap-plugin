@@ -11189,14 +11189,14 @@ async function closeTask(
   // Le dernier enfant fait ferme (ou reconduit) son parent dans la même écriture (#125), contrôlé avec les clés du projet (#155).
   const out = closeWithParentInTexts(await $.fs.read(open), doneText, task, moment, kind, reason, projectSettings(source).cles)
   if ('error' in out) return out
-  const closedParent = out.parent !== undefined && out.parent.next === undefined ? out.parent.id : undefined
+  const closedParent = out.parent !== undefined && out.parent.next === undefined ? out.parent.ref : undefined
   const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `thème ${taskLabel(out.parent.id, source.prefix)} reconduit au ${shortDate(out.parent.next)}` : `thème ${taskLabel(out.parent.id, source.prefix)} fait aussi`
   // Les faites d'abord : une ligne perdue entre les deux écritures ne se retrouve pas.
   await $.fs.write(done, out.done)
   await $.fs.write(open, out.open)
   if (written.length > 2) {
     const log = `${source.dir}/${config.log}`
-    const withChild = appendBilanCsv(await readOr($, log), bilanCsvRow(day, out.id, bilan))
+    const withChild = appendBilanCsv(await readOr($, log), bilanCsvRow(day, out.ref, bilan))
     await $.fs.write(log, closedParent ? appendBilanCsv(withChild, bilanCsvRow(day, closedParent, doneBilan())) : withChild)
   }
   const done1 = (id: string, note?: string) => ({ id, ...(note ? { note } : {}) })

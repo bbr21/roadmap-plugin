@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.376.0 (2026-12-22)** : maestro : le préfixe de projet tenu partout, clôture du panneau et numéro d'un autre projet refusé (RM-829)
 - **0.375.0 (2026-12-21)** : maestro : les états qui changent chaque minute sortent du store partagé (RM-817)
 - **0.374.0 (2026-12-21)** : maestro : le lieu d'une session s'écrit en lettre après son numéro, et le rappel de bilan lit les numéros préfixés (RM-818, RM-821)
 - **0.373.0 (2026-12-21)** : maestro : les sessions se lancent en Opus 5.6 et Sonnet 5.6, et le panneau retire les titres courts morts (RM-825, RM-819)
