@@ -1052,10 +1052,10 @@ export const register: Register = (on, options) => {
         titleRefused = true
         return { deny: dose.refusal }
       }
-      // #436, RM-818 : la cible s’écrit au titre de la carte posée ; le titre lu ici (file, réservation) reste celui de la ligne.
-      // #643 : une tâche `projet` prend le titre « <axe> #N · nom », sans marque.
-      const shown = mission ? { card: e as Record<string, unknown>, travail: 'projet' as const } : await clientCard($, e as Record<string, unknown>)
-      const posted = mission ? await next(withTargetTitle(shown.card, shown.travail) as typeof e) : await launchWithMode($, shown.card as typeof e, card => next(withTargetTitle(card, shown.travail) as typeof e))
+      // #436, RM-858 : le signe de la cible s’écrit en tête du titre de la carte posée ; le titre lu ici (file, réservation) reste celui de la ligne.
+      // #643 : une tâche `projet` prend le titre « <axe> #N · nom ».
+      const shown = mission ? { card: e as Record<string, unknown> } : await clientCard($, e as Record<string, unknown>)
+      const posted = mission ? await next(withTargetTitle(shown.card) as typeof e) : await launchWithMode($, shown.card as typeof e, card => next(withTargetTitle(card) as typeof e))
       // #810 : « Nothing was proposed » ne pose aucune carte : pas de place à réserver.
       if (dose.ownId && typeof cardTitle === 'string' && posted.deny === undefined && !posted.isError && !cardNotProposed(posted)) await reserveCard($, cardTitle)
       // #374 : la réponse de l'app règle l'entrée en file : acceptée, elle sort ; refusée, elle reste avec sa trace.

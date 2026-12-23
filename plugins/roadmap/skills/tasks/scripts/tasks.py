@@ -2006,6 +2006,7 @@ def _titre_porte(titre, ident):
     n = re.escape(str(ident))
     # #813 : « RM-N » du projet (n'importe quel préfixe tant qu'aucun n'est déclaré) se lit comme « N »
     pre = re.escape(audit.PREFIXE_COURANT) if audit.PREFIXE_COURANT else "[A-Z]{2,4}"
+    titre = re.sub(r"^\s*[\u2328\u2601]\ufe0f?\s*", "", titre)  # RM-858 : le signe du lieu d'un titre de session
     return any(re.search(motif, titre) for motif in (
         r"^\s*\[?#(?:%s-)?%s(?![\d\w])" % (pre, n), r"^\s*\[?%s-%s(?![\d\w])" % (pre, n),
         r"^\s*%s\s*·" % n, r"\(#(?:%s-)?%s\)\s*$" % (pre, n), r"\((?:id:)?%s-%s\)\s*$" % (pre, n),

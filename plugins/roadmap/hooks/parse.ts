@@ -1369,9 +1369,10 @@ export function meaningfulWords(text: string): string[] {
  * Le préfixe des sessions lancées depuis le panneau (`launchBrief`) : « #47 · » depuis le
  * 2026-10-23 ; « Roadmap #47 · » et « Roadmap · » (sans numéro) avant ; « <axe> #47 · » d'une tâche `projet` (#643).
  * « Tester #N · » est une session de test (`testTitle`), pas une session de la tâche.
- * RM-818 : la lettre du lieu, « (C) » ou « (L) », suit le numéro d'une tâche de code (« RM-825 (C) · »).
+ * RM-858 : le signe du lieu, ⌨️ ou ☁️ (avec ou sans U+FE0F), ouvre le titre ; l'axe ne commence jamais par lui.
+ * RM-818 : avant, la lettre du lieu, « (C) » ou « (L) », suivait le numéro (« RM-825 (C) · »).
  */
-const SESSION_PREFIX = /^(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*(?:\([CL]\)\s*)?)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*(?:\([CL]\)\s*)?)·\s*/i
+const SESSION_PREFIX = /^(?:[\u2328\u2601]\uFE0F?\s*)?(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*(?:\([CL]\)\s*)?)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s\u2328\u2601\uFE0F][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*(?:\([CL]\)\s*)?)·\s*/i
 
 /** Le numéro lu par `SESSION_PREFIX` : celui de « Roadmap #N · » ou celui de « [axe] #N · ». */
 function prefixId(m: RegExpExecArray | null): string | undefined {
@@ -1409,7 +1410,8 @@ function nameWithoutAxis(axis: string, name: string): string {
 
 /**
  * Le titre d'une session qui travaille sur une tâche, 58 caractères au plus : « #47 · <titre court> » pour du code ;
- * pour une tâche `projet` (#643) « <axe> #47 · <titre court> », sans marque de lieu, l'axe étant le premier champ de la ligne.
+ * pour une tâche `projet` (#643) « <axe> #47 · <titre court> », l'axe étant le premier champ de la ligne. Le signe du lieu
+ * s'ajoute à la carte (`targetTitle`).
  */
 export function sessionTitleFor(task: Task, shortTitle: string, travail?: Travail): string {
   if (task.id && travail === 'projet' && task.axis) {
@@ -1420,7 +1422,7 @@ export function sessionTitleFor(task: Task, shortTitle: string, travail?: Travai
 }
 
 /**
- * #643 : le titre d'une carte « #N · nom[ · lieu] » d'une tâche `projet` récrit à la forme à axe, sans marque.
+ * #643 : le titre d'une carte « #N · nom[ · lieu] » d'une tâche `projet` récrit à la forme à axe, sans son lieu.
  * Un titre de code, ou qui n'est pas celui de cette tâche, ne change pas.
  */
 export function clientTitle(title: string, task: Task, travail: Travail): string {
@@ -1432,33 +1434,35 @@ export function clientTitle(title: string, task: Task, travail: Travail): string
 
 /**
  * La marque de lieu qui finissait le titre avant RM-818 (#436 : « · cloud », « · local » ; « · Mac » avant #509).
- * Elle se lit encore ; le lieu s'écrit depuis en lettre après le numéro.
+ * Elle se lit encore ; le lieu s'écrit depuis en signe, en tête (RM-858).
  */
 const TARGET_MARK = /\s*·\s*(?:cloud|mac|local)\s*$/i
 
 /** La lettre du lieu au bout d'un préfixe lu par `SESSION_PREFIX`, juste avant son « · ». */
 const PLACE_LETTER = /\s*\([CL]\)(?=\s*·\s*$)/i
 
-/** Le titre d'une session sans son lieu, sous ses deux formes : la marque en fin et, après le numéro, la lettre (RM-818). */
+/** Le signe du lieu en tête du titre d'une session (RM-858) ; les mêmes que `SIGNES` de reco_cloud.py. */
+const PLACE_SIGN = { cloud: '☁️', mac: '⌨️' } as const
+
+/** Le signe du lieu en tête, écrit avec ou sans U+FE0F. */
+const LEADING_SIGN = /^[\u2328\u2601]\uFE0F?\s*/
+
+/** Le titre d'une session sans son lieu, sous toutes ses formes : le signe en tête (RM-858), la lettre après le numéro (RM-818), la marque en fin (#436). */
 export function withoutPlace(title: string): string {
   const base = title.replace(TARGET_MARK, '')
   const m = SESSION_PREFIX.exec(base)
-  return prefixId(m) === undefined ? base : `${m![0].replace(PLACE_LETTER, '')}${base.slice(m![0].length)}`
+  return prefixId(m) === undefined ? base : `${m![0].replace(LEADING_SIGN, '').replace(PLACE_LETTER, '')}${base.slice(m![0].length)}`
 }
 
 /**
- * Le titre de la carte native « New session » avec son lieu en lettre après le numéro (#436, RM-818) :
- * « #439 (C) · Afficher le compteur » pour le cloud, « (L) » pour le Mac. Un lieu déjà dit, sous l'une ou
- * l'autre forme, est remplacé ; le tout est coupé en fin pour tenir dans les 58 signes.
- * Un titre qui n'est pas celui d'une tâche ne change pas.
+ * Le titre de la carte native « New session » avec le signe de son lieu en tête (#436, RM-858), dans tous les projets :
+ * « ☁️ RM-842 · Refonte du plugin » pour le cloud, « ⌨️ produit AB-867 · Lectures de prod » pour le Mac. Un lieu déjà
+ * dit, sous l'une ou l'autre forme, est remplacé ; le tout est coupé en fin pour tenir dans les 58 signes.
+ * Un titre qui n'est pas celui d'une tâche (Maestro, gardien) ne change pas.
  */
-export function targetTitle(title: string, target: Sessions, travail?: Travail): string {
+export function targetTitle(title: string, target: Sessions): string {
   if (sessionTitleId(title) === undefined) return title
-  const base = withoutPlace(title)
-  // #643 : le titre d'une tâche `projet` (avec axe, ou sans axe quand l'appelant le dit) ne porte aucune marque de lieu.
-  if (travail === 'projet' || sessionTitleAxis(title) !== undefined) return base
-  const at = base.indexOf('·')
-  return clip(`${base.slice(0, at).trimEnd()} (${target === 'cloud' ? 'C' : 'L'}) ${base.slice(at)}`, 58)
+  return clip(`${PLACE_SIGN[target === 'cloud' ? 'cloud' : 'mac']} ${withoutPlace(title)}`, 58)
 }
 
 /** Après le préfixe, la marque d'une session de vérification (`checkBrief`) : « #47 · Vérifier · … ». */
@@ -9882,8 +9886,8 @@ export function mergedLocalIds(tasks: readonly Task[], prs: unknown): Set<string
 export function cloudTitleId(title: unknown): string | undefined {
   if (typeof title !== 'string') return undefined
   const m =
-    title.match(/^\s*\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])/) ??
-    title.match(/^\s*([1-9]\d*)\s*·/) ??
+    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])/) ??
+    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?([1-9]\d*)\s*·/) ??
     title.match(/\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\)\s*$/) ??
     title.match(/\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\)\s*$/)
   return m?.[1]
@@ -13725,7 +13729,7 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
   const [first] = o.waiting
   if (!first) return undefined
   if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tasks attendent (Remote Control bloque leur départ)`, bypass: false }
-  const name = (first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?(?:·\s*)?/, '').trim()
+  const name = bareTitle(first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?(?:·\s*)?/, '').trim()
   return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (Remote Control bloque son départ)`, bypass: false }
 }
 
@@ -13796,7 +13800,7 @@ export function stuckEntries(
     const p = o.name(e.project)
     const maestro = `Maestro ${p}`
     const prefix = prefixOf(o.prefix?.(e.project))
-    const base = { id: e.id, ...(prefix ? { prefix } : {}), title: e.title.replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?·\s*/, ''), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
+    const base = { id: e.id, ...(prefix ? { prefix } : {}), title: bareTitle(e.title), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
     // Le geste se fait dans un Maestro : sans Maestro ouvert du projet, il faut d'abord en ouvrir un.
     const said = (cause: string, act: string, where: string | undefined): StuckEntry[] => [{ ...base, cause, ...(where !== undefined ? { act, open: where } : { act: `ouvre un ${maestro}` }) }]
     if (e.failed?.remote) return said('Remote Control refuse le départ', `tape un mot dans ${maestro}`, holder(e))

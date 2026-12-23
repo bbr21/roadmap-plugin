@@ -929,6 +929,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.386.0 (2026-12-23)** : roadmap-panel : le titre d'une session commence par ⌨️ au Mac et ☁️ en cloud (RM-858)
 - **0.385.0 (2026-12-23)** : roadmap-panel : l'accueil, ta journée puis une carte par thème (RM-847, lot F)
 - **0.384.0 (2026-12-23)** : roadmap-panel : le panneau s'ouvre sur les plus récentes, deux icônes et une seule liste « Ranger… » (RM-847, lot E)
 - **0.383.0 (2026-12-23)** : roadmap-panel : la frise du temps et ses jetons de filtre remplacent Ma journée et les étiquettes (RM-847, lot D) ; le garde des gestes irréparables arrête sans carte (RM-824)

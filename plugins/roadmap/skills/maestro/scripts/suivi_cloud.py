@@ -98,10 +98,11 @@ EN_ATTENTE = {"PENDING", "EXPECTED"}
 LIGNE = re.compile(r"^- \[( |x|X)\] (.*)$")
 # #445 : le « #N » d'un titre de PR, en tête (« #500 · … », « [#500] … ») ou « (#N) » en fin ; même règle que
 # `cloudTitleId` du panneau (hooks/parse.ts).
-TITRE_TETE = re.compile(r"^\s*\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])")
+# RM-858 : le signe du lieu (⌨️, ☁️) peut ouvrir le titre, avec ou sans U+FE0F.
+TITRE_TETE = re.compile(r"^\s*(?:[\u2328\u2601]\ufe0f?\s*)?\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])")
 TITRE_FIN = re.compile(r"\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\)\s*$")
 # #621 : un numéro nu en tête suivi de « · » (« 428 · Solo mode … ») et « (id:N) » en fin (« … (id:429) »), comme `cloudTitleId`.
-TITRE_NU = re.compile(r"^\s*(?:[A-Z]{2,4}-)?([1-9]\d*)\s*·")
+TITRE_NU = re.compile(r"^\s*(?:[\u2328\u2601]\ufe0f?\s*)?(?:[A-Z]{2,4}-)?([1-9]\d*)\s*·")
 TITRE_ID_FIN = re.compile(r"\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\)\s*$")
 # #621 : la ligne d'état du bloc de fin d'un compte rendu, entière : « #428 prête à fusionner, PR 50 ».
 LIGNE_ETAT = re.compile(r"^(?:#|[a-z]{2,4}-)\d+\s+(prete a fusionner|bloquee|attend une reponse)\s*,\s*pr\s+\d+$")

@@ -11,7 +11,7 @@ Une mission (projet sans code, #476) se prend de même au départ, sans branche 
 `takeMissionLine` du panneau (#510).
 
 ID est le numéro de la tâche (« 458 », « #458 ») ou le titre de la carte, que redit le message de l'app
-(« #458 (C) · Ligne prise au départ ») ; BRANCHE est celle que nomme le brief de la carte (`brief_cloud.py
+(« ☁️ #458 · Ligne prise au départ ») ; BRANCHE est celle que nomme le brief de la carte (`brief_cloud.py
 --branche`). La prise est celle du panneau (`takeCloudLine` de hooks/parse.ts) : `qui:` et `branche:` à la branche,
 `lieu:cloud`, `ouvert:` (aujourd'hui) et `après:-` s'ils manquent, et la ligne monte au bas de « En cours ». Une ligne
 close, absente ou tenue par une autre branche est refusée ; déjà prise en cloud par cette branche, rien ne change.
@@ -116,13 +116,13 @@ def prendre_mission(texte, ident, aujourdhui, prefixe=None):
 
 
 def id_de(texte, prefixe=None):
-    """Le numéro de tâche d'un « 458 », « #458 » ou d'un titre « #458 (C) · … » (lieu en lettre, RM-818), « #458 · … »
-    (l'ancienne forme) ou « Revlon #458 · … » ; None sans numéro ; `numeros.NumeroEtranger` pour le numéro d'un autre
+    """Le numéro de tâche d'un « 458 », « #458 » ou d'un titre « ☁️ #458 · … » (signe du lieu, RM-858), « #458 (C) · … »,
+    « #458 · … » (les anciennes formes) ou « Revlon #458 · … » ; None sans numéro ; `numeros.NumeroEtranger` pour le numéro d'un autre
     projet que `prefixe` (RM-829)."""
     t = texte.strip()
     m = re.fullmatch(r"#?(?:([A-Z]{2,4})-)?(\d+)", t)
     # #643 : un axe facultatif devant « #N · » (sans « # » ni « · », 40 signes au plus), comme `SESSION_PREFIX` du panneau.
-    m = m or re.match(r"^(?:[^#·\s][^#·\n]{0,39}?\s+)?(?=[#A-Z])#?(?:([A-Z]{2,4})-)?(\d+)\s*(?:\([CL]\)\s*)?·", t)
+    m = m or re.match(r"^(?:[\u2328\u2601]\ufe0f?\s*)?(?:[^#·\s][^#·\n]{0,39}?\s+)?(?=[#A-Z])#?(?:([A-Z]{2,4})-)?(\d+)\s*(?:\([CL]\)\s*)?·", t)
     if not m:
         return None
     numeros.refuser_etranger(m.group(1), m.group(2), prefixe)
@@ -148,7 +148,7 @@ def chemin_roadmap(depot):
 def main(argv=None):
     p = argparse.ArgumentParser(description="Prendre la ligne d'une tâche démarrée en cloud.")
     p.add_argument("depot")
-    p.add_argument("id", help="le numéro (458, #458) ou le titre de la carte (« #458 (C) · … »)")
+    p.add_argument("id", help="le numéro (458, #458) ou le titre de la carte (« ☁️ #458 · … »)")
     p.add_argument("branche", nargs="?", help="la branche du brief ; absente avec --mission")
     p.add_argument("--mission", action="store_true", help="une mission (#476, #510) : qui:mission, sans branche")
     a = p.parse_args(argv)

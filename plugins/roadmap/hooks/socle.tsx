@@ -3722,11 +3722,11 @@ function cardReason(r: ToolCallResult): string {
  * auto (#248), de Remote Control (#390) ou qui veut l'accord d'une personne (#515, #575) ne tient à aucun champ : la
  * carte ne se repose pas. Sert au ▶ et à la relève (#393).
  */
-async function proposeCard($: EngineInterface, raw: Record<string, unknown>, optional: [field: string, value: unknown, note: string][], travail?: Travail): Promise<{ ran: ToolCallResult; refusals: string[] }> {
+async function proposeCard($: EngineInterface, raw: Record<string, unknown>, optional: [field: string, value: unknown, note: string][]): Promise<{ ran: ToolCallResult; refusals: string[] }> {
   const refusals: string[] = []
   const fields = [...optional]
-  // #436, RM-818 : la cible (cloud ou Mac) se dit en lettre après le numéro, au titre de la carte native.
-  const card = withTargetTitle(raw, travail)
+  // #436, RM-858 : la cible (cloud ou Mac) se dit par un signe en tête, au titre de la carte native.
+  const card = withTargetTitle(raw)
   const withFields = () => ({ ...card, ...Object.fromEntries(fields.map(([field, value]) => [field, value])) }) as Parameters<EngineInterface['tool']['call']>[0]
   // #575 : le refus « needs a person's approval » (`isPanelOnlyRefusal`) ne tient à aucun champ non plus : la carte ne
   // retombe pas champ par champ, elle passe par Claude avec tous ses champs (le modèle et l'effort d'une carte cloud).
@@ -3743,7 +3743,7 @@ async function proposeCard($: EngineInterface, raw: Record<string, unknown>, opt
 }
 
 /** #643 : la carte d'une tâche `projet` prend son titre à axe (`clientCardOf`), lue sur la roadmap ouverte. */
-export async function clientCard($: EngineInterface, card: Record<string, unknown>): Promise<{ card: Record<string, unknown>; travail?: Travail }> {
+export async function clientCard($: EngineInterface, card: Record<string, unknown>): Promise<{ card: Record<string, unknown> }> {
   try {
     const source = typeof card.title === 'string' && sessionTitleId(card.title) !== undefined ? await sourceNow($) : undefined
     const open = source && natureOf(source) !== 'code' ? await load($, files(source).open, 'ROADMAP.md') : undefined
@@ -3809,7 +3809,7 @@ export async function withTaskFreshBackground($: EngineInterface, card: Record<s
     if (!source) return card
     const open = await load($, files(source).open, 'ROADMAP.md')
     const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
-    const label = card.title.replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*(?:\([CL]\)\s*)?·\s*/, '')
+    const label = bareTitle(card.title)
     return withFreshBackground(card, taskCardBackground(source.name, task ?? { id, label }))
   } catch {
     return card
@@ -6557,7 +6557,7 @@ async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Sour
     const prompt = String(prepared.card.prompt ?? '')
     if (mission) pendingMissions.set(pendingKey(source, task.id), prompt)
     else pendingClouds.set(pendingKey(source, task.id), withTargetNote(prompt, 'cloud', recoOf(source, task)))
-    return { id: head.id, title: targetTitle(brief.title, 'cloud', taskWork(source, task)), prompt, background: String(prepared.card.background ?? ''), travail: taskWork(source, task), bypass: false, target: 'cloud' }
+    return { id: head.id, title: targetTitle(brief.title, 'cloud'), prompt, background: String(prepared.card.background ?? ''), travail: taskWork(source, task), bypass: false, target: 'cloud' }
   }
   const bypass = wantsBypass(settings.launchBypass, await ownMode($))
   // #490 : le modèle et l'effort que dit la tâche.
@@ -7274,7 +7274,7 @@ async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, 
   if (brief.travail === 'projet') optional.push(['use_worktree', false, 'sans worktree'])
   // Une entrée reprise d'un autre Maestro (#374) part dans le dossier de son projet.
   if (at.away) optional.push(['cwd', head.project, `dans ${head.project}`])
-  const { ran } = await proposeCard($, { tool: START_SESSION_TOOL, initiation: 'own_initiative', context: 'fresh', title: brief.title, prompt: brief.prompt, background: brief.background }, optional, brief.travail)
+  const { ran } = await proposeCard($, { tool: START_SESSION_TOOL, initiation: 'own_initiative', context: 'fresh', title: brief.title, prompt: brief.prompt, background: brief.background }, optional)
   if (ran.deny !== undefined || ran.isError || cardNotProposed(ran)) {
     await settleQueued($, ownId, brief.title, ran)
     return readGlobalQueue($)
@@ -7921,14 +7921,14 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       const background = String(card.background ?? '')
       if (mission) {
         pendingMissions.set(pendingKey(source, id), prompt)
-        queueSubmit($, missionAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, ...(task.prefix ? { prefix: task.prefix } : {}), prompt, background }))
+        queueSubmit($, missionAskText({ title: targetTitle(title, 'cloud'), id, ...(task.prefix ? { prefix: task.prefix } : {}), prompt, background }))
         await setView($, () => ({ launchNote: missionViaClaudeNote(refusals.length > 0) }))
         return
       }
       // Le brief imposé mot pour mot, avec la cible choisie (la reco ne la retient pas, #479).
       const asked = withTargetNote(prompt, 'cloud', recoOf(source, task))
       pendingClouds.set(pendingKey(source, id), asked)
-      queueSubmit($, cloudAskText({ title: targetTitle(title, 'cloud', taskWork(source, task)), id, ...(task.prefix ? { prefix: task.prefix } : {}), branch, prompt: asked, background, ...launch }))
+      queueSubmit($, cloudAskText({ title: targetTitle(title, 'cloud'), id, ...(task.prefix ? { prefix: task.prefix } : {}), branch, prompt: asked, background, ...launch }))
       await setView($, () => ({ launchNote: cloudViaClaudeNote() }))
     },
     // #510 (C4) : la carte posée ne prend rien ; la ligne se prend au départ de la session : sa branche poussée (#474)
@@ -9274,7 +9274,7 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
     // L'app ne démarre jamais une session sur un clic de plugin : elle n'accepte qu'une proposition, la carte « New
     // session » que la personne démarre d'un clic sur « Start » (deux refus mesurés le 2026-10-22). #465 : l'app qui ne
     // répond pas ne laisse pas la fiche sur « Lancement… ».
-    const posted = await withinMs($, proposeCard($, prepared.card, prepared.optional, taskWork(source, task)), CARD_DEADLINE_MS)
+    const posted = await withinMs($, proposeCard($, prepared.card, prepared.optional), CARD_DEADLINE_MS)
     if (posted === 'late') {
       noteLaunch('panel')
       return void (await fail(CARD_LATE_WHY))
