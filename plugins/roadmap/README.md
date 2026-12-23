@@ -894,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.393.1 (2026-12-23)** : roadmap-panel : un document de provenance qui ne se lit pas garde le clic (RM-857)
 - **0.393.0 (2026-12-23)** : roadmap-panel : la consigne « Départ seul » est allégée et le départ repasse ses gardes (RM-857)
 - **0.392.0 (2026-12-23)** : roadmap-panel : plus de signe devant les sessions du Mac, le nuage seul pour le cloud (RM-862)
 - **0.391.0 (2026-12-23)** : roadmap-panel : les icônes à gauche de la recherche et les gris pour tous (RM-847, lot I), une provenance en phrase ne retient plus un départ seul (RM-857)

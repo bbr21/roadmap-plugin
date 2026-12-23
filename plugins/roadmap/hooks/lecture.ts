@@ -4882,8 +4882,9 @@ export function srcFile(src: string | undefined): string | undefined {
 
 /**
  * Ce que nomme une `src:` (RM-857), sans son ancre ni sa ligne. `needed` : un document, un dossier fini par `/`, un chemin de
- * `~`, une adresse, ou la `src:` entière quand c'est un chemin ; s'il ne se lit pas, le doute reste. Un autre mot à `/`
- * (une PR, une date, « et/ou ») se lit s'il existe ; sinon c'est de la phrase.
+ * `~`, absolu (`/doctor`, d'un seul mot, est une commande) ou relatif (`./`, `../`), une adresse, ou la `src:` entière quand
+ * c'est un chemin ; s'il ne se lit pas, le doute reste. Un autre mot à `/` (une PR, une date, « et/ou ») se lit s'il existe ;
+ * sinon c'est de la phrase, sauf sous un dossier du projet (`cardReco`).
  */
 export function srcDocuments(src: string | undefined): { path: string; needed: boolean }[] {
   const t = src?.trim() ?? ''
@@ -4892,7 +4893,7 @@ export function srcDocuments(src: string | undefined): { path: string; needed: b
   return [...new Set(words)].flatMap(path => {
     const document = isDocumentPath(path) || /\.ya?ml$/i.test(path)
     if (!document && !path.includes('/')) return []
-    return [{ path, needed: alone || document || path.endsWith('/') || path.startsWith('~') || path.includes('://') }]
+    return [{ path, needed: alone || document || path.endsWith('/') || /^(?:~|\.{1,2}\/|\/[^/]+\/)/.test(path) || path.includes('://') }]
   })
 }
 

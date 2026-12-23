@@ -3974,14 +3974,23 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   }
   // Une provenance en phrase n'est pas un document manquant : seul compte ce qu'elle nomme (RM-857).
   const named = srcDocuments(task.src)
-  for (const path of named.flatMap(d => pathCandidates(source, d.path))) {
-    const kind = found[path] === undefined ? (await $.fs.stat(path).catch(() => undefined))?.kind : undefined
+  const produced = (task.livrable ?? []).map(path => ({ path, needed: false }))
+  for (const path of [...named, ...produced].flatMap(d => pathCandidates(source, d.path))) {
+    if (found[path] !== undefined) continue
+    const kind = (await $.fs.stat(path).catch(() => undefined))?.kind
     if (kind !== undefined) found[path] = kind === 'file' ? 'file' : 'dir'
+    // Il existe sans se lire : ce n'est pas une absence.
+    else if (await $.fs.exists(path).catch(() => true)) sure = false
+  }
+  // Un mot introuvable dont le début est un dossier du projet (`docs/plans/…`) est un chemin, pas de la phrase.
+  for (const { path } of named) {
+    if (path.startsWith('/') || pathCandidates(source, path).some(c => found[c] !== undefined)) continue
+    for (const top of pathCandidates(source, path.split('/')[0]!)) if ((await $.fs.stat(top).catch(() => undefined))?.kind === 'dir') sure = false
   }
   // Peut manquer sans laisser de doute : un livrable pas encore produit, un mot de la provenance qui n'est pas un chemin.
   // Jugé par champ, jamais par chemin : une spec introuvable que la provenance cite aussi laisse le doute.
   const must = [task.spec, task.fiche, ...(task.pj ?? [])].flatMap(path => (path ? [{ path, needed: true }] : []))
-  for (const { path: declared, needed } of [...must, ...named, ...(task.livrable ?? []).map(path => ({ path, needed: false }))]) {
+  for (const { path: declared, needed } of [...must, ...named, ...produced]) {
     const at = pathCandidates(source, declared).filter(c => found[c] !== undefined)
     if (at.length === 0 && needed) sure = false
     for (const c of at) {
