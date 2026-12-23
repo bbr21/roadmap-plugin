@@ -281,6 +281,7 @@ import {
   isRecurringSoon,
   dayFilterQuiet,
   relaunchSections,
+  retirePressedFocus,
   isDueSoon,
   isPriority,
   isToRelaunch,
@@ -397,6 +398,7 @@ import {
   finishedBatch,
   finishedFolded,
   flushUndo,
+  focusHeld,
   ghostPressKeys,
   knownSource,
   launchCloud,
@@ -5440,7 +5442,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const sections = sectionFold([...sectionBands, ...sectionHeads], id => (sectionBands.includes(id) ? bandOpen(id) : isOpenGroup(id)))
   const allOpen = bandIds.length > 0 ? bandIds.every(b => !closedGroups.includes(b)) : names.length > 0 && names.every(n => openGroups.includes(n))
   const action = searching
-    ? { label: 'Effacer', run: () => void updateSearchAtom($, () => '') }
+    ? {
+        label: 'Effacer',
+        run: () => {
+          // Sous une clé neuve, l'app monte un champ vide : elle n'a jamais reçu la frappe, un texte vide ne la remplacerait pas (RM-842).
+          retirePressedFocus(focusHeld, 'search')
+          void updateSearchAtom($, () => '')
+        },
+      }
     : filtered
     ? { label: 'Tout afficher', run: showAll }
     : sections

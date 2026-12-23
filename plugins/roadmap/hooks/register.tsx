@@ -33,6 +33,7 @@ import {
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
 import { bindPrRefusal } from './epingle'
+import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienBandRow, gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
@@ -479,6 +480,7 @@ import {
   turnText,
   askText,
   askDraft,
+  typedFields,
   typedRelease,
   unsentAsk,
   updateBandContextAtom,
@@ -591,6 +593,7 @@ export const register: Register = (on, options) => {
   on('session.attach', async ($, e, next) => {
     if (await inCloud($)) return next(e)
     wake($)
+    endTyping(typedFields)
     return next(e)
   })
   on('session.detach', async ($, e, next) => {
@@ -1567,7 +1570,10 @@ export const register: Register = (on, options) => {
     }
     // #611 : un clic sur une zone (ligne, donut, barre) est un geste, comme un bouton (`ui.press`) : sans lui, 5 min de
     // clics sur la liste seule faisaient passer la session au pas lent, ses données relues toutes les 15 s.
-    if (e.element.startsWith(PRESS) || e.element.startsWith(DONUT_HIT) || e.element.startsWith(BAR_HIT)) gesture($)
+    if (e.element.startsWith(PRESS) || e.element.startsWith(DONUT_HIT) || e.element.startsWith(BAR_HIT)) {
+      gesture($)
+      endTyping(typedFields)
+    }
     if (e.element.startsWith(PRESS)) {
       const id = (e.data as { press?: unknown } | null)?.press
       if (typeof id === 'string') {
@@ -1601,6 +1607,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return next(e)
     if (e.plugin === 'roadmap') {
       gesture($)
+      endTyping(typedFields)
       notePress(e.element)
       await closeReopenAsk($, e.element)
     }
@@ -1621,9 +1628,18 @@ export const register: Register = (on, options) => {
   on('ui.select', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     gesture($)
+    endTyping(typedFields)
     const result = await next(e)
     if (e.surface === 'desktop') retireActedFocus(focusHeld, e.element)
     return result
+  })
+
+  // La frappe dans un champ du panneau, notée avant le dessin qu'elle déclenche (RM-842) ; Entrée la finit.
+  on('ui.input', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    if (e.kind === 'change') noteTyped(typedFields, e.element, tick())
+    else endTyping(typedFields)
+    return next(e)
   })
 
   on('command.run', { command: 'roadmap' }, async ($, e) => roadmapCommand($, e.args ?? ''))
@@ -1861,7 +1877,7 @@ export const register: Register = (on, options) => {
         drawing.catch(() => undefined)
         return paneFailure($, e, { kind: 'timeout', message: '', stage: paneStage || 'le début du dessin' })
       }
-      tree = retireFocusKeys(drawn, focusHeld.epochs)
+      tree = keepTyping(retireFocusKeys(drawn, focusHeld.epochs), typedFields, tick())
       // Trop gros pour l'app (#414) : le même dessin, avec moins de lignes.
       weighed = weighTree(tree)
       let weight = weighed.kb
@@ -1870,7 +1886,7 @@ export const register: Register = (on, options) => {
         setPaneStage('un dessin plus léger')
         const lighter = await withinMs($, drawPane($, e), PANE_DEADLINE_MS)
         if (lighter === 'late') return paneFailure($, e, { kind: 'timeout', message: '', stage: paneStage })
-        tree = retireFocusKeys(lighter, focusHeld.epochs)
+        tree = keepTyping(retireFocusKeys(lighter, focusHeld.epochs), typedFields, tick())
         weighed = weighTree(tree)
         weight = weighed.kb
       }

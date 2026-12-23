@@ -113,6 +113,7 @@ import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
+import type { TypedFields } from './frappe'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
 import type { CompactRole } from './compactage'
 import {
@@ -961,6 +962,8 @@ export const zones = zoneWatch()
 export const focusHeld = heldFocus()
 // Celui du volet Réglages, à part : ses clés ne sont pas celles du panneau (#767).
 export const settingsFocusHeld = heldFocus()
+// Les champs du panneau et la frappe en cours : le dessin ne la renvoie pas à l'app (RM-842).
+export const typedFields: TypedFields = new Map()
 /** Les clés des boutons sans encre d'une ligne (sa case, son titre) sur le bureau, relevées au dessin (#351). */
 export const ghostPressKeys = new Set<string>()
 // Où se pose chaque masque de coin, en cellules depuis les bords de la Box.

@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.377.0
+Version décrite : roadmap 0.378.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -48,6 +48,7 @@ réserve (`session.*`, `turn.*`, `skill.prompt`) ; le plugin a alors un secours 
 | `command.run` | répond à `/roadmap` et à ses sous-commandes, à ses anciens noms (`/reglages`, `/controle`, `/maestro-bar`) et aux commandes des skills du plugin |
 | `config.set` | redessine le panneau quand tu changes son thème |
 | `ui.render`, `ui.press`, `ui.select`, `ui.focus`, `ui.scroll`, `ui.message`, `ui.close`, `ui.fault` | dessine le panneau, la bande au-dessus de la saisie et le volet Réglages, et répond à tes clics |
+| `ui.input` | quand tu tapes dans un champ du panneau (la recherche, le nom d'un axe, un champ de la fiche) : garde en mémoire le dernier texte que le panneau a posé dans ce champ et l'heure de la touche, pour ne pas réécrire ton texte pendant que tu tapes (RM-842) ; n'écrit rien sur le disque et n'envoie rien |
 
 ## Les programmes lancés
 
