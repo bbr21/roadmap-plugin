@@ -20,7 +20,7 @@ branche (`--branche` doit alors la redire).
 
 Les réglages se lisent dans ~/.claude/reglages-session.json (ou FICHIER) comme le plugin les lit (sessionPrefs de
 hooks/parse.ts) : les clés du haut, puis le bloc de `projets` dont la clé désigne DEPOT ; sans fichier, les défauts
-(tout oui, autonome non). Le panneau écrit la même ligne (cloudPrefsLine).
+(tout oui). Le panneau écrit la même ligne (cloudPrefsLine).
 
 Une tâche de rendu se clôt à sa publication et sa preuve de fidélité part en tâche à part, « Prouver la fidélité
 de #N » (#455) : chaque brief le rappelle en une ligne, et celui d'une telle tâche dit ce qu'elle attend (la capture
@@ -66,7 +66,7 @@ import suivi_cloud
 
 FICHIER_REGLAGES = "~/.claude/reglages-session.json"
 FICHIER_PERSO = "~/.claude/roadmap-perso.json"
-DEFAUTS = {"questions": True, "adhd": True, "francais": True, "autonome": False}
+DEFAUTS = {"questions": True, "adhd": True, "francais": True}
 ENTETE_REGLAGES = "Tes réglages de session (lus au Mac au lancement"
 FIN_ENTETE_REGLAGES = ") : "
 CONSIGNE_REGLAGES = ". Leur consigne en cloud : `docs/session-cloud.md`, « La méthode et les réglages »."
@@ -313,14 +313,18 @@ def regle_bloc_de_fin(ident, prefixe=None):
 # #303, #710 : le cadrage de départ de la session cloud, dit avant son premier geste qui écrit. Même texte que
 # `CLOUD_CADRAGE_RULE` du panneau.
 REGLE_CADRAGE = (
-    "Ton cadrage de départ (#303, #710), avant ton premier geste qui écrit (le commit vide du départ mis à part) : "
-    "relis ta ligne, sa spec et ce brief. Rien d'ambigu : dis-le en une ligne, « Cadrage : rien à trancher, je pars "
-    "sur … » ; sinon un seul formulaire (AskUserQuestion) d'une à quatre questions, ta recommandation en premier, "
-    "puis l'accord en une ligne « Cadrage : … ». Quand ta ligne laisse un point ouvert (« à affiner avec … », « à "
-    "trancher »), le formulaire est obligatoire : la ligne seule ne suffit pas. Écris aussi ta ligne « Cadrage : … » "
-    "(ou « attend une réponse : cadrage … ») dans ton premier commentaire de PR : le Mac relance par un commentaire "
-    "une PR qui a travaillé sans elle, et le plugin, s'il est installé dans ta VM, refuse ton premier geste qui écrit "
-    "tant qu'elle n'est pas dite."
+    "Ton cadrage de départ (#303, #710), avant ton premier geste qui écrit (le commit vide du départ mis à part) "
+    ": relis ta ligne, sa spec et ce brief. Rien d'ambigu : dis-le en une ligne, « Cadrage : rien à trancher, je "
+    "pars sur … » ; sinon un seul formulaire (AskUserQuestion) d'une à quatre questions, ta recommandation en "
+    "premier, puis l'accord en une ligne « Cadrage : … ». Une question évidente, sous-entendue ou déjà tranchée "
+    "quelque part (la ligne, sa fiche, sa spec, `docs/decisions.md`, la mémoire du projet) ne se pose pas. Un "
+    "vrai choix structurel se pose : la réponse change vraiment le travail, on n'en a jamais parlé et rien de "
+    "lisible n'y répond ; dans le doute sur son importance, demande. Un point ouvert (« à affiner avec … », « à "
+    "trancher ») se pose toujours, la ligne seule ne suffit pas. La réponse se donne ici, dans ta session. Le "
+    "formulaire est obligatoire sur un point ouvert. Écris aussi ta ligne « Cadrage : … » (ou « attend une "
+    "réponse : cadrage … ») dans ton premier commentaire de PR : le Mac relance par un commentaire une PR qui a "
+    "travaillé sans elle, et le plugin, s'il est installé dans ta VM, refuse ton premier geste qui écrit tant "
+    "qu'elle n'est pas dite."
 )
 
 
@@ -546,8 +550,8 @@ def nom_de_la_personne(fichier=None, maison=None):
 def ligne_reglages(prefs, illisible=False, qui=None):
     """La ligne des réglages, comme `cloudPrefsLine` du plugin ; `qui` (le nom de la personne) s'ajoute à l'en-tête."""
     oui = lambda b: "oui" if b else "non"  # noqa: E731
-    return ((ENTETE_REGLAGES + (", pour " + qui if qui else "") + FIN_ENTETE_REGLAGES) + "questions en formulaire %s, mode ADHD %s, français %s, autonome %s"
-            % (oui(prefs["questions"]), oui(prefs["adhd"]), oui(prefs["francais"]), oui(prefs["autonome"]))
+    return ((ENTETE_REGLAGES + (", pour " + qui if qui else "") + FIN_ENTETE_REGLAGES) + "questions en formulaire %s, mode ADHD %s, français %s"
+            % (oui(prefs["questions"]), oui(prefs["adhd"]), oui(prefs["francais"]))
             + (" (fichier des réglages illisible : réglages par défaut)" if illisible else "")
             + CONSIGNE_REGLAGES)
 

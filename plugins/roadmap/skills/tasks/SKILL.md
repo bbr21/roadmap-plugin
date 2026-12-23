@@ -352,21 +352,41 @@ does not offer « Archiver cette session ? ». `drop` is never held back.
 
 ## 4. Write
 
-Write `<scratchpad>/operations.json`:
+The operations file is one JSON object with two keys: `context`, the **path** of the file step 1 wrote
+(never its content), and `operations`, a list, even for a single operation. A whole small one, to copy (#545):
 
 ```json
 {
   "context": "<scratchpad>/context.json",
   "operations": [
-    {"op": "add", "key": "n1", "label": "Vendor agreement de Little Zoo", "axis": "rob", "section": "Prochain", "resume": "Little Zoo ne peut pas nous facturer tant que le contrat n'est pas signé. On le fait relire, puis signer, avant le tournage.", "fields": {"due": "2026-11-06", "resp": "Caroline", "prio": "2"}},
-    {"op": "add", "key": "n2", "parent": "n1", "label": "Envoyer le plan à Jason", "fields": {"due": "2026-11-03"}},
-    {"op": "add", "key": "n3", "parent": "n1", "label": "Envoyer la Deal Request à Linda", "fields": {"après": ["n2"]}},
+    {"op": "add", "key": "n1", "label": "Réserver la salle de projection", "axis": "rob", "resume": "Il nous faut une salle pour montrer le film au client. On la réserve avant d'envoyer les invitations.", "fields": {"due": "2026-11-20", "resp": "Caroline"}},
+    {"op": "reschedule", "id": "18", "due": "2026-11-24"}
+  ]
+}
+```
+
+From start to dry run: `tasks.py context <project folder> > <scratchpad>/context.json`, write
+`<scratchpad>/operations.json`, then `tasks.py write <project folder> --operations <scratchpad>/operations.json`.
+After any change to the roadmap, run `context` again. The axes, ids and required fields are the project's own
+(`axes`, `taches`, `requis` of the context).
+
+Every operation, and a question (the keys of each are below):
+
+```json
+{
+  "context": "<scratchpad>/context.json",
+  "operations": [
+    {"op": "add", "key": "n1", "label": "Vendor agreement de Little Zoo", "axis": "rob", "section": "Prochain", "resume": "Little Zoo ne peut pas nous facturer tant que le contrat n'est pas signé. On le fait relire, puis signer, avant le tournage.", "fields": {"due": "2026-11-06", "resp": "Caroline", "prio": "oui"}},
+    {"op": "add", "key": "n2", "parent": "n1", "label": "Envoyer le plan à Jason", "resume": "Jason attend le plan de tournage pour bloquer son équipe. On le lui envoie.", "fields": {"due": "2026-11-03", "resp": "Caroline"}},
+    {"op": "add", "key": "n3", "parent": "n1", "label": "Envoyer la Deal Request à Linda", "resume": "Linda prépare le contrat à partir de ce formulaire. On le remplit une fois le plan parti.", "fields": {"due": "2026-11-05", "resp": "Caroline", "après": ["n2"]}},
     {"op": "update", "id": "41", "fields": {"attend": "Jason", "dept": "Bidding"}},
     {"op": "reschedule", "id": "18", "due": "2026-11-05"},
     {"op": "done", "id": "12", "date": "2026-10-30", "proof": "email envoyé à Jason le 30/10 (40-deliverables/emails/…)", "bilan": {"fait": "Plan envoyé à Jason", "souci": "", "ressenti": "fluide", "cause": "aucune", "corrections": 0, "note": "Envoyé du premier coup."}},
     {"op": "drop", "id": "7", "reason": "remplacée par le vendor agreement"},
     {"op": "pause", "id": "22", "until": "2026-11-30", "reason": "budget gelé jusqu'à la clôture"},
     {"op": "handoff", "id": "529", "date": "2026-11-02", "proof": "récap envoyé à DaVinci le 02/11 (40-deliverables/emails/…)", "delivered": "preview contrôlée, récap envoyé à DaVinci", "key": "s1", "label": "Recevoir de DaVinci l'activation du qualifier et la correction du 300x250", "waiting": "Navneet", "src": "40-deliverables/emails/2026-11-02-…-navneet.md", "fields": {"due": "2026-11-06"}},
+    {"op": "verify", "id": "3", "date": "2026-11-10"},
+    {"op": "lot-done", "id": "35", "letter": "A"},
     {"op": "state", "id": "20", "text": "Le devis est parti : on attend le client."},
     {"op": "handoff", "id": "684", "date": "2026-11-11", "proof": "plan envoyé, interface TTD non ouverte", "delivered": "plan envoyé", "key": "r1", "missing": "ouvrir l'interface TTD (connexion)"}
   ],
@@ -698,8 +718,7 @@ a project that has a roadmap, because the skill is not always loaded when the id
   recommended (« je recommande », « prochaines étapes », « next steps ») when no card was posted.
 - **One card per idea, no duplicate**: reread the roadmap and the linked sessions
   (`list_sessions` with `linked: true`) first. The app shows three cards per turn at most: beyond
-  that, the lines are written and the answer says so. Launching keeps the person's click on Start,
-  even with the autonomous setting: the card is the proposal.
+  that, the lines are written and the answer says so. Launching keeps the person's click on Start: the card is the proposal.
 
 ## Unattended (scheduled task)
 

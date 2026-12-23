@@ -33,7 +33,7 @@ par la liste. Les anciens noms restent dans le menu « / », leur description di
 | `doctor` | Checklist en lecture seule d'un projet (d'abord la ligne « Travail », ce que le dossier est ; sans code : python3, roadmap, réglages, champs exigés, sans GitHub, Superpowers facultatif) ; d'un projet de code : outils, GitHub, roadmap, structure, `check.mjs`, plugin roadmap, Superpowers et chacune de ses skills de méthode, sa mise à jour automatique, `swiftui-pro` sur un projet iOS ; dans les deux cas, un hook qui échoue à répétition dans les journaux récents des sessions du projet, avec son nom et sa commande (#660) ; une ligne OK, KO ou À voir avec la commande qui corrige. |
 | `audit` | Le seul audit de la roadmap (#159) : la structure (paquets découpés en parent et enfants datés, dépendances, fusions de doublons, regroupements, trous), puis une question par tâche en retard ou sans date et par `prio:` posée sur un enfant, la recommandation en premier (redater, faite, en pause, abandonner), et les clôtures sur preuve là où le projet le dit (`preuves`). `scripts/audit.py` (`survey`, `apply`, `pending`) écrit la structure tout ou rien, sauvegardée, avec un bilan qui retrouve chaque fragment ; les réponses s'écrivent par la skill `tasks`, qui suit `ecriture`. En tâche planifiée, seule une clôture sur preuve nette s'écrit : le reste attend dans `ROADMAP-questions.json`, compté par priorité. Lancée en fin d'onboarding. |
 | `tasks` | Tient la roadmap au quotidien, avec ou sans code (#158) : rapproche chaque action des tâches du même sujet (jamais de tâche neuve sur un sujet qui en a une), puis ajoute, complète, redate, coche sur preuve (`fait:` à la date de la preuve, ligne de bilan), abandonne ou met en pause (#159), par `scripts/tasks.py` (`context`, `match`, `write`) : essai à blanc, puis écriture tout ou rien après sauvegarde, sur le moteur de l'audit. Lit `regles`, `ecriture` et `preuves` de `.claude/roadmap.json` ; avec `ecriture`, passe les lignes à l'outil du projet au lieu d'écrire. |
-| `reglages-session` | Lit et change les réglages de session (questions par formulaire, mode ADHD, français, mode autonome) de `~/.claude/reglages-session.json`, pour le projet de la session (#102). Lancée, elle ouvre aussi le volet Réglages ; tapée seule, `/roadmap:reglages-session` l'ouvre comme `/roadmap settings`, d'une ligne. |
+| `reglages-session` | Lit et change les réglages de session (questions par formulaire, mode ADHD, français) de `~/.claude/reglages-session.json`, pour le projet de la session (#102). Lancée, elle ouvre aussi le volet Réglages ; tapée seule, `/roadmap:reglages-session` l'ouvre comme `/roadmap settings`, d'une ligne. |
 | `mockups` | Dessine les maquettes d'un choix visuel à partir du design system que déclare le projet (`design` de `.claude/roadmap.json`) : inventaire de ses tokens, composants et motifs, deux ou trois partis qui réutilisent un motif avant d'en créer un, les ajouts nommés comme des propositions au design system, puis la critique (hiérarchie, cohérence, accessibilité) et la relecture par `web-design-guidelines`. Le réglage des maquettes la fait lancer quand le projet a un design system, `frontend-design` quand il n'en a pas (#294). |
 | `maestro` | Tient une session Maestro (`/maestro`), la session mère qui lance et suit des tâches menées en parallèle, même une seule : lignes et découpage, une session par tâche, lecture de leurs comptes rendus, main donnée sur le simulateur iOS et les autres ressources uniques, ordre des fusions calculé depuis git (`scripts/etat_maestro.py`), chaque tâche suivie dans la liste d'étapes de Maestro (une étape par tâche, son état en mots), une fusion à la fois. |
 | `impact` | La carte de ce que touche une modification (#305), avant de coder et sur le diff avant de dire fini : pour chaque fichier changé, ce qui le cite par son nom ou l'importe ; pour chaque symbole changé (fonction, type, constante, clé, cas d'enum Swift), ce qui le nomme ; les tests d'abord, rangés par le nombre de changements qui les touchent. `scripts/impact.py`, lecture seule, sans dépendance ni réseau. Le brief d'une session de code la demande. |
@@ -257,14 +257,21 @@ pastille violette de sa fiche) et « Done » pour ce qui est fait (« 7/7 Done �
 « Done » d'une tâche de la chaîne). Seuls les mots affichés changent : les textes envoyés à Claude, la
 roadmap et les docs restent en français.
 
-**Le réglage autonome** (#77, #105, réglage de session `autonome`, éteint par défaut) :
-Maestro ne pose plus le menu « Je lance lesquelles ? ». Il pose les cartes des trois premières
-tâches, comme « Maestro go », et Bertrand clique Start sur celles qu'il veut. Il fusionne seul la
+**Ce qui part et s'enchaîne sans clic** (#77, #105 ; le comportement de tous depuis RM-857, plus une option) :
+Maestro ne pose plus le menu « Je lance lesquelles ? ». Les tasks prêtes d'un projet de code partent
+seules (RM-857), dans la limite des places libres : sur un message que Bertrand tape dans Maestro, ou
+quand ses sessions ont fini (au Mac seulement). Sa session cadre d'abord : une question évidente ne se pose pas, un vrai choix
+structurel se pose dans la task, en un formulaire, et rien n'est écrit avant la réponse. Une session qui attend garde
+sa place. Une task qui touche à un geste trop cher en cas d'erreur (une dépense ou une campagne, un message en son nom, un secret, une suppression sans retour, les
+permissions de Claude), rangée en « Plus tard » ou que le modèle n'a pas jugée garde sa carte et son
+clic. Quand la roadmap vit hors du dépôt de code (adBricks), les tasks de code partent aussi, dès que Maestro
+tourne dans ce dépôt ; celle d'un axe qui n'a jamais livré de branche garde son clic, et `travail:code` ou
+`travail:projet` sur la ligne tranche. L'option « Lancer en bypass » vaut aussi pour ces départs. Il fusionne seul la
 branche prête d'une de ses sessions (tests verts, à jour de `main`, diff relu par lui), une à la
 fois, tests rejoués après chaque fusion. Il publie seul aussi (release d'un plugin, déploiement)
-et donne seul la main sur une ressource unique (#105). Il répond lui-même à une session qui
-attend, sauf pour une question d'architecture ou un geste qui revient à Bertrand. Sans le réglage,
-la fusion et la publication attendent le clic de Bertrand (tableau « Autonome éteint », #304).
+et donne seul la main sur une ressource unique (#105). Il répond aux questions techniques de
+ses sessions ; un choix de Bertrand attend dans la session, que Maestro signale avec son lien. Qui installe le plugin
+doit le savoir : une branche testée et relue se fusionne et se publie sans son clic.
 
 **Le gardien** (#528) : en projet de code, Maestro pose avec sa première carte de tâche la carte de
 son gardien, une session permanente « Gardien · <projet> » (modèle qui code, dossier principal, sans
@@ -498,7 +505,7 @@ filtres, les rangements) vaut dans tout projet.
 - **Les sessions** (dossier sans code) : ▶ pose une carte sans worktree (reposée sans le champ si l'app le refuse) ; le
   brief ne cite ni TDD ni plan de code, dit que la tâche passe par les connecteurs MCP et que rien
   ne part chez un tiers sans accord ; la clause de Maestro n'a ni branche ni fusion ; le rappel
-  « commit sans test » se tait ; Maestro garde son menu avec le réglage `autonome` ; la publication sans demander
+  « commit sans test » se tait ; Maestro garde son menu ; la publication sans demander
   y vaut quand même, par le texte injecté (#105).
 - **L'onboarding** pose un dossier simple : `CLAUDE.md` court, la roadmap et ses bilans,
   `.claude/roadmap.json` ; git en option ; ni `check.mjs`, ni hook, ni historique. **Le doctor** y
@@ -699,16 +706,18 @@ remplaçant le précédent (#119) :
   ce plan. À la fin d'un tour dont le message dit « bloquant » (ni cité, ni nié, ni en code) ou dont
   le verdict dit « ne marche pas », sans lien de plan ou sans cette ligne, le plugin le rappelle une
   fois (pas chez Maestro). Cas d'origine : adBricks #804, le 2026-12-21 ;
-- `autonome` (#77, #105, avec ou sans code, éteint par défaut) : après le cadrage de départ
-  (#303, ci-dessous), Claude suit sa recommandation au lieu de poser la question, jusqu'à la
-  fusion, sauf un fait nouveau qui change la direction, comme une question d'architecture que le
-  cadrage n'a pas vue, c'est-à-dire un choix qui s'écrirait dans `docs/decisions.md`. Le réglage est l'autorisation durable de
-  fusionner et de publier (release d'un plugin, déploiement, push de `main`) : aucune session ne
+- « Après le cadrage » (#77, #105, RM-857, avec ou sans code, dit à toute session, pas un réglage : l'ancienne option
+  `autonome` a disparu, sa valeur dans un fichier est ignorée) : après le cadrage de départ
+  (#303, ci-dessous), Claude suit sa recommandation sur le technique au lieu de poser la question, jusqu'à la
+  publication ; un vrai choix structurel découvert en route arrête et se pose, comme ce qui
+  attend toujours Bertrand (un choix visuel et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
+  s'écrit dans `docs/decisions.md`.s'écrit dans `docs/decisions.md`. Fusionner
+  et publier (release d'un plugin, déploiement, push de `main`) sont autorisés d'avance : aucune session ne
   demande « je fusionne ? » ni « je publie ? », elle le fait puis le dit en une ligne. Un Maestro ou
   Maestro fusionne seul la branche prête d'une de ses sessions (tests verts, à jour de `main`,
   diff relu par lui), une à la fois, tests rejoués après chaque fusion, et donne seul la main sur
-  une ressource unique, publication comprise ; la clause de Maestro le dit à la sous-session. Lancer
-  et archiver gardent le clic de Bertrand ; un message en son nom ou un paiement se demandent
+  une ressource unique, publication comprise ; la clause de Maestro le dit à la sous-session. Une
+  idée qu'une session propose garde le clic de Bertrand ; un message en son nom ou un paiement se demandent
   toujours.
 
 Toujours dite, réglages éteints compris, avec ou sans code : la règle des gestes
@@ -716,8 +725,8 @@ hors du code (#82, 28/10/2026). Un geste qu'une tâche demande hors du dépôt (
 réglage d'un service, formulaire) se fait par la session : d'abord par un connecteur MCP ou une
 API (une tâche planifiée : `mcp__scheduled-tasks__create_scheduled_task`), sinon dans le volet
 navigateur, jamais par un texte que Bertrand colle. Ne lui reste que ce qu'aucun outil ne fait (un
-secret, la connexion à son compte), la page ouverte au bon endroit. `autonome` allumé, le geste se
-fait sans confirmation ; éteint, la session demande son oui avant d'écrire. Les règles de sécurité
+secret, la connexion à son compte), la page ouverte au bon endroit. Le geste se
+fait sans confirmation (RM-857). Les règles de sécurité
 du modèle restent au-dessus (envoyer un message en son nom, payer, valider un formulaire dans le
 navigateur sans qu'il l'ait demandé).
 
@@ -727,53 +736,16 @@ passe par 2 ou 3 maquettes simples, chacune avec son parti et son compromis, la 
 premier ; Bertrand choisit, puis la session code ou décide. Le support est le plus léger qui
 permet de décider : l'aperçu (`preview`) des options d'un formulaire, un widget `mockup`
 (`mcp__visualize__show_widget`), ou une page HTML statique du dossier du projet ouverte dans le
-volet navigateur. `autonome` ne s'y applique pas. Sous un Maestro, la sous-session écrit ses
+volet navigateur. Un choix visuel attend toujours Bertrand. Sous un Maestro, la sous-session écrit ses
 maquettes dans une page, dit « attend une réponse : choix de maquette » et Maestro les montre à
 Bertrand.
 
-Sans fichier, les trois premiers sont allumés et `autonome` est éteint. Depuis #102 (29/10/2026,
+Sans fichier, les trois réglages sont allumés. Depuis #102 (29/10/2026,
 « quand je suis dans Roadmap, je veux des réglages potentiellement différents de Splitmybill »),
 chaque projet a les siens : un bloc par projet sous `projets`, sa clé le dossier principal du
 dépôt (un worktree compte pour son projet), en `~/`. Un projet sans bloc prend les clés du haut du
 fichier, sinon les valeurs par défaut ; le dossier personnel n'est pas un projet. Un fichier
 illisible laisse les réglages par défaut et le dit. La skill `reglages-session` les lit et les change.
-
-### Autonome éteint : ce qui attend (#304)
-
-Demande de Bertrand du 04/11/2026 (« si le mode auto n'est pas activé, sur la partie code, je pense
-que ça bloque le merge ou peut-être d'autres étapes »). Relevé le 05/11 : éteint, le texte des
-réglages ne disait rien de l'autonomie. Une session seule suivait la règle de son projet (« Finir un
-chantier … sans attendre ») et pouvait fusionner et publier sans demander, alors que ce guide et le
-volet disaient l'inverse ; seuls la confirmation des gestes hors du code et le menu de Maestro en
-dépendaient. Depuis, réglage éteint, toute session reçoit le paragraphe « Autonome éteint » : ce qui
-attend le oui de Bertrand, demandé une fois par geste quand il est prêt, par la question de la
-boîte de fin et son bouton (« Fusionner #N », « Publier ») ; ce qui avance sans demander ; et qu'une
-règle du projet qui dit « sans attendre » dit comment, pas quand. Sous Maestro, c'est lui qui demande.
-
-Le tableau reprend mot pour mot la liste `AUTONOME_OFF_STEPS` de `hooks/parse.ts`, dont le
-paragraphe est tiré ; `tools/test_reglages.py` refuse un écart entre les deux (une étape s'ajoute aux
-deux). La colonne Éteint s'ouvre par « attend » ou « avance ».
-
-| Étape | Éteint | Allumé |
-|---|---|---|
-| Fusionner sur main une branche prête | attend son oui, par le bouton de la boîte de fin | seul, puis dit en une ligne |
-| Publier (release d'un plugin, déploiement, push d'un code sur main) | attend son oui, par le bouton de la boîte de fin | seul, puis dit en une ligne |
-| Écrire hors du code (un service, un formulaire, une tâche planifiée) | attend son oui, une fois pour tout le geste ; lire et ouvrir la page avancent | sans confirmation, puis dit en une ligne |
-| Trancher un choix qui lui revient, vu en cours de route | attend sa réponse, par le formulaire | sa recommandation suivie, sauf un choix d'architecture |
-| Maestro : choisir les tâches à lancer | attend son choix, par le menu « Je lance lesquelles ? » | les cartes des trois premières, sans menu (mode Code ; en mode Projet, le menu reste) |
-| Maestro : répondre à la question d'une session | attend sa réponse, dans la session | Maestro répond, sauf architecture ou geste qui lui revient (mode Code) |
-| Maestro : donner la main sur une publication | attend son oui | Maestro la donne seul |
-| Lire, chercher, ouvrir une page | avance | pareil |
-| Coder, tester, committer et pousser sa branche | avance | pareil |
-| Prendre sa ligne de roadmap (commit et push du seul fichier de la roadmap) | avance : c'est du suivi, pas une publication | pareil |
-| Trancher ce que les fichiers, le code ou un défaut raisonnable tranchent | avance, dit en une ligne (cap du brief du ▶) | pareil |
-| Maestro : donner la main sur le simulateur ou un appareil | avance : Maestro la donne seul, une session à la fois | pareil |
-| Poser la carte d'une tâche proposée | avance : la carte est la question, Start reste à son clic | pareil |
-
-Allumé ou non, attendent toujours Bertrand : le cadrage de départ, un choix sur maquettes, lancer une
-session et archiver, un message en son nom ou un paiement. En mode Projet, rien ne fusionne : les
-lignes de fusion ne s'y appliquent pas ; l'envoi à un tiers reste au oui de Bertrand dans les deux
-réglages.
 
 ### Le volet Réglages
 
@@ -919,6 +891,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.388.0 (2026-12-23)** : roadmap-panel : les tasks prêtes s'enchaînent sans clic (RM-857), la skill tasks donne un exemple à copier (RM-545)
 - **0.387.0 (2026-12-23)** : roadmap-panel : la barre de Maestro dit une ligne ou rien (RM-847, lot G), le titre d'un commit de roadmap est gardé (RM-830), la consigne de capture ne se lit plus à tort (RM-785)
 - **0.386.0 (2026-12-23)** : roadmap-panel : le titre d'une session commence par ⌨️ au Mac et ☁️ en cloud (RM-858)
 - **0.385.0 (2026-12-23)** : roadmap-panel : l'accueil, ta journée puis une carte par thème (RM-847, lot F)

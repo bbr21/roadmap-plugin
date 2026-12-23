@@ -104,7 +104,7 @@ export function gardienReminder(o: { maestro: boolean; code: boolean; cardTitle:
   if (!o.maestro || !o.code || o.open || o.told || sessionTitleId(o.cardTitle) === undefined) return undefined
   return [
     "Plugin roadmap (#528) : tu lances une tâche de code et tu n'as pas de gardien ouvert.",
-    `Pose aussi sa carte, dans ce tour : \`python3 "${o.script}" carte <dossier principal>\` rend son titre, son modèle, son effort, \`use_worktree\` et son brief ; pose-la telle quelle (\`start_session\`, \`own_initiative\`, \`fresh\`). Le clic sur Start reste à l'utilisateur.`,
+    `Pose aussi sa carte, dans ce tour : \`python3 "${o.script}" carte <dossier principal>\` rend son titre, son modèle, son effort, \`use_worktree\` et son brief ; pose-la telle quelle (\`start_session\`, \`own_initiative\`, \`fresh\`). Quand ${person()} vient de taper le message de ce tour : lance-la directement (\`user_asked\`, RM-857), et sa carte si l'app refuse ; sinon, le clic sur Start lui reste.`,
     'Une fois ouvert, lui seul relit, fusionne, publie et clôt ; toi, tu gardes la conversation, les lignes et les lancements (skill roadmap:maestro, « Le gardien »). Sans gardien, tu fusionnes comme avant.',
   ].join('\n')
 }

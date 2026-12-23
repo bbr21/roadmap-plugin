@@ -631,7 +631,7 @@ export function cadrageReminder(id: string, prefix?: string): string {
   return [
     `**Maestro → session de ${taskLabel(id, prefix)} : cadrage de départ manquant (#303, #710).**`,
     '',
-    'Ta PR montre du travail sans ligne « Cadrage : » ni question à la personne. Avant ton prochain geste : relis ta ligne et ton brief ; dis en commentaire de cette PR « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché), ou pose ton formulaire si ta ligne laisse un point ouvert (« à affiner avec … », « à trancher »). Si tu as déjà avancé, dis ce que tu aurais demandé et ce que tu as choisi, puis continue. Ton compte rendu « prête » le redira sous « Méthode non suivie ».',
+    'Ta PR montre du travail sans ligne « Cadrage : » ni question à la personne. Avant ton prochain geste : relis ta ligne et ton brief ; dis en commentaire de cette PR « Cadrage : rien à trancher, je pars sur … » (ou ce que tu as tranché). Si ta ligne laisse un point ouvert (« à affiner avec … », « à trancher ») : ton formulaire, la ligne seule ne suffit pas. Si tu as déjà avancé, dis ce que tu aurais demandé et ce que tu as choisi, puis continue. Ton compte rendu « prête » le redira sous « Méthode non suivie ».',
     '',
     MAESTRO_MARK,
   ].join('\n')

@@ -111,6 +111,7 @@ import {
   openListBox,
   openListRefusal,
   wakeTurn,
+  sideSessionsTurn,
   prefsChangeText,
   contextShrank,
   contextUseOf,
@@ -460,6 +461,9 @@ import {
   turnText,
   typedFields,
   typedRelease,
+  selfLaunch,
+  selfLaunchModel,
+  closeSelfLaunch,
   unsentAsk,
   updateBandContextAtom,
   updateContextSeenAtom,
@@ -745,6 +749,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return cloudSubmit($, noteCadrageBrief(e), next)
     // #710 : le brief de tâche se note sur l'événement d'origine, avant toute réécriture du texte.
     noteCadrageBrief(e)
+    closeSelfLaunch()
     // #522 : un message est un geste : la minuterie lente reprend son pas de 3 s.
     gesture($)
     // La fenêtre de tour s'ouvre avec le message (#523) ; le turn.start qui suit ne la rouvre pas.
@@ -785,9 +790,10 @@ export const register: Register = (on, options) => {
       setLaunchPending(true)
     }
     // #382 : le mot tapé par la personne chez Maestro débloque l'entrée retenue par Remote Control (le tour est le sien, l'app accepte `user_asked`).
+    let typed = false
     try {
       const origin = (e.origin as { kind?: string } | undefined)?.kind
-      const typed = typeof e.text === 'string' && (origin === undefined || origin === 'human') && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
+      typed = typeof e.text === 'string' && (origin === undefined || origin === 'human') && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
       // Pas de `maestroHere` (un get_session à chaque message) : seule une entrée retenue de ce Maestro, lue au store, fait partir.
       if (typed) {
         const released = await typedRelease($)
@@ -915,6 +921,12 @@ export const register: Register = (on, options) => {
         texts.push(`${Person()} a dit « Maestro », mais l'état de la roadmap n'a pas pu être lu (${err instanceof Error ? err.message : String(err)}) : dis-le en une phrase.`)
       }
     }
+    // RM-857 : les tasks prêtes partent sans clic, sur un mot tapé ou à la fin des sessions de Maestro ; une
+    // demande neuve passe d'abord.
+    if (call?.request === undefined && (typed || sideSessionsTurn(e.text)) && (maestroSeen || (call && (await maestroHere($))))) {
+      const start = await selfLaunch($, !typed)
+      if (start !== undefined) texts.push(start)
+    }
     // #683 : la boîte d'arrivée du projet, chez Maestro seulement (le premier « Maestro » d'une session neuve compris).
     try {
       const box = maestroSeen || (call && (await maestroHere($))) ? await receiveBox($) : undefined
@@ -995,7 +1007,7 @@ export const register: Register = (on, options) => {
     // #575 : une carte cloud du modèle porte le modèle et l'effort de sa tâche, sans quoi elle prend ceux de cette session.
     // #575 (cas #579) : en `user_asked`, l'app perd le modèle et l'effort d'une carte cloud ; elle part en proposition.
     // Une mission garde sa voie directe (#510, cas AAFES #644) : ni modèle ajouté ni proposition.
-    const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>) as typeof raw) : treed
+    const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>, await selfLaunchModel($, treed as Record<string, unknown>)) as typeof raw) : treed
     // #809 : une carte neuve sans contexte de 80 caractères est refusée par l'app : elle reçoit celui de sa tâche.
     const e = (mission ? modelled : await withTaskFreshBackground($, modelled as Record<string, unknown>)) as typeof raw
     // #263 : la carte qui se pose ici (pas remontée à Maestro) part seulement si son titre vient de la ligne écrite.

@@ -75,7 +75,7 @@ def brief_code(depot, a_maestro):
         "- chaque commentaire que tu postes sur une PR finit par la marque invisible `<!-- roadmap:gardien -->`, seule sur sa dernière ligne (#721) : sans elle, posé après une « prête » de la session, il la cache au réveil cloud et à `suivi_cloud.py` ;",
         f"- la ligne close, tu écris à {a_maestro} une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
         "",
-        "Ce que tu ne fais jamais : tu n'ouvres aucune ligne, tu ne poses aucune carte de tâche et tu ne lances aucune session (Maestro seul le fait) ; tu ne parles à l'utilisateur que pour un besoin de lui (un secret, un clic de fusion quand le réglage autonome est éteint), dans ta session.",
+        "Ce que tu ne fais jamais : tu n'ouvres aucune ligne, tu ne poses aucune carte de tâche et tu ne lances aucune session (Maestro seul le fait) ; tu ne parles à l'utilisateur que pour un besoin de lui (un secret, un geste que lui seul peut faire), dans ta session.",
         "",
         "Tu n'as pas le contexte de Maestro : lis la roadmap, les PR, git et les comptes rendus des sessions. Ce que l'utilisateur décide avec Maestro et qui touche une livraison t'arrive par message de Maestro.",
         "",

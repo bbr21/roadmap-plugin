@@ -79,16 +79,18 @@ rule at the end of a turn that executed (below).
      opened by Mission, Fichiers, Fini quand, carrying the framing's answers and the Maestro clause
      (§ 2); `user_asked` if the person said « fais-le ».
   4. **Execute nothing in Maestro** (above), even when it looks faster.
-  The `autonome` setting does not skip the framing of a new request: it skips the questions during
-  execution, and the sub-session is the one that executes. The brief carries the framing's answers
+  The framing never goes away (RM-857): an obvious question, or one already settled somewhere, is not asked; a real
+  structural choice is (the answer truly changes the work, it was never discussed, nothing readable settles it; in
+  doubt about its weight, ask). The person answers it in the task's own session: what does not keep you from writing the
+  line goes into it as « À trancher avec <the person> : … », and that session asks. Never settle it for them. The brief carries the framing's answers
   in its detailed part (a « Cadrage : » paragraph, one line per answer), so the sub-session does
   not frame a second time: its own starting framing (#303, the « Cadrage de départ » rule injected
   in every session) asks only what is still missing, and says in one line when nothing is. Without
   that paragraph (every brief of the panel's ▶, which Maestro did not frame), the Maestro clause
   says so, and the sub-session frames the task itself (#710). The plugin holds every task session
   to it: its first writing gesture (`Edit`, `Write`, `NotebookEdit`, `Agent`, or a Bash command
-  that writes into the project, #712) is refused, twice at most, until a « Cadrage : » line or a form is said, and a form is required when the line leaves
-  a point open (« à affiner avec … », « à trancher »); in a cloud VM too when the plugin is
+  that writes into the project, #712) is refused, twice at most, until a « Cadrage : » line or a form is said, and when the line leaves
+  a point open (« à affiner avec … », « à trancher ») a form is required (RM-857: never « tranché seul »); in a cloud VM too when the plugin is
   installed there. For cloud tasks, the panel reading their PRs posts once « Maestro → session de
   #N : cadrage de départ manquant … » on a PR whose reports carry no « Cadrage : » line and no
   « attend une réponse » (`cadrageMissing`, `cadrageReminder`). Case of 2026-11-02 (Adbricks Cowork):
@@ -221,7 +223,8 @@ to it.
   2026-11-13: a cloud card asking Sonnet 5.5 low, posted by an Opus session, started in claude-sonnet-5-5, Low; without
   them it takes your own model, as #561 left in Fable). Post it `own_initiative`, never `user_asked`: the app queues a
   `user_asked` cloud card without its model and effort (#579 left in Fable under a Fable Maestro, 2026-11-13); the plugin
-  turns such a card into `own_initiative`, except a mission (#510). The plugin adds them to a cloud card « #N · … » that lacks them.
+  turns such a card into `own_initiative`, except a mission (#510) and a task that this turn's « Départ seul » block lets
+  go while you already run in the wanted model (RM-857: the session inherits your model, only the effort is lost). The plugin adds them to a cloud card « #N · … » that lacks them.
   The person picks nothing in Options. The brief of `brief_cloud.py` repeats them right after « Fini quand » (« Options
   de la carte : Model …, Effort … »), and its « Ton modèle » paragraph has the session delegate each plan step to a
   Sonnet sub-agent. It never asks the session to switch itself (#559): `set_session_model` and `set_session_effort` do
@@ -245,6 +248,18 @@ to it.
   la chaîne »: after #A (delivered or not), before #B. Both ask the session to state, in its first
   report, the prerequisites not delivered and a line « Lu : … » with what it read. Do not copy them
   by hand either.
+- **On its own** (RM-857, the person, 2026-12-23: « si les tests sont good, ça enchaîne tout seul »): in
+  a code project, on a message the person typed, or on the turn the app opens when your sessions end (Mac tasks only), the
+  panel adds a « Départ seul » block: the ready tasks, as many as there are free
+  places, with their briefs. Launch each one in that turn, `user_asked`, without menu or question, unless the person's
+  message says to wait or to do something else first. A task stays out, and keeps its click, when it sits in « Plus tard »
+  or « Attend BBR », waits for someone or for a prerequisite, is held, or when its line, its spec folder or its summary
+  names a gesture that costs too much when wrong (a spend or a campaign, a message in their name, a secret, a deletion with no way back,
+  Claude's permissions), or when the model has not judged its current text. When the roadmap lives outside the code
+  repository (adBricks), what counts is where you run: in the repository its code tasks start on their own, and a task whose
+  axis never delivered a branch keeps its click (`travail:code` or `travail:projet` on the line settles it). A visual choice or a point to settle does not hold it: its
+  session starts and asks. A session that waits for an answer keeps its place. If the app
+  refuses, post the card: never retry, never work around it.
 - **By hand** (`start_session`, `user_asked` when the person asked for it, otherwise an
   `own_initiative` card): a launch the person typed from the phone over Remote Control (« lance
   #N ») is `user_asked` too, never a card: the app accepts it on that turn, the card it holds back
@@ -269,7 +284,7 @@ to it.
     « prête à fusionner » reaches the right one by itself;
   - a unique resource (iOS simulator, device, database, deployment, test account, publishing a
     plugin) is taken only with Maestro's go-ahead: say so at the top of your report and end your
-    turn; with the autonomous setting, Maestro hands it over on its own, and you publish without
+    turn; Maestro hands it over on its own, and you publish without
     asking again;
   - the first sentence of each report states your status, with your step:
     « en cours : étape 3/7 … », « prête à fusionner (tests : …) », « attend le simulateur »,
@@ -564,7 +579,8 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
   `python3 "<skill folder>/scripts/repli_mac.py" <main folder> <id>`: it removes `lieu:cloud` from the line and
   keeps `qui:` and `branche:`, so the pushed work is not lost, and prints the instruction for the Mac session (fetch
   and switch to that branch). Commit and push `main`, then post the Mac card with that instruction as an extra
-  message. A question from a cloud session is not a stall: answer it by PR comment.
+  message; on a turn the person typed, launch it directly (`user_asked`, RM-857): its next step is
+  known. A question from a cloud session is not a stall: answer it by PR comment.
 - **Close** as usual (§ 6), the PR link in the bilan; the closing tool (`tasks.py write --apply`, #588) posts
   on its PR « ligne close par Maestro le AAAA-MM-JJ, version X.Y.Z » (« sans version » without one) itself: pass
   `version` in the `done` operation, and read its output. Only when it says « NON posté », post it by hand with the
@@ -808,10 +824,11 @@ otherwise they see an empty worktree.
 - **Unblock first**: whatever keeps a sub-session from moving forward comes before everything else.
   Maestro answers itself, by message to the sub-session, what the code, the roadmap or the rules
   settle. What only the person can lift (a secret, an access) is told to them in one line, with the
-  session's link. With the session setting `autonome` (skill `reglages-session`, with or without
-  code), Maestro also answers itself, with its recommendation, everything that is neither an
-  architecture question (a choice that would be written in `docs/decisions.md`) nor a gesture that
-  belongs to the person (launching, archiving, a secret, an access), and says so in one line.
+  session's link. A technical or coordination question (RM-857) gets Maestro's recommendation, said in one line; an architecture
+  choice with no effect on what was framed too, and the session writes it in `docs/decisions.md`. A framing choice, a real
+  structural choice or what always waits for the person (a visual choice, a spend or a campaign, a message in their name, a secret,
+  a deletion with no way back, Claude's permissions) is never answered in their place: Maestro points to the session with its link,
+  and passes on word for word an answer the person gives in Maestro.
   Merging and publishing are not the person's to decide: Maestro never asks them « je fusionne ? »
   or « je publie ? » (#105).
 - **No relay** (#151, the person, 2026-10-31: « J'ai déjà répondu tu devrais savoir »): a
@@ -839,17 +856,19 @@ otherwise they see an empty worktree.
 - **A mockup choice** (#96): a sub-session that is
   « attend une réponse : choix de maquette, <chemin> » has written its mockups in a page, opened
   it in its own browser pane and asked the choice through its own form: the person picks there.
-  No relay (above). The `autonome` setting does not apply: a visual choice belongs to the person.
+  No relay (above): a visual choice belongs to the person.
 - **The sub-sessions' proposals** (#67, #132): any session creation a sub-session asks for, its New
   task card (`own_initiative`, `offer`) or the launch the person asked of it (`user_asked`), would
   make a grandchild of Maestro, and the person wants only one level under Maestro. The panel sends
   it up to the root Maestro: by message (« Tâche proposée… » or « Lancement demandé… »), otherwise
-  at the person's next message. Maestro opens its line (or attaches it to a line that covers it),
+  at the person's next message. Maestro opens its line (or attaches it to a line that covers it), in « Plus tard » as long
+  as the person has not chosen the idea, so that it does not start on its own (RM-857),
   then proposes it from Maestro: an `own_initiative` card, title `#<id> · <nom>`, full
   brief, Maestro clause and the settings of the original card, then says in one line which session
   proposes it and that the person clicks Start. A launch the person asked for counts as consent:
   the card is posted in this turn, without asking them again whether they want it; it is a card and
-  not a launch, because the app refuses `user_asked` on a turn woken by a session's message. Maestro
+  not a launch, because the app refuses `user_asked` on a turn woken by a session's message; on a turn the
+  person typed, launch it directly (`user_asked`, not in the cloud, where the app drops the model). Maestro
   does not code it, and adds its step to its list once it is launched. A proposal that is the
   direct continuation of that session's own task (#330: passing its result on, a deliverable it
   has already produced, a gesture the person asked of it there) is neither a line nor a card: send
@@ -962,9 +981,9 @@ otherwise they see an empty worktree.
 ## 4. Unique resources, the iOS simulator first
 
 iOS simulator, device, database, deployment, publishing a plugin, test account: only one
-sub-session at a time, and Maestro is the one that hands it over. With the `autonome` setting, it
+sub-session at a time, and Maestro is the one that hands it over. It
 hands it over on its own, without asking the person, publishing included, and the sub-session
-publishes without asking again (#105); without the setting, Maestro still hands over the simulator or a device on its own, but asks the person before handing over a publication (#304, plugin README « Autonome éteint »).
+publishes without asking again (#105, RM-857).
 
 1. The sub-session that needs it says so at the top of its report and ends its turn.
 2. Maestro hands it to only one, by message
@@ -1012,14 +1031,10 @@ The merge order, from the first criterion to the last:
 
 The merge itself:
 
-- **Who decides**: without the `autonome` setting, the merge waits for the person's click. Maestro
-  proposes it to them, one branch at a time, through the end box (`wrap_up`, button
-  « Fusionner #N »), which counts as that click. Maestro checks the branch again before merging.
-  Resolving a merge conflict is the case where Maestro codes (table at the top): it resolves in the
-  branch keeping both intentions, reruns its tests, then updates its list. With the setting,
-  Maestro merges a ready branch on its own, and publishes on its own what needs publishing (a
-  plugin release, a deployment, a push of `main`), without waiting or asking: the setting is the
-  person's standing authorisation to merge and publish. It then says in one line what it did.
+- **Who decides**: Maestro merges a ready branch on its own, and publishes on its own what needs publishing (a
+  plugin release, a deployment, a push of `main`), without waiting or asking (RM-857: the behaviour of every installation, no
+  longer a setting). Resolving a merge conflict is the case where Maestro codes (table at the top): it resolves in the
+  branch keeping both intentions, reruns its tests, then updates its list. It then says in one line what it did.
   « Relue » means the diff read by Maestro, which did not write it. Launching a session and
   archiving always keep the person's click, except the session of a delivered task, archived
   without asking (§ 6, « Archived once delivered », #769).
@@ -1044,7 +1059,7 @@ The merge itself:
   2026-11-10, #425 then #416 ran the 16-min suite four times for two changes
   (`docs/plans/spike-temps-tests/etude.md`).
 - **As soon as a branch is ready** (#131): its session's message is enough, Maestro reviews it and
-  merges it (without the `autonome` setting, proposes it) without waiting for the other sessions to
+  merges it without waiting for the other sessions to
   finish.
 - **Fast but right, several ready at the same time: a series** (#136, #431, #804): merge them one after the other, in the
   order above, one at a time: check each still merges into `main` without conflict (after the previous one's merge; a
@@ -1085,7 +1100,7 @@ The merge itself:
   `python3 "<skill folder>/scripts/suite_cloud.py" brief <main folder>`, unchanged: the VM checks out that commit of
   `main`, runs `rejouer_delais.py` then `release.py check` (`suite_cloud.py lancer`) and posts the result as a
   comment on the repository's open issue « Suite de main » (created by the VM if missing), with a machine marker.
-  Without the `autonome` setting the card waits for BBR's click, like any card. It takes 15 to 25 min: do not wait
+  It takes 15 to 25 min: do not wait
   in a loop; read it when the session ends or the person asks, with
   `python3 "<skill folder>/scripts/suite_cloud.py" lire <main folder> --marquer` (code 0 green, 1 red, 3 no result
   yet, 4 blocked). Green: `--marquer` writes the tested tree to `release.py`'s green fingerprint when it is the main
@@ -1167,7 +1182,7 @@ The merge itself:
   tâche » first with its `add` operation ready for `tasks.py write`. Ask them by the form (four at most),
   each question's `soucis` written in the message just above the form, never in its `preview` (#756); « Ouvrir la tâche » writes the line through the `tasks` skill
   (its label carries the friction's mark, which restarts the count), « Pas maintenant » runs
-  `frictions.py <main folder> ecarter <key>` (the count restarts that day). Autonomous or unattended, ask
+  `frictions.py <main folder> ecarter <key>` (the count restarts that day). Unattended, ask
   nothing: add them to the audit's pending questions (`audit.py pending <main folder> --add <file>`). In the
   Roadmap repository, a friction « environnement » in the cloud proposes adding its tasks to
   `RECO_STALLED_EXAMPLES` (#461, below), those already there left out.
@@ -1452,7 +1467,8 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
   <main folder> --maestro <your session id>` prints the card as JSON: `titre` (`Gardien · <project folder>`, the title
   the panel recognises it by), `model` and `effort` (the « Modèle qui code », Sonnet, high: it follows a procedure
   and runs long), `use_worktree` false (it merges and publishes in the main folder) and `prompt`. Post it as it is:
-  `start_session`, `own_initiative`, `fresh`. Launching keeps the person's click on Start, once per Maestro. **The
+  `start_session`, `own_initiative`, `fresh`. On a turn the person typed, launch it directly (`user_asked`, RM-857), and post the card if the app
+  refuses; otherwise launching keeps the person's click on Start, once per Maestro. **The
   panel reminds you**: the result of your first task card (`#N · …`) without an open gardien carries the instruction,
   once. No gardien for a Maestro that only reads, frames or opens lines. The panel lets this title through without
   `#N ·`, refuses a second gardien while yours is open, and refuses a gardien card posted by a task session.
@@ -1544,9 +1560,8 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   never a reason to keep this one open (§ 6, « What is left after the merge », #772). Only a publication to come keeps
   it open: write on the PR, in one line ending with the mark `<!-- roadmap:gardien -->`, when it will close. Never
   neither: adBricks PR 936 (#603) was merged without either, and its session waited two days for a closing nobody
-  made. The panel repeats this rule after each merge (`mergeClosingNote`), then 2 h, 4 h, 8 h… while the line is open. With the `autonome` setting it merges
-  and publishes on its own; without it, it proposes the merge to the person in its own session (end box, button
-  « Fusionner #N »).
+  made. The panel repeats this rule after each merge (`mergeClosingNote`), then 2 h, 4 h, 8 h… while the line is open. It merges
+  and publishes on its own (RM-857).
 - **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a
   check before the merge), run them in the gardien's single copy, never in a new copy per PR: `python3 "<skill
   folder>/scripts/copie_gardien.py" preparer <main folder> --pr N` puts `Gardien-<project>`, next to the main folder,
@@ -1575,7 +1590,7 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   « prête », it hides that report from the cloud wake-up and `suivi_cloud.py`. It writes no code of a task. Sent back twice, it tells Maestro in one line.
 - **Never**: open or take a line, post a task card, launch a session, hand over a unique resource other than the
   publication, answer a session's question to the person, speak to the person except for a need of theirs (a secret,
-  a merge click without `autonome`).
+  a gesture only they can do).
 - **What needs a new line or a card after a delivery** (the proof of a render, #455; an example for the cloud judge,
   #461) is Maestro's: say it in the delivery line. One exception (#772): the leftover's line, which `handoff` opens as
   it closes the delivered one, is yours to write; its card stays Maestro's. A published task is closed by the gardien at its publication

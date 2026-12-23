@@ -317,7 +317,7 @@ type SettingsSection = { id: string; title: string; prefs?: readonly PrefKey[]; 
  * le vérifie, comme la place de chaque option dans une section.
  */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { id: 'claude', title: 'Claude et toi', prefs: ['francais', 'adhd', 'questions', 'autonome'] },
+  { id: 'claude', title: 'Claude et toi', prefs: ['francais', 'adhd', 'questions'] },
   {
     id: 'launch',
     title: 'Sessions lancées',

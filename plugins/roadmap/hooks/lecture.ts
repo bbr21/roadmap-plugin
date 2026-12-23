@@ -319,6 +319,14 @@ export function taskWork(source: Source, task?: Pick<Task, 'extra'>): Travail {
   return line === 'projet' ? 'projet' : 'code'
 }
 
+/**
+ * Maestro travaille-t-il dans un dossier de code (RM-857) ? Le dossier où tourne la session (`Source.travail`) compte autant que
+ * la nature déclarée : la roadmap d'adBricks vit dans un dossier « projet », ses sessions dans son dépôt de code.
+ */
+export function runsCode(source: Source): boolean {
+  return taskWork(source) === 'code' || source.travail === 'code'
+}
+
 /** Le travail que le réglage impose à tout le dossier (nature déclarée sauf hybride, `mode`, `cloud: "missions"`) ; rien quand le dossier décide. */
 export function forcedWork(source: Source): Travail | undefined {
   const forced = source.nature !== undefined || source.mode !== undefined || source.cloud === 'missions'
@@ -4552,7 +4560,7 @@ export type ProposeKind = 'maestro' | 'child' | 'solo'
 
 export function proposeHow(kind: ProposeKind): string {
   if (kind === 'child') return "Tu travailles pour Maestro : pose ta carte `own_initiative` dans le tour même et n'écris pas la ligne : le panneau la remonte à Maestro, qui ouvre la ligne et la repropose. Ce que tu trouves hors de ta tâche sans en faire une carte (#531) s'écrit dans ton compte rendu, une ligne par finding : `> **Hors de ma tâche :** finding · <sorte> · <fichier ou outil> · <ce qui a été vu, sa preuve>` (sorte : gain, panne, piège, dette ou idée ; « · geste de " + person() + " » en dernier champ si la suite demande son geste) ; le panneau le remonte à Maestro, qui lui donne son sort. Ta ligne est déjà close et " + person() + " te demande sa suite directe : fais-la ici, sans carte, et dis-la dans ton compte rendu (« suite faite dans #<id> : … ») ; Maestro l'ajoute au bilan de ta ligne."
-  if (kind === 'maestro') return `Chez toi, Maestro : ouvre la ligne par la skill \`tasks\` (après rapprochement), puis pose la carte \`own_initiative\`, titre \`#<id> · <nom>\`, tirés de la ligne écrite (son \`nom:\`), brief ouvert par Mission, Fichiers, Fini quand, avec la clause de Maestro ; un travail fait ailleurs (autre dépôt, autre personne) : la ligne seule, dite en une ligne. Une proposition d'une sous-session qui porte sur la suite directe de sa propre tâche (son résultat, un livrable qu'elle a déjà produit, un geste que ${person()} lui a demandé) ne s'ouvre pas : renvoie-la à cette session, et étoffe sa ligne, ou son bilan si elle est close.`
+  if (kind === 'maestro') return `Chez toi, Maestro : ouvre la ligne par la skill \`tasks\` (après rapprochement), en « Plus tard » tant que ${person()} n'a pas choisi l'idée, puis pose la carte \`own_initiative\`, titre \`#<id> · <nom>\`, tirés de la ligne écrite (son \`nom:\`), brief ouvert par Mission, Fichiers, Fini quand, avec la clause de Maestro ; un travail fait ailleurs (autre dépôt, autre personne) : la ligne seule, dite en une ligne. Une proposition d'une sous-session qui porte sur la suite directe de sa propre tâche (son résultat, un livrable qu'elle a déjà produit, un geste que ${person()} lui a demandé) ne s'ouvre pas : renvoie-la à cette session, et étoffe sa ligne, ou son bilan si elle est close.`
   return 'Ouvre la ligne par la skill `tasks` (après rapprochement), puis pose la carte `own_initiative`, titre `#<id> · <nom>`, tirés de la ligne écrite (son `nom:`), brief complet.'
 }
 
@@ -4582,6 +4590,11 @@ export function wakeTurn(text: string): boolean {
   if (rest === '') return hadNote
   if (WAKE_LEADS.test(rest)) return true
   return rest.replace(/\u0000/g, '').trim() === '' && rest.includes('\u0000')
+}
+
+/** Le tour que l'app ouvre à la fin des sessions lancées d'ici (RM-857) : le seul réveil où elle accepte un départ, au Mac. */
+export function sideSessionsTurn(text: string): boolean {
+  return wakeTurn(text) && text.includes('<side-sessions-event>') && !text.includes('<cross-session-message')
 }
 
 /** Ce que compte l'accueil de Maestro (#141), sans scan : la roadmap seule, aux règles du panneau. */

@@ -131,7 +131,7 @@ function knownOf(value: unknown): CloudKnown | undefined {
     return typeof x === 'boolean' ? x : DEFAULT_SESSION_PREFS[key]
   }
   return {
-    prefs: { questions: b('questions'), adhd: b('adhd'), francais: b('francais'), autonome: b('autonome') },
+    prefs: { questions: b('questions'), adhd: b('adhd'), francais: b('francais') },
     ...(typeof v.error === 'string' ? { error: v.error } : {}),
     ...(typeof v.who === 'string' ? { who: v.who } : {}),
     ...(typeof v.project === 'string' ? { project: v.project } : {}),
