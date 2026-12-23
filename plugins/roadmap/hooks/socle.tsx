@@ -122,6 +122,8 @@ import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parse
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
 import { closedBar, compactBar, firstBar, guardBar, stuckBar, tryBar, waitBar } from './barre'
 import type { Bar } from './barre'
+import { TRI_MS, triDrop, triHold, triInText, triSplit, triUndo } from './tri'
+import type { TriGesture } from './tri'
 import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
@@ -11792,6 +11794,147 @@ export async function cancelUndo($: EngineInterface): Promise<void> {
   await setView($, () => ({ undo: undefined, picked: [...undo.picked], batchNote: '' }))
 }
 
+/**
+ * Les gestes du tri du retard partis à l'écriture (RM-847, lot H), par `taskKey` : la liste les montre écrits jusqu'à ce
+ * que la roadmap le soit. Confiés à Claude (`ecriture`), ils tiennent au plus `CHECK_WAIT_MS`, comme une coche.
+ */
+export const triSent = new Map<string, TriGesture & { until: number }>()
+/** Ce que dit la note d'une task abandonnée depuis le tri. */
+const TRI_REASON = 'trié avec le retard'
+let flushingTri = false
+
+/** « Les trier une par une » ouvre le tri ; « Fermer le tri » le ferme, et ses gestes s'écrivent tout de suite. */
+export async function pressTri($: EngineInterface, source: Source): Promise<void> {
+  const open = (await read($, viewAtom)).tri?.open === true
+  await setView($, v => ({ tri: { held: [], ...v.tri, open: !open, skip: [] }, batchNote: '' }))
+  if (open) await flushTri($, source, true)
+}
+
+/** Un clic du tri : la nouvelle date de la task, ou, sans date, son abandon. Il attend `TRI_MS` avant de s'écrire. */
+export async function holdTri($: EngineInterface, source: Source, key: string, due?: string): Promise<void> {
+  const now = await $.clock.now()
+  await setView($, v => ({ tri: triHold(v.tri ?? { open: true, skip: [], held: [] }, { key, ...(due === undefined ? {} : { due }) }, now), batchNote: '' }))
+  try {
+    // Une minuterie par geste : seule la dernière trouve l'échéance venue.
+    $.clock.after(TRI_MS + 50, () => void flushTri($, source).catch(() => undefined))
+  } catch {
+    // pas d'horloge sur cette surface : le dessin écrit les gestes échus
+  }
+  await flushTri($, source)
+}
+
+/** « Passer › » : la task reste en retard, la suivante s'offre. */
+export async function skipTri($: EngineInterface, key: string): Promise<void> {
+  await setView($, v => (v.tri ? { tri: { ...v.tri, skip: [...v.tri.skip, key] } } : {}))
+}
+
+/** « Annuler le dernier geste » : rien n'avait été écrit, il n'y a rien à défaire. */
+export async function undoTri($: EngineInterface): Promise<void> {
+  await setView($, v => (v.tri ? { tri: triUndo(v.tri) } : {}))
+}
+
+/**
+ * Écrit les gestes du tri dont la pause est finie, ou tous avec `force` (RM-847) : toutes les dates en une écriture, un
+ * commit et un envoi ; un abandon par la clôture de la fiche. Une autre écriture en cours est attendue, pas perdue. Un
+ * refus se dit sous la barre, sa task revient en retard.
+ */
+export async function flushTri($: EngineInterface, source: Source, force = false): Promise<void> {
+  if (flushingTri) {
+    if (!force) return
+    while (flushingTri) await engineWait($, UNDO_STEP_MS)
+  }
+  flushingTri = true
+  try {
+    const now = await $.clock.now()
+    const { write } = triSplit((await read($, viewAtom)).tri, now, force)
+    if (write.length === 0) return
+    for (const g of write) triSent.set(g.key, { ...g, until: now + CHECK_WAIT_MS })
+    await setView($, v => (v.tri ? { tri: triDrop(v.tri, write) } : {}))
+    let asked = false
+    try {
+      for (let waited = 0; (batching || checking) && waited < UNDO_WAIT_MS; waited += UNDO_STEP_MS) await engineWait($, UNDO_STEP_MS)
+      if (batching || checking) {
+        // Elle ne finit pas : les gestes reviennent, échus, pour le dessin suivant.
+        await setView($, v => ({ tri: { open: false, skip: [], ...v.tri, held: [...write, ...(v.tri?.held ?? [])], until: now } }))
+        return
+      }
+      batching = true
+      checking = true
+      try {
+        const out = await writeTri($, source, write)
+        asked = out.asked
+        if (out.notes.length > 0) await setView($, () => ({ batchNote: out.notes.join(' ; ') }))
+      } finally {
+        batching = false
+        checking = false
+      }
+    } finally {
+      if (!asked) for (const g of write) triSent.delete(g.key)
+      await update($, retryAtom, v => v + 1).catch(() => undefined)
+    }
+  } finally {
+    flushingTri = false
+  }
+}
+
+/** La session se ferme ou repart à vide : les gestes en attente s'écrivent d'abord. Rien n'attend, rien n'est lu. */
+export async function endTri($: EngineInterface): Promise<void> {
+  if (((await read($, viewAtom)).tri?.held ?? []).length === 0) return
+  const source = await sourceNow($)
+  if (source) await flushTri($, source, true)
+}
+
+/** L'écriture des gestes du tri, par les voies existantes : le panneau, `cowork.py`, ou Claude avec `ecriture`, en une demande. */
+async function writeTri($: EngineInterface, source: Source, gestures: readonly TriGesture[]): Promise<{ asked: boolean; notes: string[] }> {
+  await afterBackgroundWrites()
+  const notes: string[] = []
+  const asks: BatchAsk[] = []
+  const name = (key: string) => (key.startsWith('#') ? taskLabel(key.slice(1), source.prefix) : 'une task sans numéro')
+  const say = (key: string, why: string | undefined) => {
+    if (why !== undefined && why !== '') notes.push(`${name(key)} : ${why}`)
+  }
+  const failed = (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) })
+  const cowork = await coworkPyFor($, source)
+  const dates = gestures.filter(g => g.due !== undefined)
+  const fresh = async (key: string) => (await batchTasks($, source)).find(t => !t.done && taskKey(t) === key)
+  if (dates.length > 0 && !cowork && source.ecriture === undefined) {
+    // Rejouée après un rebase, l'écriture repart de zéro : les refus se disent une fois, à la fin.
+    let moved: Task[] = []
+    let refused: { key: string; why: string }[] = []
+    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], () => `roadmap: reschedule ${moved.map(t => (t.id ? taskLabel(t.id, source.prefix) : clip(t.label, 40))).join(', ')}`, async () => {
+      const text = await $.fs.read(files(source).open)
+      const next = triInText(text, dates, await editRules($, source))
+      moved = next.moved
+      refused = next.refused
+      return next.open === text ? ({} as Record<string, string>) : { 'ROADMAP.md': next.open }
+    }).catch(failed)
+    if ('error' in out) notes.push(out.error)
+    else {
+      for (const r of refused) say(r.key, r.why)
+      if (out.note) notes.push(out.note)
+    }
+  }
+  for (const g of gestures) {
+    if (g.due !== undefined && !cowork && source.ecriture === undefined) continue
+    const task = await fresh(g.key)
+    if (task === undefined) say(g.key, 'a quitté la roadmap')
+    else if (g.due !== undefined) {
+      const out = await saveEdit($, source, task, { due: g.due }, asks).catch(failed)
+      say(g.key, 'error' in out ? out.error : out.note)
+    } else if (closeRoute({ ecriture: source.ecriture, cowork, task, kind: 'abandon', reason: TRI_REASON }).via === 'claude') asks.push({ kind: 'abandon', task })
+    else {
+      const out = await closeTask($, source, task, 'abandon', TRI_REASON).catch(failed)
+      say(g.key, 'error' in out ? out.error : out.note)
+    }
+  }
+  const text = batchAskText(asks)
+  if (text !== undefined) {
+    queueSubmit($, text)
+    sayToast($, `Demandé à Claude : ${text}`)
+  }
+  return { asked: text !== undefined, notes }
+}
+
 /** Les tâches de la roadmap, ouvertes (dates de parent comprises) et faites, relues pour un lot. */
 async function batchTasks($: EngineInterface, source: Source): Promise<Task[]> {
   const [open, done] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), load($, files(source).done, 'ROADMAP-fait.md')])
@@ -12155,13 +12298,14 @@ async function saveEdit(
 /**
  * Les fichiers de la roadmap réécrits par le panneau, par le chemin de l'édition d'une fiche (#161) : dans git,
  * seulement sur main, sans modification en attente de ces fichiers, un pull avant, puis commit et push (un
- * second essai après un rebase). Hors de git, l'écriture seule. `write` rend les textes à écrire, par nom.
+ * second essai après un rebase). Hors de git, l'écriture seule. `write` rend les textes à écrire, par nom ; un
+ * `message` qui dépend de ce qui a pris se dit après elle.
  */
 async function writeRoadmapFiles(
   $: EngineInterface,
   source: Source,
   names: readonly string[],
-  message: string,
+  message: string | (() => string),
   write: () => Promise<Record<string, string> | { error: string }>,
 ): Promise<{ note?: string } | { error: string }> {
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
@@ -12184,7 +12328,7 @@ async function writeRoadmapFiles(
   const changed = Object.keys(texts)
   for (const name of changed) await $.fs.write(`${source.dir}/${name}`, texts[name] as string)
   if (!inGit || changed.length === 0) return {}
-  const commit = await git('commit', '-q', '-m', message, '--', ...changed)
+  const commit = await git('commit', '-q', '-m', typeof message === 'string' ? message : message(), '--', ...changed)
   if (commit.exitCode !== 0) return { note: `Enregistré, mais pas committé : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return {}
   const rebase = await git('pull', '--rebase', '-q')
@@ -12661,7 +12805,7 @@ export async function pressWhen($: EngineInterface, next: When): Promise<void> {
     retirePressedFocus(focusHeld, 'search')
     await update($, searchAtom, () => '')
   }
-  await setView($, v => ({ when: !searched && sameWhen(whenOf(v), next) ? undefined : next, attend: rareOf(v.attend), showDone: false, closedGroups: [], moreGroups: [] }))
+  await setView($, v => ({ when: !searched && sameWhen(whenOf(v), next) ? undefined : next, attend: rareOf(v.attend), showDone: false, closedGroups: [], moreGroups: [], ...(v.tri ? { tri: { ...v.tri, open: false, skip: [] } } : {}) }))
 }
 
 /** Un thème choisi sur sa carte de l'accueil (RM-847) : un filtre de plus, qui se cumule ; le même choix l'enlève. */
@@ -13961,7 +14105,11 @@ export function barTree($: EngineInterface, e: RenderInput<'AbovePrompt'>, bar: 
         </Box>
       )}
       <Box flexGrow={1} />
-      {bar.act && zone('bar-act', act.press, button && Svg ? <Svg source={button.source} alt={label} width={button.width} height={button.height} /> : <Text size="caption" color={bar.act.button ? palette.text : palette.liveOn}>{label}</Text>)}
+      {bar.act && zone('bar-act', act.press, button && Svg ? <Svg source={button.source} alt={label} width={button.width} height={button.height} /> : [
+        // Un mot n'a que sa hauteur : une cale rend à sa zone celle d'une ligne.
+        ...(Svg ? [<Svg key="bar-act-strut" source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${SIZE.strut.row}"/>`} alt="espace" width={1} height={SIZE.strut.row} />] : []),
+        <Text key="bar-act-text" size="caption" color={bar.act.button ? palette.text : palette.liveOn}>{label}</Text>,
+      ])}
     </Box>
   )
 }

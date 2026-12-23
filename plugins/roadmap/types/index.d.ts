@@ -166,6 +166,8 @@ export type View = {
   confirmDone?: string[]
   /** Le sursis du dernier « Marquer faite » (#556) : rien n'est écrit avant son échéance ; absent : aucun. */
   undo?: { keys: string[]; via: 'lot' | 'fiche' | 'famille'; mother?: string; until: number; picked: string[] }
+  /** Le tri du retard (RM-847) : ouvert, les passées, les gestes qui attendent (clé `taskKey` ; sans `due`, abandonnée) et l'échéance de leur écriture. */
+  tri?: { open: boolean; skip: string[]; held: { key: string; due?: string }[]; until?: number }
   /** La barre de sélection éditée (#316) : `edit` montre Date ▾ et Statut ▾, `date` ouvre l'encart du calendrier ; vide ou absent : Faites et Éditer. */
   batchMenu?: string
   /** Le mois montré par le calendrier du lot (#316), `AAAA-MM` ; absent : celui d'aujourd'hui. */

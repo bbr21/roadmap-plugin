@@ -135,6 +135,7 @@ import {
 import { isMother } from './parse'
 import type { Task, ChildWake } from './parse'
 import {
+  endTri,
   ARCHIVE_SESSION_TOOL,
   ASK_TOOL,
   BAR_HIT,
@@ -699,6 +700,7 @@ export const register: Register = (on, options) => {
   // (sec-default saute la compaction, #116). Le contexte mesuré repart de zéro (#119).
   on('session.end', async ($, e, next) => {
     if (await inCloud($)) return cloudSessionEnd($, e, next)
+    await endTri($).catch(() => undefined)
     if (e.reason === 'clear') {
       await forgetGiven($)
       await updateContextSeenAtom($, () => 0)

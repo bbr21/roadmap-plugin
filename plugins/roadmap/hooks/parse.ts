@@ -5948,8 +5948,8 @@ function editChanges(edit: TaskEdit): string {
     .join(', ')
 }
 
-/** Ce qu'un pas d'un lot demande à Claude (#555) : cocher sa tâche, la rouvrir, ou réécrire ses champs. */
-export type BatchAsk = { kind: 'done' | 'reopen'; task: { id?: string; label: string } } | { kind: 'edit'; task: { id?: string; label: string }; edit: TaskEdit }
+/** Ce qu'un pas d'un lot demande à Claude (#555) : cocher sa tâche, la rouvrir, l'abandonner (le tri du retard, RM-847), ou réécrire ses champs. */
+export type BatchAsk = { kind: 'done' | 'reopen' | 'abandon'; task: { id?: string; label: string } } | { kind: 'edit'; task: { id?: string; label: string }; edit: TaskEdit }
 
 /**
  * La demande d'un lot à Claude (#555), en un seul message : la boîte d'envoi n'a qu'une place, et une
@@ -5967,10 +5967,12 @@ export function batchAskText(asks: readonly BatchAsk[]): string | undefined {
   for (const a of asks) if (a.kind === 'edit') edits.set(editChanges(a.edit), [...(edits.get(editChanges(a.edit)) ?? []), a.task])
   const done = asks.filter(a => a.kind === 'done').map(a => a.task)
   const reopen = asks.filter(a => a.kind === 'reopen').map(a => a.task)
+  const dropped = asks.filter(a => a.kind === 'abandon').map(a => a.task)
   const parts = [
     ...[...edits].map(([changes, tasks]) => `Modifie ${names(tasks)} par la skill tasks : ${changes}`),
     ...(done.length > 0 ? [`Coche ${names(done)} par la skill tasks${order(done.length)}`] : []),
     ...(reopen.length > 0 ? [`Rouvre ${names(reopen)} par la skill tasks${order(reopen.length)}`] : []),
+    ...(dropped.length > 0 ? [`Abandonne ${names(dropped)} par la skill tasks`] : []),
   ]
   if (parts.length === 0) return undefined
   return parts.map((p, i) => (i === 0 ? p : p.charAt(0).toLowerCase() + p.slice(1))).join(' ; puis ')

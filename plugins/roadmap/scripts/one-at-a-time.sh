@@ -8,6 +8,8 @@
 #
 # <pid> est le shell de l'outil Bash ($$) : il vit tant que la commande tourne. Un verrou dont le PID
 # n'existe plus, ou tenu depuis plus de 30 min, se lève seul. Détail : docs/plans/feat-tests-un-par-un/.
+# Un ancêtre de <pid> qui tient déjà une place (le banc sous le hook) : take sort tout de suite sans en prendre,
+# et give <pid> n'a rien à rendre (RM-828, docs/plans/fix-banc-qui-ne-se-bloque-plus/).
 #
 # Sa place prise, la suite attend encore que la charge du Mac retombe sous le seuil, 3 min au plus (#249, #521) :
 # la file ne sérialise que les suites d'un projet, et le délai de 5000 ms par test du kit tombe sous charge.
@@ -136,6 +138,34 @@ fi
 for p in $(all_places); do
   [[ "$(field "$p/owner" pid)" == "$pid" ]] && exit 0
 done
+
+# La place d'un parent (RM-828) : écrit le PID de l'ancêtre de <pid> qui en tient une et rend 0, sinon 1.
+# Sans titulaire, pas de `ps` ; `ps` illisible, la commande attend son tour.
+held_by_parent() {
+  local p o holders=""
+  for p in $(all_places); do
+    o="$(field "$p/owner" pid)"
+    [[ -n "$o" ]] && holders="$holders $o"
+  done
+  [[ -n "$holders" ]] || return 1
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v me="$pid" -v holders="$holders" '
+    BEGIN { n = split(holders, h, " "); for (i = 1; i <= n; i++) held[h[i]] = 1 }
+    { parent[$1] = $2 }
+    END {
+      p = me
+      while (p in parent) {
+        p = parent[p]
+        if (p + 0 <= 1 || p in seen) break
+        seen[p] = 1
+        if (p in held) { print p; found = 1; break }
+      }
+      exit !found
+    }'
+}
+if holder="$(held_by_parent)"; then
+  echo "roadmap : place déjà tenue par un parent de cette commande (PID $holder) : départ tout de suite."
+  exit 0
+fi
 
 # La branche testée : celle qu'on dit, sinon celle du dossier à tester, sinon celle du dossier du shell.
 shell_branch="$(git branch --show-current 2>/dev/null)"

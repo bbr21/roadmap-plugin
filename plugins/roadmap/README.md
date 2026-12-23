@@ -54,6 +54,9 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
 - la frise du temps (RM-847) : un carré par task ouverte, en retard à gauche, puis aujourd'hui, les sept jours suivants
   et plus tard ; survoler un jour dit combien et lesquelles, un clic ne garde que lui, un glisser garde une suite de
   jours ; au terminal, un bouton par case ;
+- le tri du retard (RM-847) : « En retard » choisi, « Les trier une par une » montre la plus vieille seule ; un clic la
+  remet à aujourd'hui, à lundi ou au mois prochain, l'abandonne ou la passe. « Annuler le dernier geste » vaut tant que
+  le geste attend, trente secondes ; toutes les dates partent ensuite en une seule écriture ;
 - un jeton par filtre choisi (les jours, l'axe, une personne, un filtre rare, les livrées), avec sa croix pour
   l'enlever ; ils se cumulent, et le compte de la liste est au bout ;
 - une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe ;
@@ -891,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.389.0 (2026-12-23)** : roadmap-panel : le banc du panneau n'attend plus sa propre place (RM-828), le retard se trie une task à la fois (RM-847, lot H)
 - **0.388.0 (2026-12-23)** : roadmap-panel : les tasks prêtes s'enchaînent sans clic (RM-857), la skill tasks donne un exemple à copier (RM-545)
 - **0.387.0 (2026-12-23)** : roadmap-panel : la barre de Maestro dit une ligne ou rien (RM-847, lot G), le titre d'un commit de roadmap est gardé (RM-830), la consigne de capture ne se lit plus à tort (RM-785)
 - **0.386.0 (2026-12-23)** : roadmap-panel : le titre d'une session commence par ⌨️ au Mac et ☁️ en cloud (RM-858)

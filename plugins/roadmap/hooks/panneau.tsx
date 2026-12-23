@@ -97,6 +97,7 @@ import type { HomeCard } from './accueil'
 import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
+import { triDays, triQueue, triSay, withHeld } from './tri'
 import { openControl } from './controle'
 import { openSettings } from './reglages'
 import {
@@ -410,7 +411,12 @@ import {
   files,
   finishedBatch,
   finishedFolded,
+  flushTri,
   flushUndo,
+  holdTri,
+  pressTri,
+  skipTri,
+  undoTri,
   focusHeld,
   ghostPressKeys,
   knownSource,
@@ -527,6 +533,7 @@ import {
   tick,
   togglePriority,
   trackedSession,
+  triSent,
   undoAwaiting,
   undoWriting,
   unsentClose,
@@ -730,7 +737,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   }
 
   // La date d'un parent est celle de son enfant ouvert le plus proche (#125) : filtres, tri et pastilles la lisent.
-  const openTasks = withParentDates(open.filter(t => !t.done))
+  // Le tri du retard (RM-847) : un geste qui attend, ou en cours d'écriture, se voit déjà ; un geste que la roadmap montre
+  // est fini. Confié à Claude et pas encore écrit après son délai, il se retire.
+  for (const [key, g] of triSent) {
+    const task = open.find(t => !t.done && taskKey(t) === key)
+    if (now >= g.until || (g.due === undefined ? task === undefined : task?.due === g.due)) triSent.delete(key)
+  }
+  const triHeld = view.tri?.held ?? []
+  const openTasks = withParentDates(withHeld(open.filter(t => !t.done), [...triSent.values(), ...triHeld]))
+  // Le filet d'une minuterie perdue, comme le sursis d'une coche.
+  if (triHeld.length > 0 && view.tri?.until !== undefined && now >= view.tri.until) {
+    const run = () => void flushTri($, source).catch(() => undefined)
+    if (typeof setTimeout === 'function') setTimeout(run, 0)
+    else void Promise.resolve().then(run)
+  }
   // Les annulées à part des faites (#624) : elles restent dans `allTasks` (arbres, chaînes), hors de tout compte de faites.
   const doneTasks = done.filter(t => t.done && !isAbandoned(t))
   const cancelledTasks = done.filter(t => t.done && isAbandoned(t))
@@ -5728,6 +5748,87 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
   })()
 
+  // Trier le retard (RM-847, lot H, maquette finale) : sous « En retard » seulement. Fermé, une ligne ; ouvert, la plus
+  // vieille seule, trois dates, l'abandon, et passer. Un geste attend avant de s'écrire (`holdTri`) : l'annuler ne défait rien.
+  const triOpen = view.tri?.open === true
+  const triShown = chosen !== undefined && chosen[1] === 0 && !showDone && ((counts[0] ?? 0) > 0 || triOpen)
+  const triLeft = triShown ? triQueue(cells[0] ?? [], triOpen ? (view.tri?.skip ?? []) : []) : []
+  const triNow = triLeft[0]
+  // Une session la tient, ou elle a des tasks ouvertes : elle ne s'abandonne pas d'un clic.
+  const triDrops = triNow !== undefined && !isLive(triNow) && (triNow.branche ?? '') === '' && !openTasks.some(t => t.parent !== undefined && t.parent === triNow.id)
+  const triDates = triOpen && triNow ? triDays(today) : []
+  const triZones = !triShown ? 0 : !triOpen ? 1 : 1 + (triNow ? triDates.length + 2 + (triDrops ? 1 : 0) : 0) + (triHeld.length > 0 ? 1 : 0)
+  const triButton = (id: string, label: string, press: () => void, look: { bg: string; around: string }) =>
+    graphic ? (
+      <Box key={`hit:${id}`} {...rounded} flexDirection="row" alignItems="center" flexShrink={0} paddingX={SPACE.indent} paddingY={0} backgroundColor={look.bg} hover={{ backgroundColor: palette.btnHover }}>
+        {corners(RADIUS.chip, look.around)}
+        {strut(SIZE.strut.row)}
+        <Text size="footnote" wrap="truncate-end">{label}</Text>
+        {hit(id, press)}
+      </Box>
+    ) : (
+      <Button key={id} plain label={label} onPress={press} />
+    )
+  const triLink = (id: string, label: string, press: () => void) =>
+    graphic ? (
+      <Box key={`hit:${id}`} flexDirection="row" alignItems="center" flexShrink={0}>
+        {strut(SIZE.strut.row)}
+        <Text size="footnote" color={palette.text2} hover={{ color: palette.text }}>{label}</Text>
+        {hit(id, press)}
+      </Box>
+    ) : (
+      <Button key={id} plain dimColor label={label} onPress={press} />
+    )
+  const triRow = () => {
+    if (!triShown) return null
+    const toggle = () => void pressTri($, source)
+    const lateNow = counts[0] ?? 0
+    if (!triOpen) {
+      return triNow?.due === undefined ? null : (
+        <Box key="tri-row" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+          <Text size="footnote" color={palette.text2} wrap="truncate-end">{triSay(triNow.due, today)}</Text>
+          {triButton('tri', 'Les trier une par une', toggle, { bg: palette.btn, around: palette.bg })}
+        </Box>
+      )
+    }
+    const key = triNow ? taskKey(triNow) : ''
+    return (
+      <Box key="tri-row" flexDirection="column" gap={SPACE.row} paddingX={SPACE.indent}>
+        {triNow ? (
+          <Box key="tri-card" {...rounded} flexDirection="column" gap={SPACE.row} borderStyle="round" borderColor={palette.border} paddingX={SPACE.indent} paddingY={SPACE.tight} backgroundColor={palette.btn}>
+            {corners(RADIUS.control, palette.bg)}
+            <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
+              {square(axisHex(triNow.axis), axisTheme(triNow.axis), axisShown(triNow.axis))}
+              {triNow.id !== undefined && <Text size="caption" tabular color={palette.text2}>{taskLabel(triNow.id, triNow.prefix)}</Text>}
+              <Box key="hit:tri:title" flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text weight="semibold" wrap="truncate-end">{short(triNow).titre}</Text>
+                {hit('tri:title', select(triNow.key))}
+              </Box>
+              <Text size="caption" tabular color={palette.text2}>{`${daysBetween(triNow.due as string, today)} j`}</Text>
+            </Box>
+            <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
+              {/* Les gestes passent à la ligne en étroit ; « Passer › » garde sa place à droite. */}
+              <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0}>
+                {triDates.map((d, i) => triButton(`tri:${i}`, d.label, () => void holdTri($, source, key, d.due), { bg: palette.sel, around: palette.btn }))}
+                {triDrops && triButton('tri:drop', 'Abandonner', () => void holdTri($, source, key), { bg: palette.sel, around: palette.btn })}
+              </Box>
+              {triLink('tri:skip', 'Passer ›', () => void skipTri($, key))}
+            </Box>
+          </Box>
+        ) : (
+          <Text key="tri-end" color={palette.text2}>Tout le retard est passé en revue.</Text>
+        )}
+        <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={SPACE.row}>
+          <Text size="footnote" color={palette.text2}>{triLeft.length > 1 ? `Encore ${triLeft.length - 1} après celle-ci` : lateNow > 0 ? `${lateNow} en retard` : 'Plus rien en retard'}</Text>
+          {triHeld.length > 0 && <Text key="tri-dot" size="footnote" color={palette.text2}>·</Text>}
+          {triHeld.length > 0 && triLink('tri:undo', 'Annuler le dernier geste', () => void undoTri($))}
+          <Box flexGrow={1} />
+          {triLink('tri', 'Fermer le tri', toggle)}
+        </Box>
+      </Box>
+    )
+  }
+
   // Les filtres rares (#115, #176 ; RM-847) : dans la liste « Ranger », « Seulement… » et leur compte ; absents à zéro. « À moi »
   // se tait quand tout est à moi. Les personnes ensuite, sauf moi : « À moi » les vaut.
   const onlyList = showDone
@@ -5922,7 +6023,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Replié à chaque ouverture du panneau (RM-847) : le pourcentage seul le déplie.
   const headOpen = view.headOpen ?? false
   const shownAxes = headOpen ? axes : []
-  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + tokens.length + viewIcons.length + 2 * sessionRows.size
+  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + triZones + tokens.length + viewIcons.length + 2 * sessionRows.size
   // Les cartes de l'accueil (RM-847) : fenêtrées comme une section, six d'abord ; chacune a sa zone, toute sa surface, tant
   // que l'app en supporte, puis un bouton sans encre sur son nom.
   const homeWindow = () =>
@@ -6182,6 +6283,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {finishedBand}
 
       {frise}
+
+      {triRow()}
 
       <Box flexDirection="column" gap={SPACE.block}>
         {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}

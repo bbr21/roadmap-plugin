@@ -1,8 +1,8 @@
-# roadmap 0.388.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.388.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-8f92cd1dffd6a9526a919710ba8a72d469aafbf66683187d2f8bfdbc99b0b2c0  .claude-plugin/plugin.json
-fcf654ee52d08d58b082fd3ffe2b71cd70c07aa07f430e1fbdfbb54307a4c390  README.md
-9677db38040535a94bbc3ee2e733136c568bea101863cd1b88be044045871e98  SECURITE.md
+# roadmap 0.389.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.389.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+ea22e5f85ed3e09e44f6cb87904b7b0ed3b321859655394932b486e5d05b8f30  .claude-plugin/plugin.json
+09d29c37b1d7bb5f79110f688142c4b77256da05fd33aeae422fad366d274447  README.md
+a2164a094f98eb9d3ae9a95ae9ad380551e9b2e5bea2809f63a09059dc13e3a2  SECURITE.md
 2b43f27d78ad7f7fe3501c30f68258db8e1594940a8e8bc0e64782babec65bb6  hooks/accueil.ts
 5aa97d24730152a528dd34e662f1970a1b5310246cd0085663da8112792378ae  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
@@ -25,21 +25,22 @@ b5a463d6df9d11d80e91ce0bd05066de265a677ced53212b6e6f80f69e9f4411  hooks/frise.ts
 d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.json
 1d13eb3b2f613a03676a6136cb36cb8556af70886e5af812a793fd7f5bb36491  hooks/icons.ts
 6b2ff605ff7cf8448c30ee95cb12c163276b910533e141c99c89c907f03ebb6e  hooks/lecture.ts
-80eae193d0061c2842b6fae82aaf6f2f9eb4578b62d98d6534d09558e019082b  hooks/panneau.tsx
-e5cad3a917e31bbddfd1c5cc3bbee8c34440b0b59261700584bc20719b7edf84  hooks/parse.ts
+3a8beec76ddc6a5a8400cff5db4a0e08ab4618209d331300f1f31488e51ad221  hooks/panneau.tsx
+0288a193a289b8b9b5a68821a258c59681fcd4304820fac73c5d5b15e83b1f20  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 b57e3ee864ff83476157cb2b4d3273db594412f72a5ffe9a4a0b75456e4e53ef  hooks/prise-cloud.ts
 b42d0921624d20a36bdf781fb073a082bd0fbabecf51bf09e48826ac6abf1a8c  hooks/prise-pr.ts
-7ae0faac44106a24ac9b39c2fded19ea47bbf9d0c3f1b2d02706e84ef705b498  hooks/register.tsx
+c6445e34d06ef0150219740467e38d1afa1f4de69dcdaba0d98668500e68f2fc  hooks/register.tsx
 94e65505aa3446d328ca9282715a4c5b9b107e3399d28e19d9148eda535a954a  hooks/reglages.tsx
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 3fd5c9e4a17603ef4ccdcaed9d992c62b302570a531c963235ac105e42725912  hooks/reveil-cloud.ts
 e6d4505bf3a00641560782b6284b37e26777606f5168c24fccfdb68673ead3fa  hooks/reveil-mission.ts
-0843152c9fb12603641807882c8b437e399129689ea79dd0bbe2ecaf3a480b54  hooks/socle.tsx
+0d107f5ad0bd7da412c7992441684ba69ef10ce986d3f6b0214fdc43f1af8b6a  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 f79f103c4a7c6d9cc8e83774fae4d8e593d97665c164de20401ecb4a5d795126  hooks/titre.ts
 e869970f6ebc1afc756ddb0590a1b76ea8737a971d093929257076588ed85c7d  hooks/tokens.ts
-be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at-a-time.sh
+a97d2a33aeeebf191d63df0b2dd6b481e7343d8ac0a286471c29416c79b5a21a  hooks/tri.ts
+c92fddf4f7771c1035d503bbbf72a0a08ffca85b5d2a32496e4574f664077a3e  scripts/one-at-a-time.sh
 075dd0483cb8d520120f22de2999844d35a7ddf82bd560be4c8245665df48f8b  skills/audit/SKILL.md
 fe009a06b1fd26d8249b3f8894147260be2624c6f6fcd703a65465bbe405e2b6  skills/audit/scripts/audit.py
 475514f38f97f22364cba1a716c9569ce54ba26cd09d06d9a7da2564aa99aa7f  skills/audit/scripts/frictions.py
@@ -123,4 +124,4 @@ a23bb06060bbfd96cca7a1fe5631147dd66c62b2c2f37629a1a0b7a59d5a5ac6  skills/tasks/S
 3c22605d44cde96225a13fc6f48196d683bdce23bff09522a9c49f74f49d17c5  skills/tasks/scripts/banc_tasks.py
 2d8f4fbbfdb1057010f8f78a5afaacf9608d8434740881bafae4b52ddf31d3c6  skills/tasks/scripts/cout.py
 747d17578b1920fae60c8364983ffdf72078011d3bf79dfdbfeb93de9f51aa2a  skills/tasks/scripts/tasks.py
-f1755b20ebe68fe66e3e111ef4283f8353e9dde6fd67d140142a9fdd25c398ad  types/index.d.ts
+19ea46fc10aa99ce3f582eac2ae88825f5cd6ef12394327d494df99cca1f399d  types/index.d.ts
