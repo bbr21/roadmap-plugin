@@ -309,6 +309,7 @@ import {
   perfFlush,
   perfFlushNow,
   perfLoaded,
+  perfRowsBuilt,
   pollGen,
   pollStartedTick,
   pollTick,
@@ -510,7 +511,7 @@ import {
   zones,
 } from './socle'
 import type { StoreValue } from './socle'
-import { drawPane } from './panneau'
+import { drawPane, lighterDrawOf } from './panneau'
 
 /** #617 : l'outil qui lie une PR à la session ; le gardien n'en lie aucune. */
 const BIND_PR_TOOL = 'mcp__ccd_pr__bind_pr'
@@ -1868,6 +1869,8 @@ export const register: Register = (on, options) => {
     setPerfCached(false)
     let tree: RenderElement
     let weighed: ReturnType<typeof weighTree>
+    let again = 0
+    let built = 0
     try {
       setPaneStage('')
       const drawing = drawPane($, e)
@@ -1878,15 +1881,18 @@ export const register: Register = (on, options) => {
         return paneFailure($, e, { kind: 'timeout', message: '', stage: paneStage || 'le début du dessin' })
       }
       tree = keepTyping(retireFocusKeys(drawn, focusHeld.epochs), typedFields, tick())
-      // Trop gros pour l'app (#414) : le même dessin, avec moins de lignes.
+      // Trop gros pour l'app (#414) : le même dessin, avec moins de lignes, ses lignes déjà bâties gardées (RM-847).
+      let whole = drawn
+      built = perfRowsBuilt
       weighed = weighTree(tree)
       let weight = weighed.kb
-      for (let again = 0; again < 2 && weight > PANE_TARGET_KB && paneLineCap > LINE_CAP_MIN; again++) {
+      for (; again < 2 && weight > PANE_TARGET_KB && paneLineCap > LINE_CAP_MIN; again++) {
         setPaneLineCap(Math.max(LINE_CAP_MIN, Math.floor(((paneLineCap * PANE_TARGET_KB) / weight) * 0.9)))
         setPaneStage('un dessin plus léger')
-        const lighter = await withinMs($, drawPane($, e), PANE_DEADLINE_MS)
+        const lighter = lighterDrawOf(whole)?.() ?? (await withinMs($, drawPane($, e), PANE_DEADLINE_MS))
         if (lighter === 'late') return paneFailure($, e, { kind: 'timeout', message: '', stage: paneStage })
-        tree = keepTyping(retireFocusKeys(lighter, focusHeld.epochs), typedFields, tick())
+        whole = lighter
+        tree = keepTyping(retireFocusKeys(whole, focusHeld.epochs), typedFields, tick())
         weighed = weighTree(tree)
         weight = weighed.kb
       }
@@ -1896,7 +1902,7 @@ export const register: Register = (on, options) => {
     } catch (err) {
       return paneFailure($, e, { kind: 'throw', message: err instanceof Error ? err.message : String(err), ...(err instanceof Error && err.stack ? { stack: err.stack } : {}) })
     }
-    notePerf(t0, weighed, e.props.scroll)
+    notePerf(t0, weighed, { again, rebuilt: perfRowsBuilt - built }, e.props.scroll)
     setPaneRetryMs(0)
     void notePaneDraw($, 'drawnAt')
     return tree

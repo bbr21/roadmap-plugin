@@ -1212,6 +1212,19 @@ export function taskKey(task: Task): string {
   return task.id ? `#${task.id}` : hashLabel(task.label)
 }
 
+/**
+ * Une question posée une fois par task (RM-847) : la première réponse sert ensuite, une absence comprise. Pour ce
+ * qui ne change pas le temps d'un dessin (sa session, sa prérequise, son titre) ; un dessin neuf en refait une neuve.
+ */
+export function oncePerTask<T>(ask: (task: Task) => T): (task: Task) => T {
+  const known = new Map<Task, { answer: T }>()
+  return task => {
+    let found = known.get(task)
+    if (found === undefined) known.set(task, (found = { answer: ask(task) }))
+    return found.answer
+  }
+}
+
 /** Le rappel après une écriture : ce qui se corrige d'abord, puis ce qui est à revoir sans refus (`soft`, #289). */
 export function problemsText(file: string, problems: readonly LineProblem[]): string {
   const item = (p: LineProblem) => `- L${p.line} : ${p.why}\n  ${clip(p.text, 160)}`
@@ -3645,34 +3658,40 @@ export type SortOptions = {
  * dessous, en chaîne ; un cycle garde l'ordre.
  */
 export function sortTasks(tasks: readonly Task[], options: SortOptions = {}): Task[] {
-  const live = (t: Task) => (options.isLive?.(t) ? 1 : 0)
+  // Chaque question se pose une fois par task, avant le tri (RM-847) : `isLive` relit sa session, et le panneau
+  // retrie à chaque dessin.
   const inList = new Set(tasks)
-  const parent = (t: Task) => {
-    const p = options.prereqOf?.(t)
-    return p !== undefined && p !== t && inList.has(p) ? p : undefined
-  }
+  const sorted = tasks
+    .map(task => ({ task, live: options.isLive?.(task) ? 1 : 0 }))
+    .sort(
+      ({ task: a, live: liveA }, { task: b, live: liveB }) =>
+        liveB - liveA ||
+        Number(b.due !== undefined) - Number(a.due !== undefined) ||
+        (a.due !== undefined && b.due !== undefined ? a.due.localeCompare(b.due) : 0) ||
+        Number(a.ouvert === undefined) - Number(b.ouvert === undefined) ||
+        (b.ouvert ?? '').localeCompare(a.ouvert ?? ''),
+    )
+    .map(x => x.task)
+  // Les suites de chaque task, dans l'ordre trié ; `follows` : celles qui se rangent sous une autre.
   const children = new Map<Task, Task[]>()
-  for (const t of tasks) {
-    const p = parent(t)
-    if (p) children.set(p, [...(children.get(p) ?? []), t])
+  const follows = new Set<Task>()
+  for (const t of sorted) {
+    const p = options.prereqOf?.(t)
+    if (p === undefined || p === t || !inList.has(p)) continue
+    follows.add(t)
+    const list = children.get(p)
+    if (list) list.push(t)
+    else children.set(p, [t])
   }
-  const sorted = [...tasks].sort(
-    (a, b) =>
-      live(b) - live(a) ||
-      Number(b.due !== undefined) - Number(a.due !== undefined) ||
-      (a.due !== undefined && b.due !== undefined ? a.due.localeCompare(b.due) : 0) ||
-      Number(a.ouvert === undefined) - Number(b.ouvert === undefined) ||
-      (b.ouvert ?? '').localeCompare(a.ouvert ?? ''),
-  )
   const out: Task[] = []
   const placed = new Set<Task>()
   const place = (t: Task) => {
     if (placed.has(t)) return
     placed.add(t)
     out.push(t)
-    for (const child of sorted) if (parent(child) === t) place(child)
+    for (const child of children.get(t) ?? []) place(child)
   }
-  for (const t of sorted) if (parent(t) === undefined) place(t)
+  for (const t of sorted) if (!follows.has(t)) place(t)
   // Ce qui reste n'a été atteint par aucune racine : un cycle de prérequises.
   for (const t of sorted) place(t)
   return out
@@ -4036,9 +4055,9 @@ export function prereqNumbers(apres: string, prefix?: string): string[] | undefi
  */
 export function prereqsOf(task: Task, tasks: readonly Task[], titleOf: (t: Task) => string | undefined = () => undefined): Task[] {
   if (task.apres === undefined) return []
-  const others = tasks.filter(t => t !== task)
   const numbers = prereqNumbers(task.apres, task.prefix)
-  if (numbers !== undefined) return numbers.map(n => others.find(t => t.id === n)).filter((t): t is Task => t !== undefined)
+  if (numbers !== undefined) return numbers.map(n => tasks.find(t => t !== task && t.id === n)).filter((t): t is Task => t !== undefined)
+  const others = tasks.filter(t => t !== task)
   const wanted = normalizeTitle(task.apres)
   if (wanted === '') return []
   const byLabel = others.filter(t => normalizeTitle(t.label).startsWith(wanted))
@@ -4371,11 +4390,21 @@ export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`
 }
 
+/** Les empreintes déjà calculées (RM-847) : un libellé fait souvent plus de 500 lettres, et chaque dessin les redemande toutes. */
+const labelHashes = new Map<string, string>()
+const LABEL_HASHES_MAX = 5000
+
 /** Empreinte stable d'un libellé (djb2), clé du cache des titres courts. */
 export function hashLabel(label: string): string {
+  const known = labelHashes.get(label)
+  if (known !== undefined) return known
   let h = 5381
   for (let i = 0; i < label.length; i++) h = ((h << 5) + h + label.charCodeAt(i)) | 0
-  return (h >>> 0).toString(36)
+  const hash = (h >>> 0).toString(36)
+  // Un libellé qu'on réécrit en ajoute un : au plafond, tout repart, plutôt que de tenir l'âge de chacun.
+  if (labelHashes.size >= LABEL_HASHES_MAX) labelHashes.clear()
+  labelHashes.set(label, hash)
+  return hash
 }
 
 /** La longueur d'un nom court : celui posé à la main (`nom:`, #235) comme celui des premiers mots. */

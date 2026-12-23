@@ -150,6 +150,7 @@ import {
   retryOnLock,
   noteSeen,
   freshSeen,
+  STORE_SEEN_MS,
   storeJson,
   slimCloudPrs,
   staleTaskKeys,
@@ -835,12 +836,17 @@ export async function stateFile($: EngineInterface, kind: StateKind, key: string
   return home ? statePath(home, kind, key) : undefined
 }
 
+/** HOME ne change pas pendant la vie du module : la minuterie ne le redemande pas à chaque pas (RM-847). */
+let homeSeen: string | undefined
+
 async function homeDir($: EngineInterface): Promise<string | undefined> {
+  if (polling && homeSeen) return homeSeen
   try {
-    return (await $.env.get('HOME')) || undefined
+    homeSeen = (await $.env.get('HOME')) || undefined
   } catch {
     return undefined
   }
+  return homeSeen
 }
 
 /** L'attente avant de relire un état : une horloge du moteur muette ne retient pas la lecture (la minuterie prend le relais). */
@@ -889,12 +895,75 @@ export async function readChildNote($: EngineInterface, id: string): Promise<unk
   const key = `${CHILD_STATUS_PREFIX}${id}`
   const fresh = keptTick.get(`file:${key}`) === pollTick ? freshSeen(noteSeenByFile, key, Date.now()) : undefined
   if (fresh) return fresh.json === undefined ? undefined : JSON.parse(fresh.json)
-  const path = await stateFile($, 'child-status', id)
-  if (!path) return storeGetKept($, key)
-  const read = await stateAt($, path, id)
-  const value = read.state === 'ok' ? read.value : await storeGetKept($, key)
+  const { home, stamps } = await noteFiles($)
+  if (!home) return storeGetKept($, key)
+  const path = statePath(home, 'child-status', id)
+  const stamp = stamps?.get(path.slice(path.lastIndexOf('/') + 1))
+  const kept = noteKept.get(id)
+  let value: unknown
+  if (stamp !== undefined && kept?.stamp === stamp) value = kept.value
+  else {
+    // Sans la liste (dossier absent, liste refusée), le fichier se lit comme avant.
+    const read: StateRead = stamps && stamp === undefined ? { state: 'absent' } : await stateAt($, path, id)
+    if (read.state === 'ok' && stamp !== undefined) noteKept.set(id, { stamp, value: read.value })
+    else noteKept.delete(id)
+    value = read.state === 'ok' ? read.value : await storedNote($, key)
+  }
   keepChildNote(key, value)
   return value
+}
+
+/** Chaque note lue, avec la date et la taille qu'avait son fichier : pareilles, elle ne se relit pas (RM-847). */
+const noteKept = new Map<string, { stamp: string; value: unknown }>()
+
+/** HOME, et la date et la taille de chaque note par nom de fichier ; sans elles si le dossier ne se liste pas. */
+type NoteFiles = { home?: string; stamps?: Map<string, string> }
+
+/** Le dossier des notes listé en un appel, pour toutes les sessions d'un même pas et d'une même seconde (RM-847). */
+let noteListing: { tick: number; at: number; files: Promise<NoteFiles> } | undefined
+
+async function noteFiles($: EngineInterface): Promise<NoteFiles> {
+  const now = Date.now()
+  if (noteListing && noteListing.tick === pollTick && now >= noteListing.at && now - noteListing.at < STORE_SEEN_MS) return noteListing.files
+  const listing = {
+    tick: pollTick,
+    at: now,
+    files: (async (): Promise<NoteFiles> => {
+      const home = await homeDir($)
+      if (!home) return {}
+      try {
+        const dir = statePath(home, 'child-status', '').replace(/\/[^/]*$/, '')
+        return { home, stamps: new Map((await $.fs.list(dir)).filter(f => f.kind === 'file').map(f => [f.name, `${f.mtimeMs}:${f.size}`])) }
+      } catch {
+        return { home }
+      }
+    })(),
+  }
+  noteListing = listing
+  const found = await listing.files
+  // Une liste en panne ne se garde que le temps d'un pas de la minuterie : un dessin la redemande.
+  if (!found.stamps && !polling && noteListing === listing) noteListing = undefined
+  return found
+}
+
+/** Les clés du store, listées en un appel par pas complet (RM-847) : une session sans note n'y relit pas la sienne à chaque pas. */
+let storeKeysSeen: { tick: number; keys: Promise<Set<string> | undefined> } | undefined
+
+/** La note qu'une version d'avant RM-817 garde au store ; la minuterie voit une clé nouvelle au pas complet suivant. */
+async function storedNote($: EngineInterface, key: string): Promise<unknown> {
+  if (!polling) return storeGetKept($, key)
+  if (!storeKeysSeen || pollTick - storeKeysSeen.tick >= POLL_MS / TICK_MS) {
+    const keys = (async () => {
+      try {
+        return new Set(await $.store.keys())
+      } catch {
+        return undefined
+      }
+    })()
+    storeKeysSeen = { tick: pollTick, keys }
+  }
+  const keys = await storeKeysSeen.keys
+  return keys && !keys.has(key) ? undefined : storeGetKept($, key)
 }
 
 function keepChildNote(key: string, value: unknown): void {
@@ -1363,7 +1432,7 @@ async function macAppearance($: EngineInterface): Promise<ThemeName | undefined>
  * rend que la clé `userThemeMode`.
  */
 async function desktopAppearance($: EngineInterface): Promise<ThemeName | undefined> {
-  const home = ((await $.env.get('HOME').catch(() => undefined)) ?? '').replace(/\/+$/, '')
+  const home = ((await homeDir($)) ?? '').replace(/\/+$/, '')
   if (!home) return undefined
   const path = `${home}/Library/Application Support/Claude/config.json`
   let stamp: string
@@ -6018,7 +6087,7 @@ export function setQueueWanted(v: typeof queueWanted): typeof queueWanted {
 export async function readQueue($: EngineInterface): Promise<HeavyQueue | undefined> {
   try {
     // Le dossier par défaut du script ; ROADMAP_LOCKS_DIR ne sert qu'à ses tests.
-    const locks = `${((await $.env.get('HOME').catch(() => undefined)) ?? '').replace(/\/+$/, '')}/.claude/locks`
+    const locks = `${((await homeDir($)) ?? '').replace(/\/+$/, '')}/.claude/locks`
     const dir = heavyQueueDir(locks)
     const text = (path: string) => $.fs.read(path).catch(() => undefined)
     const entries = await $.fs.list(dir).catch(() => [])
@@ -6219,10 +6288,17 @@ function doseProject(): { project: string; match: string[]; name: string } {
   return { project, match: knownSource?.match ?? [], name: project.split('/').filter(Boolean).pop() ?? '' }
 }
 
+/** Les sessions dont la file de #324 a été lue vide (RM-847) : plus rien ne l'écrit, elle ne se relit pas à chaque pas. */
+const oldQueueEmpty = new Set<string>()
+
 /** La file de #324 de ce Maestro, versée une fois dans la file commune, puis effacée. */
 async function migrateOldQueue($: EngineInterface, ownId: string): Promise<void> {
+  if (oldQueueEmpty.has(ownId)) return
   const oldKey = `${LAUNCH_QUEUE_PREFIX}${ownId}`
-  const old = queuedOf(await storeGet($, oldKey).catch(() => undefined))
+  const stored = await storeGet($, oldKey).then(value => ({ value }), () => undefined)
+  if (!stored) return
+  const old = queuedOf(stored.value)
+  if (old.length === 0) oldQueueEmpty.add(ownId)
   if (old.length === 0 || !knownSource) return
   const tasks = await load($, files(knownSource).open, 'ROADMAP.md')
   const after = prereqsIn(typeof tasks === 'string' ? [] : tasks)
@@ -8652,7 +8728,7 @@ async function checkLostMail($: EngineInterface): Promise<void> {
     lostMailNextAt = now + LOST_MAIL_EVERY_MS
     const mails = await loadLostMail($)
     if (mails.length === 0) return
-    const home = ((await $.env.get('HOME').catch(() => undefined)) ?? '').replace(/\/+$/, '')
+    const home = ((await homeDir($)) ?? '').replace(/\/+$/, '')
     const kept: LostMail[] = []
     const told: string[] = []
     for (const mail of mails) {
@@ -10124,7 +10200,7 @@ export async function archiveClosedSessions($: EngineInterface, ids: readonly st
     if (!source) return []
     // Relecture du gardien (PR 230) : la roadmap écrite doit être celle de ce projet (sa racine ou son dossier de roadmap),
     // et chaque #N vraiment close ici : dans ROADMAP-fait, absente des ouvertes. Dans le doute, rien.
-    const home = ((await $.env.get('HOME').catch(() => undefined)) ?? '').replace(/\/+$/, '')
+    const home = ((await homeDir($)) ?? '').replace(/\/+$/, '')
     const written = tasksWriteDirs(command, await $.session.cwd(), home)
     const mine = new Set([source.dir, source.root ?? source.dir, source.dir.replace(/\/[^/]+$/, '')].map(d => d.replace(/\/+$/, '')))
     if (written.length === 0 || written.some(d => !mine.has(d.replace(/\/+$/, '')))) return []
@@ -12495,6 +12571,9 @@ type DrawRow = PerfBase & {
   loadMs: number
   /** Les données venaient de la mémoire du module (aucune lecture de fichier ni du store). */
   cached: boolean
+  /** Combien de fois ce dessin, trop lourd, s'est refait (#414), et les lignes de task qu'il a dû rebâtir pour ça (RM-847). */
+  again: number
+  rebuilt: number
   /** Où l'app tenait la fenêtre quand elle a demandé ce dessin (#111) : le premier rang montré. */
   offset?: number
   bodyRows?: number
@@ -12556,6 +12635,11 @@ export function setPerfLoaded(v: typeof perfLoaded): typeof perfLoaded {
   return (perfLoaded = v)
 }
 export let perfCached = false
+/** Les lignes de task bâties depuis le chargement du module (RM-847) : chacune coûte une trentaine d'éléments au moteur. */
+export let perfRowsBuilt = 0
+export function countRowBuilt(): void {
+  perfRowsBuilt++
+}
 /** Écrit `perfCached` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setPerfCached(v: typeof perfCached): typeof perfCached {
   return (perfCached = v)
@@ -12686,7 +12770,7 @@ export function weighTree(tree: unknown): { elements: number; svg: number; clien
 }
 
 /** Le relevé d'un dessin, avec le poids que le dessin a déjà pesé : l'arbre ne se sérialise qu'une fois (#520). */
-export function notePerf(t0: number, weight: ReturnType<typeof weighTree>, scroll?: { offset: number; bodyRows: number }): void {
+export function notePerf(t0: number, weight: ReturnType<typeof weighTree>, redrawn: { again: number; rebuilt: number }, scroll?: { offset: number; bodyRows: number }): void {
   const end = tick()
   const press = perfPress
   perfPress = undefined
@@ -12697,6 +12781,7 @@ export function notePerf(t0: number, weight: ReturnType<typeof weighTree>, scrol
     ms: end - t0,
     loadMs: Math.max(0, perfLoaded - t0),
     cached: perfCached,
+    ...redrawn,
     ...(scroll ? { offset: scroll.offset, bodyRows: scroll.bodyRows } : {}),
     ...weight,
   })

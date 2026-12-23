@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.379.0 (2026-12-23)** : roadmap-panel : le panneau se dessine et lit ses fichiers plus vite, avec les mêmes lignes (RM-847, lot A)
 - **0.378.0 (2026-12-23)** : roadmap-panel : la recherche du panneau garde les lettres dans l'ordre tapé (RM-842)
 - **0.377.0 (2026-12-22)** : maestro : un sujet réunit ses tasks sur plusieurs axes, avec sa phrase d'état (RM-833)
 - **0.376.0 (2026-12-22)** : maestro : le préfixe de projet tenu partout, clôture du panneau et numéro d'un autre projet refusé (RM-829)

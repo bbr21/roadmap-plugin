@@ -208,6 +208,7 @@ import {
   listPills,
   lotPills,
   stoppedLotsTask,
+  oncePerTask,
   sortTasks,
   hashLabel,
   keyPart,
@@ -388,6 +389,7 @@ import {
   cloudTasksOf,
   confirmClose,
   confirmField,
+  countRowBuilt,
   createdBySession,
   currentPr,
   doseView,
@@ -519,6 +521,17 @@ import {
 } from './socle'
 import type { Attachment, TreeMark } from './socle'
 
+/**
+ * Un dessin de la liste trop lourd pour l'app se refait avec moins de lignes (#414) : cette fonction, gardée avec son
+ * arbre, ne refait que le plan des lignes et l'assemblage (RM-847). Ses lectures, ses calculs et ses lignes déjà
+ * bâties resservent, le temps de ce dessin seulement. Absente d'une fiche, et de la vue Faites, dont la fenêtre de
+ * jours suit elle aussi le plafond : elles se redessinent en entier.
+ */
+const lighterDraws = new WeakMap<object, () => RenderElement>()
+export function lighterDrawOf(drawn: RenderElement): (() => RenderElement) | undefined {
+  return typeof drawn === 'object' && drawn !== null ? lighterDraws.get(drawn) : undefined
+}
+
 export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Promise<RenderElement> {
   // Les gestionnaires de clic ne se vident pas ici : un rendu attend ses lectures, et un clic
   // arrivé pendant ce temps ne trouvait plus son bouton. Chaque rendu réécrit ceux qu'il dessine.
@@ -600,7 +613,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     setPaneCapView(capView)
     setPaneLineCap(LINE_CAP)
   }
-  const lineCap = paneLineCap
+  let lineCap = paneLineCap
   setPaneStage('les fichiers de la roadmap')
   const data = await paneData($, source, [stamp, titlesVersion, themeStamp, retry].join('|'), liveVersion)
   const { palette, bilan: bilanData, titles, live: liveEntries, ignored } = data
@@ -702,12 +715,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const settling = doneTasks.filter(t => checkLingers(checkMoves.get(taskKey(t)), now)).length
   const showDone = doneViewOn(doneChosen, openTasks.length + settling, doneTasks.length)
   // Le nom posé à la main (`nom:`, #235) l'emporte sur le titre tiré ; le sujet vient toujours du modèle.
-  const short = (t: Task): ShortTitle => ({ sujet: '…', ...titles[hashLabel(t.label)], titre: shownTitle(t, titles) })
+  // Une réponse par task et par dessin (RM-847), comme `sessionOf` et `blockerFor` plus bas : la liste les redemande des milliers de fois.
+  const short = oncePerTask((t: Task): ShortTitle => ({ sujet: '…', ...titles[hashLabel(t.label)], titre: shownTitle(t, titles) }))
   const age = (t: Task): number | undefined => (t.ouvert ? daysBetween(t.ouvert, today) : undefined)
   // Une tâche en session : lancée depuis le panneau, session pas archivée. Sans fiche lisible
   // (outil absent ou refusé), on la croit en session 12 heures, sans le garantir.
   setPerfLoaded(tick())
-  const sessionOf = (t: Task) => trackedSession(source, t, liveEntries, ignored, now)
+  const sessionOf = oncePerTask(t => trackedSession(source, t, liveEntries, ignored, now))
   // En session : une tâche ouverte qu'une session non archivée travaille (la roue).
   const liveOf = (t: Task) => (t.done ? undefined : sessionOf(t))
   // Une tâche faite dont la session est sûrement ouverte : on peut y retourner, ou l'archiver.
@@ -779,16 +793,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     else void Promise.resolve().then(run)
   }
   // Un seul calcul des prérequises par tâche : la chaîne prend la première, « Débloque » toutes.
-  const prereqsCache = new Map<Task, Task[]>()
-  const prereqsFor = (t: Task): Task[] => {
-    if (!prereqsCache.has(t)) prereqsCache.set(t, prereqsOf(t, allTasks, x => cachedTitle(x, titles)))
-    return prereqsCache.get(t) ?? []
-  }
+  const prereqsFor = oncePerTask(t => prereqsOf(t, allTasks, x => cachedTitle(x, titles)))
   const prereqFor = (t: Task): Task | undefined => firstPrereq(prereqsFor(t))
   // Un parent bloqué bloque ses enfants (#125) : `blockerOf` dit la prérequise qui bloque, et par quel parent.
   const openById = new Map(openTasks.filter(t => t.id !== undefined).map(t => [t.id as string, t]))
   const parentOf = (t: Task) => (t.parent === undefined ? undefined : openById.get(t.parent))
-  const blockerFor = (t: Task) => blockerOf(t, prereqFor, parentOf)
+  const blockerFor = oncePerTask(t => blockerOf(t, prereqFor, parentOf))
   const blocked = (t: Task) => blockerFor(t) !== undefined
   const sortOrder = { isLive, prereqOf: prereqFor }
   const select = (key: string) => () => {
@@ -834,7 +844,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Maestro, dans le bloc « En cours » et en tête de ses sous-tâches dans la liste (#220) : la seconde
   // fois, son numéro est un texte, et toute zone répétée ne se pose pas.
   const drawnZones = new Set<string>()
-  const firstZone = (id: string) => !drawnZones.has(id) && (drawnZones.add(id), true)
+  // Ce que la ligne en cours a demandé, et la réponse : une ligne gardée ne ressert que si tout se répond pareil (RM-847).
+  let zoneAsks: [id: string, first: boolean][] = []
+  const firstZone = (id: string) => {
+    const first = !drawnZones.has(id)
+    drawnZones.add(id)
+    zoneAsks.push([id, first])
+    return first
+  }
   // Colonnes des chiffres de la légende : 6 et 7 unités ; dans un panneau étroit (moins de 46
   // colonnes, ~360 px), 4 et 5, pour laisser au nom (« Attend un tiers ») la place d'être lu.
   const narrow = ((e.props as { bodyColumns?: number }).bodyColumns ?? 76) < 46
@@ -4441,7 +4458,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
   // Une tâche, toujours sur une ligne : carré d'axe, pastilles, titre tronqué, âge, ▶ (#149).
   // Une tâche faite : la coche, le titre et son axe à droite.
-  const row = (t: Task, chain?: ChainStep, tree?: TreeMark, block?: BrandTask, inLiveBlock = block !== undefined) => {
+  const buildRow = (t: Task, chain?: ChainStep, tree?: TreeMark, block?: BrandTask, inLiveBlock = block !== undefined) => {
+    countRowBuilt()
     const s = short(t)
     const days = age(t)
     const head = tree?.kind === 'head' ? tree : undefined
@@ -4836,6 +4854,30 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
       </Box>
     )
+  }
+  // Une ligne bâtie ressert au même dessin refait plus léger (RM-847) : le moteur fait payer chaque élément, une
+  // trentaine par ligne. Sa marque dit tout ce qui peut changer d'un passage à l'autre ; les zones de clic qu'elle a
+  // prises doivent se répondre pareil, sinon elle se rebâtit. Le bloc « En session » n'est pas refait.
+  const builtRows = new Map<Task, { mark: string; asks: [id: string, first: boolean][]; line: RenderElement }[]>()
+  const row = (t: Task, chain?: ChainStep, tree?: TreeMark, block?: BrandTask, inLiveBlock = block !== undefined): RenderElement => {
+    if (inLiveBlock) return buildRow(t, chain, tree, block, inLiveBlock)
+    const mark = [
+      chain?.pos, chain?.step, tree?.kind, sectionOf.get(t), t.id !== undefined && numberZones.has(t.id),
+      // Seule une tête a sa zone de repli (`foldHit`).
+      ...(tree?.kind === 'head' ? [headZones, tree.id, tree.open, tree.ghost] : tree?.kind === 'child' ? [tree.last, tree.parent && taskKey(tree.parent)] : []),
+    ].join('|')
+    const kept = builtRows.get(t)?.find(b => b.mark === mark && b.asks.every(([id, first]) => drawnZones.has(id) !== first))
+    if (kept) {
+      for (const [id] of kept.asks) drawnZones.add(id)
+      return kept.line
+    }
+    const asks: typeof zoneAsks = []
+    zoneAsks = asks
+    const line = buildRow(t, chain, tree)
+    // Ce que demande la suite, la tête d'après d'abord, n'est plus à cette ligne.
+    zoneAsks = []
+    builtRows.set(t, [...(builtRows.get(t) ?? []), { mark, asks, line }])
+    return line
   }
 
   // La barre de sélection (#316, maquette C ; calendrier C1 avec « Répéter », choix de Bertrand du
@@ -5380,93 +5422,100 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         }),
       ]
     : treeGroups
-  // Le budget de lignes du dessin : les sections ouvertes, dans l'ordre, en prennent tant qu'il en
-  // reste ; une section dépliée en entier (« Voir les N autres ») prend toutes les siennes. Sans
-  // lui, une vue filtrée ou « Tout déplier » posait ~2 000 éléments et ~330 Svg par clic (260 Ko),
-  // au seuil où le panneau gèle (2026-10-23).
-  // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
   const idOf = (g: { key?: string; name: string }) => g.key ?? g.name
-  // Par sujet, la bande d'axe tait la pastille d'axe : le budget plein (#168).
-  let budget = Math.min(settings.axisPill && attend !== 'live' && !showDone && !clesVisibles?.length && axis === 'all' && (by !== 'subject' || rangerPar) ? ROW_BUDGET_AXIS_PILL : ROW_BUDGET, lineCap)
-  const rowsOf = new Map<string, number>()
-  // Le plafond de lignes (#414) : une tête de mère et son étape du jour sont des lignes dessinées, que le budget
-  // ne comptait pas (56 lignes pour un budget de 20 sur AAFES, 270 Ko). Les bandes ouvertes à la main d'abord,
-  // puis les autres dans l'ordre : celle dont le tour vient une fois le plafond atteint se replie d'office.
-  const bandOf = (g: ListGroup) => (g.band ? idOf(g) : g.under)
-  const chosen = (g: ListGroup) => {
-    const band = bandOf(g)
-    return band === undefined || openGroups.includes(band)
-  }
-  const ranked = searching ? allGroups : [...allGroups.filter(chosen), ...allGroups.filter(g => !chosen(g))]
-  let lines = 0
-  for (const g of ranked) {
-    if (g.band) {
-      if (!searching && lines >= lineCap && !openGroups.includes(idOf(g)) && !closedGroups.includes(idOf(g))) autoFolded.add(idOf(g))
-      continue
+  // Le plan des lignes sous le plafond du moment. Un dessin refait plus léger le refait, lui seul avec l'assemblage (RM-847).
+  const planRows = () => {
+    autoFolded.clear()
+    sectionOf.clear()
+    // Le budget de lignes du dessin : les sections ouvertes, dans l'ordre, en prennent tant qu'il en
+    // reste ; une section dépliée en entier (« Voir les N autres ») prend toutes les siennes. Sans
+    // lui, une vue filtrée ou « Tout déplier » posait ~2 000 éléments et ~330 Svg par clic (260 Ko),
+    // au seuil où le panneau gèle (2026-10-23).
+    // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
+    // Par sujet, la bande d'axe tait la pastille d'axe : le budget plein (#168).
+    let budget = Math.min(settings.axisPill && attend !== 'live' && !showDone && !clesVisibles?.length && axis === 'all' && (by !== 'subject' || rangerPar) ? ROW_BUDGET_AXIS_PILL : ROW_BUDGET, lineCap)
+    const rowsOf = new Map<string, number>()
+    // Le plafond de lignes (#414) : une tête de mère et son étape du jour sont des lignes dessinées, que le budget
+    // ne comptait pas (56 lignes pour un budget de 20 sur AAFES, 270 Ko). Les bandes ouvertes à la main d'abord,
+    // puis les autres dans l'ordre : celle dont le tour vient une fois le plafond atteint se replie d'office.
+    const bandOf = (g: ListGroup) => (g.band ? idOf(g) : g.under)
+    const chosen = (g: ListGroup) => {
+      const band = bandOf(g)
+      return band === undefined || openGroups.includes(band)
     }
-    if (g.under !== undefined && !bandOpen(g.under)) continue
-    if (g.block?.head) lines += 1
-    // Une mère repliée qui montre son étape du jour (#189) : une ligne.
-    if (!g.bare && !isOpenGroup(idOf(g)) && g.focus) {
-      budget -= 1
-      lines += 1
+    const ranked = searching ? allGroups : [...allGroups.filter(chosen), ...allGroups.filter(g => !chosen(g))]
+    let lines = 0
+    for (const g of ranked) {
+      if (g.band) {
+        if (!searching && lines >= lineCap && !openGroups.includes(idOf(g)) && !closedGroups.includes(idOf(g))) autoFolded.add(idOf(g))
+        continue
+      }
+      if (g.under !== undefined && !bandOpen(g.under)) continue
+      if (g.block?.head) lines += 1
+      // Une mère repliée qui montre son étape du jour (#189) : une ligne.
+      if (!g.bare && !isOpenGroup(idOf(g)) && g.focus) {
+        budget -= 1
+        lines += 1
+      }
+      if (!g.bare && !isOpenGroup(idOf(g))) continue
+      // Une section dépliée en entier (« Voir les N autres ») prend les siennes, dans la limite du plafond.
+      const n = moreGroups.includes(idOf(g)) ? Math.min(g.tasks.length, lineCap) : Math.min(g.tasks.length, Math.max(budget, 0))
+      rowsOf.set(idOf(g), n)
+      budget -= n
+      lines += n
     }
-    if (!g.bare && !isOpenGroup(idOf(g))) continue
-    // Une section dépliée en entier (« Voir les N autres ») prend les siennes, dans la limite du plafond.
-    const n = moreGroups.includes(idOf(g)) ? Math.min(g.tasks.length, lineCap) : Math.min(g.tasks.length, Math.max(budget, 0))
-    rowsOf.set(idOf(g), n)
-    budget -= n
-    lines += n
-  }
-  // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
-  const groups = allGroups.filter(g => g.under === undefined || bandOpen(g.under))
-  for (const g of groups)
-    if (g.under !== undefined) for (const t of [...(g.block?.head ? [g.block.head as Task] : []), ...g.tasks, ...(g.focus ? [g.focus] : [])]) sectionOf.set(t, g.under)
-  // La tête d'un bloc de l'arbre est une ligne de tâche dessinée, comme ses enfants (#125).
-  const drawnTasks = groups.flatMap(g => [
-    ...(g.block?.head ? [g.block.head] : []),
-    ...(rowsOf.has(idOf(g)) ? g.tasks.slice(0, rowsOf.get(idOf(g))) : g.focus ? [g.focus] : []),
-  ])
-  // Les sections qui se déplient, celles des bandes repliées comprises. Un arbre sans mère (#168) :
-  // « Tout replier » replie ses bandes d'axe ; avec des mères, il ne replie qu'elles (#163).
-  const names = allGroups.filter(g => !g.band && !g.bare).map(idOf)
-  const bandIds = !searching && !showDone && names.length === 0 ? allGroups.filter(g => g.band).map(idOf) : []
-  // Les mères de l'arbre (#163) : « Tout replier » les ferme toutes, « Tout déplier » les rouvre.
-  const motherKeys = !searching ? groups.filter(g => g.block?.head !== undefined).map(idOf) : []
-  const subtasks = subtaskFold(motherKeys, isOpenGroup)
-  // Avec des mères (#224, #203 C) : l'action replie les sections, le bouton des sous-tâches les mères.
-  // Les bandes s'ouvrent par défaut (`closedGroups`), les sections à en-tête sans mère (« Tâches seules ») non (`openGroups`).
-  const withMothers = !searching && !showDone && allGroups.some(g => g.block?.head !== undefined)
-  const sectionBands = withMothers ? allGroups.filter(g => g.band).map(idOf) : []
-  const sectionHeads = withMothers ? allGroups.filter(g => !g.band && !g.bare && g.block?.head === undefined).map(idOf) : []
-  const sections = sectionFold([...sectionBands, ...sectionHeads], id => (sectionBands.includes(id) ? bandOpen(id) : isOpenGroup(id)))
-  const allOpen = bandIds.length > 0 ? bandIds.every(b => !closedGroups.includes(b)) : names.length > 0 && names.every(n => openGroups.includes(n))
-  const action = searching
-    ? {
-        label: 'Effacer',
-        run: () => {
-          // Sous une clé neuve, l'app monte un champ vide : elle n'a jamais reçu la frappe, un texte vide ne la remplacerait pas (RM-842).
-          retirePressedFocus(focusHeld, 'search')
-          void updateSearchAtom($, () => '')
-        },
-      }
-    : filtered
-    ? { label: 'Tout afficher', run: showAll }
-    : sections
-    ? {
-        label: sections.label,
-        run: () =>
-          void setView($, v => ({
-            closedGroups: [...v.closedGroups.filter(c => !sectionBands.includes(c)), ...(sections.fold ? sectionBands : [])],
-            openGroups: [...v.openGroups.filter(g => !sectionHeads.includes(g)), ...(sections.fold ? [] : sectionHeads)],
-          })),
-      }
-    : allOpen
+    // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
+    const groups = allGroups.filter(g => g.under === undefined || bandOpen(g.under))
+    for (const g of groups)
+      if (g.under !== undefined) for (const t of [...(g.block?.head ? [g.block.head as Task] : []), ...g.tasks, ...(g.focus ? [g.focus] : [])]) sectionOf.set(t, g.under)
+    // La tête d'un bloc de l'arbre est une ligne de tâche dessinée, comme ses enfants (#125).
+    const drawnTasks = groups.flatMap(g => [
+      ...(g.block?.head ? [g.block.head] : []),
+      ...(rowsOf.has(idOf(g)) ? g.tasks.slice(0, rowsOf.get(idOf(g))) : g.focus ? [g.focus] : []),
+    ])
+    // Les sections qui se déplient, celles des bandes repliées comprises. Un arbre sans mère (#168) :
+    // « Tout replier » replie ses bandes d'axe ; avec des mères, il ne replie qu'elles (#163).
+    const names = allGroups.filter(g => !g.band && !g.bare).map(idOf)
+    const bandIds = !searching && !showDone && names.length === 0 ? allGroups.filter(g => g.band).map(idOf) : []
+    // Les mères de l'arbre (#163) : « Tout replier » les ferme toutes, « Tout déplier » les rouvre.
+    const motherKeys = !searching ? groups.filter(g => g.block?.head !== undefined).map(idOf) : []
+    const subtasks = subtaskFold(motherKeys, isOpenGroup)
+    // Avec des mères (#224, #203 C) : l'action replie les sections, le bouton des sous-tâches les mères.
+    // Les bandes s'ouvrent par défaut (`closedGroups`), les sections à en-tête sans mère (« Tâches seules ») non (`openGroups`).
+    const withMothers = !searching && !showDone && allGroups.some(g => g.block?.head !== undefined)
+    const sectionBands = withMothers ? allGroups.filter(g => g.band).map(idOf) : []
+    const sectionHeads = withMothers ? allGroups.filter(g => !g.band && !g.bare && g.block?.head === undefined).map(idOf) : []
+    const sections = sectionFold([...sectionBands, ...sectionHeads], id => (sectionBands.includes(id) ? bandOpen(id) : isOpenGroup(id)))
+    const allOpen = bandIds.length > 0 ? bandIds.every(b => !closedGroups.includes(b)) : names.length > 0 && names.every(n => openGroups.includes(n))
+    const action = searching
       ? {
-          label: 'Tout replier',
-          run: () => void setView($, v => ({ openGroups: [], moreGroups: [], closedGroups: [...v.closedGroups.filter(c => !bandIds.includes(c)), ...bandIds] })),
+          label: 'Effacer',
+          run: () => {
+            // Sous une clé neuve, l'app monte un champ vide : elle n'a jamais reçu la frappe, un texte vide ne la remplacerait pas (RM-842).
+            retirePressedFocus(focusHeld, 'search')
+            void updateSearchAtom($, () => '')
+          },
         }
-      : { label: 'Tout déplier', run: () => void setView($, v => ({ openGroups: names, closedGroups: v.closedGroups.filter(c => !bandIds.includes(c)) })) }
+      : filtered
+      ? { label: 'Tout afficher', run: showAll }
+      : sections
+      ? {
+          label: sections.label,
+          run: () =>
+            void setView($, v => ({
+              closedGroups: [...v.closedGroups.filter(c => !sectionBands.includes(c)), ...(sections.fold ? sectionBands : [])],
+              openGroups: [...v.openGroups.filter(g => !sectionHeads.includes(g)), ...(sections.fold ? [] : sectionHeads)],
+            })),
+        }
+      : allOpen
+        ? {
+            label: 'Tout replier',
+            run: () => void setView($, v => ({ openGroups: [], moreGroups: [], closedGroups: [...v.closedGroups.filter(c => !bandIds.includes(c)), ...bandIds] })),
+          }
+        : { label: 'Tout déplier', run: () => void setView($, v => ({ openGroups: names, closedGroups: v.closedGroups.filter(c => !bandIds.includes(c)) })) }
+    return { rowsOf, groups, drawnTasks, motherKeys, subtasks, action }
+  }
+  let plan = planRows()
 
   // La case « À vérifier » (#635, vue Faites A) : la barre « N choisies · Tout choisir · Marquer vérifiées », puis
   // les closes non vérifiées, chacune avec sa case, son titre et son essai en une ligne grise. Un seul écrit pour le lot.
@@ -5783,12 +5832,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Pliée tant que Bertrand ne l'a pas dépliée (#251, #381).
   const liveOpen = !(view.liveFolded ?? true)
   const fixedZones = 1 + axes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + todo.filter(todoClickable).length + (todoBlock && (secondary.length > 0 || people.length > 0) ? 1 : 0) + 2 * sessionRows.size
-  if (graphic) {
-    // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
-    const shownWithSession = [...(liveOpen ? blockTasks : []), ...drawnTasks.filter(t => t.id && (liveOf(t) ?? doneSessionOf(t)))]
-    numberZones = new Set(shownWithSession.slice(0, Math.max(0, ZONE_LIMIT - fixedZones)).map(t => t.id as string))
+  const planZones = () => {
+    if (graphic) {
+      // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
+      const shownWithSession = [...(liveOpen ? blockTasks : []), ...plan.drawnTasks.filter(t => t.id && (liveOf(t) ?? doneSessionOf(t)))]
+      numberZones = new Set(shownWithSession.slice(0, Math.max(0, ZONE_LIMIT - fixedZones)).map(t => t.id as string))
+    }
+    headZones = graphic && fixedZones + numberZones.size + plan.groups.filter(g => !g.bare).length <= ZONE_LIMIT
   }
-  headZones = graphic && fixedZones + numberZones.size + groups.filter(g => !g.bare).length <= ZONE_LIMIT
+  planZones()
 
   // La ligne « En session » de Maestro (#381, choix 1 de la maquette, après #367 ; « En session » depuis #464) : encadrée, la roue, « En session » et son
   // chevron, qui la déplient ; puis « N ici » et l'icône du centre de contrôle, qui l'ouvre. « N ici » compte les sessions
@@ -5930,7 +5982,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
       </Box>
   )
-  return page(
+  // L'assemblage, sous le plan et les zones du moment ; tout ce qui le précède est bâti une fois.
+  const zonesTaken = [...drawnZones]
+  const list = () => (
     <Box flexDirection="column" gap={SPACE.root} {...bodyPad}>
       {head}
 
@@ -6021,16 +6075,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 qu'une mère est dessinée, Done compris, il les déplie ou les replie toutes, à côté de l'action
                 de la liste. Les mères Done se tiennent dans `openGroups`, filtre ou non. */}
             <Box flexDirection="row" gap={SPACE.row} flexShrink={0}>
-              {subtasks && (
+              {plan.subtasks && (
                 <Button
                   key="subtasks-fold"
                   plain
                   dimColor
-                  label={subtasks.label}
-                  onPress={() => void setView($, v => foldAllView(v, filtered && !showDone, motherKeys, subtasks.open))}
+                  label={plan.subtasks.label}
+                  onPress={() => void setView($, v => foldAllView(v, filtered && !showDone, plan.motherKeys, plan.subtasks.open))}
                 />
               )}
-              <Button key="list-action" plain dimColor label={action.label} onPress={action.run} />
+              <Button key="list-action" plain dimColor label={plan.action.label} onPress={plan.action.run} />
             </Box>
           </Box>
         )}
@@ -6050,7 +6104,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )}
 
       {verifyView()}
-      <Box flexDirection="column">{groups.map(g => (g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look) : section(idOf(g), g.name, g.tasks, rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus)))}</Box>
+      <Box flexDirection="column">{plan.groups.map(g => (g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus)))}</Box>
 
       {/* La fin de la fenêtre des faites (#497, maquette A) : ce qui reste, et 14 jours de plus ; un dessin
           allégé par le plafond le dit dessous, au lieu de la carte d'erreur. */}
@@ -6107,6 +6161,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           </Box>
         )}
       </Box>
-    </Box>,
+    </Box>
   )
+  const finish = (): RenderElement => {
+    const drawn = page(list())
+    if (typeof drawn === 'object' && drawn !== null && (!showDone || searching)) lighterDraws.set(drawn, lighter)
+    return drawn
+  }
+  const lighter = (): RenderElement => {
+    lineCap = paneLineCap
+    drawnZones.clear()
+    for (const id of zonesTaken) drawnZones.add(id)
+    plan = planRows()
+    planZones()
+    return finish()
+  }
+  return finish()
 }

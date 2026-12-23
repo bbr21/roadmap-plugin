@@ -778,18 +778,17 @@ export function axisTree(blocks: readonly TreeBlock[], order: readonly string[],
     const all = open.length > 0 ? open : [root]
     return [0, unitDay(u)?.day ?? '9999', Math.min(...all.map(t => liveTier(t, isLive))), idNum(root)]
   }
-  const before = (a: TreeUnit, b: TreeUnit) => {
-    const [ca, da, ta, na] = keyOf(a)
-    const [cb, db, tb, nb] = keyOf(b)
-    return ca - cb || da.localeCompare(db) || ta - tb || nb - na
-  }
-  const axes = [...new Set(units.map(u => rootTask(u).axis))]
+  // Calculée une fois par arbre, avant le tri (RM-847), comme dans `unitSections`.
+  const placed = units.map(unit => ({ unit, axis: rootTask(unit).axis, key: keyOf(unit) }))
+  type Placed = (typeof placed)[number]
+  const before = ({ key: [ca, da, ta, na] }: Placed, { key: [cb, db, tb, nb] }: Placed) => ca - cb || da.localeCompare(db) || ta - tb || nb - na
+  const axes = [...new Set(placed.map(p => p.axis))]
   const ranked = [...order.filter(a => axes.includes(a)), ...axes.filter(a => !order.includes(a)).sort((a, b) => a.localeCompare(b, 'fr'))]
   return ranked.map(axis => {
-    const items = units
-      .filter(u => rootTask(u).axis === axis)
+    const items = placed
+      .filter(p => p.axis === axis)
       .sort(before)
-      .flatMap(u => u.items)
+      .flatMap(p => p.unit.items)
     return { axis, count: items.reduce((n, i) => n + itemCount(i), 0), items }
   })
 }
