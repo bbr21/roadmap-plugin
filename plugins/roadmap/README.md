@@ -57,9 +57,13 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
 - un jeton par filtre choisi (les jours, l'axe, une personne, un filtre rare, les livrées), avec sa croix pour
   l'enlever ; ils se cumulent, et le compte de la liste est au bout ;
 - une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe ;
-- à côté, deux icônes (RM-847) : l'horloge montre les plus récentes, la dernière task créée en tête, et c'est la vue de
+- à côté, trois icônes (RM-847) : la maison ouvre l'accueil ; l'horloge montre les plus récentes, la dernière task créée en tête, et c'est la vue de
   l'ouverture, dans tout projet ; les quatre carrés rangent par axe. Leur nom vient au survol, et un clic repart de zéro :
   ni filtre, ni recherche, ni livrées ;
+- l'accueil (RM-847) : « Aujourd'hui », cinq lignes au plus, puis une carte par thème, six d'abord : son nom, ce qui
+  presse (« À toi », « On attend », « Claude avance »), une phrase et son compte ; une carte cliquée montre ses tasks par
+  date ; « Sans thème » compte le reste. Dans un projet sans code, ce sont des « sujets », sans numéro ni compte, et ceux
+  où rien ne presse se rangent sous « Sujets calmes » ;
 - une seule liste, « Ranger… », pour tout le reste : les autres rangements, les filtres rares (« Seulement ce qui
   t'attend », « Seulement ce qu'on attend d'un autre », « Seulement à moi », en cours, retours, et chaque personne nommée,
   avec leur nombre, absents à 0), puis déplier ou replier les sections et les sous-tasks ;
@@ -925,6 +929,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.385.0 (2026-12-23)** : roadmap-panel : l'accueil, ta journée puis une carte par thème (RM-847, lot F)
 - **0.384.0 (2026-12-23)** : roadmap-panel : le panneau s'ouvre sur les plus récentes, deux icônes et une seule liste « Ranger… » (RM-847, lot E)
 - **0.383.0 (2026-12-23)** : roadmap-panel : la frise du temps et ses jetons de filtre remplacent Ma journée et les étiquettes (RM-847, lot D) ; le garde des gestes irréparables arrête sans carte (RM-824)
 - **0.382.0 (2026-12-23)** : roadmap-panel : la carte d'impact liste les contrôles du projet à lancer avant « prête » (RM-623)

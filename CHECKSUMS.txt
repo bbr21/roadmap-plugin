@@ -1,8 +1,9 @@
-# roadmap 0.384.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.384.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-6ccb96c478236cf579a52551869c4986839546756545e6e757ffbd51f3bdda90  .claude-plugin/plugin.json
-3f6bb634342a0425fe7d92a53841655c337c892ff29a16ebadab6f6a50570392  README.md
-e721ad99f415727162b5af5381d7ee5f344d32671a9089eb1408abb76e4612df  SECURITE.md
+# roadmap 0.385.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.385.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+d33fad564eb9b323a88b80d765a11cd9580808a6dedcc230bef8a251ffcd8ca3  .claude-plugin/plugin.json
+88e4f28ca709f9bb029580a7f33f3e7411ff142fb5355bef3a0ec3e7d4c3cba4  README.md
+0bb4a19be8e524c916cb03982537656ec4302ef405a5b63b8f52191d05592b9e  SECURITE.md
+2b43f27d78ad7f7fe3501c30f68258db8e1594940a8e8bc0e64782babec65bb6  hooks/accueil.ts
 5aa97d24730152a528dd34e662f1970a1b5310246cd0085663da8112792378ae  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
@@ -20,10 +21,10 @@ f134f11dc79920b885ffab9c083babbe67afe14c3225055e0fc6a197ddb654d7  hooks/frise-hi
 b5a463d6df9d11d80e91ce0bd05066de265a677ced53212b6e6f80f69e9f4411  hooks/frise.ts
 8d1acd9f698b547bd6e01b57311f4f4bc9478cff926c3976492e0f0af0f7d515  hooks/gardien.ts
 d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.json
-a21184541ccdb2482e137489a37dd49f60101049586691b898d95f6799eb9088  hooks/icons.ts
-e4a67bfd7b74767707c43e7a50a2b16cb8a6b62f97b90c79cd23ecc1bd99852c  hooks/lecture.ts
-dfbf0ae6bbbe3c39010535825443292b2c149e0612f74c542b881f7d083e315e  hooks/panneau.tsx
-72897470c88621e44e3f22eafd06f078ae15e10a0800353d12da3649b20a3262  hooks/parse.ts
+78776c4cb924f6202a92bc37fea5a3fb8cc4441b842ec49a028a1d21f75cb462  hooks/icons.ts
+08ffe7ad7c216fbd1f89f086eebacd50aa7fd1599a24e7b9ffe17ad990d06be0  hooks/lecture.ts
+582b947f29817fb1ea3ebb56dd563d5186f512701cb46e2801459f15e353f57e  hooks/panneau.tsx
+132b107e1b388c870b4d50cf7493211a7593fd3b437068da822fa52cfa94248d  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 b57e3ee864ff83476157cb2b4d3273db594412f72a5ffe9a4a0b75456e4e53ef  hooks/prise-cloud.ts
 b42d0921624d20a36bdf781fb073a082bd0fbabecf51bf09e48826ac6abf1a8c  hooks/prise-pr.ts
@@ -32,7 +33,7 @@ d0baab32cd6d6174cbe7e9aa151f4f25e9e38435ec8e1c6eb3b952d766a4184d  hooks/reglages
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 ad1ffb222d96928297d456bb6db4955d26596c00620616f906e575825325c72d  hooks/reveil-cloud.ts
 e6d4505bf3a00641560782b6284b37e26777606f5168c24fccfdb68673ead3fa  hooks/reveil-mission.ts
-18daf66e6b415511b3fba49883b724154fb83e6f671a26a15a6f19cd7d00536e  hooks/socle.tsx
+62194e76326089f50840c148f2c449c8b11cb2e69bd5a2b72403be98f43d1ee2  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 ef470fb09cd2f95fe68b6170337ccd481a358c2953ce21c4cb300509e21df959  hooks/titre.ts
 e869970f6ebc1afc756ddb0590a1b76ea8737a971d093929257076588ed85c7d  hooks/tokens.ts
@@ -115,9 +116,9 @@ d410a578d706f7b75505d103824a978cace143dd053349742371f39b5713f6d6  skills/onboard
 8155241b751815c67b7d51a26e50932d1813ffcac0ccb3e65efa709607bdff04  skills/onboarding/scripts/onboarding.py
 177dd66917acd9c11e0b9f283ed1624e7b517272dd27f6ae7011e693107526a8  skills/onboarding/scripts/session_app.py
 b09560692f755d4a00201e4ec63e80aa31fc00878c58728c714b41b7585e9ac3  skills/reglages-session/SKILL.md
-e3f2bb563c2432fbb12f384f899c63bdbf1ca25064870d33ce5aa7b40d77094f  skills/roadmap-panel/SKILL.md
+3fab0155b95dbfa1d30b0dbed74e5476f4ae8f3f9f78fcf4db4df41749a0c38a  skills/roadmap-panel/SKILL.md
 6977f0db99d65a345b251f4a3ba1cd19bc2fa21dd3d7a3c87eda03725d87ed15  skills/tasks/SKILL.md
 3c22605d44cde96225a13fc6f48196d683bdce23bff09522a9c49f74f49d17c5  skills/tasks/scripts/banc_tasks.py
 2d8f4fbbfdb1057010f8f78a5afaacf9608d8434740881bafae4b52ddf31d3c6  skills/tasks/scripts/cout.py
 6b362aa52b86eada442331c73101004beeaa3e1ad3043aa40c1f873a7029f64f  skills/tasks/scripts/tasks.py
-4b52d6d044c504ab71f22489465d29408250a94ebe32fd0ba7fd0d3d5f82eb6f  types/index.d.ts
+e06d7e91c7694ad0e3a78c38e0a8f24663f1596bf7b2f537c62ff0b8c540fdf8  types/index.d.ts

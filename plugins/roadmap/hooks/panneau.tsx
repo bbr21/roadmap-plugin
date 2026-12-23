@@ -92,6 +92,8 @@ import {
   textColumnPx,
 } from './icons'
 import type { PillMark } from './icons'
+import { HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, themesIn } from './accueil'
+import type { HomeCard } from './accueil'
 import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
@@ -306,6 +308,9 @@ import {
   verifiedLabel,
   RANGER,
   VIEW_ICONS,
+  HOME_VIEW,
+  natureOf,
+  withoutNumbers,
   inWhen,
   onlyLabel,
   rareFilters,
@@ -446,6 +451,7 @@ import {
   perfLoaded,
   pressAxis,
   pressDone,
+  pressTheme,
   pressView,
   pressWhen,
   pressHandlers,
@@ -625,7 +631,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     editing: editingKey = '', editOpen = '', editSaved = '', editNote = '', editField = '', foldedCards = [], openedCards = [], gaugePick = '', briefOpen = '',
   } = view
   // Le plafond de lignes (#414) repart quand les filtres changent : une vue plus légère reprend ses lignes.
-  const capView = [view.axis, view.attend, (view.when ?? []).join('-'), view.who ?? 'all', view.showDone, view.groupBy, search.trim() !== '', view.selected ?? '', view.doneDays ?? DONE_DAYS_STEP].join('|')
+  const capView = [view.axis, view.attend, (view.when ?? []).join('-'), view.theme, view.who ?? 'all', view.showDone, view.groupBy, search.trim() !== '', view.selected ?? '', view.doneDays ?? DONE_DAYS_STEP].join('|')
   if (capView !== paneCapView) {
     setPaneCapView(capView)
     setPaneLineCap(LINE_CAP)
@@ -953,8 +959,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     )
   }
-  const icon = (source: string, alt: string, size: number, glyph: string, color: string) =>
-    Svg ? <Svg source={source} alt={alt} width={size} height={size} /> : <Text color={color}>{glyph}</Text>
+  const icon = (source: string, alt: string, size: number, glyph: string, color: string, height = size) =>
+    Svg ? <Svg source={source} alt={alt} width={size} height={height} /> : <Text color={color}>{glyph}</Text>
   // La même, au milieu d'une case de 24 px de haut : la hauteur de la ligne, sans cale à côté.
   const tallIcon = (source: string, alt: string, size: number, glyph: string, color: string) =>
     Svg ? <Svg source={rowMark(source, size, 24)} alt={alt} width={size} height={24} /> : <Text color={color}>{glyph}</Text>
@@ -3852,8 +3858,23 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const people = named.some(p => !me.includes(p)) ? named : []
   // Une personne qui n'est plus dans la vue (un autre axe choisi) : tout le monde.
   const who = people.includes(whoRaw) ? whoRaw : 'all'
-  // Les compteurs et les états comptent la vue : l'axe et la personne choisis.
-  const inAxis = openTasks.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me))
+  // Le thème choisi sur sa carte de l'accueil (RM-847) : un filtre de plus. Clos entre-temps, il ne filtre plus rien.
+  // Les tasks ne se rangent par thème que pour lui, ou pour l'accueil (`homeOf`).
+  const withCode = natureOf(source) !== 'projet'
+  const looseName = withCode ? 'Sans thème' : 'Sans sujet'
+  const themeName = (t: Task) => (withCode ? short(t).titre : withoutNumbers(short(t).titre, t.prefix))
+  const byTheme = view.theme !== undefined && !showDone ? themesIn(openTasks, doneTasks) : undefined
+  const themeHead = byTheme?.themes.find(x => x.theme.id === view.theme)
+  const theme = themeHead
+    ? { id: view.theme as string, name: themeName(themeHead.theme), hex: axisHex(themeHead.theme.axis), open: new Set(themeHead.open) }
+    : byTheme && view.theme === LOOSE_THEME
+      ? { id: LOOSE_THEME, name: looseName, open: new Set(byTheme.loose) }
+      : undefined
+  const themeIds = new Set([...(theme?.open ?? [])].map(t => t.id))
+  // Une task qu'on vient de cocher y reste le temps de son mouvement : elle suit sa mère.
+  const inTheme = (t: Task) => theme === undefined || theme.open.has(t) || (t.done && (t.parent === undefined ? theme.id === LOOSE_THEME : t.parent === theme.id || themeIds.has(t.parent)))
+  // Les compteurs et les états comptent la vue : l'axe, le thème et la personne choisis.
+  const inAxis = openTasks.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inTheme(t))
   const maestroBrand = ownBrand?.brand.kind === 'maestro' ? ownBrand.brand : undefined
   // Le bloc « En cours » de Maestro (#160) : ses sessions qui tournent ou t'attendent, puis les tâches
   // qu'une autre session travaille (#187), en lignes ; la liste de la roadmap dessous ne les redit pas.
@@ -3906,10 +3927,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const inRare = rareTest(attend, me, t => isLive(t) || blocked(t))
   // Ce que compte la frise : l'axe, la personne et le filtre rare choisis, jamais ses propres jours.
   const pool = inAxis.filter(inRare)
-  const narrowed = axis !== 'all' || attend !== 'all' || who !== 'all' || when !== undefined
+  const filters = axis !== 'all' || attend !== 'all' || who !== 'all' || when !== undefined
+  const narrowed = filters || theme !== undefined
+  // À l'accueil (RM-847) : lui-même, ou les tasks d'une de ses cartes. Un autre filtre ou une recherche montre la liste.
+  const atHome = groupBy === 'home' && !showDone && !searching && !filters
+  const onHome = atHome && theme === undefined
   // Sans filtre, une tâche du bloc « En session » ne se redit pas dans la liste ; sous un filtre, elle y est, pour que
   // la liste montre autant de tasks que son jeton en annonce.
-  const shown = [...pool, ...lingering.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inRare(t))]
+  const shown = [...pool, ...lingering.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inTheme(t) && inRare(t))]
     .filter(t => inWhen(t, when, today))
     .filter(t => narrowed || !inBlock(t))
   const filtered = narrowed || showDone || searching
@@ -3939,8 +3964,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const foundCount = foundOpen.length + foundDone.length
   const foundShown = foundOpen.slice(0, SEARCH_MAX)
   const foundDoneShown = foundDone.slice(0, Math.max(0, SEARCH_MAX - foundShown.length))
+  // Une suite de tasks seules, sans mère : un bloc de l'arbre à une seule marche.
+  const aloneBlock = (key: string, tasks: Task[]): TreeBlock => ({ key, label: '', ghost: false, tasks, rank: new Map(), done: 0, total: 0, doneTasks: [], closed: false })
   const tree = searching
     ? searchTree([...foundShown, ...foundDoneShown], allTasks, t => short(t).titre, prereqsFor)
+    : onHome
+    ? // L'accueil dessine ses cartes, pas la liste : rien à ranger.
+      []
+    : theme && !showDone
+    ? // Les tasks d'un thème (RM-847, maquette finale) : à plat, sa mère est déjà le nom de la section.
+      treeShown.length > 0 ? [aloneBlock('theme', atHome ? [...treeShown].sort(near) : sortTasks(treeShown, sortOrder))] : []
     : !showDone
     ? // Une mère close du jour (#163) passe le filtre de la vue, elle ou une de ses filles (#339).
       byTree(sortTasks(treeShown, sortOrder), allTasks, t => short(t).titre, prereqsFor, today, true, viewKeeps({ axis, attend, who, when }, me, today, t => isLive(t) || blocked(t)))
@@ -4527,7 +4560,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Dans l'arbre, la mère et la tâche seule (#282) : la marque n'est que le carré (16 px) ; la flèche a son
     // dessin, centré dans la place qui va de la marque au #, dans un groupe sans écart (`grouped`).
     const grouped = tree !== undefined && !child && !chain && Svg !== undefined
-    const markWidth = child ? TREE_CHILD_PX : grouped ? MARK_SQUARE_PX : inLiveBlock ? MARK_SQUARE_PX : tree ? TREE_MARK_PX : 32 // #561 : au bloc, la case de la bande
+    const markWidth = child ? TREE_CHILD_PX : grouped || inLiveBlock || onHome ? MARK_SQUARE_PX : tree ? TREE_MARK_PX : 32 // #561 : au bloc, la case de la bande
     const drawn = head
       ? grouped
         ? asked || chosen
@@ -4693,7 +4726,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
     // #583 : le numéro d'une ligne cloud du bloc ouvre sa conversation quand son lien est connu.
     const cloudLink = rowSession === undefined && block?.cloud ? cloudSessionLinkOf(block) : undefined
-    const number = t.id ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
+    // Sans code, l'accueil parle de sujets : le numéro reste dans la liste et sur la fiche (RM-847, maquette finale).
+    const number = t.id && (withCode || !onHome) ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
     return (
       <Box
         key={`hit:${t.key}`}
@@ -5102,7 +5136,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (bare)
       return (
         <Box key={`section:${id}`} flexDirection="column">
-          {tasks.slice(from, from + shownRows).map(t => row(t, undefined, { kind: 'alone' }))}
+          {/* À l'accueil, une ligne simple : ni place de flèche, ni arbre à dire. */}
+          {tasks.slice(from, from + shownRows).map(t => row(t, undefined, onHome ? undefined : { kind: 'alone' }))}
         </Box>
       )
     // Un bloc de l'arbre (#163 ; #168, maquettes de Bertrand) : la mère en tête, une seule fois, au
@@ -5238,12 +5273,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // bande par section ; par numéro (#192), une seule bande, « Récentes ». Dedans, les arbres entiers : les mères en blocs, chaque suite de tâches seules
   // en groupe sans en-tête (`bare`). Par jour, une mère porte la tâche du jour de son arbre (`focus`).
   type BandLookOf = ReturnType<typeof bandLook>
-  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; look?: BandLookOf }; under?: string; bare?: boolean; link?: { band: string; back: boolean; label: string } }
+  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf }; under?: string; bare?: boolean; note?: string; link?: { band: string; back: boolean; label: string } }
   const bandValue = (t: Task) => (rangerPar ? t.extra?.[rangerPar]?.[0] : undefined)
-  const aloneBlock = (key: string, tasks: Task[]): TreeBlock => ({ key, label: '', ghost: false, tasks, rank: new Map(), done: 0, total: 0, doneTasks: [], closed: false })
   const lateLead = () => icon(discIcon(palette.late), 'en retard', 16, '●', 'error')
   // Une section de l'arbre en groupes : sa bande, puis ses mères et ses suites de tâches seules.
-  const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; look?: BandLookOf } = {}): ListGroup[] => {
+  const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf } = {}): ListGroup[] => {
     const out: ListGroup[] = [{ key: id, name, tasks: [], band: { count, ...band } }]
     let run: Task[] = []
     const flush = () => {
@@ -5368,11 +5402,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (keys.every(k => pickedSet.has(k))) return undefined
     return () => void setView($, v => ({ picked: [...new Set([...(v.picked ?? []), ...keys])], confirmDone: [], batchNote: '' }))
   }
-  const bandRow = (id: string, name: string, count: number, lead?: RenderElement, axisOf?: string, look?: BandLookOf) =>
+  const bandRow = (id: string, name: string, count: number, lead?: RenderElement, axisOf?: string, look?: BandLookOf, hex?: string) =>
     Svg && axisOf !== undefined && view.axisEdit === axisEditKey('head', axisOf)
       ? <Box key={`band:${id}`} flexDirection="column" paddingTop="md">{axisEditor(axisOf)}</Box>
       : Svg && axisOf !== undefined
       ? headRow(id, name, count, axisHeadIcon(axisHex(axisOf)), palette.text, axisHex(axisOf), axisOf)
+      : Svg && hex !== undefined
+      ? // Un thème (RM-847) porte le carré de son axe, sans le crayon : son nom est celui d'une task.
+        headRow(id, name, count, axisHeadIcon(hex), palette.text, hex)
       : Svg && look
       ? // Une seule tête hors sujet (#353, maquette A choisie par Bertrand) : le nom et le trait en blanc, le ton dans l'icône seule.
         headRow(id, name, count, bandGlyphIcon(look.glyph, toneColors(look.tone).ink), palette.text, palette.text)
@@ -5387,6 +5424,29 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     </Box>
   )
 
+  // Qui t'attend : la même main que sur sa ligne, au cloud comme sur le Mac.
+  const waitsForYou = (t: Task) => {
+    const block = blockOf.get(t.id as string)
+    return block?.cloud ? cloudRowFiche(rowOf(block)).band.mark === 'person' : blockState(t, block) === 'wait'
+  }
+  // L'accueil (RM-847, lot F, maquette finale) : ta journée en lignes, puis ses cartes, dessinées sous la dernière tête.
+  const home = onHome
+    ? homeOf({
+        open: openTasks,
+        closed: doneTasks,
+        today,
+        me,
+        code: withCode,
+        nameOf: themeName,
+        sessionOf: t => (!isLive(t) && !blockKeys.has(taskKey(t)) ? undefined : waitsForYou(t) ? 'wait' : 'run'),
+      })
+    : undefined
+  const homeGroups = (h: NonNullable<typeof home>): ListGroup[] => [
+    ...sectionGroups(HOME_DAY, "Aujourd'hui", h.day.length, h.day.map(task => ({ kind: 'alone' as const, task })), { look: { tone: 'neutral', glyph: 'sun' } }),
+    ...(h.day.length === 0 ? [{ key: `${HOME_DAY}:vide`, name: '', tasks: [], under: HOME_DAY, bare: true, note: "Rien pour aujourd'hui." }] : []),
+    ...(h.cards.length + h.calm.length > 0 ? sectionGroups(HOME_THEMES, withCode ? 'Thèmes' : 'Sujets', h.cards.length, [], { look: { tone: 'neutral', glyph: 'list' } }) : []),
+  ]
+
   // Les groupes de la liste : « En retard » d'abord, puis les sujets ; les faites par jour.
   // `key` suit l'état d'une section quand son libellé bouge (l'avancement d'un arbre) ; sans lui, son nom.
   // Une recherche (#318) : rangée comme la liste, sous ses sujets.
@@ -5395,6 +5455,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     : showDone
     ? // Par jour, la tête des ouvertes (#353) ; par sujet, l'en-tête à chevron.
       doneSections.flatMap(sec => sectionGroups(sec.key, sec.label, sec.count, sec.items, sec.key.startsWith('fait-jour:') ? { look: bandLook(sec.key, today, me) } : {}))
+    : home
+    ? homeGroups(home)
+    : theme && atHome
+    ? tree.flatMap(b => sectionGroups(`theme:${theme.id}`, theme.name, b.tasks.length, b.tasks.map(task => ({ kind: 'alone' as const, task })), theme.hex === undefined ? { look: { tone: 'neutral', glyph: 'list' } } : { hex: theme.hex }))
     : recurringToday.length > 0
     ? // Aujourd'hui (#268) : rangé comme Cette semaine, puis ses récurrentes qui tombent, à part (choix de BBR).
       [
@@ -5444,7 +5508,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Une section de l'arbre se coupe en un seul endroit, son bas (RM-847, maquette finale) : chaque mère ne coupe plus la
     // liste du sien. Sa fenêtre se compte en rangs, une task seule ou une mère ; livrées, le budget du dessin suffit.
     const bands = allGroups.filter(g => g.band).length
-    const base = searching ? BAND_LINES_FOUND : showDone ? LINE_CAP : bands > 1 ? BAND_LINES_MANY : BAND_LINES
+    const base = searching ? BAND_LINES_FOUND : showDone ? LINE_CAP : onHome ? HOME_DAY_LINES : bands > 1 ? BAND_LINES_MANY : BAND_LINES
     const fromOf = new Map<string, number>()
     const cut = new Set<string>()
     const linkOf = new Map<string, { before?: ListGroup; after?: ListGroup }>()
@@ -5456,6 +5520,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const drawn = new Set(units.slice(from, to).map(u => u.g))
       const spent = lines
       for (const g of members) {
+        if (g.note !== undefined) continue
         if (!drawn.has(g)) {
           cut.add(idOf(g))
           continue
@@ -5682,22 +5747,25 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const rangeTo = (g: Grouping) => () => void setView($, () => ({ groupBy: g }))
   const ranger = () => {
     const iconed = graphic && !showDone
-    const inMenu = groupings(rangeable, showDone).filter(g => !iconed || !VIEW_ICONS.includes(g))
+    const inMenu = groupings(rangeable, showDone).filter(g => !iconed || !(VIEW_ICONS as readonly string[]).includes(g))
     const again = (run: () => void) => () => {
       retirePressedFocus(focusHeld, 'group-by')
       run()
     }
     const menu: { value: string; run: () => void }[] = [
-      ...(iconed ? [{ value: RANGER, run: rangeTo('number') }] : []),
+      ...(iconed ? [{ value: RANGER, run: rangeTo('number') }] : !showDone ? [{ value: HOME_VIEW, run: () => void pressView($, 'home') }] : []),
       ...inMenu.map(g => ({ value: groupingLabel(g, showDone, rangerPar), run: rangeTo(g) })),
       ...onlyList.map(f => ({ value: onlyLabel(f.name, f.n, f.person), run: again(f.run) })),
       ...plan.folds.map(f => ({ value: f.label, run: again(f.run) })),
     ]
-    // Sur mobile, sans menu, le bouton montre le rangement en cours et passe au suivant.
+    // Sur mobile, sans menu, l'accueil a le sien ; l'autre montre le rangement en cours et passe au suivant.
     return Select ? (
-      <Select key="group-by" options={menu.map(m => ({ value: m.value }))} value={inMenu.includes(by) ? groupingLabel(by, showDone, rangerPar) : RANGER} onSelect={(v: string) => menu.find(m => m.value === v)?.run()} />
+      <Select key="group-by" options={menu.map(m => ({ value: m.value }))} value={atHome && !iconed ? HOME_VIEW : !atHome && inMenu.includes(by) ? groupingLabel(by, showDone, rangerPar) : RANGER} onSelect={(v: string) => menu.find(m => m.value === v)?.run()} />
     ) : (
-      <Button key="group-by" plain label={groupingLabel(by, showDone, rangerPar)} onPress={rangeTo(nextGrouping(by, rangeable, showDone))} />
+      <Box flexDirection="row" gap={SPACE.row}>
+        {!showDone && <Button key="view:home" plain dimColor={!atHome} label={HOME_VIEW} onPress={() => void pressView($, 'home')} />}
+        <Button key="group-by" plain label={groupingLabel(by, showDone, rangerPar)} onPress={rangeTo(atHome ? by : nextGrouping(by, rangeable, showDone))} />
+      </Box>
     )
   }
 
@@ -5713,6 +5781,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : [
           ...(when ? [{ key: 'when', text: whenLabel(when, today), off: () => void pressWhen($, when) }] : []),
           ...(axis !== 'all' ? [{ key: 'axis', text: axisShown(axis), hex: axisHex(axis), off: setAxis(axis) }] : []),
+          ...(theme ? [{ key: 'theme', text: clip(theme.name, 24), ...(theme.hex === undefined ? {} : { hex: theme.hex }), off: () => pressTheme($, theme.id) }] : []),
           ...(attend !== 'all' ? [{ key: 'only', text: rareFilters().find(f => f.key === attend)?.name ?? `Attend ${attend}`, off: setOnly(attend) }] : []),
           ...(who !== 'all' ? [{ key: 'who', text: who, off: setWho(who) }] : []),
         ]
@@ -5731,16 +5800,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     )
   })
-  // Les icônes des vues (RM-847, maquette finale) : la plus récente et les axes, à côté de la recherche ; celle de la vue
-  // montrée est allumée, aucune sous « Livrées ». Le nom vient au survol, posé au-dessus de l'icône (un absolu se peint sous
-  // ce qui le suit). Sans dessin (terminal, mobile), les deux vues restent dans la liste « Ranger… ».
+  // Les icônes des vues (RM-847, maquette finale) : l'accueil, la plus récente et les axes, à côté de la recherche ; celle de la vue
+  // montrée est allumée, aucune sous « Livrées » ; la maison l'est aussi dans un de ses thèmes. Le nom vient au survol, posé au-dessus de l'icône (un absolu se peint sous
+  // ce qui le suit). Sans dessin (terminal, mobile), les vues restent dans la liste « Ranger… ».
   const viewIcons = graphic && Svg
     ? VIEW_ICONS.map(g => {
-        const name = groupingLabel(g, false, rangerPar)
-        const on = !showDone && by === g
+        const name = g === 'home' ? HOME_VIEW : groupingLabel(g, false, rangerPar)
+        const on = !showDone && (g === 'home' ? atHome : !atHome && by === g)
         return (
           <Box key={`hit:view:${g}`} {...rounded} flexShrink={0} paddingX={0} paddingY={0} hover={{ backgroundColor: palette.hover }}>
-            <Svg source={viewIcon(palette, g as 'number' | 'subject', on)} alt={on ? `${name} : montré` : name} width={SIZE.token} height={SIZE.token} />
+            <Svg source={viewIcon(palette, g, on)} alt={on ? `${name} : montré` : name} width={SIZE.token} height={SIZE.token} />
             {hit(`view:${g}`, () => void pressView($, g))}
             <Box position="absolute" top={-1.2} left={0} width={pxCells(textColumnPx([name])) + 2} paddingX={SPACE.indent} paddingY={0} backgroundColor={palette.pri} display="none" hover={{ display: 'flex' }}>
               <Text size="caption" wrap="truncate-end" color={palette.priText}>{name}</Text>
@@ -5854,15 +5923,87 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const headOpen = view.headOpen ?? false
   const shownAxes = headOpen ? axes : []
   const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + tokens.length + viewIcons.length + 2 * sessionRows.size
+  // Les cartes de l'accueil (RM-847) : fenêtrées comme une section, six d'abord ; chacune a sa zone, toute sa surface, tant
+  // que l'app en supporte, puis un bouton sans encre sur son nom.
+  const homeWindow = () =>
+    bandWindow((home?.cards ?? []).map(() => 1), { turns: moreGroups.filter(m => m === HOME_THEMES).length, base: HOME_CARDS, cap: lineCap, room: lineCap })
+  let homeZones = 0
   const planZones = () => {
+    homeZones = 0
+    if (graphic && home && bandOpen(HOME_THEMES)) {
+      const { from, to } = homeWindow()
+      homeZones = Math.min(to - from, Math.max(0, ZONE_LIMIT - fixedZones - 2 * plan.groups.length - HOME_LINES))
+    }
+    const taken = fixedZones + homeZones + (home ? HOME_LINES : 0)
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
       const shownWithSession = [...(liveOpen ? blockTasks : []), ...plan.drawnTasks.filter(t => t.id && (liveOf(t) ?? doneSessionOf(t)))]
-      numberZones = new Set(shownWithSession.slice(0, Math.max(0, ZONE_LIMIT - fixedZones)).map(t => t.id as string))
+      numberZones = new Set(shownWithSession.slice(0, Math.max(0, ZONE_LIMIT - taken)).map(t => t.id as string))
     }
-    headZones = graphic && fixedZones + numberZones.size + plan.groups.filter(g => !g.bare).length <= ZONE_LIMIT
+    headZones = graphic && taken + numberZones.size + plan.groups.filter(g => !g.bare).length <= ZONE_LIMIT
   }
   planZones()
+
+  /** Une ligne de l'accueil qui mène ailleurs ou se déplie : son chevron, son nom, son compte. */
+  const homeLine = (key: string, name: string, count: number, open: boolean, press: () => void) => (
+    <Box key={`hit:${key}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
+      {Svg ? <Svg source={rowMark(chevronIcon(palette.text2, open), 14, 24)} alt={open ? 'replier' : 'ouvrir'} width={SIZE.icon.sm} height={24} /> : <Text color={palette.text2}>{open ? '⌄' : '›'}</Text>}
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>{graphic ? <Text color={palette.text2} wrap="truncate-end">{name}</Text> : <Button key={key} plain dimColor label={name} onPress={press} />}</Box>
+      {countPill(count, false, palette.text2)}
+      {hit(key, press)}
+    </Box>
+  )
+  /** Un nom qu'on clique sans zone : le texte, puis un bouton sans encre dessus ; au terminal, le bouton. */
+  const homeName = (key: string, name: string, press: (() => void) | undefined, strong: boolean) => (
+    <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+      {(graphic || !press) && <Text {...(strong ? { weight: 'semibold' as const } : {})} wrap="truncate-end">{name}</Text>}
+      {press && (graphic ? <Box position="absolute" top={0} left={0}><Button key={key} plain onPress={press}>{titleOverlay(name)}</Button></Box> : <Button key={key} plain label={name} onPress={press} />)}
+    </Box>
+  )
+  const PRESSING = { you: { bg: palette.blockTint, fg: palette.blockOn }, wait: { bg: palette.waitTint, fg: palette.waitOn }, run: { bg: palette.liveTint, fg: palette.liveOn } }
+  const homeCard = (c: HomeCard, at: number) => {
+    const key = `theme:${c.theme.id as string}`
+    const press = () => pressTheme($, c.theme.id as string)
+    return (
+      <Box key={`hit:${key}`} flexDirection="row" gap={SPACE.row} borderStyle="round" borderColor={palette.border} paddingX={SPACE.indent} paddingY={SPACE.tight} hover={{ backgroundColor: palette.hover }}>
+        <Box flexShrink={0}>{icon(rowMark(squareIcon(axisHex(c.theme.axis)), SIZE.icon.md, PX.line), axisShown(c.theme.axis), SIZE.icon.md, '■', axisTheme(c.theme.axis), PX.line)}</Box>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
+            {homeName(key, c.name, at < homeZones ? undefined : press, true)}
+            {c.state && c.pill !== undefined && <Box flexShrink={0}>{drawnPill({ text: c.pill, ...PRESSING[c.state] })}</Box>}
+          </Box>
+          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
+            {/* Une phrase écrite pour le thème se lit en entier ; une phrase calculée tient sur sa ligne. */}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text color={palette.text2} wrap={c.written ? 'wrap' : 'truncate-end'}>{c.text}</Text></Box>
+            {withCode && <Text size="caption" tabular color={palette.text2}>{`${c.done}/${c.total}`}</Text>}
+          </Box>
+        </Box>
+        {at < homeZones && hit(key, press)}
+      </Box>
+    )
+  }
+  const homeCards = () => {
+    if (!home || !bandOpen(HOME_THEMES)) return null
+    const { from, to } = homeWindow()
+    const more = (label: string, back: boolean) => bandLink({ band: HOME_THEMES, back, label })
+    const calmOpen = openGroups.includes(HOME_CALM)
+    return (
+      <Box key="home-cards" flexDirection="column">
+        {from > 0 && more('Revenir au début', true)}
+        <Box flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent}>{home.cards.slice(from, to).map(homeCard)}</Box>
+        {to < home.cards.length && more(moreLabel(home.cards.length - to, false), false)}
+        {strut(PX.space.xs)}
+        {home.calm.length > 0 && homeLine('calm', withCode ? 'Thèmes calmes' : 'Sujets calmes', home.calm.length, calmOpen, toggleGroup(HOME_CALM))}
+        {calmOpen && home.calm.map(c => (
+          <Box key={`hit:theme:${c.theme.id as string}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingLeft={SPACE.nest} hover={{ backgroundColor: palette.hover }}>
+            {Svg ? <Svg source={squareRowIcon(axisHex(c.theme.axis))} alt={axisShown(c.theme.axis)} width={MARK_SQUARE_PX} height={24} /> : <Text color={axisTheme(c.theme.axis)}>■</Text>}
+            {homeName(`theme:${c.theme.id as string}`, c.name, () => pressTheme($, c.theme.id as string), false)}
+          </Box>
+        ))}
+        {home.loose.length > 0 && homeLine(`theme:${LOOSE_THEME}`, looseName, home.loose.length, false, () => pressTheme($, LOOSE_THEME))}
+      </Box>
+    )
+  }
 
   // La ligne « En session » de Maestro (#381, #464 ; RM-847, maquette finale) : encadrée, la seule roue du panneau,
   // « En session », le compte de ses sessions et son chevron ; fermée, combien t'attendent ; à droite, où elles tournent
@@ -5885,11 +6026,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {remoteShown.bypass && <Button key="remote-bypass" label="Passer en bypass" onPress={() => void switchMaestroToBypass($)} />}
     </Box>
   ) : null
-  // Qui t'attend : la même main que sur sa ligne, au cloud comme sur le Mac.
-  const waitsForYou = (t: Task) => {
-    const block = blockOf.get(t.id as string)
-    return block?.cloud ? cloudRowFiche(rowOf(block)).band.mark === 'person' : blockState(t, block) === 'wait'
-  }
   const waitingHere = blockTasks.filter(waitsForYou).length
   const cloudHere = blockTasks.filter(t => blockOf.get(t.id as string)?.cloud !== undefined).length
   const places = placesIcon({ cloud: cloudHere, mac: blockTasks.length - cloudHere, fg: palette.text2 })
@@ -6113,12 +6249,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {titleNote !== '' && <Text color={palette.text2}>{titleNote}</Text>}
       {scanNote !== '' && <Text color={palette.text2}>{scanNote}</Text>}
       {searching && foundCount === 0 && <Text color={palette.text2}>Aucune task ne correspond.</Text>}
-      {!searching && !showDone && shown.length === 0 && (
-        <Text color={palette.text2}>{chosen && attend === 'all' && axis === 'all' && who === 'all' ? (chosen[1] === 0 ? 'Rien en retard.' : chosen[0] === chosen[1] && chosen[0] < WHEN_LAST ? 'Rien ici : un jour libre.' : 'Rien ici.') : 'Aucune task ouverte pour ce filtre.'}</Text>
+      {!searching && !showDone && !onHome && shown.length === 0 && (
+        <Text color={palette.text2}>{theme && atHome ? "Tout est fait, rien n'est attendu." : chosen && attend === 'all' && axis === 'all' && who === 'all' ? (chosen[1] === 0 ? 'Rien en retard.' : chosen[0] === chosen[1] && chosen[0] < WHEN_LAST ? 'Rien ici : un jour libre.' : 'Rien ici.') : 'Aucune task ouverte pour ce filtre.'}</Text>
       )}
 
       {verifyView()}
-      <Box flexDirection="column">{plan.groups.map(g => (g.link ? bandLink(g.link) : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)))))}</Box>
+      <Box flexDirection="column">
+        {plan.groups.map(g => (g.link ? bandLink(g.link) : g.note !== undefined ? <Box key={idOf(g)} paddingX={SPACE.indent}><Text color={palette.text2}>{g.note}</Text></Box> : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look, g.band.hex) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)))))}
+        {homeCards()}
+      </Box>
 
       {/* La fin de la fenêtre des faites (#497, maquette A) : ce qui reste, et 14 jours de plus ; un dessin
           allégé par le plafond le dit dessous, au lieu de la carte d'erreur. */}

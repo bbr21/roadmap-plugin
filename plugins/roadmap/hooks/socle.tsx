@@ -746,7 +746,7 @@ import type {
   AxisStyle,
   HeavyQueue,
   StoreSeen,
-  Grouping,
+  ViewIcon,
 } from './parse'
 
 /**
@@ -12529,22 +12529,27 @@ export async function pressWhen($: EngineInterface, next: When): Promise<void> {
   await setView($, v => ({ when: !searched && sameWhen(whenOf(v), next) ? undefined : next, attend: rareOf(v.attend), showDone: false, closedGroups: [], moreGroups: [] }))
 }
 
+/** Un thème choisi sur sa carte de l'accueil (RM-847) : un filtre de plus, qui se cumule ; le même choix l'enlève. */
+export function pressTheme($: EngineInterface, id: string): void {
+  void setView($, v => ({ theme: v.theme === id ? undefined : id, showDone: false, openGroups: [], closedGroups: [], moreGroups: [] }))
+}
+
 /**
- * Une vue à icône, les plus récentes ou les axes (RM-847, maquette finale) : elle repart de zéro. Ni filtre, ni recherche,
+ * Une vue à icône, l'accueil, les plus récentes ou les axes (RM-847, maquette finale) : elle repart de zéro. Ni filtre, ni recherche,
  * ni livrées, ni pli : d'où qu'on soit, un clic ramène la même liste.
  */
-export async function pressView($: EngineInterface, by: Grouping): Promise<void> {
+export async function pressView($: EngineInterface, by: ViewIcon): Promise<void> {
   if ((await read($, searchAtom)).trim() !== '') {
     retirePressedFocus(focusHeld, 'search')
     await update($, searchAtom, () => '')
   }
-  await setView($, () => ({ groupBy: by, axis: 'all', attend: 'all', when: undefined, who: 'all', showDone: false, openGroups: [], closedGroups: [], moreGroups: [] }))
+  await setView($, () => ({ groupBy: by, axis: 'all', attend: 'all', when: undefined, theme: undefined, who: 'all', showDone: false, openGroups: [], closedGroups: [], moreGroups: [] }))
 }
 
 /** `shown` : la vue Done telle que dessinée, d'office comprise (#202) : le clic en sort. */
 export function pressDone($: EngineInterface, shown: boolean): void {
   // La fenêtre des faites repart à 14 jours (#497).
-  void setView($, () => ({ showDone: !shown, axis: 'all', attend: 'all', when: undefined, closedGroups: [], moreGroups: [], doneDays: DONE_DAYS_STEP, doneKind: 'done' }))
+  void setView($, () => ({ showDone: !shown, axis: 'all', attend: 'all', when: undefined, theme: undefined, closedGroups: [], moreGroups: [], doneDays: DONE_DAYS_STEP, doneKind: 'done' }))
 }
 
 // --- Mesures du rendu (2026-10-23) ------------------------------------------------------------

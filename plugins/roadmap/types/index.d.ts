@@ -74,6 +74,8 @@ export type View = {
   attend: string
   /** Le choix de la frise (RM-847) : de la première à la dernière case de temps, 0 (en retard) à 9 (plus tard) ; absent, tous les jours. */
   when?: readonly [number, number] | undefined
+  /** Le thème choisi sur sa carte de l'accueil (RM-847), par son numéro, `0` pour les tasks sans thème ; absent, tous. */
+  theme?: string | undefined
   /** Filtre « Qui » du mode Projet (#99) : `all`, ou une personne ; absent dans une vue d'avant, vaut `all`. */
   who?: string
   /** « Plus de filtres » déplié, là où l'app n'a pas de liste (mobile, #115) ; absent, replié. */

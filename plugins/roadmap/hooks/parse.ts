@@ -189,10 +189,13 @@ export function rareOf(attend: string, maestro = false): string {
 }
 
 /**
- * Les deux vues qui ont leur icône à côté de la recherche (RM-847, maquette finale : « Acceuil, par creation devrait avoir
- * leur icone ») ; la maison vient avec l'accueil. Les autres rangements sont dans la liste « Ranger… ».
+ * Les trois vues qui ont leur icône à côté de la recherche (RM-847, maquette finale : « Acceuil, par creation devrait avoir
+ * leur icone ») : l'accueil (`homeOf`), les plus récentes et les axes. Les autres rangements sont dans la liste « Ranger… ».
  */
-export const VIEW_ICONS: readonly Grouping[] = ['number', 'subject']
+export type ViewIcon = 'home' | 'number' | 'subject'
+export const VIEW_ICONS: readonly ViewIcon[] = ['home', 'number', 'subject']
+/** L'accueil n'est pas un rangement de la liste : sa vue s'écrit dans `groupBy`, que `groupingOf` lit « plus récentes ». */
+export const HOME_VIEW = 'Accueil'
 /** Le premier choix de la liste, montré tant qu'une icône est allumée ; le reprendre ramène aux plus récentes. */
 export const RANGER = 'Ranger…'
 
@@ -216,7 +219,7 @@ export function doneViewOn(chosen: boolean | undefined, open: number, done: numb
  * replié, le compte par axe aussi (RM-847), chez Maestro comme ailleurs. Remplace les choix d'ouverture de #149, #160 et #176. La vue Done
  * n'est pas choisie : `doneViewOn` la montre d'office à 0 tâche ouverte (#202).
  */
-export const OPENING_VIEW = { axis: 'all', attend: 'all', when: undefined, who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
+export const OPENING_VIEW = { axis: 'all', attend: 'all', when: undefined, theme: undefined, who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
 
 /**
  * Le nom d'un rangement : « Par échéance », « Par axe »… Les faites se rangent par vrai sujet, celui de leur titre court (#203) ;

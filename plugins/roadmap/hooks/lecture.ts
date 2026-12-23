@@ -220,7 +220,8 @@ export const RIEN_A_RANGER = 'Rien à ranger'
  * Le travail d'une tâche (#176, #482) : `code` (worktree, branche, fusion par Maestro, rappel de méthode)
  * ou `projet` (le dossier partagé, la fin jugée sur la ligne). Il vient de la nature que déclare le
  * projet (`taskWork`), la détection du dossier (`workOf`) ne faisant que la proposer. Un seul mode
- * d'affichage : l'interface ne lit jamais le travail pour dessiner.
+ * d'affichage : l'interface ne lit pas le travail pour dessiner, sauf l'accueil (RM-847, maquette validée par BBR) :
+ * des « sujets » sans numéro ni compte dans un projet sans code, des « thèmes » ailleurs (`natureOf`).
  */
 export type Travail = 'code' | 'projet'
 /** La nature d'un projet (#482), déclarée par `travail` de roadmap.json ; `hybride` : la nature se dit sur chaque ligne. */
@@ -4145,27 +4146,27 @@ function stateName(t: Task): string {
   return clip(name.replace(/\.+$/, ''), 60)
 }
 
-function withoutNumbers(text: string, prefix?: string): string {
+/** Les mots qui n'amenaient qu'un numéro : « Fidélité de #664 » se lit « Fidélité » (RM-847). */
+const DANGLING = /(?:\s+(?:de|du|des|d'|à|au|aux|et|ou|pour|sur|par|avec|sans|après|avant|dans|le|la|les|l'))+$/i
+
+export function withoutNumbers(text: string, prefix?: string): string {
   // Une parenthèse qui cite un numéro part entière : « (suite de #9) » ne laisse pas « (suite de ) ».
   const cited = text.replace(/\([^()]*\)/g, p => (taskNumbers(prefix).test(p) ? '' : p))
-  return cited.replace(taskNumbers(prefix), '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim()
+  const bare = cited.replace(taskNumbers(prefix), '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim()
+  return bare === cited.trim() ? bare : bare.replace(DANGLING, '')
 }
 
-/**
- * La phrase d'état d'un thème (RM-833) : celle écrite tant qu'elle n'est pas dépassée, sinon une phrase
- * calculée (`computed`) : la task libre à la date la plus proche, sinon qui on attend, sinon tout est fait.
- */
-export function subjectState(theme: Task, tasks: readonly Task[], me: readonly string[] = []): { text: string; computed: boolean } {
-  if (theme.etat && !stateStale(theme, tasks)) return { text: theme.etat.text, computed: false }
+/** Où en est un thème : sa prochaine task, qui on attend (et sa task, s'il en a une d'ouverte), ou rien de plus à faire. */
+export type SubjectStep = { kind: 'next'; task: Task } | { kind: 'wait'; who: string; task?: Task } | { kind: 'done' }
+
+/** La task libre à la date la plus proche, sinon qui on attend, sinon tout est fait. `tasks` : les ouvertes et les closes. */
+export function subjectStep(theme: Task, tasks: readonly Task[], me: readonly string[] = []): SubjectStep {
   const open = tasks.filter(t => !t.done)
   // Le tri est stable : à date égale, et sans date (en dernier), l'ordre du fichier.
   const due = (t: Task) => t.due ?? '9999-99-99'
   const own = open.filter(t => theme.id !== undefined && t.parent === theme.id).sort((a, b) => (due(a) < due(b) ? -1 : due(a) > due(b) ? 1 : 0))
   const first = own[0]
-  if (!first) {
-    const text = isThirdParty(theme.attend, me) ? `On attend ${withoutNumbers(attendWho(theme.attend!), theme.prefix)}.` : "Tout est fait, rien n'est attendu."
-    return { text, computed: true }
-  }
+  if (!first) return isThirdParty(theme.attend, me) ? { kind: 'wait', who: withoutNumbers(attendWho(theme.attend!), theme.prefix) } : { kind: 'done' }
   // `attend:#12` attend une task, pas un tiers : une prérequise.
   const blocked = (t: Task) => {
     const ref = t.attend === undefined ? undefined : idRef(attendWho(t.attend).replace(/^id:/, ''))
@@ -4173,9 +4174,20 @@ export function subjectState(theme: Task, tasks: readonly Task[], me: readonly s
   }
   const free = own.find(t => !isThirdParty(t.attend, me) && !blocked(t))
   const waiting = free ? undefined : own.find(t => isThirdParty(t.attend, me))
-  if (waiting) return { text: `On attend ${withoutNumbers(attendWho(waiting.attend!), waiting.prefix)} : ${stateName(waiting)}.`, computed: true }
+  if (waiting) return { kind: 'wait', who: withoutNumbers(attendWho(waiting.attend!), waiting.prefix), task: waiting }
   // Tout bloqué sans tiers à nommer (prérequise hors du thème, boucle) : la première reste la suite.
-  return { text: `Prochaine étape : ${stateName(free ?? first)}.`, computed: true }
+  return { kind: 'next', task: free ?? first }
+}
+
+/**
+ * La phrase d'état d'un thème (RM-833) : celle écrite tant qu'elle n'est pas dépassée, sinon une phrase calculée
+ * (`computed`) d'après `subjectStep`. `nameOf` : le nom d'une task tel que l'écran l'écrit ; sans lui, jamais de numéro.
+ */
+export function subjectState(theme: Task, tasks: readonly Task[], me: readonly string[] = [], nameOf: (t: Task) => string = stateName): { text: string; computed: boolean } {
+  if (theme.etat && !stateStale(theme, tasks)) return { text: theme.etat.text, computed: false }
+  const step = subjectStep(theme, tasks, me)
+  const text = step.kind === 'done' ? "Tout est fait, rien n'est attendu" : step.kind === 'next' ? `Ensuite : ${nameOf(step.task)}` : `On attend ${step.who}${step.task ? ` : ${nameOf(step.task)}` : ''}`
+  return { text, computed: true }
 }
 
 /**
