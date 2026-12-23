@@ -202,10 +202,10 @@ export function doneViewOn(chosen: boolean | undefined, open: number, done: numb
 /**
  * La vue à l'ouverture du panneau (#188, capture de Bertrand) : toutes les tâches, pastille « Toutes »,
  * tous les axes, rangées selon `groupingOf` (l'arbre par sujet), « Plus › »
- * replié, chez Maestro comme ailleurs. Remplace les choix d'ouverture de #149, #160 et #176. La vue Done
+ * replié, le compte par axe aussi (RM-847), chez Maestro comme ailleurs. Remplace les choix d'ouverture de #149, #160 et #176. La vue Done
  * n'est pas choisie : `doneViewOn` la montre d'office à 0 tâche ouverte (#202).
  */
-export const OPENING_VIEW = { axis: 'all', attend: 'all', who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto' } as const
+export const OPENING_VIEW = { axis: 'all', attend: 'all', who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
 
 /**
  * « Plus › » déplié (#115, #176) : ouvert à la main, ou tenu ouvert tant qu'un de ses filtres, un tiers
@@ -13973,26 +13973,9 @@ export function placesPill(o: { projectTaken: number; projectMax: number; macTak
   return { text: `${o.projectTaken}/${o.projectMax} · Mac ${o.macTaken}/${o.macMax} · ${o.queued} en file`, tone: o.why === 'project' ? 'live' : 'block' }
 }
 
-/**
- * Les textes des compteurs de Maestro (#367) : « N ici » (les sessions du projet, tous Maestro du même dossier, #381),
- * seul sur la ligne « En cours » du panneau depuis #381 ; « Mac X/Y » (orange quand le Mac retient la file) et
- * « N en file », que le pied de la fiche reprend (#380) ; le détail vit dans le centre de contrôle.
- */
-export function countersLine(o: { here: number; macTaken: number; macMax: number; queued: number; hot: boolean }): {
-  here: { text: string; tone: 'live' }
-  mac: { text: string; tone: 'block' | 'neutral' }
-  queued: { text: string; tone: 'neutral' }
-} {
-  return {
-    here: { text: `${o.here} ici`, tone: 'live' },
-    mac: { text: `Mac ${o.macTaken}/${o.macMax}`, tone: o.hot ? 'block' : 'neutral' },
-    queued: { text: `${o.queued} en file`, tone: 'neutral' },
-  }
-}
-
 /** La pastille du pied de la fiche (#380, maquette A) : « N en file », le texte du bloc « En cours », seulement quand une tâche attend. */
 export function ficheQueuePill(queued: number): string | undefined {
-  return queued > 0 ? countersLine({ here: 0, macTaken: 0, macMax: 0, queued, hot: false }).queued.text : undefined
+  return queued > 0 ? `${queued} en file` : undefined
 }
 
 /** La pastille d'une tâche en file (#324) : « Mac chargé » pour la tête quand la charge la retient, sinon son rang. */

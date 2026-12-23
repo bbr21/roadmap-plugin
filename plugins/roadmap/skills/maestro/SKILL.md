@@ -1307,7 +1307,7 @@ The merge itself:
   « prête à fusionner », a partial closure or « fini »; idle for the delay of the option « Repos avant
   de rendre sa place » (`idleMinutes`, 10 min by default; waiting for the person, a resource), it gives
   its place back. A posted card not yet started reserves a place for the same delay, and the counters
-  (« N ici », « Mac N/M ») show only sessions. A
+  (« En session », « Mac N/M ») show only sessions. A
   launch also waits while the Mac carries `macSessions` live sessions or more (every `claude` process,
   all projects, Maestros included), while its memory is tense (under 5 % free, or swap at 90 % or more
   with under 10 % free, #403), and while its load over one minute is above 2 × its cores. The reason
@@ -1398,7 +1398,7 @@ The merge itself:
   reprendre » releases them in their former order, dosed by places and load. Do not stop, pause or
   resume a session yourself, and do not relaunch a paused task: it is already launched.
 - **Control center** (#367): the pane `controle` (`/controle`, or the icon at the end of the
-  « En cours · N ici » line of the panel, #381) shows every task session of every Maestro, all
+  « En session » line of the panel, #381) shows every task session of every Maestro, all
   projects, prioritaires first then by launch order, then the queue below its « File d'attente »
   step; the person sets priority, reorders the queue (↑ ↓), pauses, resumes and opens a session
   there, pauses or resumes the whole Mac with the single button of its title (« Tout en pause »,

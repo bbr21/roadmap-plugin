@@ -42,8 +42,8 @@ Le panneau lit `ROADMAP.md` et `ROADMAP-fait.md` (grammaire des dossiers Cowork 
 tâche, `[axe | attend:… | ouvert:… | due:… | src:… | fiche:… | après:… | prio:… | feedback:… | tous:… | relance:…]`), relit les fichiers et
 les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montre :
 
-- la part faite, une barre par axe (cliquable), la légende des axes repliée derrière elle en une
-  ligne « › 7 axes · … » qu'un clic déplie (#149), et à droite du pourcentage « N Done sur M » (#162, #174) ;
+- en haut, sur une seule ligne, la part livrée, une barre par axe (cliquable) et « N livrées sur M » ; un clic sur
+  le pourcentage déplie le compte par axe, replié à chaque ouverture (RM-847) ;
 - en pied, la roue qui ouvre les Réglages, la version du plugin et « Rafraîchir » (#138, #162) : un clic relit
   tout et compare la version de la session, celle de l'app et la dernière publiée (dépôt public, par `curl` ou
   `gh`) ; si l'app retarde, un lien vers claude.ai › Plugins et le reste du geste ; si seule la session
@@ -115,7 +115,7 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   proposer l'archivage (écrit par `cowork.py` dans un dossier Cowork, à la main dans un projet de
   code comme Splitmybill).
 
-Une tâche passe « en session » (roue) quand une session y travaille : lancée depuis le panneau, ou
+Une tâche passe « en session » (un point) quand une session y travaille : lancée depuis le panneau, ou
 qui a ouvert sa ligne et elle seule (une session qui ajoute plusieurs tâches prend des notes), tant que la session n'est pas
 archivée. Seule compte la ligne que l'outil de la session a lui-même ajoutée : la roadmap se relit
 juste avant chaque écriture, et une ligne qu'une autre session a écrite entre-temps n'est ni « en
@@ -922,6 +922,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.381.0 (2026-12-23)** : roadmap-panel : le haut du panneau tient sur une ligne et une seule roue tourne (RM-847, lot C)
 - **0.380.1 (2026-12-23)** : roadmap-panel : un formulaire de choix dont le lien est écrit juste avant n'est plus refusé en boucle (RM-838)
 - **0.380.0 (2026-12-23)** : roadmap-panel : les gris peuvent suivre la couleur de l'app, derrière un réglage éteint (RM-847, lot B)
 - **0.379.0 (2026-12-23)** : roadmap-panel : le panneau se dessine et lit ses fichiers plus vite, avec les mêmes lignes (RM-847, lot A)

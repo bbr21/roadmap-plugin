@@ -76,6 +76,8 @@ export type View = {
   who?: string
   /** « Plus de filtres » déplié (#115) ; absent dans une vue d'avant, vaut replié. */
   moreFilters?: boolean
+  /** Le compte par axe déplié sous le pourcentage (RM-847) ; absent, replié, comme à chaque ouverture. */
+  headOpen?: boolean
   /** Montrer les tasks faites (ROADMAP-fait.md), choisi à la main ; absent, d'office à 0 tâche ouverte (#202). */
   showDone?: boolean
   /**

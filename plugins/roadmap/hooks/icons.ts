@@ -485,27 +485,38 @@ export function chevronIcon(hex: string, isOpen: boolean, size = 16, up = false)
   return line(hex, size, STROKE.base, up ? '<path d="M6 14.5l6-6 6 6"/>' : isOpen ? '<path d="M6 9.5l6 6 6-6"/>' : '<path d="M9.5 6l6 6-6 6"/>')
 }
 
-/**
- * La roue d'une tâche en session : cercle estompé et arc d'un quart. Elle ne tourne que dans un
- * Svg interactif (animation SMIL, 0,9 s par tour) ; dessinée en image, elle reste immobile.
- */
-/** Un tour de roue, en millisecondes. */
-export const SPIN_MS = 900
+/** Un cran de la roue, en millisecondes : huit par tour, deux par seconde (RM-847). */
+const SPIN_STEP_MS = 500
 
 /**
+ * La roue d'une session qui tourne : cercle estompé et arc d'un quart. Elle avance par huit crans (RM-847), l'arc
+ * de chaque cran montré à son tour par `<set>` : l'app ne la redessine que deux fois par seconde, au lieu de soixante
+ * pour une rotation continue. Elle ne bouge que dans un Svg interactif ; ailleurs, et `still`, le premier arc reste.
+ *
  * Sa source est fixe (#611, choix de BBR du 2026-11-14) : un départ calé sur l'heure changeait son texte à chaque dessin,
- * et l'app refaisait chaque roue à chaque dessin. Les roues ne tournent plus en phase.
+ * et l'app refaisait chaque roue à chaque dessin.
  */
 export function spinnerIcon(hex: string, size = 14, title?: string, still = false): string {
+  const step = SPIN_STEP_MS / 1000
+  const arc = (i: number, moves: string) =>
+    `<path d="M12 3a9 9 0 0 1 9 9"${i > 0 ? ` transform="rotate(${i * 45} 12 12)" visibility="hidden"` : ''}>${moves}</path>`
+  // Le premier arc se cache le temps des sept autres, puis revient et relance le tour : sans animation, il reste visible.
+  const steps = still
+    ? arc(0, '')
+    : arc(0, `<set id="tour" attributeName="visibility" to="hidden" begin="${step}s;tour.end+${step}s" dur="${7 * step}s"/>`) +
+      [1, 2, 3, 4, 5, 6, 7].map(i => arc(i, `<set attributeName="visibility" to="visible" begin="tour.begin+${(i - 1) * step}s" dur="${step}s"/>`)).join('')
   return svg(
     size,
     24,
     `<circle cx="12" cy="12" r="9" fill="none" stroke="${hex}" stroke-opacity="${MIX.spinnerTrack}" stroke-width="3"/>` +
-      `<path d="M12 3a9 9 0 0 1 9 9" fill="none" stroke="${hex}" stroke-width="3" stroke-linecap="round">` +
-      (still ? '' : `<animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="${SPIN_MS / 1000}s" repeatCount="indefinite"/>`) +
-      '</path>',
+      `<g fill="none" stroke="${hex}" stroke-width="3" stroke-linecap="round">${steps}</g>`,
     title,
   )
+}
+
+/** Une session qui tourne, sur sa ligne (RM-847) : un point fixe de 7 px. La seule roue du panneau est celle de la tête « En session ». */
+export function liveDotIcon(hex: string, size = 14, title?: string): string {
+  return svg(size, 14, `<circle cx="7" cy="7" r="3.5" fill="${hex}"/>`, title)
 }
 
 // --- Le centre de contrôle (#367, maquette jouable docs/plans/feat-centre-controle/interactive.html) ---
@@ -640,49 +651,34 @@ function pillIconRaw(o: {
 export const pillIcon = memo(pillIconRaw)
 
 /**
- * La pastille « N ici » du bloc « En session » avec son compte par lieu (#468, maquette A de maquettes-compte.html,
- * BBR) : mélangées, « 6 ici · ☁ 4 · 🖥 2 », les icônes de la colonne « lieu » des lignes ; toutes au même endroit,
- * son icône devant, « ☁ 3 ici » ; aucune, « 0 ici ». `short` (panneau étroit) : « ici » part. Le texte au poids doux de
- * la pastille d'avant (500), 18 px de haut.
+ * Où tournent les sessions (RM-847, maquette finale) : « ☁ 3  🖥 1 », l'icône de chaque lieu et son compte, en gris. Un lieu
+ * sans session se tait.
  */
-export function herePillIcon(o: { cloud: number; mac: number; bg: string; fg: string; short?: boolean }): { source: string; width: number; height: number; alt: string } {
+export function placesIcon(o: { cloud: number; mac: number; fg: string }): { source: string; width: number; height: number; alt: string } {
   const height = SIZE.pill.row
-  const size = TEXT.pill
-  const padX = 7
-  const gap = 4
-  const total = o.cloud + o.mac
-  const head = o.short ? String(total) : `${total} ici`
-  type Part = { text: string } | { icon: 'cloud' | 'mac' }
-  const parts: Part[] =
-    o.cloud > 0 && o.mac > 0
-      ? [{ text: head }, { text: '·' }, { icon: 'cloud' }, { text: String(o.cloud) }, { text: '·' }, { icon: 'mac' }, { text: String(o.mac) }]
-      : o.cloud > 0
-        ? [{ icon: 'cloud' }, { text: head }]
-        : o.mac > 0
-          ? [{ icon: 'mac' }, { text: head }]
-          : [{ text: head }]
-  const mid = height / 2
-  let x = padX
-  const drawn: string[] = []
-  parts.forEach((part, i) => {
-    if (i > 0) x += gap
-    if ('icon' in part) {
-      const svg = part.icon === 'cloud' ? cloudIcon(o.fg, 12) : computerIcon(o.fg, 12)
-      drawn.push(svg.replace('<svg ', `<svg x="${x}" y="${mid - 6}" `))
-      x += 12
-    } else {
-      const w = textWidth(part.text, size, false)
-      drawn.push(`<text x="${x}" y="${mid}" dominant-baseline="central" font-family="${FONT}" font-size="${size}" font-weight="500" fill="${o.fg}"${part.text === '·' ? ' fill-opacity="0.55"' : ''} style="font-variant-numeric:tabular-nums">${escapeXml(part.text)}</text>`)
-      x += w
-    }
+  const icon = 14
+  const parts = [
+    ...(o.cloud > 0 ? [{ n: o.cloud, draw: cloudIcon(o.fg, icon), say: `${o.cloud} dans le cloud` }] : []),
+    ...(o.mac > 0 ? [{ n: o.mac, draw: computerIcon(o.fg, icon), say: `${o.mac} sur le Mac` }] : []),
+  ]
+  let x = 0
+  const drawn = parts.map((part, i) => {
+    if (i > 0) x += 8
+    const at = x
+    const w = textWidth(String(part.n), TEXT.pill, false)
+    x += icon + 4 + w
+    return (
+      part.draw.replace('<svg ', `<svg x="${at}" y="${(height - icon) / 2}" `) +
+      `<text x="${at + icon + 4}" y="${height / 2}" dominant-baseline="central" font-family="${FONT}" font-size="${TEXT.pill}" fill="${o.fg}" style="font-variant-numeric:tabular-nums">${part.n}</text>`
+    )
   })
-  const width = Math.ceil(x + padX)
-  const where = [o.cloud > 0 ? `${o.cloud} dans le cloud` : '', o.mac > 0 ? `${o.mac} en local` : ''].filter(Boolean).join(', ')
+  // Une marge d'un pixel : le texte est estimé, jamais mesuré.
+  const width = Math.ceil(x) + 1
   return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${mid}" fill="${o.bg}"/>${drawn.join('')}</svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${drawn.join('')}</svg>`,
     width,
     height,
-    alt: where ? `${total} ici : ${where}` : `${total} ici`,
+    alt: parts.map(p => p.say).join(', '),
   }
 }
 
@@ -797,21 +793,6 @@ const MARK_PATHS: Record<PillMark, string> = {
   // Un triangle d'alerte (#390, maquette C2) : « Remote Control » en tête du panneau de Maestro.
   warn: '<path d="M12 3.5 21.5 20h-19z"/><path d="M12 10v4.5"/><path d="M12 17.25v.01"/>',
 }
-
-/** Le grand pourcentage d'avancement : 28 px, gras 600, sur une ligne de 32 (la taille « title » de l'app est plus petite). */
-function percentIconRaw(text: string, hex: string): { source: string; width: number; height: number } {
-  // Une marge de quelques pixels : le texte est estimé, jamais mesuré, et un caractère coupé se voit.
-  const width = textWidth(text, TEXT.percent, true) + 8
-  return {
-    source:
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${SIZE.percent}" viewBox="0 0 ${width} ${SIZE.percent}">` +
-      `<text x="0" y="16" dominant-baseline="central" font-family="${FONT}" font-size="${TEXT.percent}" font-weight="${TEXT.weight.strong}" fill="${hex}" style="font-variant-numeric:tabular-nums">${escapeXml(text)}</text></svg>`,
-    width,
-    height: SIZE.percent,
-  }
-}
-
-export const percentIcon = memo(percentIconRaw)
 
 /** La pastille d'axe du détail : 20 px, ronde comme les autres (#254), carré de 10, nom de l'axe en gras de 13 px. */
 function axisPillIconRaw(o: { name: string; hex: string; bg: string; fg: string }): { source: string; width: number; height: number } {

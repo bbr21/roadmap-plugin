@@ -9,9 +9,9 @@ import {
   barCuts,
   barIcon,
   axisSwatchIcon,
-  percentIcon,
   pillIcon,
-  herePillIcon,
+  liveDotIcon,
+  placesIcon,
   filterPillIcon,
   checkIcon,
   clockIcon,
@@ -234,7 +234,6 @@ import {
   liveBlockRows,
   bareTitle,
   remotePill,
-  countersLine,
   ficheQueuePill,
   queueMarks,
   OPENING_VIEW,
@@ -290,6 +289,7 @@ import {
   peopleOf,
   todoCounters,
   secondaryFilters,
+  STATE_WORDS,
   groupings,
   PLUGINS_LINK,
   PLUGINS_URL,
@@ -4181,12 +4181,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ) : (
       <Text color="suggestion">⑂</Text>
     )
-  const spinner = () =>
-    Svg ? (
-      <Svg source={spinnerIcon(palette.live, 14, 'En cours dans une session')} alt="En cours dans une session" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
-    ) : (
-      <Text color="suggestion">◌</Text>
-    )
+  // Une session qui tourne, sur sa ligne : un point fixe (RM-847, maquette finale). La seule roue du panneau est celle de
+  // la tête « En session » : la nommer une fois suffit, et douze roues redessinaient le panneau sans arrêt.
+  const liveDot = (hex = palette.live, word = 'En cours dans une session') =>
+    Svg ? <Svg source={liveDotIcon(hex)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text color="suggestion">●</Text>
 
   // Le cadenas d'une tâche bloquée, avec son infobulle (Svg interactif).
   const lock = (title: string) =>
@@ -4261,9 +4259,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (cloudQuietWord(row, now)) return Svg ? <Svg source={unplugIcon(palette.block, 12, 'sans nouvelles')} alt="sans nouvelles" width={17} height={12} /> : <Text size="caption" color={palette.blockOn}>⚠</Text>
     const m = cloudRowFiche(row).band.mark
     const word = cloudRowFiche(row).band.word
-    if (!Svg) return <Text size="caption" color={palette.text2}>{{ spinner: '◌', person: '✋', merge: '⑂', check: '✓' }[m]}</Text>
-    const source = m === 'spinner' ? spinnerIcon(palette.live, 14, word) : m === 'person' ? handIcon(palette.block, 14, STROKE.pill, word) : m === 'merge' ? mergeIcon(palette.wait, 14, STROKE.pill, word) : checkIcon(palette.finished, 14, STROKE.pill)
-    return <Svg source={source} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} {...(m === 'spinner' ? { isInteractive: true } : {})} />
+    if (!Svg) return <Text size="caption" color={palette.text2}>{{ spinner: '●', person: '✋', merge: '⑂', check: '✓' }[m]}</Text>
+    if (m === 'spinner') return liveDot(palette.live, word)
+    const source = m === 'person' ? handIcon(palette.block, 14, STROKE.pill, word) : m === 'merge' ? mergeIcon(palette.wait, 14, STROKE.pill, word) : checkIcon(palette.finished, 14, STROKE.pill)
+    return <Svg source={source} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} />
   }
   const cloudRowBar = (row: { cloud: CloudPr; mission?: BrandTask['mission'] }, key: string) => {
     const cloud = row.cloud
@@ -4311,7 +4310,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       // finit au bord, sous l'icône du centre de contrôle.
       <Box key={`steps:${t.key}`} flexDirection="row" alignItems="center" justifyContent="flex-end" gap={SPACE.row} flexShrink={0} {...(Svg ? { width: stepsColumns } : {})}>
         <Box width={ROW_STEPS.icon} flexShrink={0} flexDirection="row" justifyContent="center">
-          {cloud && tint && block ? cloudStateMark(rowOf(block)) : completed ? (Svg ? <Svg source={checkIcon(checkHex, 14, STROKE.pill)} alt={completedWord} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={checkHex}>✓</Text>) : merging ? mergeMark() : waiting ? hand() : spinner()}
+          {cloud && tint && block ? cloudStateMark(rowOf(block)) : completed ? (Svg ? <Svg source={checkIcon(checkHex, 14, STROKE.pill)} alt={completedWord} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={checkHex}>✓</Text>) : merging ? mergeMark() : waiting ? hand() : liveDot()}
         </Box>
         {cloud && tint ? (
           // #440 (maquette B6) : le mot court de sa PR, calé à droite devant sa jauge de six étapes ; la durée garde sa place.
@@ -4409,8 +4408,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : state === 'done'
           ? Svg ? <Svg source={checkIcon(checkHex, 14, STROKE.pill)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={checkHex}>✓</Text>
           : merged
-            ? Svg ? <Svg source={spinnerIcon(palette.wait, 14, word)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive /> : <Text size="caption" color={palette.waitOn}>◌</Text>
-            : state === 'merge' ? mergeMark() : state === 'wait' ? hand() : spinner()
+            ? liveDot(palette.wait, word)
+            : state === 'merge' ? mergeMark() : state === 'wait' ? hand() : liveDot()
     const view = status ? stepsView(status.steps, { now, at: status.at, closed: block ? block.closed === true : t.done }) : undefined
     const queued = t.branche !== undefined ? heavyMarks.get(t.branche) : undefined
     const bar = cloud
@@ -5853,7 +5852,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ) : null
   // Pliée tant que Bertrand ne l'a pas dépliée (#251, #381).
   const liveOpen = !(view.liveFolded ?? true)
-  const fixedZones = 1 + axes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + todo.filter(todoClickable).length + (todoBlock && (secondary.length > 0 || people.length > 0) ? 1 : 0) + 2 * sessionRows.size
+  // Replié à chaque ouverture du panneau (RM-847) : le pourcentage seul le déplie.
+  const headOpen = view.headOpen ?? false
+  const shownAxes = headOpen ? axes : axes.filter(axisOn)
+  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + todo.filter(todoClickable).length + (todoBlock && (secondary.length > 0 || people.length > 0) ? 1 : 0) + 2 * sessionRows.size
   const planZones = () => {
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
@@ -5864,18 +5866,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   }
   planZones()
 
-  // La ligne « En session » de Maestro (#381, choix 1 de la maquette, après #367 ; « En session » depuis #464) : encadrée, la roue, « En session » et son
-  // chevron, qui la déplient ; puis « N ici » et l'icône du centre de contrôle, qui l'ouvre. « N ici » compte les sessions
-  // du projet, tous Maestro du même dossier confondus (`liveBlockRows`) : autant que de lignes dépliées. « Mac X/Y » et
-  // « N en file » vivent dans le centre de contrôle ; quand le Mac retient la file, le filet du cadre reste orange.
-  // Pliée tant que Bertrand ne l'a pas dépliée (#251). La liste dessous ne redit pas ces tâches.
+  // La ligne « En session » de Maestro (#381, #464 ; RM-847, maquette finale) : encadrée, la seule roue du panneau,
+  // « En session », le compte de ses sessions et son chevron ; fermée, combien t'attendent ; à droite, où elles tournent
+  // et l'icône du centre de contrôle. Toute la ligne se clique, sauf l'icône, qui ouvre le centre. Le compte vaut pour
+  // tous les Maestro du même dossier (`liveBlockRows`), autant que de lignes dépliées. Pliée tant que Bertrand ne l'a pas
+  // dépliée (#251), puis comme on l'a laissée. Sans session mais avec des lancements qui attendent, « En file » et leur
+  // compte, sans roue. Quand le Mac retient la file, le filet du cadre passe à l'orange (« Mac X/Y » vit dans le centre).
+  // La liste dessous ne redit pas ces tâches.
   const openControlPane = () => void openControl($)
   const toggleLive = () => void setView($, v => ({ liveFolded: !(v.liveFolded ?? true) }))
-  const counters = countersLine({ here: blockTasks.length, macTaken: 0, macMax: 0, queued: 0, hot: false })
-  const counterPill = (c: { text: string; tone: 'live' | 'block' | 'neutral' }) => {
-    const tone = c.tone === 'block' ? { bg: palette.blockTint, fg: palette.blockOn } : c.tone === 'live' ? { bg: palette.liveTint, fg: palette.liveOn } : { bg: palette.sel, fg: palette.text2 }
-    return drawnPill({ text: c.text, bg: tone.bg, fg: tone.fg, weight: TEXT.weight.soft })
-  }
   // #390 (maquette C2) : sous Remote Control, la pastille et, en mode Auto, « Passer en bypass », sur une rangée au-dessus
   // du cadre « En session » ; sans Remote Control, rien. #464 (maquette B) : hors mode Auto, seulement quand une tâche
   // de ce Maestro attend en file (`doseView.queue` : ni reprise, ni départ en vol) ; #472 : « Tape go dans Maestro »,
@@ -5888,39 +5887,56 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {remoteShown.bypass && <Button key="remote-bypass" label="Passer en bypass" onPress={() => void switchMaestroToBypass($)} />}
     </Box>
   ) : null
+  // Qui t'attend : la même main que sur sa ligne, au cloud comme sur le Mac.
+  const waitsForYou = (t: Task) => {
+    const block = blockOf.get(t.id as string)
+    return block?.cloud ? cloudRowFiche(rowOf(block)).band.mark === 'person' : blockState(t, block) === 'wait'
+  }
+  const waitingHere = blockTasks.filter(waitsForYou).length
+  const cloudHere = blockTasks.filter(t => blockOf.get(t.id as string)?.cloud !== undefined).length
+  const places = placesIcon({ cloud: cloudHere, mac: blockTasks.length - cloudHere, fg: palette.text2 })
+  // Le chevron des deux lignes qui se déplient (le haut, « En session ») : vers le bas fermé, vers le haut ouvert.
+  const foldMark = (open: boolean) =>
+    Svg && <Svg source={rowMark(chevronIcon(palette.text2, true, 14, open), 14, 24)} alt={open ? 'replier' : 'déplier'} width={SIZE.icon.sm} height={24} />
+  // Rien ne tourne deux fois : pendant le sursis d'une coche, son compte à rebours bouge, la roue se pose.
+  const wheel = undoNow === undefined
+  const liveLine =
+    blockTasks.length > 0 ? (
+      <Box key="hit:live-fold" flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
+        {Svg ? <Svg source={spinnerIcon(palette.live, 14, undefined, !wheel)} alt="des sessions tournent" width={SIZE.icon.sm} height={SIZE.icon.sm} {...(wheel ? { isInteractive: true } : {})} /> : <Text color="suggestion">◌</Text>}
+        {graphic ? (
+          <Box flexShrink={1} minWidth={0}>
+            <Text weight="semibold" color={palette.text} wrap="truncate-end">En session</Text>
+          </Box>
+        ) : (
+          <Button key="live-fold" plain label={`En session ${liveOpen ? '⌃' : '⌄'}`} onPress={toggleLive} />
+        )}
+        {countPill(blockTasks.length, false, palette.text2)}
+        {graphic && foldMark(liveOpen)}
+        {waitingHere > 0 && !liveOpen && (
+          <Box key="live-waiting" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
+            {Svg && <Svg source={handIcon(palette.block, 13, STROKE.pill)} alt="Attend ta réponse" width={SIZE.icon.chip} height={SIZE.icon.chip} />}
+            <Text size="caption" tabular color={palette.blockOn}>{narrow ? `${waitingHere}` : `${waitingHere} ${STATE_WORDS.wait}`}</Text>
+          </Box>
+        )}
+        <Box flexGrow={1} />
+        {Svg ? <Svg source={places.source} alt={places.alt} width={places.width} height={places.height} /> : <Text size="caption" dimColor>{places.alt}</Text>}
+        {graphic && hit('live-fold', toggleLive)}
+      </Box>
+    ) : (
+      <Box key="live-queued" flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0}>
+        {Svg ? <Svg source={rowMark(spinnerIcon(palette.text3, 14, undefined, true), 14, 24)} alt="rien ne tourne" width={SIZE.icon.sm} height={24} /> : <Text dimColor>◌</Text>}
+        <Text weight="semibold" color={palette.text}>En file</Text>
+        {countPill(dose?.queued ?? 0, false, palette.text2)}
+      </Box>
+    )
   const liveBlock =
     showLive ? (
       // #513 (captures de BBR, 0.286.1) : l'en-tête porte lui-même ses marges, la même boîte plié comme déplié ; le
       // cadre n'en pose aucune, sinon déplié la rangée collait au séparateur et remontait sous le filet du haut.
       <Box flexDirection="column" borderStyle="round" borderColor={dose && dose.why !== 'project' ? palette.block : palette.border} paddingX={0} paddingY={0}>
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY={SPACE.tight}>
-          <Box key="hit:live-fold" flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
-            <Box flexDirection="row" alignItems="center" flexShrink={0}>
-              {spinner()}
-            </Box>
-            <Box flexShrink={1} minWidth={0}>
-              <Text weight="semibold" color={palette.text}>En session</Text>
-            </Box>
-            {graphic && Svg ? (
-              <Box flexDirection="row" alignItems="center" flexShrink={0}>
-                <Svg source={rowMark(chevronIcon(palette.text3, liveOpen, 14), 14, 24)} alt={liveOpen ? 'replier' : 'déplier'} width={SIZE.icon.sm} height={24} />
-              </Box>
-            ) : (
-              <Button key="live-fold" plain dimColor label={liveOpen ? '⌄' : '›'} onPress={toggleLive} />
-            )}
-            {graphic && hit('live-fold', toggleLive)}
-          </Box>
-          <Box flexGrow={1} />
-          {/* #468 (maquette A du compte, BBR) : « 6 ici · ☁ 4 · 🖥 2 », le compte par lieu dans la pastille ; en étroit, sans « ici ». */}
-          <Box flexShrink={0}>
-            {Svg
-              ? (() => {
-                  const cloudHere = blockTasks.filter(t => blockOf.get(t.id as string)?.cloud !== undefined).length
-                  const pill = herePillIcon({ cloud: cloudHere, mac: blockTasks.length - cloudHere, bg: palette.liveTint, fg: palette.liveOn, short: ((e.props as { bodyColumns?: number }).bodyColumns ?? 56) < 44 })
-                  return <Svg source={pill.source} alt={pill.alt} width={pill.width} height={pill.height} />
-                })()
-              : counterPill(counters.here)}
-          </Box>
+          {liveLine}
           <Box key="hit:live-open" flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
             {graphic && Svg ? (
               <Svg source={controlIcon(palette.text3, 16)} alt="Centre de contrôle" width={SIZE.icon.md} height={SIZE.icon.md} />
@@ -5953,39 +5969,26 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       body
     )
   const bodyPad = brandHead ? {} : { paddingX: SPACE.indent }
-  // L'avancement et sa barre font un seul bloc : la barre colle aux chiffres. La liste et le tableau le partagent.
+  // Le haut tient sur une ligne (RM-847, maquette finale) : le pourcentage, la barre des axes, « N livrées sur M ». Le
+  // pourcentage déplie dessous le compte par axe ; replié à chaque ouverture (`OPENING_VIEW`). La liste et le tableau le partagent.
   const tight = ((e.props as { bodyColumns?: number }).bodyColumns ?? 76) < 40
+  const percent = `${pct(doneTasks.length, total)} %`
+  const delivered = tight ? `${doneTasks.length}/${total}` : `${deliveredCount(doneTasks.length)} sur ${total}`
+  const toggleHead = () => void setView($, v => ({ headOpen: !(v.headOpen ?? false) }))
   const head = (
-      <Box flexDirection="column">
-      {/* Deux éléments : le pourcentage à gauche, « N Done » à droite (#174) (#162, la roue est descendue dans le pied). */}
-      <Box key="pane-head" flexDirection="row" justifyContent="space-between" alignItems="flex-end" paddingX={SPACE.indent}>
-        {Svg ? (
-          (() => {
-            const big = percentIcon(`${pct(doneTasks.length, total)} %`, palette.text)
-            return <Svg source={big.source} alt={`${pct(doneTasks.length, total)} %`} width={big.width} height={big.height} />
-          })()
+    <Box key="pane-head" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+      <Box key="hit:head-fold" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} {...(axes.length > 0 ? { hover: { backgroundColor: palette.hover } } : {})}>
+        {graphic || axes.length === 0 ? (
+          <Text size="heading" weight="semibold" tabular color={palette.text}>{percent}</Text>
         ) : (
-          <Text size="title" weight="semibold" tabular>{`${pct(doneTasks.length, total)} %`}</Text>
+          <Button key="head-fold" plain label={`${percent} ${headOpen ? '⌃' : '⌄'}`} onPress={toggleHead} />
         )}
-        {/* Toujours sur une ligne, sans l'heure de lecture (retirée, 2026-10-22) ; forme courte si très étroit. */}
-        {/* « N livrées » (#174, #509) est le lien vers les faites (#152, maquette C) : souligné, en gras et en vert une fois choisi (#180). */}
-        <Box key="hit:done-count" flexDirection="row" flexShrink={1} minWidth={0} marginLeft={1} hover={{ backgroundColor: palette.hover }}>
-          {graphic && (
-            <Text size="caption" tabular underline color={showDone ? palette.done : palette.text2} weight={showDone ? 'semibold' : undefined} wrap="truncate-end">
-              {tight ? `${doneTasks.length}` : deliveredCount(doneTasks.length)}
-            </Text>
-          )}
-          {graphic && <Text size="caption" tabular color={palette.text2} wrap="truncate-end">{tight ? `/${total}` : ` sur ${total}`}</Text>}
-          {!graphic && (
-            <Button key="done-count" plain dimColor={!showDone} label={tight ? `${doneTasks.length}/${total}` : `${deliveredCount(doneTasks.length)} sur ${total}`} onPress={toggleDone} />
-          )}
-          {hit('done-count', toggleDone)}
-        </Box>
+        {axes.length > 0 && graphic && foldMark(headOpen)}
+        {axes.length > 0 && graphic && hit('head-fold', toggleHead)}
       </Box>
-
-      <Box paddingX={SPACE.indent} paddingY="xs" justifyContent="center">
+      <Box key="pane-bar" flexGrow={1} flexShrink={1} minWidth={0} justifyContent="center">
         {Svg ? (
-          <Svg source={barIcon(segments, palette.sel, wide)} alt={`${pct(doneTasks.length, total)} % fait`} height={6} />
+          <Svg source={barIcon(segments, palette.sel, wide)} alt={`${percent} fait`} height={6} />
         ) : (
           <Box flexDirection="row" width="100%" height={1}>
             {segments.map((seg, i) =>
@@ -5997,23 +6000,30 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
         {/* Posée sur la barre, la zone de clic ne dessine rien : un clic filtre l'axe touché. */}
         {Client && (
-          <Box position="absolute" top={0} left={1} right={1} bottom={0}>
+          <Box position="absolute" top={0} left={0} right={0} bottom={0}>
             <Client key={zoneKey(BAR_HIT, 'bar-hit')} module="./bar-hit.tsx" props={barCuts(segments, wide)} width="100%" height="100%" />
           </Box>
         )}
       </Box>
+      {/* « N livrées sur M » (#174, #509) est le lien vers les livrées (#152, maquette C), en vert une fois choisi (#180) ; forme courte si très étroit. */}
+      <Box key="hit:done-count" flexDirection="row" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+        {graphic ? (
+          <Text size="caption" tabular underline color={showDone ? palette.done : palette.text2} weight={showDone ? 'semibold' : undefined}>{delivered}</Text>
+        ) : (
+          <Button key="done-count" plain dimColor={!showDone} label={delivered} onPress={toggleDone} />
+        )}
+        {hit('done-count', toggleDone)}
       </Box>
+    </Box>
   )
   // L'assemblage, sous le plan et les zones du moment ; tout ce qui le précède est bâti une fois.
   const zonesTaken = [...drawnZones]
   const list = () => (
     <Box flexDirection="column" gap={SPACE.root} {...bodyPad}>
-      {head}
-
-
-      {/* Les axes toujours dépliés (#160) ; les faites s'ouvrent par « N faites » de l'en-tête (#152). */}
-      <Box flexDirection="column">
-        {axes.map(a => {
+      {/* Le compte par axe, sous le haut (RM-847) : tous quand le pourcentage l'a déplié ; sinon l'axe choisi seul, pour voir le filtre et l'enlever. */}
+      <Box flexDirection="column" gap={SPACE.tight}>
+        {head}
+        {shownAxes.length > 0 && <Box key="axes" flexDirection="column">{shownAxes.map(a => {
           const n = axisCount(openTasks, a)
           const dim = anyAxis && !axisOn(a)
           return legend({
@@ -6026,7 +6036,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             onPress: setAxis(a),
             axis: a,
           })
-        })}
+        })}</Box>}
       </Box>
 
       {remoteRow}

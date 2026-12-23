@@ -258,8 +258,6 @@ export const SIZE = {
   icon: { xs: 12, chip: 13, sm: 14, md: 16, lg: 24 },
   /** Hauteurs tenues par une cale : bouton dans une ligne de champ (#208), ligne, champ du détail, bouton et bandeau. */
   strut: { chip: 20, row: 24, field: 28, control: 32 },
-  /** Hauteur du grand pourcentage. */
-  percent: 32,
   /** Hauteur de la barre de composition. */
   bar: 6,
   /** L'air entre le nom d'une tête de section et son trait (#266) : les jambages (j, g) et le bas du carré respirent. */
@@ -267,7 +265,7 @@ export const SIZE = {
 } as const
 
 /** Texte des dessins SVG, en px, et ses deux graisses. Le texte de l'app passe par `size` (caption, footnote, body, heading, title). */
-export const TEXT = { pill: 12, count: 10, axis: 13, percent: 28, chainStep: 10, weight: { strong: 600, soft: 500 } } as const
+export const TEXT = { pill: 12, count: 10, axis: 13, chainStep: 10, weight: { strong: 600, soft: 500 } } as const
 
 /**
  * Les pas d'espacement du panneau, dans l'unité du mod : un nombre compte des cellules de caractère,
