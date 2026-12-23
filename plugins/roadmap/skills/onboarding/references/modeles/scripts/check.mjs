@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, taille des modules de hooks, fichiers secrets suivis.
+// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, taille des modules de hooks, marques de conflit git, fichiers secrets suivis.
 // Sans réseau, sans dépendance. Code de retour 1 s'il trouve une erreur.
 //   node scripts/check.mjs
 import { execFileSync } from 'node:child_process';
@@ -23,9 +23,10 @@ const DONE = `${RM}ROADMAP-fait.md`;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: here, encoding: 'utf8' }).trim();
-// Les fichiers suivis et ceux qui vont l'être (pas encore ajoutés, non ignorés).
-const tracked = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
-  .split('\0').filter((f) => f && existsSync(join(root, f)));
+// Les fichiers suivis et ceux qui vont l'être (pas encore ajoutés, non ignorés), une fois chacun : git en cite un en
+// conflit une fois par version.
+const tracked = [...new Set(execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, encoding: 'utf8' })
+  .split('\0'))].filter((f) => f && existsSync(join(root, f)));
 const read = (file) => readFileSync(join(root, file), 'utf8');
 
 const results = [];
@@ -499,6 +500,21 @@ if (existsSync(join(root, 'plugins'))) {
     }
   });
 }
+
+// F275, RM-856 : une marque de conflit restée dans un fichier, même committée, se refuse. Sept `<`, `>` ou `|` en tête
+// de ligne, puis un blanc ou la fin ; `=======` seul passe : c'est aussi le soulignement d'un titre Markdown.
+check('Aucune marque de conflit git', (err) => {
+  const runs = ['<', '>', '|'].map((c) => c.repeat(7));
+  for (const file of tracked) {
+    if (!statSync(join(root, file)).isFile()) continue;
+    const bytes = readFileSync(join(root, file));
+    // En octets d'abord : presque aucun fichier n'a à être décodé. Un octet nul en tête : binaire, comme pour git.
+    if (!runs.some((r) => bytes.includes(r)) || bytes.subarray(0, 8000).includes(0)) continue;
+    bytes.toString('utf8').split('\n').forEach((line, i) => {
+      if (/^(<{7}|>{7}|\|{7})(\s|$)/.test(line)) err(`${file}:${i + 1}`, "marque de conflit git : finir la fusion (ou décaler d'une espace un exemple voulu)");
+    });
+  }
+});
 
 check('Aucun fichier secret suivi', (err) => {
   const patterns = SECRET_FILES.map((g) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`));

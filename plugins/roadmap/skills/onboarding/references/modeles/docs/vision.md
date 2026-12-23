@@ -1,6 +1,6 @@
 # Vision
 
-Ce que {{NOM}} doit être, et ce qu'il ne sera pas. Une demande qui contredit cette page se signale à {{QUI}} avant d'être codée ; une décision qui la change s'écrit dans [decisions.md](decisions.md) et met cette page à jour.
+Ce que {{NOM}} doit être, et ce qu'il ne sera pas. Une demande qui contredit cette page se signale à {{QUI}} avant d'être codée ; une décision qui la change s'écrit au journal, comme le dit [decisions.md](decisions.md), et met cette page à jour.
 
 ## Le cap
 

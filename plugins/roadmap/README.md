@@ -715,7 +715,8 @@ remplaçant le précédent (#119) :
   (#303, ci-dessous), Claude suit sa recommandation sur le technique au lieu de poser la question, jusqu'à la
   publication ; un vrai choix structurel découvert en route arrête et se pose, comme ce qui
   attend toujours Bertrand (un choix visuel et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
-  s'écrit dans `docs/decisions.md`.s'écrit dans `docs/decisions.md`. Fusionner
+  s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par
+  décision dans `docs/decisions/`, ou une entrée datée). Fusionner
   et publier (release d'un plugin, déploiement, push de `main`) sont autorisés d'avance : aucune session ne
   demande « je fusionne ? » ni « je publie ? », elle le fait puis le dit en une ligne. Un Maestro ou
   Maestro fusionne seul la branche prête d'une de ses sessions (tests verts, à jour de `main`,
@@ -894,6 +895,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.0 (2026-12-23)** : roadmap-panel : une décision par fichier, et une marque de conflit git se refuse (RM-856)
 - **0.393.1 (2026-12-23)** : roadmap-panel : un document de provenance qui ne se lit pas garde le clic (RM-857)
 - **0.393.0 (2026-12-23)** : roadmap-panel : la consigne « Départ seul » est allégée et le départ repasse ses gardes (RM-857)
 - **0.392.0 (2026-12-23)** : roadmap-panel : plus de signe devant les sessions du Mac, le nuage seul pour le cloud (RM-862)

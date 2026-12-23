@@ -829,7 +829,8 @@ otherwise they see an empty worktree.
   Maestro answers itself, by message to the sub-session, what the code, the roadmap or the rules
   settle. What only the person can lift (a secret, an access) is told to them in one line, with the
   session's link. A technical or coordination question (RM-857) gets Maestro's recommendation, said in one line; an architecture
-  choice with no effect on what was framed too, and the session writes it in `docs/decisions.md`. A framing choice, a real
+  choice with no effect on what was framed too, and the session writes it in the decision log, the way the head of
+  `docs/decisions.md` says (one file per decision in `docs/decisions/`, or a dated entry). A framing choice, a real
   structural choice or what always waits for the person (a visual choice, a spend or a campaign, a message in their name, a secret,
   a deletion with no way back, Claude's permissions) is never answered in their place: Maestro points to the session with its link,
   and passes on word for word an answer the person gives in Maestro.

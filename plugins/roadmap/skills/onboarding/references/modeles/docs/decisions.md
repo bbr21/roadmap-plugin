@@ -1,6 +1,10 @@
 # Décisions
 
-Journal daté, les plus récentes en tête. Une entrée : la décision, pourquoi, qui l'a prise, ce qui a été écarté. Une décision remplacée reste dans le journal, marquée « remplacée par ».
+Une décision, un fichier : `docs/decisions/<AAAA-MM-JJ>-<numéro>.md`, le numéro de la task qui l'a prise (`{{AUJOURDHUI}}-12.md`). Une task qui en écrit plusieurs ajoute un mot (`{{AUJOURDHUI}}-12-export.md`) ; sans task, un mot remplace le numéro. Deux branches ouvertes ensemble ne touchent ainsi jamais le même endroit, et GitHub les fusionne sans conflit.
+
+Le fichier s'ouvre sur `# <date> : <la décision> (<numéro>)`, puis dit la décision, pourquoi, qui l'a prise, ce qui a été écarté. Une décision remplacée reste au journal, marquée « remplacée par ». Les plus récentes : `ls -r docs/decisions`.
+
+Cette page dit la forme et garde la décision de départ : aucune entrée neuve ici.
 
 ## {{AUJOURDHUI}} : {{NOM}} suit la structure commune des projets de code
 

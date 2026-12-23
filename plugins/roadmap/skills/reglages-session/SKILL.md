@@ -27,7 +27,8 @@ in a file is ignored.
 **After the framing** (« Après le cadrage », RM-857; the old `autonome` setting, now stated in every session, not a setting):
 the person answers the real choices at the start, in the task's session, then the session goes alone until the publication.
 A technical question, a tool or a reasonable default follows Claude's recommendation, said in one line; an architecture choice
-with no effect on what was framed is settled too and written in `docs/decisions.md`; a real structural choice found on the way,
+with no effect on what was framed is settled too and written in the decision log, the way the head of `docs/decisions.md` says
+(one file per decision in `docs/decisions/`, or a dated entry); a real structural choice found on the way,
 the vision or a non-goal touched, stops the work and is asked. What always waits for the person: a visual choice, a spend or a campaign,
 a message in their name, a secret, a deletion with no way back, Claude's permissions. Merging and publishing (a plugin release,
 a deployment, a push of `main`) are allowed in advance: no session asks « je fusionne ? » or « je publie ? »; it does it, by the

@@ -24,6 +24,8 @@ export function outputPlace(rel: string): OutputPlace {
   if (parts.some(p => p.startsWith('.'))) return 'never'
   if (file === 'plan.md' || NEVER_NAMES.test(file.replace(/\.[^.]*$/, ''))) return 'never'
   if (dirs[0] === 'roadmap' || `${dirs.join('/')}/`.startsWith('docs/plans/inbox/')) return 'never'
+  // Une décision n'est pas un livrable (RM-856).
+  if (`${dirs.join('/')}/`.startsWith('docs/decisions/')) return 'never'
   if (dirs.some(d => d === '_fixe' || words(d).some(w => NEVER_WORDS.has(w)))) return 'never'
   if (dirs.some(d => words(d).some(w => DELIVERABLE_WORDS.has(w)))) return 'deliverable'
   return dirs.some(d => DOC_DIRS.has(d.toLowerCase())) ? 'doc' : 'other'

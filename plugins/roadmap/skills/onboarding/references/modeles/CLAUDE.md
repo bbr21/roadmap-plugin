@@ -33,7 +33,7 @@ Les dossiers du code s'ajoutent ici, une ligne chacun, dès qu'ils existent.
 {{TRAVAIL_SECTION}}## Commandes
 
 ```bash
-node scripts/check.mjs                   # avant un commit : liens des docs, grammaire de ROADMAP, CLAUDE.md ≤ 150 lignes, aucun secret suivi
+node scripts/check.mjs                   # avant un commit : liens des docs, grammaire de ROADMAP, CLAUDE.md ≤ 150 lignes, aucune marque de conflit git, aucun secret suivi
 {{COMMANDES}}scripts/new-session.sh [--here] [--plan] feat/<slug> "<titre>"   # copie de travail d'une session
 ```
 
@@ -72,7 +72,7 @@ Un piège rencontré s'écrit ici en une ligne : le symptôme, puis ce qu'il fau
 |---|---|
 | Cap, principes, non-objectifs | [docs/vision.md](docs/vision.md) |
 | Fonctionnement actuel : composants, contrats, données | [docs/architecture.md](docs/architecture.md) |
-| Une décision et son pourquoi | [docs/decisions.md](docs/decisions.md), une entrée datée |
+| Une décision et son pourquoi | `docs/decisions/<AAAA-MM-JJ>-<numéro>.md`, un fichier par décision ; la forme est en tête de [docs/decisions.md](docs/decisions.md) |
 | Procédure faite à la main par {{QUI}} | [docs/guides/](docs/guides/README.md) |
 | Conception d'un chantier | `docs/plans/<type>-<slug>/spec.md` puis `plan.md` |
 | Idée pas encore prise | [docs/plans/inbox/ideas.md](docs/plans/inbox/ideas.md), une ligne, sur `main` |
