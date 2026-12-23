@@ -163,31 +163,36 @@ export function nextGrouping(by: Grouping, data: GroupingData, showDone: boolean
   return list[(list.indexOf(by) + 1) % list.length] ?? 'subject'
 }
 
-/** L'icône d'une ligne de « À traiter » (#115), dessinée au trait dans icons.ts. */
-export type TodoIcon = 'sun' | 'sunrise' | 'clock' | 'calendar' | 'bell' | 'spin' | 'bubble' | 'list'
-/** La couleur d'une ligne de « À traiter » : un ton de la palette, avec sa teinte (`<ton>Tint`) et son encre (`<ton>On`). */
-export type TodoTone = 'live' | 'late' | 'block' | 'wait' | 'neutral'
-export type TodoCounter = { key: string; name: string; icon: TodoIcon; tone: TodoTone }
+/** Un filtre rare (RM-847, lot D), rangé dans la liste « Ranger » : `key`, la valeur de `attend` ; `name`, son nom en jeton. */
+export type RareFilter = { key: string; name: string }
 
 /**
- * Les filtres en pastilles sous les axes (#115, maquette C ; #149) : « Toutes » d'abord (#160), qui lève le
- * filtre d'état et garde l'axe ; puis les cinq filtres de temps dans l'ordre de BBR (#268, maquette A) :
- * Ma journée, Demain, Cette semaine, En retard, À relancer ; puis, hors de Maestro (#176), ce qu'une session
- * travaille, et les retours. Le panneau cache une pastille à 0.
+ * Les filtres rares, dans l'ordre de la liste (#115 « Plus de filtres », #160, #176) : ce qui t'attend, ce qu'on attend
+ * d'un autre, à moi, ce qu'une session travaille (chez Maestro, son bloc « En session » le montre déjà, #149), les retours.
+ * Les jours sont à la frise ; « À relancer » est parti (BBR, 2026-12-23).
  */
-export function todoCounters(maestro = false): TodoCounter[] {
-  // Chez Maestro (#149, #160), « En cours » est son bloc, au-dessus des filtres : elle ne se répète pas ici.
-  if (maestro) return todoCounters().filter(c => c.key !== 'live')
+export function rareFilters(maestro = false): RareFilter[] {
   return [
-    { key: 'all', name: 'Toutes', icon: 'list', tone: 'neutral' },
-    { key: 'today', name: 'Ma journée', icon: 'sun', tone: 'live' },
-    { key: 'tomorrow', name: 'Demain', icon: 'sunrise', tone: 'block' },
-    { key: 'soon', name: 'Cette semaine', icon: 'calendar', tone: 'block' },
-    { key: 'late', name: 'En retard', icon: 'clock', tone: 'late' },
-    { key: 'relaunch', name: 'À relancer', icon: 'bell', tone: 'wait' },
-    { key: 'live', name: 'En cours', icon: 'spin', tone: 'live' },
-    { key: 'feedback', name: 'Retours', icon: 'bubble', tone: 'wait' },
+    { key: 'waits', name: "Ce qui t'attend" },
+    { key: 'others', name: "Ce qu'on attend d'un autre" },
+    { key: 'mine', name: 'À moi' },
+    ...(maestro ? [] : [{ key: 'live', name: 'En cours' }]),
+    { key: 'feedback', name: 'Retours' },
   ]
+}
+
+/**
+ * Le filtre rare d'une vue gardée. Tombent à `all` : une pastille d'avant la frise (ses jours sont lus par `whenOf`),
+ * « À relancer », l'ouverture d'avant #188 (`auto`), « Récentes » devenu un rangement (#192), « En cours » chez Maestro (#160).
+ */
+export function rareOf(attend: string, maestro = false): string {
+  if (['late', 'today', 'tomorrow', 'soon', 'relaunch', 'auto', 'recent'].includes(attend)) return 'all'
+  return attend === 'live' && maestro ? 'all' : attend
+}
+
+/** Son choix dans la liste « Ranger » : « Seulement à moi · 12 » ; le nom d'une personne garde sa capitale. */
+export function onlyLabel(name: string, n: number, person = false): string {
+  return `Seulement ${person ? name : name.charAt(0).toLowerCase() + name.slice(1)} · ${n}`
 }
 
 /**
@@ -200,33 +205,12 @@ export function doneViewOn(chosen: boolean | undefined, open: number, done: numb
 }
 
 /**
- * La vue à l'ouverture du panneau (#188, capture de Bertrand) : toutes les tâches, pastille « Toutes »,
- * tous les axes, rangées selon `groupingOf` (l'arbre par sujet), « Plus › »
+ * La vue à l'ouverture du panneau (#188, capture de Bertrand) : toutes les tâches, aucun jour choisi,
+ * tous les axes, rangées selon `groupingOf` (l'arbre par sujet), « Plus de filtres »
  * replié, le compte par axe aussi (RM-847), chez Maestro comme ailleurs. Remplace les choix d'ouverture de #149, #160 et #176. La vue Done
  * n'est pas choisie : `doneViewOn` la montre d'office à 0 tâche ouverte (#202).
  */
-export const OPENING_VIEW = { axis: 'all', attend: 'all', who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
-
-/**
- * « Plus › » déplié (#115, #176) : ouvert à la main, ou tenu ouvert tant qu'un de ses filtres, un tiers
- * (`tierChosen`) ou une personne (`who`) est choisi.
- */
-export function moreFiltersOpen(o: { attend: string; who: string; moreFilters: boolean; tierChosen: boolean }): boolean {
-  return o.moreFilters || moreFiltersForced(o)
-}
-
-/** « Plus › » tenu ouvert par ce qu'il porte : son clic ne le replie pas. */
-export function moreFiltersForced(o: { attend: string; who: string; tierChosen: boolean }): boolean {
-  return secondaryFilters().includes(o.attend) || o.tierChosen || o.who !== 'all'
-}
-
-/**
- * Les filtres repliés sous « Plus de filtres » (#115) : ceux qui ne sont pas des pastilles ; le menu
- * « Qui » s'y ajoute (#176). « Récentes » n'en est plus un : c'est le rangement par numéro (#192).
- */
-export function secondaryFilters(_maestro = false): string[] {
-  return ['mine', 'others']
-}
+export const OPENING_VIEW = { axis: 'all', attend: 'all', when: undefined, who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
 
 /** Le nom d'un rangement sur le bouton : « Par échéance », « Par sujet »… */
 export function groupingLabel(by: Grouping): string {
@@ -1102,31 +1086,16 @@ export function sectionFold(sectionIds: readonly string[], isOpen: (id: string) 
   return { label: fold ? 'Replier les sections' : 'Déplier les sections', fold }
 }
 
-/** Le résumé de la ligne de filtre : « Mcp · attend Martial · 4 tâches », ou le total sans filtre. */
-export function filterSummary(view: { axis: string; attend: string; showDone: boolean; shown: number; doneShown: number; groupBy?: string; who?: string }): string {
-  const by = groupingOf(view.groupBy, view.showDone)
-  if (view.showDone) return `${deliveredCount(view.doneShown)}, par ${by === 'subject' ? 'sujet' : 'jour'}`
+/** La ligne de la liste sans filtre : « 128 tasks ouvertes, par échéance » ; sous un filtre, ses jetons disent tout (RM-847). */
+export function openSummary(shown: number, groupBy?: string): string {
+  const by = groupingOf(groupBy, false)
   // Les ouvertes se rangent par sujet d'ordinaire (#168, #189) : seuls les autres rangements se disent.
-  // Ma journée suit le rangement choisi, comme Cette semaine ; À relancer est toujours par sujet (#268).
-  const byDayNote = by === 'subject' || view.attend === 'relaunch' ? '' : `, ${GROUPING_LABELS[by].toLowerCase()}`
-  const who = view.who ?? 'all'
-  if (view.axis === 'all' && view.attend === 'all' && who === 'all') return `${view.shown} task${view.shown > 1 ? 's' : ''} ouverte${view.shown > 1 ? 's' : ''}${byDayNote}`
-  const parts: string[] = []
-  if (view.axis !== 'all') parts.push(axisLabel(view.axis))
-  if (view.attend === 'late') parts.push('en retard')
-  else if (view.attend === 'today') parts.push('ma journée')
-  else if (view.attend === 'tomorrow') parts.push('demain')
-  else if (view.attend === 'soon') parts.push('cette semaine')
-  else if (view.attend === 'relaunch') parts.push('à relancer')
-  else if (view.attend === 'mine') parts.push('à moi')
-  else if (view.attend === 'live') parts.push('en cours')
-  else if (view.attend === 'feedback') parts.push('retours')
-  else if (view.attend === 'others') parts.push('attend un tiers')
-  else if (view.attend !== 'all') parts.push(`attend ${view.attend}`)
-  if (who !== 'all') parts.push(who)
-  parts.push(`${view.shown} task${view.shown > 1 ? 's' : ''}`)
-  const text = parts.join(' · ') + byDayNote
-  return text.charAt(0).toUpperCase() + text.slice(1)
+  return `${shown} task${shown > 1 ? 's' : ''} ouverte${shown > 1 ? 's' : ''}${by === 'subject' ? '' : `, ${GROUPING_LABELS[by].toLowerCase()}`}`
+}
+
+/** Celle des livrées : « 40 livrées, par jour ». */
+export function doneSummary(shown: number, groupBy?: string): string {
+  return `${deliveredCount(shown)}, par ${groupingOf(groupBy, true) === 'subject' ? 'sujet' : 'jour'}`
 }
 
 /**
@@ -6438,7 +6407,7 @@ export function zoneReload(w: ZoneWatch, now: number): boolean {
  */
 export function zoneFault(w: ZoneWatch, module: string, element: string, gen: number, now: number): boolean {
   const name = zoneModule(module)
-  if (name !== 'press-hit' && name !== 'bar-hit') return false
+  if (name !== 'press-hit' && name !== 'bar-hit' && name !== 'frise-hit') return false
   const base = zoneBase(element)
   if (base === element) return false
   const region = w.regions.get(base) ?? { epoch: 0, reloads: 0, at: 0 }

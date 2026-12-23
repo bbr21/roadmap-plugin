@@ -4,6 +4,7 @@
 import type { Register, RenderElement, ToolCallResult } from 'claude-code'
 import type { LiveEntry } from '../types'
 import { axisColor } from './icons'
+import { readWhen } from './frise'
 import { SPACE } from './tokens'
 import {
   CLOSED_KEY,
@@ -146,6 +147,7 @@ import {
   ARCHIVE_SESSION_TOOL,
   ASK_TOOL,
   BAR_HIT,
+  FRISE_HIT,
   BRAND_TASKS_SHOWN,
   DONE_SEGMENT,
   DONUT_HIT,
@@ -318,6 +320,7 @@ import {
   polling,
   pressAxis,
   pressDone,
+  pressWhen,
   pressHandlers,
   projectBandOthers,
   prsOfDelivered,
@@ -925,7 +928,7 @@ export const register: Register = (on, options) => {
         try {
           const axis = call.axis ?? ''
           await updateMaestroAxisAtom($, () => axis)
-          await setView($, () => ({ axis: axis || 'all', attend: 'all', showDone: false, closedGroups: [], moreGroups: [] }))
+          await setView($, () => ({ axis: axis || 'all', attend: 'all', when: undefined, showDone: false, closedGroups: [], moreGroups: [] }))
         } catch {
           // état de session illisible : le panneau garde sa vue
         }
@@ -1570,7 +1573,7 @@ export const register: Register = (on, options) => {
     }
     // #611 : un clic sur une zone (ligne, donut, barre) est un geste, comme un bouton (`ui.press`) : sans lui, 5 min de
     // clics sur la liste seule faisaient passer la session au pas lent, ses données relues toutes les 15 s.
-    if (e.element.startsWith(PRESS) || e.element.startsWith(DONUT_HIT) || e.element.startsWith(BAR_HIT)) {
+    if (e.element.startsWith(PRESS) || e.element.startsWith(DONUT_HIT) || e.element.startsWith(BAR_HIT) || e.element.startsWith(FRISE_HIT)) {
       gesture($)
       endTyping(typedFields)
     }
@@ -1590,6 +1593,15 @@ export const register: Register = (on, options) => {
         notePress(`donut:${pick}`)
         const prefix = pick.slice(0, pick.lastIndexOf(':') + 1)
         await setView($, v => ({ gaugePick: pick === prefix || v.gaugePick === pick ? '' : pick }))
+      }
+      return {}
+    }
+    // Des jours choisis sur la frise (RM-847) : un clic, ou une suite glissée.
+    if (e.element.startsWith(FRISE_HIT)) {
+      const when = readWhen((e.data as { when?: unknown } | null)?.when)
+      if (when) {
+        notePress(`when:${when.join('-')}`)
+        await pressWhen($, when)
       }
       return {}
     }
@@ -1624,7 +1636,7 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // Un choix dans un menu du panneau (« Ranger », « Qui ») : le menu quitte le focus au dessin suivant (#228).
+  // Un choix dans un menu du panneau (« Ranger » et ses filtres) : le menu quitte le focus au dessin suivant (#228).
   on('ui.select', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     gesture($)

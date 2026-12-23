@@ -3,6 +3,15 @@
 # Lit le ROADMAP du dossier principal s'il existe (la copie d'un worktree peut être en retard), sinon celui du dépôt courant.
 # Rapide et sans réseau : aucun fetch. Ne fait jamais échouer le démarrage.
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+# RM-824 : pose le garde du push réel (.githooks/pre-push), qui voit aussi un push parti d'un script, dans les hooks git
+# du dépôt, communs à toutes ses copies de travail. Lu dans origin/main, jamais dans la branche ouverte : le hook d'une
+# branche pas relue ne s'exécute pas. Un pre-push à soi, ou un core.hooksPath déjà réglé, n'est jamais touché.
+if [ -z "$(git -C "$root" config --get core.hooksPath)" ] && garde=$(git -C "$root" show refs/remotes/origin/main:.githooks/pre-push 2>/dev/null); then
+  hooks=$(cd "$root" && cd "$(git rev-parse --git-common-dir)" && pwd)/hooks
+  if [ ! -e "$hooks/pre-push" ] || { grep -q 'RM-824' "$hooks/pre-push" && [ "$(cat "$hooks/pre-push")" != "$garde" ]; }; then
+    mkdir -p "$hooks" && printf '%s\n' "$garde" > "$hooks/pre-push" && chmod +x "$hooks/pre-push"
+  fi 2>/dev/null
+fi
 main="{{DOSSIER}}"
 case "$main" in "~/"*) main="$HOME/${main#\~/}" ;; esac
 roadmap="$main/{{RM}}ROADMAP.md"; [ -f "$roadmap" ] || roadmap="$root/{{RM}}ROADMAP.md"

@@ -39,6 +39,7 @@ Python 3.9 et plus, bibliothèque standard seulement.
 """
 
 import argparse
+import copy
 import contextlib
 import csv
 import datetime
@@ -1034,7 +1035,7 @@ def init(dossier, r, manquants=False, aujourdhui=None):
         os.makedirs(os.path.dirname(chemin), exist_ok=True)
         with open(chemin, "w", encoding="utf-8") as f:
             f.write(texte)
-        if rel.endswith(".sh"):
+        if rel.endswith((".sh", "/pre-push")):
             os.chmod(chemin, os.stat(chemin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         ecrits.append(rel)
     if ".claude/settings.json" in ecrits:
@@ -2289,8 +2290,8 @@ def ecrire_connecteurs(dossier, couper=(), rallumer=()):
 
 
 def permissions_du_modele():
-    """(allow, ask, deny) : la liste des sessions cloud que porte le `.claude/settings.json` du modèle (#752) ; `ask`
-    porte les gestes irréparables, qui demandent l'accord (#803)."""
+    """(allow, ask, deny) : la liste des sessions cloud que porte le `.claude/settings.json` du modèle (#752) ; `ask` est
+    vide depuis RM-824 : le garde refuse un geste irréparable et dit la commande à écrire, sans carte."""
     chemin = os.path.join(MODELES, "dot-claude", "settings.json")
     with open(chemin, encoding="utf-8") as f:
         perm = json.load(f).get("permissions") or {}
@@ -2301,9 +2302,10 @@ GARDE = "scripts/garde-gestes.py"
 
 
 def permissions_retirees():
-    """Les règles `deny` du modèle de #752 qui freinaient le travail normal : #803 les retire d'un projet."""
+    """{deny, ask} : les règles d'un ancien modèle à retirer d'un projet, les `deny` de #752 (retirés par #803) et les
+    `ask` de #803 (retirés par RM-824) : elles arrêtaient du travail normal."""
     with open(os.path.join(os.path.dirname(MODELES), "permissions-retirees.json"), encoding="utf-8") as f:
-        return list(json.load(f))
+        return json.load(f)
 
 
 def hook_du_garde():
@@ -2340,6 +2342,17 @@ def _garde_bash(cfg):
     return a_soi
 
 
+def _hook_a_jour(cfg):
+    """`cfg` avec la commande du modèle partout où un hook lance notre garde : celle de #803 laissait passer une
+    commande quand le script manquait (RM-824). Rend le nombre de commandes changées."""
+    voulue, n = hook_du_garde()["hooks"][0]["command"], 0
+    for e in (cfg.get("hooks") or {}).get("PreToolUse") or []:
+        for h in (e.get("hooks") or []) if isinstance(e, dict) else []:
+            if isinstance(h, dict) and GARDE in str(h.get("command") or "") and h["command"] != voulue:
+                h["command"], n = voulue, n + 1
+    return n
+
+
 def regles_du_dossier_principal(dossier, home=None):
     """Les règles qui interdisent `git checkout` et `git switch` dans le dossier principal : sa forme `~/…` (si
     `dossier` est sous `home`) puis son chemin absolu, quatre règles chacune. Pure."""
@@ -2356,9 +2369,9 @@ def regles_du_dossier_principal(dossier, home=None):
 def permissions_du_projet(dossier, appliquer=False, home=None):
     """Ce qu'il manque au `.claude/settings.json` du projet de la liste des sessions cloud (#752, resserrée par #803) :
     les règles `allow` et `ask` du modèle, et pour `deny` celles du dossier principal, dans l'ordre du modèle ; les
-    anciens interdits du modèle à retirer (`a_retirer`) ; le garde des gestes irréparables (`garde` : son hook
-    `PreToolUse` et `scripts/garde-gestes.py`, sauf si le projet a déjà son propre garde sur Bash). Sans `appliquer`,
-    n'écrit rien ; avec, ajoute à la fin de `allow`, `ask` et `deny`, retire les anciens interdits, pose le garde, et
+    anciennes règles du modèle à retirer (`a_retirer`, `deny` et `ask`) ; le garde des gestes irréparables (`garde` : son hook
+    `PreToolUse`, dans sa version du modèle, et `scripts/garde-gestes.py`, sauf si le projet a déjà son propre garde sur Bash). Sans `appliquer`,
+    n'écrit rien ; avec, ajoute à la fin de `allow`, `ask` et `deny`, retire les anciennes règles, pose le garde, et
     garde les autres clés et règles (un fichier qui n'est pas un objet JSON se refuse, rien n'est écrit). Rend un
     dict JSON ; `ecarts` compte tout ce qui manque ou part."""
     dossier = os.path.abspath(os.path.expanduser(dossier))
@@ -2380,26 +2393,31 @@ def permissions_du_projet(dossier, appliquer=False, home=None):
         presentes = set(perm.get(cle) or [])
         manque[cle] = [r for r in regles if r not in presentes]
     pose = _garde_bash(cfg)
-    # Un projet à garde propre garde ses interdits : on ne sait pas ce que son garde lit.
-    anciennes = set() if pose == "a_soi" else set(permissions_retirees()) - set(voulues["deny"])
-    retirer = {"deny": [r for r in (perm.get("deny") or []) if r in anciennes]}
+    # Un projet à garde propre garde ses règles : on ne sait pas ce que son garde lit.
+    anciennes = {} if pose == "a_soi" else permissions_retirees()
+    retirer = {cle: [r for r in (perm.get(cle) or []) if r in anciennes.get(cle, ()) and r not in voulues[cle]]
+               for cle in ("ask", "deny")}
     script = os.path.join(dossier, GARDE)
     with open(os.path.join(MODELES, GARDE), encoding="utf-8") as f:
         garde_modele = f.read()
     actuel = _texte(script)
-    garde = {"hook": pose is None, "script": pose != "a_soi" and actuel != garde_modele}
+    garde = {"hook": pose is None or (pose == "notre" and _hook_a_jour(copy.deepcopy(cfg)) > 0), "script": pose != "a_soi" and actuel != garde_modele}
     if garde["script"] and (os.path.islink(script) or (os.path.exists(script)
                                                        and "plugin roadmap, #803" not in (actuel or ""))):
         raise Erreur("%s existe et n'est pas le garde du plugin : le renommer d'abord, rien n'est écrit" % script)
     garde["a_poser"] = garde["hook"] or garde["script"]
-    ecarts = sum(len(v) for v in manque.values()) + len(retirer["deny"]) + garde["hook"] + garde["script"]
+    ecarts = sum(len(v) for v in manque.values()) + sum(len(v) for v in retirer.values()) + garde["hook"] + garde["script"]
     res = {"dossier": dossier, "chemin": chemin, "a_ajouter": manque, "a_retirer": retirer, "garde": garde,
            "ecarts": ecarts, "complet": not ecarts}
     if appliquer and ecarts:
         for cle in ("allow", "ask", "deny"):
-            perm[cle] = [r for r in (perm.get(cle) or []) if r not in retirer.get(cle, [])] + manque[cle]
+            regles = [r for r in (perm.get(cle) or []) if r not in retirer.get(cle, [])] + manque[cle]
+            if regles or cle in perm:
+                perm[cle] = regles
         cfg["permissions"] = perm
-        if garde["hook"]:
+        if garde["hook"] and pose == "notre":
+            _hook_a_jour(cfg)
+        elif garde["hook"]:
             hooks = cfg.get("hooks") if isinstance(cfg.get("hooks"), dict) else {}
             hooks["PreToolUse"] = list(hooks.get("PreToolUse") or []) + [hook_du_garde()]
             cfg["hooks"] = hooks

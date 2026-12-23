@@ -5,7 +5,7 @@
 
 import { activityCount, type ActivityMode } from './parse'
 import type { Pass } from './parse'
-import type { BandGlyph, ContextView, DurationKind, GaugeKind, SisterState, StepSegment, TodoIcon } from './parse'
+import type { BandGlyph, ContextView, DurationKind, GaugeKind, SisterState, StepSegment } from './parse'
 import { FONT, MIX, PALETTES, veiled, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
 
 // Les palettes et les traits sont des tokens du design system (#108) ; on les sert aussi d'ici.
@@ -125,17 +125,12 @@ export function clockIcon(hex: string, size = 12, width: number = STROKE.pill): 
   return line(hex, size, width, '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/>')
 }
 
-// Les lignes de « À traiter » (#115, maquette C, version « colorée au trait ») et la roue des
-// réglages : des icônes de trait, comme l'horloge, dans la couleur de leur ligne.
+// Les icônes des sections (« Aujourd'hui », « Cette semaine »…) et la roue des réglages : au trait, comme
+// l'horloge, dans la couleur de leur ligne (#115).
 
-/** Ma journée : un soleil. */
+/** Aujourd'hui : un soleil. */
 export function sunIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>')
-}
-
-/** Demain (#268) : le soleil de Ma journée qui se lève sur l'horizon. */
-export function sunriseIcon(hex: string, size = 16, width: number = STROKE.base): string {
-  return line(hex, size, width, '<path d="M17 18a5 5 0 0 0-10 0"/><path d="M12 10V3M8 6l4-3 4 3M4.22 10.22l1.42 1.42M2 18h2M20 18h2M18.36 11.64l1.42-1.42M22 22H2"/>')
 }
 
 /** Cette semaine : un calendrier. */
@@ -143,17 +138,12 @@ export function calendarIcon(hex: string, size = 16, width: number = STROKE.base
   return line(hex, size, width, '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>')
 }
 
-/** À relancer : une cloche. */
+/** Une relance : une cloche. */
 export function bellIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>')
 }
 
-/** Retours, au trait : une bulle de parole. */
-export function bubbleLineIcon(hex: string, size = 16, width: number = STROKE.base): string {
-  return line(hex, size, width, '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>')
-}
-
-/** Trois lignes à puces : le filtre « Toutes » (#160). */
+/** Trois lignes à puces : une section sans icône à elle (#160). */
 export function listLineIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/>')
 }
@@ -170,28 +160,6 @@ export function gearIcon(hex: string, size = 16, width: number = STROKE.base): s
 
 export function personIcon(hex: string, size = 12, width: number = STROKE.pill): string {
   return line(hex, size, width, '<circle cx="12" cy="8" r="3.75"/><path d="M4.75 20c1.2-3.6 4-5.5 7.25-5.5s6.05 1.9 7.25 5.5"/>')
-}
-
-/** L'icône d'une ligne de « À traiter » (#115), 16 px au trait, dans la couleur de la ligne : le panneau et le design system. */
-export function todoIcon(icon: TodoIcon, hex: string): string {
-  switch (icon) {
-    case 'sun':
-      return sunIcon(hex)
-    case 'sunrise':
-      return sunriseIcon(hex)
-    case 'clock':
-      return clockIcon(hex, 16, STROKE.base)
-    case 'calendar':
-      return calendarIcon(hex)
-    case 'bell':
-      return bellIcon(hex)
-    case 'spin':
-      return spinnerIcon(hex, 16, undefined, true)
-    case 'bubble':
-      return bubbleLineIcon(hex)
-    case 'list':
-      return listLineIcon(hex)
-  }
 }
 
 /**
@@ -733,50 +701,6 @@ function wrapPillIconRaw(o: Omit<Parameters<typeof pillIconRaw>[0], 'size' | 'he
 }
 
 export const wrapPillIcon = memo(wrapPillIconRaw)
-
-/**
- * Une pastille de filtre (#149, maquette C′) : l'icône de trait de sa ligne d'avant, son nom, son compte,
- * sur une rangée qui remplace les lignes de « À traiter ». 20 px de haut comme toute pastille (#254), texte de 13 px.
- */
-function filterPillIconRaw(o: {
-  icon: TodoIcon
-  name: string
-  n: number
-  /** L'icône et le nom. */
-  ink: string
-  bg: string
-  /** Le compte. */
-  countInk: string
-  /** Le filtre choisi : nom et compte en gras. */
-  strong: boolean
-}): { source: string; width: number; height: number } {
-  const height = SIZE.pill.axis
-  const size = TEXT.axis
-  const weight = o.strong ? TEXT.weight.strong : TEXT.weight.soft
-  const padX = 9
-  const icon = 14
-  const gap = 5
-  const nameW = textWidth(o.name, size, o.strong)
-  const count = String(o.n)
-  const width = padX * 2 + icon + gap + nameW + gap + textWidth(count, size, o.strong)
-  const mid = height / 2
-  // L'icône de ligne, imbriquée à sa place : sa largeur et sa hauteur remplacées, x et y posés.
-  const glyph = todoIcon(o.icon, o.ink).replace(/ width="[^"]*" height="[^"]*"/, ` x="${padX}" y="${mid - icon / 2}" width="${icon}" height="${icon}"`)
-  const text = (x: number, fill: string, t: string) =>
-    `<text x="${x}" y="${mid}" dominant-baseline="central" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}" style="font-variant-numeric:tabular-nums">${escapeXml(t)}</text>`
-  return {
-    source:
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${mid}" fill="${o.bg}"/>` +
-      glyph +
-      text(padX + icon + gap, o.ink, o.name) +
-      text(padX + icon + gap + nameW + gap, o.countInk, count) +
-      '</svg>',
-    width,
-    height,
-  }
-}
-
-export const filterPillIcon = memo(filterPillIconRaw)
 
 // Les tracés des icônes de pastille, en viewBox 24.
 const MARK_PATHS: Record<PillMark, string> = {

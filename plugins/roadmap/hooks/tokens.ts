@@ -258,6 +258,8 @@ export const SIZE = {
   icon: { xs: 12, chip: 13, sm: 14, md: 16, lg: 24 },
   /** Hauteurs tenues par une cale : bouton dans une ligne de champ (#208), ligne, champ du détail, bouton et bandeau. */
   strut: { chip: 20, row: 24, field: 28, control: 32 },
+  /** Hauteur d'un jeton, le filtre choisi à côté de la recherche (RM-847). */
+  token: 28,
   /** Hauteur de la barre de composition. */
   bar: 6,
   /** L'air entre le nom d'une tête de section et son trait (#266) : les jambages (j, g) et le bas du carré respirent. */

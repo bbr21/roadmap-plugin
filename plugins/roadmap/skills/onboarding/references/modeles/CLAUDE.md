@@ -25,7 +25,7 @@ Un chantier fini se ferme en entier, dans cet ordre, sans attendre :
 ```
 CLAUDE.md          ces règles
 {{CARTE_ROADMAP}}docs/              vision, architecture, décisions, guides, plans
-scripts/           check.mjs, session-start.sh, new-session.sh, garde-gestes.py (accord avant un geste irréparable)
+scripts/           check.mjs, session-start.sh, new-session.sh, garde-gestes.py (refuse un geste irréparable et dit la commande à écrire ; son pendant git : .githooks/, RM-824)
 {{CARTE_TRAVAIL}}```
 
 Les dossiers du code s'ajoutent ici, une ligne chacun, dès qu'ils existent.

@@ -70,11 +70,13 @@ declare module 'claude-code' {
 export type View = {
   /** Axe affiché : `all` ou un axe (`mcp`, `produit`…). */
   axis: string
-  /** Filtre « attend » : `all`, `mine` (moi ou personne), `others`, `late`, ou un tiers (`Martial`…). */
+  /** Filtre rare : `all`, `waits` (ce qui m'attend), `mine` (moi ou personne), `others`, `live`, `feedback`, ou un tiers (`Martial`…). */
   attend: string
+  /** Le choix de la frise (RM-847) : de la première à la dernière case de temps, 0 (en retard) à 9 (plus tard) ; absent, tous les jours. */
+  when?: readonly [number, number] | undefined
   /** Filtre « Qui » du mode Projet (#99) : `all`, ou une personne ; absent dans une vue d'avant, vaut `all`. */
   who?: string
-  /** « Plus de filtres » déplié (#115) ; absent dans une vue d'avant, vaut replié. */
+  /** « Plus de filtres » déplié, là où l'app n'a pas de liste (mobile, #115) ; absent, replié. */
   moreFilters?: boolean
   /** Le compte par axe déplié sous le pourcentage (RM-847) ; absent, replié, comme à chaque ouverture. */
   headOpen?: boolean

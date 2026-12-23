@@ -3281,30 +3281,76 @@ function todayReason(task: Task, today: string, me: readonly string[]): string |
 const TODAY_SECTIONS = ['En retard', "Aujourd'hui et demain", 'Récurrentes qui tombent'] as const
 
 /**
- * Ma journée (#268, choix de BBR) : les tâches ouvertes dues aujourd'hui, de toute l'équipe, sauf un parent
- * (#125 : ses enfants dus y entrent, pas lui), et les récurrentes qui tombent (`isRecurringSoon`), rangées à
- * part. Le retard a En retard, demain a Demain. L'accueil de Maestro garde ses sections (`todaySections`).
+ * La case de la frise (RM-847) d'une task ouverte : 0 en retard, 1 aujourd'hui, 2 demain, 3 à 8 les six jours suivants,
+ * 9 plus tard ou sans date. Chaque task ouverte en a une, et une seule, un thème daté comme une autre : le total des
+ * carrés est celui de la liste.
  */
-export function isToday(task: Task, today: string): boolean {
-  return (!task.done && !task.isParent && task.due === today) || isRecurringSoon(task, today)
-}
-
-/** Une récurrente qui tombe (#268) : ouverte, pas un parent (#125), `tous:`, due aujourd'hui ou demain ; Ma journée la range à part. */
-export function isRecurringSoon(task: Task, today: string): boolean {
-  if (task.done || task.isParent || task.tous === undefined || task.due === undefined) return false
+export function whenCell(task: Pick<Task, 'due'>, today: string): number {
+  if (task.due === undefined) return 9
   const days = daysBetween(today, task.due)
-  return days >= 0 && days <= 1
+  return days < 0 ? 0 : days > 7 ? 9 : days + 1
 }
 
-/** Demain (#268) : les tâches ouvertes dues demain, de toute l'équipe, sauf un parent (#125). */
-export function isDueTomorrow(task: Task, today: string): boolean {
-  return !task.done && !task.isParent && task.due !== undefined && daysBetween(today, task.due) === 1
+const WHEN_DAYS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.']
+
+/** Une task est-elle dans les cases choisies ? Sans choix, toutes. */
+export function inWhen(task: Pick<Task, 'due'>, when: readonly [number, number] | undefined, today: string): boolean {
+  if (when === undefined) return true
+  const cell = whenCell(task, today)
+  return cell >= when[0] && cell <= when[1]
 }
 
-/** Ce qu'une ligne tait sous un filtre de jour (#268, comme #265) : « aujourd'hui » sous Ma journée, « demain » sous Demain. */
-export function dayFilterQuiet(attend: string, today: string, task: Pick<Task, 'due'>): boolean {
-  if (task.due === undefined) return false
-  return (attend === 'today' && task.due === today) || (attend === 'tomorrow' && daysBetween(today, task.due) === 1)
+/** Le nom de chaque case : « en retard », « aujourd'hui », « demain », « sam. 26 »…, « plus tard ». */
+export function whenNames(today: string): string[] {
+  const at = (days: number) => new Date(Date.parse(`${today}T00:00:00Z`) + days * 86_400_000)
+  return ['en retard', "aujourd'hui", 'demain', ...[2, 3, 4, 5, 6, 7].map(d => `${WHEN_DAYS[at(d).getUTCDay()]} ${at(d).getUTCDate()}`), 'plus tard']
+}
+
+/** Le nom d'un choix de la frise : « En retard », « Cette semaine », « Demain → lun. 28 ». */
+export function whenLabel(when: readonly [number, number], today: string): string {
+  const names = whenNames(today)
+  const up = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+  const [from, to] = when
+  if (from === to) return up(names[from] ?? '')
+  if (from === 1 && to === 8) return 'Cette semaine'
+  if (from === 2 && to === 8) return 'Les 7 jours suivants'
+  return `${up(names[from] ?? '')} → ${names[to] ?? ''}`
+}
+
+/** L'étiquette au pied de chaque case, en étroit ou en large : « 60 retard », « auj. », « S » ou « sam », « +82 » ou « 82 plus tard ». */
+export function whenLabels(counts: readonly number[], today: string, narrow: boolean): string[] {
+  return whenNames(today).map((name, i) => {
+    const n = counts[i] ?? 0
+    if (i === 0) return narrow ? `${n} retard` : `${n} en retard`
+    if (i === 1) return 'auj.'
+    if (i === 9) return narrow ? `+${n}` : `${n} plus tard`
+    const day = WHEN_DAYS[new Date(Date.parse(`${today}T00:00:00Z`) + (i - 1) * 86_400_000).getUTCDay()] ?? name
+    return narrow ? day.charAt(0).toUpperCase() : day.slice(0, 3)
+  })
+}
+
+/** Ce que chaque case dit au survol : le jour et son compte, puis ses tasks ; pour le retard, la plus vieille. */
+export function whenSays(cells: readonly (readonly Task[])[], today: string, titleOf: (t: Task) => string): [string, string][] {
+  const LONG = 110
+  const list = (tasks: readonly Task[]) => clip(tasks.slice(0, 5).map(titleOf).join(', '), LONG)
+  return whenNames(today).map((name, i): [string, string] => {
+    const tasks = cells[i] ?? []
+    const up = name.charAt(0).toUpperCase() + name.slice(1)
+    if (i === 0) {
+      const oldest = tasks.reduce<Task | undefined>((a, t) => (a === undefined || (t.due ?? '') < (a.due ?? '') ? t : a), undefined)
+      if (oldest === undefined) return ['Rien en retard', '']
+      const days = daysBetween(oldest.due ?? today, today)
+      return [`${tasks.length} en retard`, `la plus vieille : ${clip(titleOf(oldest), 70)}, ${days < 14 ? `${days} jour${days > 1 ? 's' : ''}` : `${Math.round(days / 7)} semaines`}`]
+    }
+    const undated = i === 9 ? tasks.filter(t => t.due === undefined).length : 0
+    return [up, tasks.length === 0 ? 'rien de prévu' : `${tasks.length} task${tasks.length > 1 ? 's' : ''}${undated > 0 ? `, dont ${undated} sans date` : ''}${i === 9 ? '' : ` : ${list(tasks)}`}`]
+  })
+}
+
+/** Ce qu'une ligne tait sous un seul jour choisi (#268, comme #265) : ce jour, que la frise et son jeton disent déjà. */
+export function dayFilterQuiet(when: readonly [number, number] | undefined, today: string, task: Pick<Task, 'due'>): boolean {
+  if (when === undefined || task.due === undefined || when[0] !== when[1] || when[0] === 0 || when[0] === 9) return false
+  return whenCell(task, today) === when[0]
 }
 
 /** « Ma journée » en sections, chaque tâche dans la première qui la prend ; une section vide n'apparaît pas. */
@@ -3323,17 +3369,6 @@ export function waitDays(task: Task, today: string, me: readonly string[] = []):
 export function isToRelaunch(task: Task, today: string, me: readonly string[], days: number): boolean {
   const waited = task.done ? undefined : waitDays(task, today, me)
   return waited !== undefined && waited >= days
-}
-
-/**
- * À relancer par sujet (#268) : une section par axe, dans l'ordre de la légende (les autres ensuite, par
- * ordre alphabétique), et dans chacune les attentes les plus vieilles en haut.
- */
-export function relaunchSections(tasks: readonly Task[], order: readonly string[], today: string, me: readonly string[]): { axis: string; tasks: Task[] }[] {
-  const axes = [...new Set(tasks.map(t => t.axis))]
-  const ranked = [...order.filter(a => axes.includes(a)), ...axes.filter(a => !order.includes(a)).sort((a, b) => a.localeCompare(b, 'fr'))]
-  const wait = (t: Task) => waitDays(t, today, me) ?? 0
-  return ranked.map(axis => ({ axis, tasks: tasks.filter(t => t.axis === axis).sort((x, y) => wait(y) - wait(x)) }))
 }
 
 /** Le filtre « Qui » (#99) : `all` prend tout, un de mes noms suit « À moi », un autre nom prend les tâches dont `resp:` ou `attend:` le nomme. */
@@ -3361,33 +3396,32 @@ export function matches(task: Task, axis: string, attend: string, me: readonly s
   if (attend === 'all') return true
   if (attend === 'mine') return isMine(task, me)
   if (attend === 'others') return !isMine(task, me)
+  // Ce qui m'attend, moi (RM-847) : `attend:` me nomme.
+  if (attend === 'waits') return task.attend !== undefined && me.includes(attendWho(task.attend))
   return task.attend !== undefined && attendWho(task.attend) === attend
 }
 
 /**
- * Le filtre de la vue, tâche par tâche (#339) : l'axe, la personne (« Qui ») et la pastille choisis,
- * comme les ouvertes que montre le panneau. Les vues de temps ne prennent que des ouvertes ; « En
- * cours » suit `isLive` (une session, ou bloquée par sa prérequise).
+ * Le filtre de la vue, tâche par tâche (#339) : l'axe, la personne (« Qui »), le filtre rare et les jours choisis,
+ * comme les ouvertes que montre le panneau. Un choix de jours ne prend que des ouvertes ; « En cours » suit `isLive`
+ * (une session, ou bloquée par sa prérequise).
  */
 export function viewKeeps(
-  view: { axis: string; attend: string; who: string },
+  view: { axis: string; attend: string; who: string; when?: readonly [number, number] | undefined },
   me: readonly string[],
   today: string,
-  relanceDays = RELAUNCH_DAYS,
   isLive: (t: Task) => boolean = () => false,
 ): (t: Task) => boolean {
-  const { axis, attend, who } = view
-  const time: Record<string, (t: Task) => boolean> = {
-    late: t => isOverdue(t, today),
-    today: t => isToday(t, today),
-    tomorrow: t => isDueTomorrow(t, today),
-    soon: t => isDueSoon(t, today),
-    relaunch: t => isToRelaunch(t, today, me, relanceDays),
-    live: isLive,
-    feedback: t => t.feedback !== undefined,
-  }
-  const pick = time[attend]
-  return t => matchesWho(t, who, me) && (pick ? matches(t, axis, 'all', me) && pick(t) : matches(t, axis, attend, me))
+  const { axis, attend, who, when } = view
+  const rare = rareTest(attend, me, isLive)
+  return t => matchesWho(t, who, me) && matches(t, axis, 'all', me) && rare(t) && (when === undefined || (!t.done && inWhen(t, when, today)))
+}
+
+/** Le filtre rare choisi (« Ce qui t'attend », « En cours », « Retours »…), task par task ; `all` les prend toutes. */
+export function rareTest(attend: string, me: readonly string[], isLive: (t: Task) => boolean): (t: Task) => boolean {
+  if (attend === 'live') return isLive
+  if (attend === 'feedback') return t => t.feedback !== undefined
+  return t => matches(t, 'all', attend, me)
 }
 
 /** Valeurs présentes, les plus fréquentes d'abord. */

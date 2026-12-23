@@ -2,7 +2,7 @@
 // moteur (1 048 576 octets). Il lit l'état et les aides de socle.tsx, et écrit l'état par ses fonctions `setX`.
 
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
-import type { ShortTitle } from '../types'
+import type { ShortTitle, View } from '../types'
 import {
   AXIS_THEME,
   axisColor,
@@ -12,7 +12,6 @@ import {
   pillIcon,
   liveDotIcon,
   placesIcon,
-  filterPillIcon,
   checkIcon,
   clockIcon,
   fadeIcon,
@@ -31,7 +30,6 @@ import {
   sectionRuleIcon,
   bandGlyphIcon,
   progressIcon,
-  bubbleIcon,
   squareCheckRowIcon,
   cancelRowIcon,
   squareArmedRowIcon,
@@ -68,7 +66,6 @@ import {
   PRIORITY_PX,
   gearIcon,
   discIcon,
-  halfDiscIcon,
   mixOver,
   personIcon,
   ringIcon,
@@ -93,6 +90,8 @@ import {
 } from './icons'
 import type { PillMark } from './icons'
 import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
+import type { When } from './frise'
 import { openControl } from './controle'
 import { openSettings } from './reglages'
 import {
@@ -102,7 +101,6 @@ import {
   sinceLabel,
   paneFocus,
   axisOrder,
-  countBy,
   daysBetween,
   durationLabel,
   dueLabel,
@@ -187,7 +185,6 @@ import {
   deliveredCount,
   ROW_STEPS,
   rowStepsCells,
-  filterSummary,
   cachedTitle,
   fallbackTitle,
   openedLabel,
@@ -216,10 +213,8 @@ import {
   integerShares,
   mainCheckout,
   clip,
-  isMine,
   attendWho,
   shortAttend,
-  isOverdue,
   matches,
   taskKey,
   taskLabel,
@@ -236,9 +231,7 @@ import {
   remotePill,
   ficheQueuePill,
   queueMarks,
-  OPENING_VIEW,
   doneViewOn,
-  moreFiltersForced,
   todayOf,
   toggleFold,
   unlocksOf,
@@ -276,19 +269,12 @@ import {
   relaunchOf,
   stepsClosed,
   stepsView,
-  isToday,
-  isDueTomorrow,
-  isRecurringSoon,
   dayFilterQuiet,
-  relaunchSections,
   retirePressedFocus,
   isDueSoon,
   isPriority,
-  isToRelaunch,
   matchesWho,
   peopleOf,
-  todoCounters,
-  secondaryFilters,
   STATE_WORDS,
   groupings,
   PLUGINS_LINK,
@@ -311,6 +297,18 @@ import {
   axisPalette,
   axisSlug,
   verifiedLabel,
+  doneSummary,
+  inWhen,
+  onlyLabel,
+  openSummary,
+  rareFilters,
+  rareOf,
+  rareTest,
+  whenCell,
+  whenLabel,
+  whenLabels,
+  whenNames,
+  whenSays,
 } from './parse'
 import type {
   BrandTask,
@@ -332,7 +330,6 @@ import type {
   FinishedSession,
   ChildStatus,
   ChildStep,
-  TodoCounter,
   WaitNote,
   Gauge,
   GaugeKind,
@@ -341,6 +338,7 @@ import type {
 import {
   BAND_MARK_WORDS,
   BAR_HIT,
+  FRISE_HIT,
   BUTTON_HIT_ROWS,
   CANCEL_BUSY,
   CORNERS,
@@ -440,6 +438,7 @@ import {
   perfLoaded,
   pressAxis,
   pressDone,
+  pressWhen,
   pressHandlers,
   pressKey,
   prsOfDelivered,
@@ -542,7 +541,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const resolved = $.ui.resolve(e)
   // Le champ de saisie n'existe pas sur toutes les surfaces : sans lui, pas de consigne.
   const Input = 'Input' in resolved ? resolved.Input : undefined
-  // Le choix de « Qui » (#99) ; sans lui (l'application mobile), un bouton qui passe au nom suivant.
+  // Le menu « Ranger » et ses filtres rares ; sans lui (l'application mobile), des boutons.
   const Select = e.surface !== 'mobile' && 'Select' in resolved ? resolved.Select : undefined
   const SvgEl = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
   // Les coins arrondis d'une Box à fond : quatre masques de la couleur qui l'entoure, posés dans
@@ -617,7 +616,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     editing: editingKey = '', editOpen = '', editSaved = '', editNote = '', editField = '', foldedCards = [], openedCards = [], gaugePick = '', briefOpen = '',
   } = view
   // Le plafond de lignes (#414) repart quand les filtres changent : une vue plus légère reprend ses lignes.
-  const capView = [view.axis, view.attend, view.who ?? 'all', view.showDone, view.groupBy, search.trim() !== '', view.selected ?? '', view.doneDays ?? DONE_DAYS_STEP].join('|')
+  const capView = [view.axis, view.attend, (view.when ?? []).join('-'), view.who ?? 'all', view.showDone, view.groupBy, search.trim() !== '', view.selected ?? '', view.doneDays ?? DONE_DAYS_STEP].join('|')
   if (capView !== paneCapView) {
     setPaneCapView(capView)
     setPaneLineCap(LINE_CAP)
@@ -3829,28 +3828,17 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const total = openTasks.length + doneTasks.length
   const pct = (n: number, of: number) => (of === 0 ? 0 : Math.round((n * 100) / of))
 
-  // Un seul mode (#176) : Ma journée à l'ouverture, les sept pastilles et le filtre « Qui » partout,
-  // chacun caché quand il n'a rien ; un clic sur un axe garde le filtre choisi (#99).
-  const { relanceDays, cles, clesVisibles, rangerPar } = projectSettings(source)
+  // Un seul mode (#176) : la frise, les filtres rares et les personnes partout, chacun caché quand il n'a
+  // rien ; un clic sur un axe garde le filtre choisi (#99).
+  const { cles, clesVisibles, rangerPar } = projectSettings(source)
   setAxisKeepsState(true)
-  // « Qui » dès qu'une autre personne que moi est nommée (`resp:` ou `attend:`).
+  // Les personnes, dès qu'une autre que moi est nommée (`resp:` ou `attend:`).
   const named = peopleOf(openTasks.filter(t => matches(t, axis, 'all', me)), me)
   const people = named.some(p => !me.includes(p)) ? named : []
   // Une personne qui n'est plus dans la vue (un autre axe choisi) : tout le monde.
   const who = people.includes(whoRaw) ? whoRaw : 'all'
   // Les compteurs et les états comptent la vue : l'axe et la personne choisis.
   const inAxis = openTasks.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me))
-  // Les filtres de temps (#268) : toute l'équipe, comme Cette semaine ; Ma journée et Demain, le seul jour.
-  const todayAll = inAxis.filter(t => isToday(t, today))
-  const tomorrowAll = inAxis.filter(t => isDueTomorrow(t, today))
-  const soonAll = inAxis.filter(t => isDueSoon(t, today))
-  const relaunchAll = inAxis.filter(t => isToRelaunch(t, today, me, relanceDays))
-  const lateAll = inAxis.filter(t => isOverdue(t, today))
-  // « En cours » : les tâches qu'une session travaille (roue, ou main quand elle t'attend) et
-  // celles bloquées par leur prérequise (cadenas).
-  const liveAll = inAxis.filter(t => isLive(t) || blocked(t))
-  // « Retours » : les tâches nées d'un retour de l'app, ou qui en ont reçu.
-  const feedbackAll = inAxis.filter(t => t.feedback !== undefined)
   const maestroBrand = ownBrand?.brand.kind === 'maestro' ? ownBrand.brand : undefined
   // Le bloc « En cours » de Maestro (#160) : ses sessions qui tournent ou t'attendent, puis les tâches
   // qu'une autre session travaille (#187), en lignes ; la liste de la roadmap dessous ne les redit pas.
@@ -3892,40 +3880,24 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       if (found) blockSteps.set(bt.id, shownStatus(found, bt.sessionId, bt.closed === true))
     }),
   )
-  const attend =
-    // Chez Maestro, « En cours » n'est plus un filtre (#160) : une vue gardée dessus montre toutes les tâches.
-    attendRaw === 'live' && maestroBrand
-      ? 'all'
-      : // `auto`, d'une vue gardée d'avant l'ouverture sur « Toutes » (#188), ou l'ancien filtre
-        // « Récentes », devenu le rangement par numéro (#192) : toutes les tâches.
-        attendRaw === 'auto' || attendRaw === 'recent'
-        ? OPENING_VIEW.attend
-        : attendRaw
   // Le bloc « En cours » de Maestro (#149, #160) remplace le filtre « En cours », même avant sa première
   // tâche lancée (#187) : un Maestro neuf y voit ce qui tourne ailleurs, et rien quand rien ne tourne.
   const maestroLine = maestroBrand !== undefined
-  const mineCount = inAxis.filter(t => isMine(t, me)).length
-  const thirdParties = countBy(inAxis.filter(t => !isMine(t, me)), t => (t.attend === undefined ? undefined : attendWho(t.attend)))
-  const tierChosen = thirdParties.some(([who]) => who === attend)
-
-  const shown = (
-    attend === 'late'
-      ? lateAll
-      : attend === 'today'
-        ? todayAll
-        : attend === 'tomorrow'
-        ? tomorrowAll
-        : attend === 'soon'
-          ? soonAll
-          : attend === 'relaunch'
-            ? relaunchAll
-      : attend === 'live'
-          ? liveAll
-          : attend === 'feedback'
-            ? feedbackAll
-            : [...openTasks, ...lingering].filter(t => matches(t, axis, attend, me) && matchesWho(t, who, me))
-  ).filter(t => !inBlock(t))
-  const filtered = axis !== 'all' || attend !== 'all' || who !== 'all' || showDone || searching
+  // Le filtre rare (« Seulement… » de « Ranger ») et les jours de la frise (RM-847) : deux choix qui se cumulent.
+  const attend = rareOf(attendRaw, maestroLine)
+  const when = showDone ? undefined : whenOf(view)
+  // « En cours » : les tâches qu'une session travaille (roue, ou main quand elle t'attend) et
+  // celles bloquées par leur prérequise (cadenas).
+  const inRare = rareTest(attend, me, t => isLive(t) || blocked(t))
+  // Ce que compte la frise : l'axe, la personne et le filtre rare choisis, jamais ses propres jours.
+  const pool = inAxis.filter(inRare)
+  const narrowed = axis !== 'all' || attend !== 'all' || who !== 'all' || when !== undefined
+  // Sans filtre, une tâche du bloc « En session » ne se redit pas dans la liste ; sous un filtre, elle y est, pour que
+  // la liste montre autant de tasks que son jeton en annonce.
+  const shown = [...pool, ...lingering.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inRare(t))]
+    .filter(t => inWhen(t, when, today))
+    .filter(t => narrowed || !inBlock(t))
+  const filtered = narrowed || showDone || searching
   // Un titre court pas encore calculé : la ligne garde son titre provisoire, estompé ; un nom posé (#235) ne l'est pas.
   const titled = (t: Task) => cachedTitle(t, titles) !== undefined
   // Par sujet, par jour, par échéance ou par responsable (#76, #176, #189) : le même choix dans
@@ -3937,8 +3909,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // garde les tâches en retard à leur place (une mère en retard garde ses filles) : la pastille de
   // retard reste sur la ligne. Une recherche (#318, choix de Bertrand) : ses résultats en arbre aussi, rangés
   // comme la liste ; une tâche trouvée d'une chaîne amène toute sa chaîne (`searchTree`), ses faites comprises.
-  // Ma journée (#268) : ses récurrentes qui tombent quittent l'arbre pour leur section à part, au bas.
-  const recurringToday = attend === 'today' ? shown.filter(t => isRecurringSoon(t, today)) : []
+  // Aujourd'hui seul (#268) : ses récurrentes qui tombent quittent l'arbre pour leur section à part, au bas. Pas une mère (#125).
+  const recurringToday = sameWhen(when, [1, 1]) ? shown.filter(t => t.tous !== undefined && !t.isParent) : []
   const treeShown = recurringToday.length > 0 ? shown.filter(t => !recurringToday.includes(t)) : shown
   // La recherche : ouvertes puis faites, toutes, quels que soient les filtres.
   const titleOf = (t: Task) => cachedTitle(t, titles)
@@ -3956,7 +3928,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ? searchTree([...foundShown, ...foundDoneShown], allTasks, t => short(t).titre, prereqsFor)
     : !showDone
     ? // Une mère close du jour (#163) passe le filtre de la vue, elle ou une de ses filles (#339).
-      byTree(sortTasks(treeShown, sortOrder), allTasks, t => short(t).titre, prereqsFor, today, true, viewKeeps({ axis, attend, who }, me, today, relanceDays, t => isLive(t) || blocked(t)))
+      byTree(sortTasks(treeShown, sortOrder), allTasks, t => short(t).titre, prereqsFor, today, true, viewKeeps({ axis, attend, who, when }, me, today, t => isLive(t) || blocked(t)))
     : []
 
   const setAxis = (a: string) => () => pressAxis($, a)
@@ -3968,12 +3940,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const showVerify = showDone && view.doneKind === 'verify' && unverifiedTasks.length > 0
   const verifyPicked = (view.verifyPick ?? []).filter(id => unverifiedTasks.some(t => t.id === id))
   const pickKind = (kind: 'done' | 'cancelled' | 'verify') => () => void setView($, () => ({ doneKind: kind, doneDays: DONE_DAYS_STEP, closedGroups: [], moreGroups: [] }))
-  // Un tiers choisi revient, au second clic, à « Attend un tiers ».
-  const setAttend = (v: string, back = 'all') => () => {
-    void setView($, () => ({ attend: attend === v ? back : v, showDone: false, closedGroups: [], moreGroups: [] }))
+  // Un filtre rare ou une personne, choisis dans « Ranger » ; le même choix l'enlève. La recherche les ignore : elle s'efface.
+  const pick = (patch: (v: View) => Partial<View>) => () => {
+    if (searching) clearSearch()
+    void setView($, v => ({ ...patch(v), showDone: false, closedGroups: [], moreGroups: [] }))
+  }
+  const setOnly = (key: string) => pick(v => ({ attend: rareOf(v.attend, maestroLine) === key ? 'all' : key }))
+  const setWho = (name: string) => pick(v => ({ who: v.who === name ? 'all' : name }))
+  const clearSearch = () => {
+    // Sous une clé neuve, l'app monte un champ vide : elle n'a jamais reçu la frappe, un texte vide ne la remplacerait pas (RM-842).
+    retirePressedFocus(focusHeld, 'search')
+    void updateSearchAtom($, () => '')
   }
   const showAll = () => {
-    void setView($, () => ({ axis: 'all', attend: 'all', who: 'all', showDone: false, closedGroups: [], moreGroups: [] }))
+    void setView($, () => ({ axis: 'all', attend: 'all', when: undefined, who: 'all', showDone: false, closedGroups: [], moreGroups: [] }))
   }
   // Sous un filtre tout est déplié et l'on replie ; sans filtre tout est replié et l'on déplie.
   // Une mère de la vue Done (#203, maquette C) : repliée tant qu'on ne l'a pas dépliée, filtre ou non.
@@ -4204,7 +4184,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // responsable : la roue ou le cadenas le disent. Dans l'arbre, une seule clé : le département (#163).
   // La section de chaque ligne dessinée (#265) : rempli avec les groupes, lu par `rowParts`.
   const sectionOf = new Map<Task, string>()
-  const dayQuiet = (t: Task) => !searching && !showDone && dayFilterQuiet(attend, today, t)
+  const dayQuiet = (t: Task) => !searching && !showDone && dayFilterQuiet(when, today, t)
   // Une mère ne montre aucune échéance (#552, choix de BBR) : ni la prochaine de ses filles, ni sa date finale
   // (#319), ni « en retard » ; ses filles disent les leurs. Son `due:` reste écrit sur sa ligne. La ligne se
   // lit sur `parentRowTask`, sa section sur la tâche elle-même.
@@ -4215,7 +4195,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const feedback = t.feedback !== undefined
     // Une ligne ne redit pas sa tête (#265) : ni le jour de sa section, ni la personne de sa section.
     const quiet = bandQuiet(sectionOf.get(row), t)
-    // Sous Ma journée ou Demain (#268), le jour que le filtre dit déjà.
+    // Un seul jour choisi (#268) : le jeton le dit déjà.
     if (dayQuiet(t)) quiet.due = true
     const split: { due?: Pill; tags: Pill[] } = !o.inSession && !o.locked ? splitRowPills(listPills(t, today, me)) : { tags: [] }
     const listed: { due?: Pill; tags: Pill[] } = {
@@ -4487,7 +4467,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const child = tree?.kind === 'child' ? tree : undefined
     const ghost = head?.ghost === true
     // Grise seulement dans les Done (#203) : une mère ouverte parmi les faites. Sous un filtre des ouvertes
-    // (Ma journée…), la mère gardée pour ses filles est une ouverte : pleine encre, comme dans Toutes (#296).
+    // (un jour, une personne…), la mère gardée pour ses filles est une ouverte : pleine encre, comme sans filtre (#296).
     const greyed = ghost && showDone
     // La case (#198 ; sélection, #316, maquette C) : le carré d'axe de toute ligne, ouverte ou faite,
     // dans toutes les vues, choisit sa tâche (fond bleu, filet bleu autour du carré) ; la barre de
@@ -4530,7 +4510,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // L'arbre par axe (#168) : la mère porte sa flèche dans son carré, une fille son coude.
     // La vue de référence (#258, maquette A) : la flèche de la mère sort de son carré, grise, devant le # ;
     // une tâche seule garde sa place vide, une fille pose son carré sous le # de sa mère. Hors de l'arbre aussi
-    // (#259 : recherche, « À relancer », bloc « En cours ») : la place vide, pour que les # s'alignent.
+    // (#259 : recherche, bloc « En cours ») : la place vide, pour que les # s'alignent.
     // Dans l'arbre, la marque rapprochée (#265) : 24 px, une fille 45 ; hors de lui, 32 (#259).
     // Dans l'arbre, la mère et la tâche seule (#282) : la marque n'est que le carré (16 px) ; la flèche a son
     // dessin, centré dans la place qui va de la marque au #, dans un groupe sans écart (`grouped`).
@@ -4635,7 +4615,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // réglage « Priorités » allumé, sur une ouverte ; il compte dans ce qui ne rétrécit pas.
     const prioritized = settings.priorities && !t.done && isPriority(t)
     const priorityCells = prioritized && Svg ? pxCells(PRIORITY_PX.row) + 1 : 0
-    const department = ghost ? undefined : axisPillText(t, { enabled: settings.axisPill, axisFilter: axis, live: block !== undefined || attend === 'live', groupedByAxis: tree !== undefined && !rangerPar && (by === 'subject' || attend === 'relaunch'), clesVisibles })
+    const department = ghost ? undefined : axisPillText(t, { enabled: settings.axisPill, axisFilter: axis, live: block !== undefined || attend === 'live', groupedByAxis: tree !== undefined && !rangerPar && by === 'subject', clesVisibles })
     // Le département ne part pas : il compte dans ce qui ne rétrécit pas (#259, la recherche le montre).
     const departmentCells = department !== undefined && Svg ? pxCells(pillIcon({ text: department, bg: palette.sel, fg: palette.text2, weight: 600 }).width) + 1 : 0
     // Hors de l'arbre (#259), la même ligne : la marque de 32 px et le # serré, en session comme hors session.
@@ -5351,7 +5331,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
           <Box flexDirection="row" justifyContent="space-between" alignItems="center">
             <Box flexDirection="row" alignItems="center" flexShrink={1} minWidth={0}>
-              {/* Le nom est toujours un texte (#295) : sans zone de clic (un gros projet, « Toutes »), un bouton
+              {/* Le nom est toujours un texte (#295) : sans zone de clic (un gros projet, sans filtre), un bouton
                   natif lui imposait sa marge et sa graisse ; un bouton sans encre le couvre, comme le titre d'une ligne (#224). */}
               <Text weight="semibold" color={nameInk} wrap="truncate-end">{name}</Text>
               {!headZones && (
@@ -5429,13 +5409,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     : showDone
     ? // Par jour, la tête des ouvertes (#353) ; par sujet, l'en-tête à chevron.
       doneSections.flatMap(sec => sectionGroups(sec.key, sec.label, sec.count, sec.items, sec.key.startsWith('fait-jour:') ? { look: bandLook(sec.key, today, me) } : {}))
-    : attend === 'relaunch'
-    ? // À relancer (#99, #268) : par sujet, quel que soit le rangement, les attentes les plus vieilles en haut.
-      relaunchSections(shown, order, today, me).flatMap(sec =>
-        sectionGroups(`axe:${sec.axis}`, axisShown(sec.axis), sec.tasks.length, sec.tasks.map(task => ({ kind: 'alone' as const, task })), { axis: sec.axis }),
-      )
-    : attend === 'today' && recurringToday.length > 0
-    ? // Ma journée (#268) : rangée comme Cette semaine, puis ses récurrentes qui tombent, à part (choix de BBR).
+    : recurringToday.length > 0
+    ? // Aujourd'hui (#268) : rangé comme Cette semaine, puis ses récurrentes qui tombent, à part (choix de BBR).
       [
         ...treeGroups,
         ...sectionGroups(TODAY_RECURRING, 'Récurrentes qui tombent', recurringToday.length, sortTasks(recurringToday, sortOrder).map(task => ({ kind: 'alone' as const, task })), {
@@ -5511,11 +5486,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const action = searching
       ? {
           label: 'Effacer',
-          run: () => {
-            // Sous une clé neuve, l'app monte un champ vide : elle n'a jamais reçu la frappe, un texte vide ne la remplacerait pas (RM-842).
-            retirePressedFocus(focusHeld, 'search')
-            void updateSearchAtom($, () => '')
-          },
+          run: clearSearch,
         }
       : filtered
       ? { label: 'Tout afficher', run: showAll }
@@ -5614,153 +5585,119 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // La barre et le filet se dessinent un peu plus larges que le panneau, et l'app les y ramène.
   const wide = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
 
-  // Les états : part sur les tâches ouvertes de la vue ; un état à 0 en gris, sans clic, en dernier.
-  const stateOn = (key: string) => !showDone && (attend === key || (key === 'others' && tierChosen))
-  const anyState = !showDone && attend !== 'all'
-  const states = [
-    // En cours : une session y travaille ; la roue de la légende reste fixe (un dessin en image).
-    { key: 'live', name: 'En cours', n: liveAll.length, mark: (d: boolean) => tallIcon(fade(spinnerIcon(palette.live, 16, undefined, true), d), 'en cours', 16, '◌', 'suggestion') },
-    { key: 'feedback', name: 'Retours', n: feedbackAll.length, mark: (d: boolean) => tallIcon(fade(bubbleIcon(palette.wait), d), 'retours', 16, '❝', 'permission') },
-    { key: 'late', name: 'En retard', n: lateAll.length, mark: (d: boolean) => tallIcon(fade(discIcon(palette.late), d), 'en retard', 16, '●', 'error') },
-    { key: 'mine', name: 'À moi', n: mineCount, mark: (d: boolean) => tallIcon(fade(ringIcon(palette.mine), d), 'à moi', 16, '○', 'suggestion') },
-    {
-      key: 'others',
-      name: 'Attend un tiers',
-      n: inAxis.length - mineCount,
-      mark: (d: boolean) => tallIcon(fade(halfDiscIcon(palette.wait), d), 'attend un tiers', 16, '◐', 'permission'),
-    },
-  ]
-  // « À traiter » (#115, maquette C) : quatre lignes (trois en mode Code, #130) du gabarit des axes,
-  // une icône de trait dans la couleur de la ligne ; la choisie prend sa teinte, son encre et une pastille pleine. Au terminal, des boutons.
-  const countOf: Record<string, number> = {
-    all: inAxis.filter(t => !inBlock(t)).length,
-    today: todayAll.length,
-    tomorrow: tomorrowAll.length,
-    late: lateAll.length,
-    soon: soonAll.length,
-    relaunch: relaunchAll.length,
-    live: liveAll.length,
-    feedback: feedbackAll.length,
-    mine: mineCount,
-    others: inAxis.length - mineCount,
-  }
-  const tones = {
-    live: { hex: palette.live, tint: palette.liveTint, on: palette.liveOn },
-    late: { hex: palette.late, tint: palette.lateTint, on: palette.lateOn },
-    block: { hex: palette.block, tint: palette.blockTint, on: palette.blockOn },
-    wait: { hex: palette.wait, tint: palette.waitTint, on: palette.waitOn },
-    // « Toutes » (#160) : choisie, le gris de la sélection et l'encre du texte.
-    neutral: { hex: palette.text2, tint: palette.sel, on: palette.text },
-  }
-  // Sous les faites, les pastilles restent, estompées : un clic revient aux ouvertes, filtrées (#152).
-  // Un seul mode (#176, maquette A) : une pastille à 0 se cache, sauf choisie (un clic la retire) ; « Toutes » reste.
-  const todo = todoCounters(maestroLine).filter(c => c.key === 'all' || (countOf[c.key] ?? 0) > 0 || attend === c.key)
-  // Une ligne à 0 ne se clique plus, sauf choisie : un second clic la retire.
-  const todoClickable = (c: TodoCounter) => (countOf[c.key] ?? 0) > 0 || attend === c.key
-  const todoRow = (c: TodoCounter) => {
-    const n = countOf[c.key] ?? 0
-    const on = attend === c.key
-    const zero = n === 0 && !on
-    const tone = tones[c.tone]
-    if (!graphic) {
-      return zero ? (
-        <Text key={`count:${c.key}`} color={palette.text3}>{`${c.name} 0`}</Text>
-      ) : (
-        <Button key={`attend:${c.key}`} plain dimColor={anyState && !on} label={`${c.name} ${n}`} onPress={setAttend(c.key)} />
+  // La frise du temps (RM-847, lot D, maquette finale) : un carré par task ouverte dans dix cases, du retard à plus tard.
+  // Une seule zone de clic posée dessus (`frise-hit.tsx`) écrit les étiquettes, nomme le jour survolé et prend une suite
+  // glissée. Une recherche ignore les filtres : le choix ne s'y dessine pas.
+  const cells: Task[][] = Array.from({ length: WHEN_LAST + 1 }, () => [])
+  for (const t of pool) cells[whenCell(t, today)]?.push(t)
+  const counts = cells.map(c => c.length)
+  const chosen = searching ? undefined : when
+  const days = whenNames(today)
+  const frise = (() => {
+    if (openTasks.length === 0) return null
+    if (!graphic || !Svg || !Client) {
+      // Sans dessin (terminal), cinq choix : une case à zéro se tait, sauf choisie.
+      const ranges: When[] = [[0, 0], [1, 1], [2, 2], [1, 8], [9, 9]]
+      const drawn = ranges.map(r => ({ r, n: counts.slice(r[0], r[1] + 1).reduce((a, b) => a + b, 0) })).filter(({ r, n }) => n > 0 || sameWhen(chosen, r))
+      return drawn.length === 0 ? null : (
+        <Box key="frise" flexDirection="row" flexWrap="wrap" columnGap={SPACE.row} paddingX={SPACE.indent}>
+          {drawn.map(({ r, n }) => (
+            <Button key={`when:${r.join('-')}`} plain dimColor={chosen !== undefined && !sameWhen(chosen, r)} label={`${whenLabel(r, today)} ${n}`} onPress={() => void pressWhen($, r)} />
+          ))}
+        </Box>
       )
     }
-    // Une pastille par filtre (#149, maquette C′) : l'icône, le nom et le compte ; la choisie à la teinte de son ton.
-    const pill = filterPillIcon({
-      icon: c.icon,
-      name: c.name,
-      n,
-      ink: faded(zero ? palette.text3 : on ? tone.on : palette.text, showDone),
-      bg: on ? tone.tint : palette.btn,
-      countInk: faded(on ? tone.on : zero ? palette.text3 : palette.text2, showDone),
-      strong: on,
-    })
+    const rank = new Map(axes.map((a, i) => [a, i] as const))
+    const f = friseSvg(
+      pool.map(t => ({ cell: whenCell(t, today), hex: axisHex(t.axis), rank: rank.get(t.axis) ?? axes.length, ...(t.due === undefined ? { undated: true } : {}) })),
+      chosen,
+      wide,
+      { text: palette.text, text2: palette.text2, border: palette.border, sel: palette.sel },
+    )
+    const said = counts.map((n, i) => (n > 0 ? `${n} ${days[i] ?? ''}` : '')).filter(x => x !== '')
     return (
-      <Box key={`hit:attend:${c.key}`} flexDirection="row" flexShrink={0}>
-        <Svg source={pill.source} alt={`${c.name} : ${n}`} width={pill.width} height={pill.height} />
-        {todoClickable(c) && hit(`attend:${c.key}`, setAttend(c.key))}
+      <Box key="frise" flexDirection="column" paddingX={SPACE.indent}>
+        <Box flexDirection="column">
+          <Svg source={f.source} alt={`${pool.length} task${pool.length > 1 ? 's' : ''} ouverte${pool.length > 1 ? 's' : ''}${said.length > 0 ? ` : ${said.join(', ')}` : ''}`} height={f.height} />
+          <Box position="absolute" top={0} left={0} right={0}>
+            <Client
+              key={zoneKey(FRISE_HIT, 'frise-hit')}
+              module="./frise-hit.tsx"
+              props={{
+                cuts: f.cuts,
+                parts: f.parts,
+                labels: whenLabels(counts, today, isNarrow(wide)),
+                says: whenSays(cells, today, t => short(t).titre),
+                names: days,
+                counts,
+                chosen: chosen ? [chosen[0], chosen[1]] : null,
+                ink: { text: palette.text, text2: palette.text2, late: palette.late },
+              }}
+              width="100%"
+              height={f.lines}
+            />
+          </Box>
+        </Box>
       </Box>
     )
-  }
-  // « Plus de filtres » (#115) : les autres filtres non vides, et le menu « Qui » (#176). Il
-  // reste ouvert tant qu'un de ses filtres, un tiers ou une personne est choisi.
-  // Un filtre choisi garde sa ligne à 0, comme une ligne de « À traiter » : un clic le retire.
-  const secondary = showDone ? [] : secondaryFilters(maestroLine).flatMap(k => states.filter(st => st.key === k && (st.n > 0 || attend === k)))
-  const moreForced = moreFiltersForced({ attend, who, tierChosen })
-  const moreOpen = moreFilters || moreForced
-  // Ouvert de force, le clic ne change rien : ni l'affichage, ni l'état caché.
-  const toggleMore = () => {
-    if (!moreForced) void setView($, v => ({ moreFilters: !(v.moreFilters ?? false) }))
-  }
-  const WHO_ALL = 'Tout le monde'
-  const whoLabel = who === 'all' ? WHO_ALL : who
-  const setWho = (v: string) => void setView($, () => ({ who: v === WHO_ALL ? 'all' : v, closedGroups: [], moreGroups: [] }))
-  const whoOptions = [WHO_ALL, ...people]
-  const moreRow = graphic && Svg ? (
-    (() => {
-      const label = moreOpen ? 'Moins ‹' : 'Plus ›'
-      const p = pillIcon({ text: label, bg: palette.clear, fg: palette.text2, height: SIZE.pill.axis, size: TEXT.axis, weight: TEXT.weight.soft })
-      return (
-        <Box key="hit:more-filters" flexDirection="row" flexShrink={0}>
-          <Svg source={p.source} alt="Plus de filtres" width={p.width} height={p.height} />
-          {hit('more-filters', toggleMore)}
-        </Box>
-      )
-    })()
-  ) : (
-    <Button key="more-filters" plain dimColor label={`Plus de filtres ${moreOpen ? '▾' : '▸'}`} onPress={toggleMore} />
-  )
-  const moreBody = (
-    <Box flexDirection="column">
-      {secondary.map(st => (
-        <Box key={`more:${st.key}`} flexDirection="row" justifyContent="space-between" alignItems="center" paddingLeft={SPACE.nest} paddingRight={SPACE.indent}>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
-            <Box flexDirection="row" alignItems="center" flexShrink={0}>
-              {st.mark(anyState && !stateOn(st.key))}
-            </Box>
-            <Button key={`attend:${st.key}`} plain dimColor={anyState && !stateOn(st.key)} label={st.name} onPress={setAttend(st.key)} />
-          </Box>
-          <Box width={numCol} justifyContent="flex-end" flexShrink={0}>
-            {countPill(st.n, anyState && !stateOn(st.key), palette.text2)}
-          </Box>
-        </Box>
-      ))}
-      {people.length > 0 && (
-        <Box flexDirection="row" alignItems="center" paddingLeft={SPACE.nest} paddingTop="xs">
-          {Select ? (
-            <Select key="who" label="Qui" options={whoOptions.map(value => ({ value }))} value={whoLabel} onSelect={(v: string) => setWho(v)} />
-          ) : (
-            <Button
-              key="who"
-              plain
-              label={`Qui : ${whoLabel} ▸`}
-              onPress={() => setWho(whoOptions[(whoOptions.indexOf(whoLabel) + 1) % whoOptions.length] ?? WHO_ALL)}
-            />
-          )}
-        </Box>
-      )}
-    </Box>
-  )
-  // Les filtres en une rangée de pastilles (#149), « Plus › » au bout ; ses filtres dépliés dessous.
-  const todoBlock = (
-    <Box flexDirection="column" gap={SPACE.tight}>
-      <Box flexDirection="row" flexWrap="wrap" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
-        {todo.map(todoRow)}
-        {secondary.length > 0 || people.length > 0 ? moreRow : null}
+  })()
+
+  // Les filtres rares (#115, #176 ; RM-847) : dans la liste « Ranger », « Seulement… » et leur compte ; absents à zéro. « À moi »
+  // se tait quand tout est à moi. Les personnes ensuite, sauf moi : « À moi » les vaut.
+  const onlyList = showDone
+    ? []
+    : [
+        ...rareFilters(maestroLine)
+          .map(f => ({ ...f, person: false, n: inAxis.filter(rareTest(f.key, me, t => isLive(t) || blocked(t))).length, on: attend === f.key, run: setOnly(f.key) }))
+          .filter(f => f.on || (f.n > 0 && (f.key !== 'mine' || f.n < inAxis.length))),
+        ...people
+          .filter(p => !me.includes(p))
+          .map(p => ({ key: p, name: p, person: true, n: openTasks.filter(t => matches(t, axis, 'all', me) && matchesWho(t, p, me)).length, on: who === p, run: setWho(p) })),
+      ]
+
+  // Les rangements de la liste, celui en cours compris.
+  const offered = groupings(rangeable, showDone)
+  const ranges = offered.includes(by) ? offered : [by, ...offered]
+
+  // Les jetons (RM-847, maquette finale) : un par filtre, à côté de la recherche ; toute sa surface l'enlève. Le dernier
+  // porte le nombre de tasks de la liste. Une recherche ignore les filtres : ses jetons attendent qu'elle s'efface.
+  const listed = shown.reduce((n, t) => n + (t.done ? 0 : 1), 0)
+  const tokenList: { key: string; text: string; hex?: string; off: () => void }[] = searching
+    ? []
+    : showDone
+      ? doneChosen === true
+        ? [{ key: 'done', text: 'Livrées', off: toggleDone }]
+        : []
+      : [
+          ...(when ? [{ key: 'when', text: whenLabel(when, today), off: () => void pressWhen($, when) }] : []),
+          ...(axis !== 'all' ? [{ key: 'axis', text: axisShown(axis), hex: axisHex(axis), off: setAxis(axis) }] : []),
+          ...(attend !== 'all' ? [{ key: 'only', text: rareFilters().find(f => f.key === attend)?.name ?? `Attend ${attend}`, off: setOnly(attend) }] : []),
+          ...(who !== 'all' ? [{ key: 'who', text: who, off: setWho(who) }] : []),
+        ]
+  const tokenCount = showDone ? doneTasks.length : listed
+  const tokens = tokenList.map((t, i) => {
+    const n = i === tokenList.length - 1 ? String(tokenCount) : ''
+    if (!graphic || !Svg) return <Button key={`token:${t.key}`} plain label={`${t.text}${n === '' ? '' : ` ${n}`} ×`} onPress={t.off} />
+    return (
+      <Box key={`hit:token:${t.key}`} {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} paddingX={SPACE.indent} paddingY={0} backgroundColor={palette.sel} hover={{ backgroundColor: palette.btnHover }}>
+        {corners(RADIUS.chip, palette.bg)}
+        {t.hex !== undefined && <Svg source={squareIcon(t.hex)} alt={t.text} width={14} height={14} />}
+        <Text size="footnote" wrap="truncate-end" color={palette.text}>{t.text}</Text>
+        {n !== '' && <Text size="footnote" tabular color={palette.text2}>{n}</Text>}
+        <Svg source={rowMark(closeIcon(palette.text2, 12), 12, SIZE.token)} alt="Enlever ce filtre" width={12} height={SIZE.token} />
+        {hit(`token:${t.key}`, t.off)}
       </Box>
-      {moreOpen && moreBody}
-    </Box>
-  )
-  // Les zones de clic de ce dessin : légende, roue et « À traiter », puis les en-têtes de section s'il reste de la place.
+    )
+  })
+  // En étroit, ou à trois, ils passent sous la recherche : elle garde sa place.
+  const tokensBelow = narrow || tokens.length > 2
+
+  // Les zones de clic de ce dessin : légende, frise, jetons et roue, puis les en-têtes de section s'il reste de la place.
   if (graphic) sessionRows = new Set(doneTasks.filter(t => !inBlock(t) && doneSessionOf(t) !== undefined).slice(0, SESSION_ROWS).map(taskKey))
-  // Seules les lignes cliquables de « À traiter » ont une zone ; les filtres repliés sont des boutons de l'app (#115).
-  // Les axes toujours dépliés (#160) : plus de ligne repliée (#149) ; les faites s'ouvrent par le lien de l'en-tête (#152).
-  // Les zones fixes : le compte des faites, les axes, le chevron du bloc « En cours », la roue, les
-  // pastilles cliquables et « Plus › » (#115), les boutons de session des faites.
+  // La frise n'a qu'une zone pour ses dix cases (RM-847) ; les filtres rares sont dans un menu de l'app.
+  // Les faites s'ouvrent par le lien de l'en-tête (#152).
+  // Les zones fixes : le compte des faites, les axes dépliés, le chevron du bloc « En cours », la roue, la
+  // frise et les jetons (RM-847), les boutons de session des faites.
   const showLive = blockTasks.length > 0 || (dose?.queued ?? 0) > 0
   // #522 (maquette A, BBR le 2026-11-12) : la bande « Finies » en tête de la liste : les sessions du projet dont la ligne est
   // close et qui restent ouvertes (`finishedOpenSessions`), leur compte, « Archiver les N » (le clic de BBR, jamais seul) ;
@@ -5854,8 +5791,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const liveOpen = !(view.liveFolded ?? true)
   // Replié à chaque ouverture du panneau (RM-847) : le pourcentage seul le déplie.
   const headOpen = view.headOpen ?? false
-  const shownAxes = headOpen ? axes : axes.filter(axisOn)
-  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + todo.filter(todoClickable).length + (todoBlock && (secondary.length > 0 || people.length > 0) ? 1 : 0) + 2 * sessionRows.size
+  const shownAxes = headOpen ? axes : []
+  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + tokens.length + 2 * sessionRows.size
   const planZones = () => {
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
@@ -6020,7 +5957,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const zonesTaken = [...drawnZones]
   const list = () => (
     <Box flexDirection="column" gap={SPACE.root} {...bodyPad}>
-      {/* Le compte par axe, sous le haut (RM-847) : tous quand le pourcentage l'a déplié ; sinon l'axe choisi seul, pour voir le filtre et l'enlever. */}
+      {/* Le compte par axe, sous le haut (RM-847), quand le pourcentage l'a déplié ; un axe choisi a son jeton. */}
       <Box flexDirection="column" gap={SPACE.tight}>
         {head}
         {shownAxes.length > 0 && <Box key="axes" flexDirection="column">{shownAxes.map(a => {
@@ -6045,18 +5982,19 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
       {finishedBand}
 
-      {todoBlock}
+      {frise}
 
       <Box flexDirection="column" gap={SPACE.block}>
         {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
-        {/* La recherche, qui filtre à la frappe, et le menu « Ranger » qui montre le rangement en cours (#115). */}
+        {/* La recherche, qui filtre à la frappe, les jetons des filtres choisis (RM-847) et le menu « Ranger » : le
+            rangement en cours (#115), puis les filtres rares. */}
         <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
           {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. */}
           {Input && (
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
               <Input
                 key="search"
-                placeholder="Rechercher : mots ou #numéro"
+                placeholder={narrow || tokens.length > 0 ? 'Chercher' : 'Rechercher : mots ou numéro'}
                 value={search}
                 submitLabel="↵"
                 onInput={(value: string) => void updateSearchAtom($, () => value)}
@@ -6065,6 +6003,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             </Box>
           )}
           {!Input && <Box flexGrow={1} />}
+          {!tokensBelow && tokens}
           {/* Un menu ou un bouton de l'app, pas une zone de clic : il ne compte pas dans ZONE_LIMIT. Sur
               mobile, sans menu, le bouton montre le rangement en cours et passe au suivant. */}
           <Box flexShrink={0}>
@@ -6072,11 +6011,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               <Select
                 key="group-by"
                 label="Ranger"
-                options={(groupings(rangeable, showDone).includes(by) ? groupings(rangeable, showDone) : [by, ...groupings(rangeable, showDone)]).map(g => ({ value: groupingLabel(g) }))}
+                options={[...ranges.map(g => ({ value: groupingLabel(g) })), ...onlyList.map(f => ({ value: onlyLabel(f.name, f.n, f.person) }))]}
                 value={groupingLabel(by)}
                 onSelect={(v: string) => {
-                  const g = [by, ...groupings(rangeable, showDone)].find(x => groupingLabel(x) === v)
-                  if (g) void setView($, () => ({ groupBy: g }))
+                  const g = ranges.find(x => groupingLabel(x) === v)
+                  if (g) return void setView($, () => ({ groupBy: g }))
+                  // Un filtre rare n'est pas un rangement : sous une clé neuve, la liste remontre le rangement en cours.
+                  retirePressedFocus(focusHeld, 'group-by')
+                  onlyList.find(f => onlyLabel(f.name, f.n, f.person) === v)?.run()
                 }}
               />
             ) : (
@@ -6089,6 +6031,18 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             )}
           </Box>
         </Box>
+        {tokensBelow && tokens.length > 0 && (
+          <Box key="tokens" flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingX={SPACE.indent}>{tokens}</Box>
+        )}
+        {/* Sans liste (mobile), les filtres rares en boutons, repliés. */}
+        {!Select && onlyList.length > 0 && (
+          <Box key="only" flexDirection="column" paddingX={SPACE.indent}>
+            <Button key="more-filters" plain dimColor label={moreFilters ? 'Moins de filtres' : 'Plus de filtres'} onPress={() => void setView($, v => ({ moreFilters: !v.moreFilters }))} />
+            {moreFilters && onlyList.map(f => (
+              <Button key={`only:${keyPart(f.key)}`} plain dimColor={!f.on} label={`${f.name} · ${f.n}`} onPress={f.run} />
+            ))}
+          </Box>
+        )}
         {/* La barre de sélection (#316, maquette C) : à la place de la ligne de la liste tant qu'une tâche est
             choisie ; « Faites » coche les choisies, Éditer ouvre Date ▾ et Statut ▾ ; l'encart du calendrier et le bilan dessous. */}
         {/* Sinon, la ligne de la liste, discrète : ce qui est montré, et une seule action selon le cas. */}
@@ -6100,7 +6054,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Text size="caption" color={palette.text2} wrap="truncate-end">
               {searching
                 ? searchSummary(foundOpen.length, foundDone.length - foundCancelled, search, SEARCH_MAX, foundCancelled)
-                : filterSummary({ axis, attend, showDone, shown: shown.length, doneShown: doneShown.length, groupBy: by, who })}
+                : showDone
+                  ? doneSummary(doneShown.length, by)
+                  : narrowed
+                    ? ''
+                    : openSummary(listed, by)}
             </Text>
             )}
             {/* Le bouton des sous-tâches (#203, choix de Bertrand du 2026-11-01) : dans toutes les vues dès
@@ -6132,7 +6090,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {scanNote !== '' && <Text color={palette.text2}>{scanNote}</Text>}
       {searching && foundCount === 0 && <Text color={palette.text2}>Aucune task ne correspond.</Text>}
       {!searching && !showDone && shown.length === 0 && (
-        <Text color={palette.text2}>{attend === 'today' ? "Rien d'urgent aujourd'hui." : attend === 'tomorrow' ? 'Rien de prévu demain.' : 'Aucune task ouverte pour ce filtre.'}</Text>
+        <Text color={palette.text2}>{chosen && attend === 'all' && axis === 'all' && who === 'all' ? (chosen[1] === 0 ? 'Rien en retard.' : chosen[0] === chosen[1] && chosen[0] < WHEN_LAST ? 'Rien ici : un jour libre.' : 'Rien ici.') : 'Aucune task ouverte pour ce filtre.'}</Text>
       )}
 
       {verifyView()}

@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/garde-gestes.py\"; [ ! -f \"$f\" ] || python3 \"$f\"",
+            "command": "i=$(cat); printf '%s' \"$i\" | python3 \"$CLAUDE_PROJECT_DIR/scripts/garde-gestes.py\" 2>/dev/null && exit 0; printf '%s' \"$i\" | sed 's/\\\\n/;/g' | grep -Eq 'git [^;&|]*(push[^;&|]* (--fo?r|--forc|--mi|--pru|--no-v|-[a-zA-Z]*f|\\+|(--de[a-z]*|-d) [^;&|]*(main|master)|:[a-z/]*(main|master))|reset [^;&|]*--ha|clean [^;&|]*-(-fo|[a-zA-Z]*f))|gh [^;&|]*(repo delete|DELETE)' && printf '%s' '{\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"permissionDecision\": \"deny\", \"permissionDecisionReason\": \"Refusé, sans carte : geste irréparable, et scripts/garde-gestes.py manque ou ne se lance pas. À la place : git fetch origin main && git checkout origin/main -- scripts/garde-gestes.py, puis relance ; il dira la commande à écrire.\"}}'; exit 0",
             "timeout": 5
           }
         ]
@@ -71,37 +71,6 @@
       "mcp__claude-artifacts__publish_version",
       "mcp__claude-artifacts__publish_files",
       "mcp__claude-artifacts__edit_version"
-    ],
-    "ask": [
-      "Bash(git push --force*)",
-      "Bash(git push * --force*)",
-      "Bash(git push -f*)",
-      "Bash(git push * -f*)",
-      "Bash(git push * +*)",
-      "Bash(git push --mirror*)",
-      "Bash(git push * --mirror*)",
-      "Bash(git push * --delete main)",
-      "Bash(git push * --delete master)",
-      "Bash(git push * :main)",
-      "Bash(git push * :master)",
-      "Bash(git -C * push --force*)",
-      "Bash(git -C * push -f*)",
-      "Bash(git -C * push * --force*)",
-      "Bash(git -C * push * -f*)",
-      "Bash(git -C * push * +*)",
-      "Bash(git reset --hard*)",
-      "Bash(git reset * --hard*)",
-      "Bash(git -C * reset --hard*)",
-      "Bash(git -C * reset * --hard*)",
-      "Bash(git clean -f*)",
-      "Bash(git clean * -f*)",
-      "Bash(git clean --force*)",
-      "Bash(git -C * clean -f*)",
-      "Bash(gh api -X DELETE *)",
-      "Bash(gh api * -X DELETE *)",
-      "Bash(gh api --method DELETE *)",
-      "Bash(gh api * --method DELETE *)",
-      "Bash(gh repo delete*)"
     ],
     "deny": []
   }

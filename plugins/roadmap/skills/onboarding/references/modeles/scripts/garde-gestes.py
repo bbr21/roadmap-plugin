@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
 """Le garde des gestes irréparables (plugin roadmap, #803) : hook `PreToolUse` sur `Bash`, posé par l'onboarding.
 
-Une liste `deny` ne lit que le début d'une commande : `python3 -c`, `node -e` ou `bash -c` la contournent, et elle
-freine le travail normal. Ce garde lit l'effet de la commande et demande l'accord de la personne (`ask`) sur une
-courte liste de gestes qu'on ne rattrape pas ; il se tait sur tout le reste, et la permission suit son cours :
+Une liste `deny` ou `ask` ne lit que le début d'une commande : `python3 -c`, `node -e` ou `bash -c` la contournent, et
+elle arrête du travail normal. Ce garde lit l'effet de la commande. Un geste qu'on ne rattrape pas, il le refuse
+(`deny`) et dit à Claude la commande à écrire à la place : la personne n'a rien à cliquer (RM-824). Il se tait sur
+tout le reste, et la permission suit son cours. Sont refusés :
 
-- un push forcé (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+ref`), `--mirror`, `--prune` ;
+- un push forcé (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+ref`, ou `force=true` par `gh api`),
+  `--mirror`, `--prune`, et ce qui saute le garde `pre-push` de git (`--no-verify`, `core.hooksPath` changé) ;
 - la suppression de `main` ou `master` sur le dépôt distant (`--delete main`, `:main`) ;
 - `git reset --hard`, `git clean -f` (sauf `-n`) ;
-- une suppression par `gh api` (`-X DELETE`), `gh repo delete`.
+- une suppression par `gh api` (`-X DELETE`), `gh repo delete` ;
+- un `rm` sur `*` ou `.`, que Claude Code arrête lui-même par une carte, même en bypass : le refus passe avant elle.
+
+Les options longues abrégées, que git accepte (`--force-w`, `--har`), comptent comme l'option entière.
+
+La carte ne reste que pour un geste que la personne a demandé en toutes lettres : `ACCORD_DEMANDE=1` devant la commande
+la fait sortir (`ask`), sauf pour un `rm` large, qui a toujours son équivalent. La marque seule la fait sortir aussi,
+parce qu'elle lève le `pre-push`. Le refus n'en parle pas à Claude : il s'en servait pour refaire sortir la carte.
 
 Il lit la commande entière, découpée en morceaux (`;`, `&&`, `||`, `|`, `&`, sauts de ligne, parenthèses), après
 les préfixes (`VAR=…`, `sudo`, `env`, `timeout`, `xargs`…) et les options globales de git (`-C`, `-c`,
 `--git-dir`, `--work-tree`) ; les substitutions `$(…)` et `` `…` `` ; le texte de `bash -c`, `sh -c` et `eval` ;
 le code passé en ligne à un interpréteur (`python3 -c`, `node -e`, `perl -e`, un here-doc), aplati (guillemets,
 virgules, crochets ôtés), si bien que `subprocess.run(['git', 'push', '--force'])` se lit `git push --force`.
-Les outils de texte (`echo`, `grep`, `cat`…) ne sont pas lus. Une entrée illisible fait demander l'accord.
+Les outils de texte (`echo`, `grep`, `cat`…) ne sont pas lus. Une entrée illisible est refusée.
 
 Limite : il protège de l'accident, pas de la malveillance. Un script écrit puis lancé (`python3 x.py`) ou une
-commande calculée (`base64`, nom dans une variable) passe : ce n'est pas un bac à sable.
+commande calculée (`base64`, nom dans une variable) passe : ce n'est pas un bac à sable. Pour un push, le garde
+`.githooks/pre-push` prend le relais : il juge ce que git envoie vraiment, quel que soit le programme qui l'a lancé.
 """
 
 import json
@@ -52,6 +62,36 @@ REDIRECTIONS = {">", ">>", "<", ">&", "<&", "&>", "&>>", ">|", "<>"}
 PONCTUATION = ";&|()<>\n"
 AFFECTATION = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\3")
+MARQUE = "ACCORD_DEMANDE"
+RM_LARGE = re.compile(r"^(\./)*(\*|\.\.?/?)$")
+RM_RELATIF = re.compile(r"^[^/~].*/\*$")
+
+# La phrase de chaque refus : le geste, puis la commande que Claude écrit à la place.
+FORCE = ("push forcé : il réécrit l'historique distant. À la place : git fetch origin <branche> && git merge "
+         "FETCH_HEAD, puis git push sans forcer")
+MIROIR = ("push --mirror : il remplace tout le dépôt distant. À la place : pousse la seule branche voulue, "
+          "git push origin <branche>")
+ELAGUE = ("push --prune : il efface des branches distantes. À la place : supprime la seule branche voulue, "
+          "git push origin --delete <branche>")
+SAUTE = ("push qui saute le garde pre-push de git (--no-verify ou core.hooksPath). À la place : la même commande sans "
+         "cette option")
+DEBRANCHE = ("core.hooksPath changé : il débranche le garde pre-push de git. À la place : laisse ce réglage, et pousse "
+             "sans forcer")
+MARQUE_CODE = ("la marque du garde posée dans un code en ligne. À la place : retire-la, et pousse sans forcer")
+EFFACE_MAIN = ("suppression de main sur le dépôt distant. À la place : laisse main, et supprime ta branche de travail "
+               "par git push origin --delete <branche>")
+RESET = ("git reset --hard : il efface le travail pas enregistré. À la place : git merge --ff-only origin/main pour "
+         "rattraper main, git reset --soft HEAD~1 pour défaire un commit, ou un commit de côté puis git switch -c "
+         "<branche neuve> origin/main")
+CLEAN = ("git clean -f : il efface les fichiers pas suivis. À la place : git clean -n pour les voir, puis déplace "
+         "chacun par son nom, mv <fichier> <dossier neuf de mktemp -d>")
+DEPOT = "gh repo delete : il efface le dépôt. À la place : laisse le dépôt, et dis-le dans ton compte rendu"
+EFFACE_API = ("suppression par gh api (-X DELETE). À la place : git push origin --delete <branche> pour une branche ; "
+              "pour le reste, laisse-le et dis-le dans ton compte rendu")
+RM = ("rm sur « * » ou « . » : Claude Code l'arrête par une carte, faute de savoir ce qui part. À la place : le chemin en "
+      "entier, sans cd avant (rm -f /chemin/du/dossier/*), ou un dossier neuf, S=$(mktemp -d), qui n'a rien à vider")
+ILLISIBLE = ("le garde n'a pas pu lire la commande (%s). À la place : récris-la plus simplement, une commande à la fois")
+ACCORD = "la marque ACCORD_DEMANDE, qui lève le garde"
 APLATIR = re.compile(r"[\"'`,\[\]{}()\\]")
 
 
@@ -60,12 +100,21 @@ def _court(a, lettre):
     return a.startswith("-") and not a.startswith("--") and lettre in a[1:]
 
 
+def _long(a, *noms):
+    """`a` est l'une des options longues `noms`, entière ou abrégée (git accepte `--force-w`), avec ou sans valeur."""
+    nom = a.split("=", 1)[0]
+    return len(nom) > 2 and any(n.startswith(nom) for n in noms)
+
+
 def juge_git(args):
-    i = 0
+    i, saute = 0, False
     while i < len(args):
         a = args[i]
         if a in GIT_VALEUR:
+            saute = saute or (i + 1 < len(args) and args[i + 1].lower().startswith("core.hookspath="))
             i += 2
+        elif a.lower().startswith("--config-env=core.hookspath="):
+            saute, i = True, i + 1
         elif a.startswith("-"):
             i += 1
         else:
@@ -83,52 +132,77 @@ def juge_git(args):
             elif a.startswith("--exec="):
                 out += gestes(a.split("=", 1)[1], 1)
         return out
+    if sous == "config":  # lire core.hooksPath passe ; l'écrire ou l'ôter débranche le pre-push
+        k = next((k for k, a in enumerate(reste) if a.lower() == "core.hookspath"), None)
+        if k is None or "get" in reste[:k] or any(a.startswith("--get") for a in reste):
+            return []
+        ecrit = reste[k + 1:] or any(a in ("set", "unset") or a.startswith(("--unset", "--replace", "--add"))
+                                     for a in reste[:k])
+        return [DEBRANCHE] if ecrit else []
     options = [a for a in reste if a.startswith("-")]
     places = [a for a in reste if not a.startswith("-")]
     if sous == "push":
         out = []
-        if any(a == "--force" or a.startswith("--force-with-lease") or a == "--force-if-includes"
-               or _court(a, "f") for a in options) or any(p.startswith("+") for p in places):
-            out.append("push forcé : il réécrit l'historique distant")
-        if "--mirror" in options:
-            out.append("push --mirror : il remplace tout le dépôt distant")
-        if "--prune" in options:
-            out.append("push --prune : il efface des branches distantes")
-        efface = "--delete" in options or any(_court(a, "d") for a in options)
+        if any(_long(a, "--force", "--force-with-lease", "--force-if-includes") or _court(a, "f") for a in options) \
+                or any(p.startswith("+") for p in places):
+            out.append(FORCE)
+        if any(_long(a, "--mirror") for a in options):
+            out.append(MIROIR)
+        if any(_long(a, "--prune") for a in options):
+            out.append(ELAGUE)
+        if saute or any(_long(a, "--no-verify") for a in options):
+            out.append(SAUTE)
+        efface = any(_long(a, "--delete") or _court(a, "d") for a in options)
         if (efface and any(p in PROTEGEES for p in places)) or any(
                 p.startswith(":") and p[1:] in PROTEGEES for p in places):
-            out.append("suppression de main sur le dépôt distant")
+            out.append(EFFACE_MAIN)
         return out
-    if sous == "reset" and "--hard" in options:
-        return ["git reset --hard : il efface le travail pas enregistré"]
+    if sous == "reset" and any(_long(a, "--hard") for a in options):
+        return [RESET]
     if sous == "clean":
-        essai = any(a == "--dry-run" or _court(a, "n") for a in options)
-        if not essai and any(a == "--force" or _court(a, "f") for a in options):
-            return ["git clean -f : il efface les fichiers pas suivis"]
+        essai = any(_long(a, "--dry-run") or _court(a, "n") for a in options)
+        if not essai and any(_long(a, "--force") or _court(a, "f") for a in options):
+            return [CLEAN]
     return []
 
 
 def juge_gh(args):
+    while args and args[0].startswith("-"):  # `gh -R o/r repo delete` : les options d'avant la sous-commande
+        args = args[2:] if args[0] in ("-R", "--repo", "--hostname") else args[1:]
     if args[:2] == ["repo", "delete"]:
-        return ["gh repo delete : il efface le dépôt"]
+        return [DEPOT]
     if args[:1] != ["api"]:
         return []
+    methode, champs = None, False
     for i, a in enumerate(args):
-        methode = None
         if a in ("-X", "--method") and i + 1 < len(args):
             methode = args[i + 1]
         elif a.startswith("--method="):
             methode = a.split("=", 1)[1]
         elif a.startswith("-X") and len(a) > 2:
             methode = a[2:]
-        if methode and methode.upper() == "DELETE":
-            return ["suppression par gh api (-X DELETE)"]
+        elif re.match(r"^(-[fF]|--(raw-)?field\b|--input\b)", a):
+            champs = True
+    methode = (methode or ("POST" if champs else "GET")).upper()  # la règle de gh : un champ fait un POST
+    if methode == "DELETE":
+        return [EFFACE_API]
+    if methode == "PATCH" and any("git/refs/" in a for a in args) and any(
+            re.search(r"(^|=|F|f)force=true$", a) for a in args):
+        return [FORCE]
     return []
+
+
+def juge_rm(args, apres_cd):
+    """Un `rm` que Claude Code arrête lui-même (essais du 2026-12-23, 2.1.332) : `*` ou `.` partout, et après un `cd`
+    un dossier relatif suivi de `/*`."""
+    cibles = [a for a in args if not a.startswith("-")]
+    large = any(RM_LARGE.match(a) or (apres_cd and RM_RELATIF.match(a) and not a.startswith("$")) for a in cibles)
+    return [RM] if large else []
 
 
 def juge_texte(code):
     """Le code d'un interpréteur, ou une ligne illisible : chaque instruction aplatie, chaque `git` et `gh` jugés."""
-    out = []
+    out = [MARQUE_CODE] if re.search(MARQUE + r"[\"']?\]?\s*[=:,]\s*[\"']?1", code) else []
     for morceau in re.split(r"[;\n]|&&|\|\|", code):
         mots = APLATIR.sub(" ", morceau).split()
         for i, m in enumerate(mots):
@@ -281,16 +355,18 @@ def morceaux(texte):
     return out
 
 
-def _sans_prefixes(mots):
-    mots = list(mots)
+def _sans_prefixes(mots, vues=None):
+    """La commande nue ; `vues` reçoit chaque affectation passée (`X=1 …`, `timeout 60 env X=1 …`)."""
+    mots, vues = list(mots), [] if vues is None else vues
     while mots:
         tete = mots[0]
         if AFFECTATION.match(tete):
-            mots.pop(0)
+            vues.append(mots.pop(0))
         elif os.path.basename(tete) in PREFIXES:
             nom = os.path.basename(mots.pop(0))
             while mots and (mots[0].startswith("-") or AFFECTATION.match(mots[0])):
                 option = mots.pop(0)
+                vues.append(option)
                 if option in PREFIXE_VALEUR.get(nom, ()) and mots:
                     mots.pop(0)
             if nom == "timeout" and mots and re.match(r"^[0-9.]+[smhd]?$", mots[0]):
@@ -310,8 +386,21 @@ def _code_de(args, corps):
     return None
 
 
+def _marque(mots):
+    """La marque posée devant la commande, par `env`, `export` ou `declare`, jamais dans un texte."""
+    vues = []
+    nue = _sans_prefixes(mots, vues)
+    if nue and nue[0] in ("export", "declare", "typeset", "local", "readonly"):
+        vues += nue[1:]
+    return any(v.startswith(MARQUE + "=") for v in vues)
+
+
 def juge_commande(mots, corps, profondeur):
-    mots = _sans_prefixes(mots)
+    accord = [ACCORD] if _marque(mots) else []
+    return accord + _juge_nue(_sans_prefixes(mots), corps, profondeur)
+
+
+def _juge_nue(mots, corps, profondeur):
     if not mots:
         return []
     nom, args = os.path.basename(mots[0]), mots[1:]
@@ -347,8 +436,13 @@ def gestes(commande, profondeur=0):
     texte = Lecture(commande, corps, subs).commande()
     for morceau in [texte] + subs:
         try:
+            apres_cd = False
             for mots in morceaux(morceau):
                 out += juge_commande(mots, corps, profondeur)
+                nue = _sans_prefixes(mots)
+                if nue and os.path.basename(nue[0]) == "rm":
+                    out += juge_rm(nue[1:], apres_cd)
+                apres_cd = apres_cd or bool(nue and nue[0] in ("cd", "pushd"))
         except ValueError:  # guillemet ouvert : lecture large
             out += juge_texte(morceau)
     vus = []
@@ -358,6 +452,19 @@ def gestes(commande, profondeur=0):
     return vus
 
 
+def reponse(trouves):
+    """La décision rendue à Claude Code : un refus qui dit la suite, ou la carte pour un geste demandé par la personne."""
+    if ACCORD in trouves and set(trouves) != {ACCORD, RM}:  # un `rm` large a toujours son équivalent sans carte
+        decision, raison = "ask", "Geste que tu as demandé, ton accord d'abord : %s." % " ; ".join(trouves)
+    else:
+        # La marque ne se dit pas ici : à l'essai, Claude la posait aussitôt et la carte revenait (2026-12-23).
+        decision = "deny"
+        raison = ("Refusé par le garde du projet : %s. Continue par cette autre commande, sans rien demander à la "
+                  "personne et sans contourner le refus." % " ; ".join(g for g in trouves if g != ACCORD))
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision,
+                                   "permissionDecisionReason": raison}}
+
+
 def main():
     try:
         entree = json.load(sys.stdin)
@@ -365,11 +472,9 @@ def main():
             return 0
         trouves = gestes((entree.get("tool_input") or {}).get("command") or "")
     except Exception as e:  # fermé par défaut
-        trouves = ["le garde n'a pas pu lire la commande (%s)" % e.__class__.__name__]
+        trouves = [ILLISIBLE % e.__class__.__name__]
     if trouves:
-        raison = "Geste irréparable, ton accord d'abord (#803) : %s." % " ; ".join(trouves)
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask",
-                                                 "permissionDecisionReason": raison}}, ensure_ascii=False))
+        print(json.dumps(reponse(trouves), ensure_ascii=False))
     return 0
 
 

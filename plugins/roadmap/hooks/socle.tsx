@@ -51,6 +51,7 @@ import {
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
 import { CLEAR, MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { sameWhen, whenOf, type When } from './frise'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
 import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
@@ -668,6 +669,8 @@ import {
   BAND_HIDDEN_KEY,
   bandTab,
   resumeLotsText,
+  rareOf,
+  retirePressedFocus,
 } from './parse'
 import type {
   Account,
@@ -974,6 +977,8 @@ function keepChildNote(key: string, value: unknown): void {
 
 export const PANE = PANE_ID
 export const BAR_HIT = 'bar-hit'
+/** La zone de la frise du temps (RM-847). */
+export const FRISE_HIT = 'frise-hit'
 /** La zone de clic du donut de la durée (#314). */
 export const DONUT_HIT = 'donut-hit'
 // Les zones de clic des lignes et des boutons dessinés : `press-<empreinte>`, et ce que chaque id déclenche,
@@ -1014,7 +1019,7 @@ export let paneCapView = ''
 export function setPaneCapView(v: typeof paneCapView): typeof paneCapView {
   return (paneCapView = v)
 }
-/** La section à part des récurrentes qui tombent, au bas de Ma journée (#268). */
+/** La section à part des récurrentes d'aujourd'hui, au bas de la liste quand ce jour est choisi (#268). */
 export const TODAY_RECURRING = 'jour:Récurrentes qui tombent'
 /** Le même budget quand chaque ligne porte sa pastille de département (#156) : un Svg de plus par ligne ; 20, choix de Bertrand (2026-10-31). */
 export const ROW_BUDGET_AXIS_PILL = 20
@@ -12509,10 +12514,24 @@ export function pressAxis($: EngineInterface, a: string): void {
   void setView($, v => ({ axis: v.axis === a ? 'all' : a, attend: axisKeepsState ? v.attend : 'all', showDone: false, closedGroups: [], moreGroups: [] }))
 }
 
+/**
+ * Des jours choisis sur la frise (RM-847) : le même choix l'enlève. La recherche ignore les filtres et cacherait le
+ * choix : elle s'efface, et le choix se pose toujours.
+ */
+export async function pressWhen($: EngineInterface, next: When): Promise<void> {
+  const searched = (await read($, searchAtom)).trim() !== ''
+  if (searched) {
+    // Sous une clé neuve, comme « Effacer » : l'app garde la frappe d'un champ vidé par le code (RM-842).
+    retirePressedFocus(focusHeld, 'search')
+    await update($, searchAtom, () => '')
+  }
+  await setView($, v => ({ when: !searched && sameWhen(whenOf(v), next) ? undefined : next, attend: rareOf(v.attend), showDone: false, closedGroups: [], moreGroups: [] }))
+}
+
 /** `shown` : la vue Done telle que dessinée, d'office comprise (#202) : le clic en sort. */
 export function pressDone($: EngineInterface, shown: boolean): void {
   // La fenêtre des faites repart à 14 jours (#497).
-  void setView($, () => ({ showDone: !shown, axis: 'all', attend: 'all', closedGroups: [], moreGroups: [], doneDays: DONE_DAYS_STEP, doneKind: 'done' }))
+  void setView($, () => ({ showDone: !shown, axis: 'all', attend: 'all', when: undefined, closedGroups: [], moreGroups: [], doneDays: DONE_DAYS_STEP, doneKind: 'done' }))
 }
 
 // --- Mesures du rendu (2026-10-23) ------------------------------------------------------------
@@ -12874,7 +12893,7 @@ export async function sessionPrefsShortBlock($: EngineInterface): Promise<string
 // journal de débogage : chez Caro (#117), c'est elle qui dit pourquoi le panneau ne paraissait pas.
 export async function openPane($: EngineInterface, source: Source) {
   // Un panneau qui s'ouvre (pas déjà dessiné) reprend la vue d'ouverture (#188) : toutes les tâches, en
-  // arbre, « Plus › » replié ; ouvert, il garde le filtre choisi. Liste des volets illisible (le kit de
+  // arbre, sans filtre ; ouvert, il garde le filtre choisi. Liste des volets illisible (le kit de
   // test ne la donne pas) : rien ne change.
   try {
     if (!(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) {

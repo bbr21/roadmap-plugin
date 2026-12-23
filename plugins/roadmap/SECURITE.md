@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.382.0
+Version décrite : roadmap 0.383.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -160,8 +160,12 @@ sont des fichiers de ton projet, que tu lis avant de les committer. Trois sont d
   qui affiche les chantiers en cours ;
 - `skills/onboarding/references/modeles/scripts/new-session.sh` : crée la copie de travail d'une session.
 - `skills/onboarding/references/modeles/scripts/garde-gestes.py` : le hook posé avant chaque commande Bash du projet ;
-  il lit la commande sans la lancer, n'écrit rien, et demande ton accord avant un geste irréparable (push forcé,
-  suppression de `main`, `reset --hard`…, #803).
+  il lit la commande sans la lancer, n'écrit rien, et refuse un geste irréparable (push forcé, suppression de `main`,
+  `reset --hard`…) en disant à Claude la commande à écrire ; il ne te demande ton accord que pour un geste que tu as
+  demandé (RM-824).
+- `skills/onboarding/references/modeles/dot-githooks/pre-push` : le hook que git lance avant d'envoyer ; il lit ce qui
+  part, n'écrit rien, et refuse un push forcé ou la suppression de `main`. `session-start.sh` le copie depuis
+  `origin/main`, jamais depuis la branche ouverte, dans les hooks git du dépôt, si le dépôt n'a pas de `pre-push` à lui.
 
 Les mêmes interdits valent pour eux : le test les vérifie aussi.
 

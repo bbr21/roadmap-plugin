@@ -51,11 +51,15 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
 - chez Maestro, la ligne « En cours » (#149) : le compte de ses sessions et un point par voie ;
   la choisir montre l'arbre des sessions (barre et étape sous chaque voie) à la place de la liste.
   À l'ouverture, le panneau de Maestro montre toutes ses tâches (#188) ;
-- les filtres en une rangée de pastilles (#115, #149) : une icône de trait dans leur couleur, le
-  nom, le nombre ; la choisie prend sa teinte et un second clic la retire. Ma journée, En cours (sauf chez Maestro), En retard, Cette semaine, À relancer, Retours (`feedback:`), dans tout projet, chacune cachée à 0 (#176) ;
-- « Plus › », au bout de la rangée : les autres états non vides (À moi ; Attend un tiers ; et le menu « Qui » dès qu'une autre personne est nommée, #176) ; il reste ouvert tant qu'un de ses filtres est choisi ;
+- la frise du temps (RM-847) : un carré par task ouverte, en retard à gauche, puis aujourd'hui, les sept jours suivants
+  et plus tard ; survoler un jour dit combien et lesquelles, un clic ne garde que lui, un glisser garde une suite de
+  jours ; au terminal, un bouton par case ;
+- un jeton par filtre choisi (les jours, l'axe, une personne, un filtre rare, les livrées), avec sa croix pour
+  l'enlever ; ils se cumulent, et le compte de la liste est au bout ;
 - une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe,
-  et à côté le menu « Ranger » qui montre le rangement en cours ;
+  et à côté le menu « Ranger » qui montre le rangement en cours et porte, au bas, les filtres rares : « Seulement ce qui
+  t'attend », « Seulement ce qu'on attend d'un autre », « Seulement à moi », en cours, retours, et chaque personne nommée,
+  avec leur nombre, absents à 0 ;
 - par défaut, l'arbre par axe (#168), dans tout projet : une section par axe, dans
   l'ordre de la légende, la flèche dans le carré de l'axe ; dedans, ce qui est en session d'abord,
   puis ce qui attend quelqu'un, puis la plus récente ; une mère au niveau des tâches seules, sa
@@ -348,11 +352,10 @@ close et rien en attente suffisent. Une phrase qui parle d'archiver (« quoi arc
 ## Un seul mode (#176)
 
 Décidé par Bertrand le 01/11/2026 : plus de mode Code ni de mode Projet. Le panneau, l'accueil et
-Maestro sont les mêmes dans tout projet : les sept filtres en pastilles (Toutes, Ma journée, En
-cours, En retard, Cette semaine, À relancer, Retours), chacun caché quand il vaut 0, « Qui » dès
-qu'une autre personne est nommée, « Par échéance » et « Par responsable » seulement si une tâche
-ouverte a `due:` ou `resp:`, et le filtre choisi qui tient quand on change d'axe. Le panneau s'ouvre
-sur « En cours » quand une session travaille une tâche, sinon sur « Ma journée », sinon sur tout.
+Maestro sont les mêmes dans tout projet : la frise du temps, les filtres rares du menu « Ranger », chacun absent
+quand il vaut 0, une personne dès qu'une autre que soi est nommée, « Par échéance » et « Par responsable »
+seulement si une tâche ouverte a `due:` ou `resp:`, et le filtre choisi qui tient quand on change d'axe. Le
+panneau s'ouvre sur toutes les tasks (#188).
 
 Ce qui change d'un projet à l'autre, c'est la façon de travailler, et c'est le dossier de la
 session qui la dit : un dépôt git qui voit au moins un fichier de code travaille en worktree, sur
@@ -379,8 +382,8 @@ Prochain et du Plus tard n'en ont pas besoin. Le brief d'une session lancée le 
 
 Demande de Bertrand du 28/10/2026 (#76) : un même plugin pilote aussi des projets sans code.
 Premiers usages : la roadmap de Caro et le dossier AAFES Cowork, depuis l'onglet Code. Depuis #176,
-ce n'est plus un mode choisi : le dossier le dit, et ce qui suit sur l'affichage (Ma journée, les
-filtres, « Qui », les rangements) vaut dans tout projet.
+ce n'est plus un mode choisi : le dossier le dit, et ce qui suit sur l'affichage (la frise, les
+filtres, les rangements) vaut dans tout projet.
 
 - **Des tâches complètes** : `resp:` (la personne qui porte la tâche, collègue compris),
   `parent:N` ou `parent:#N` (la tâche mère), `après:N,M` (plusieurs prérequises), `-` pour
@@ -427,10 +430,9 @@ filtres, « Qui », les rangements) vaut dans tout projet.
   <outil> ». La skill `tasks` cherche la preuve, puis écrit par l'outil du projet. Une récurrente
   seule (`tous:`) n'est alors plus reconduite par le panneau : `tasks` le dit. Dans un dossier
   Cowork, `cowork.py` garde la main, `ecriture` posé ou non.
-- **Ma journée** (#99) : quand aucune session ne travaille une tâche, le panneau s'ouvre sur « Ma journée », les tâches à moi en retard, dues
-  aujourd'hui ou demain, ou récurrentes qui tombent dans les 2 jours, rangées dans cet ordre (la
-  priorité n'y entre plus, #130). Un parent n'y entre jamais en ligne propre : ses enfants dus y
-  entrent, et en arbre il les coiffe, en gris (#125).
+- **La frise du temps** (RM-847, à la place de « Ma journée » et de ses compteurs, #99, #268) : une tâche sans date est
+  à « plus tard », un thème à la date de sa fille la plus proche ; une tâche gardée sous un filtre garde son thème
+  au-dessus d'elle, en gris s'il n'y entre pas lui-même (#125).
 - **Le modèle** (#125) : une tâche est seule, parent (d'autres la citent en `parent:`) ou enfant,
   sur deux niveaux au plus ; `après:` relie deux enfants d'un même parent, ou deux parents. Une
   ligne qui en sort (troisième niveau, `après:` hors des sœurs, enfant dû après l'échéance posée de
@@ -440,11 +442,7 @@ filtres, « Qui », les rangements) vaut dans tout projet.
 - **La date d'un parent** (#125) : l'échéance la plus proche de ses enfants ouverts ; filtres, tri
   et pastilles la lisent. `due:` n'est plus exigé d'un parent (sauf `tous:`) ; posé, il reste
   l'échéance finale du sujet.
-  Sous les axes, les filtres en pastilles cliquables (#115, #149, #176), cachés à 0 : Ma journée (soleil, bleu), En
-  cours, En retard (horloge, rouge), Cette semaine (calendrier, orange, échéance dans les 7 jours), Retours et À
-  relancer (cloche, violet, une attente de tiers sans nouvelle depuis 14 jours, `"relance": N` dans
-  `.claude/roadmap.json` pour un autre seuil). Les autres états et le menu « Qui » passent sous
-  « Plus › » ; « Qui » se combine avec l'axe et la ligne choisie, et les nombres suivent. La date d'une ligne est rouge en retard (« 23/10 · 6 j »), orange dans
+  La date d'une ligne est rouge en retard (« 23/10 · 6 j »), orange dans
   les 7 jours, grise au-delà ; la pastille d'un tiers attendu dit son attente à partir de 7 jours
   (« Rong · 16 j », orange, rouge à 14). « Tout afficher » revient à toutes les tâches.
 - **Récurrence et relance** (#99) : `tous:jour|ouvré|semaine|2semaines|mois|trimestre|an` (#280 :
@@ -924,6 +922,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.383.0 (2026-12-23)** : roadmap-panel : la frise du temps et ses jetons de filtre remplacent Ma journée et les étiquettes (RM-847, lot D) ; le garde des gestes irréparables arrête sans carte (RM-824)
 - **0.382.0 (2026-12-23)** : roadmap-panel : la carte d'impact liste les contrôles du projet à lancer avant « prête » (RM-623)
 - **0.381.0 (2026-12-23)** : roadmap-panel : le haut du panneau tient sur une ligne et une seule roue tourne (RM-847, lot C)
 - **0.380.1 (2026-12-23)** : roadmap-panel : un formulaire de choix dont le lien est écrit juste avant n'est plus refusé en boucle (RM-838)
