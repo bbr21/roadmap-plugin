@@ -190,11 +190,11 @@ export function rareOf(attend: string, maestro = false): string {
 }
 
 /**
- * Les trois vues qui ont leur icône à côté de la recherche (RM-847, maquette finale : « Acceuil, par creation devrait avoir
- * leur icone ») : l'accueil (`homeOf`), les plus récentes et les axes. Les autres rangements sont dans la liste « Ranger… ».
+ * Les trois vues qui ont leur icône à gauche de la recherche (RM-847 : « Acceuil, par creation devrait avoir leur icone »),
+ * dans l'ordre du dessin : les axes, l'accueil (`homeOf`), les plus récentes. Les autres rangements sont dans la liste « Ranger… ».
  */
 export type ViewIcon = 'home' | 'number' | 'subject'
-export const VIEW_ICONS: readonly ViewIcon[] = ['home', 'number', 'subject']
+export const VIEW_ICONS: readonly ViewIcon[] = ['subject', 'home', 'number']
 /** L'accueil n'est pas un rangement de la liste : sa vue s'écrit dans `groupBy`, que `groupingOf` lit « plus récentes ». */
 export const HOME_VIEW = 'Accueil'
 /** Le premier choix de la liste, montré tant qu'une icône est allumée ; le reprendre ramène aux plus récentes. */

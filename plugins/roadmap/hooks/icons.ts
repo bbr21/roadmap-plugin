@@ -767,25 +767,25 @@ export function squareIcon(hex: string, size = 16): string {
   return svg(size, 16, `<rect x="3" y="3" width="10" height="10" rx="${RADIUS.square}" fill="${hex}"/>`)
 }
 
-/** Les axes : quatre carrés au trait, l'icône de la vue « Par axe » (RM-847). */
-export function axesIcon(hex: string, size = 16, width: number = STROKE.base): string {
+/** Quatre carrés au trait : l'icône de l'accueil, ses cartes par thème (RM-847). */
+export function cardsIcon(hex: string, size = 16, width: number = STROKE.base): string {
   const cell = (x: number, y: number) => `<rect x="${x}" y="${y}" width="6.5" height="6.5" rx="1.5"/>`
   return line(hex, size, width, cell(4, 4) + cell(13.5, 4) + cell(4, 13.5) + cell(13.5, 13.5))
 }
 
-/** La maison : l'icône de l'accueil (RM-847, « Bouton home ? »). */
+/** La maison : l'icône de la vue « Par axe » (RM-847, « que le par axe prenne la maison »). */
 export function homeIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<path d="M3.5 10.3 12 3.5l8.5 6.8V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19zM9.5 17.2V13.5h5v3.7"/>')
 }
 
 /**
- * L'icône d'une vue, à côté de la recherche (RM-847, maquette finale) : 28 × 28, son dessin de 16 px au milieu ; allumée,
+ * L'icône d'une vue, à gauche de la recherche (RM-847, maquette finale) : 28 × 28, son dessin de 16 px au milieu ; allumée,
  * un carré arrondi au fond `sel`, cerné d'un filet, et le dessin à l'encre du texte. Un seul dessin par icône.
  */
 export function viewIcon(palette: Palette, by: ViewIcon, on: boolean): string {
   const side = SIZE.token
   const ink = on ? palette.text : palette.text2
-  const glyph = (by === 'home' ? homeIcon(ink) : by === 'number' ? clockIcon(ink, SIZE.icon.md, STROKE.base) : axesIcon(ink)).replace('<svg ', `<svg x="${(side - SIZE.icon.md) / 2}" y="${(side - SIZE.icon.md) / 2}" `)
+  const glyph = (by === 'subject' ? homeIcon(ink) : by === 'number' ? clockIcon(ink, SIZE.icon.md, STROKE.base) : cardsIcon(ink)).replace('<svg ', `<svg x="${(side - SIZE.icon.md) / 2}" y="${(side - SIZE.icon.md) / 2}" `)
   const plate = on ? `<rect x="0.5" y="0.5" width="${side - 1}" height="${side - 1}" rx="${RADIUS.control - 0.5}" fill="${palette.sel}" stroke="${palette.text3}"/>` : ''
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}">${plate}${glyph}</svg>`
 }

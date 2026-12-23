@@ -1,6 +1,6 @@
 {
   "name": "roadmap",
-  "version": "0.390.0",
+  "version": "0.391.0",
   "description": "Panneau Claude Code à côté du chat : la roadmap du projet de la session, filtrable, avec le détail d'une tâche et son lancement dans une nouvelle session",
   "author": {
     "name": "Bertrand Fargheon"
@@ -58,12 +58,6 @@
         "clair"
       ]
     },
-    "followColor": {
-      "type": "boolean",
-      "title": "Gris qui suivent ta couleur",
-      "description": "À l'essai. Allumé, les gris du panneau, des cartes et de la barre (fonds, contours, textes pâles) laissent voir la couleur que tu as choisie dans l'app, au lieu d'un gris fixe. Sur l'app de bureau seulement. Éteint par défaut : les gris d'avant.",
-      "default": false
-    },
     "dateFormat": {
       "type": "string",
       "title": "Format des dates",
@@ -112,7 +106,7 @@
     "launchBypass": {
       "type": "boolean",
       "title": "Lancer en bypass",
-      "description": "Les sessions lancées depuis le panneau, ou par une carte que pose Claude (Maestro compris), demandent le mode bypass : plus aucune demande de permission. L'app ne l'accorde que si la session d'où tu lances y est déjà ; sinon la session lancée te le demande d'un clic à son démarrage. Éteint : elles prennent le mode de la session d'où tu lances.",
+      "description": "Les sessions lancées depuis le panneau, par une carte que pose Claude (Maestro compris), ou parties seules sans ton clic, demandent le mode bypass : plus aucune demande de permission. L'app ne l'accorde que si la session d'où tu lances y est déjà ; sinon la session lancée te le demande d'un clic à son démarrage. Éteint : elles prennent le mode de la session d'où tu lances.",
       "default": false
     },
     "pruneBranches": {

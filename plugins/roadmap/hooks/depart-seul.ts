@@ -33,8 +33,8 @@ const RESERVED_NEEDS: Readonly<Record<string, string>> = { secrets: 'un secret' 
  * Le geste réservé à la personne que porte la task, ou `undefined` : elle part seule. `besoins` : le profil de sa
  * reco ; `docs` : sa spec et sa fiche, que la session lancée suivra aussi.
  */
-export function reservedFor(task: Pick<Task, 'label' | 'note'>, besoins?: readonly string[], docs: readonly string[] = []): string | undefined {
-  const text = flat([task.label, task.note ?? '', ...docs].join(' '))
+export function reservedFor(task: Pick<Task, 'label' | 'note' | 'src'>, besoins?: readonly string[], docs: readonly string[] = []): string | undefined {
+  const text = flat([task.label, task.note ?? '', task.src ?? '', ...docs].join(' '))
   const word = RESERVED.find(([, re]) => re.test(text))
   if (word) return word[0]
   const need = besoins?.find(b => RESERVED_NEEDS[b] !== undefined)

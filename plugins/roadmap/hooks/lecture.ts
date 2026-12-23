@@ -4880,6 +4880,22 @@ export function srcFile(src: string | undefined): string | undefined {
   return isDocumentPath(t) ? t : undefined
 }
 
+/**
+ * Ce que nomme une `src:` (RM-857), sans son ancre ni sa ligne. `needed` : un document, un dossier fini par `/`, un chemin de
+ * `~`, une adresse, ou la `src:` entière quand c'est un chemin ; s'il ne se lit pas, le doute reste. Un autre mot à `/`
+ * (une PR, une date, « et/ou ») se lit s'il existe ; sinon c'est de la phrase.
+ */
+export function srcDocuments(src: string | undefined): { path: string; needed: boolean }[] {
+  const t = src?.trim() ?? ''
+  const alone = t !== '' && !/\s/.test(t)
+  const words = (alone ? [t] : t.split(/[\s()[\],;«»"“”'’`]+/)).map(w => (w.includes('://') ? w : w.replace(/#.*$/, '')).replace(/[.:!?]+$/, '').replace(/(?::\d+)+$/, ''))
+  return [...new Set(words)].flatMap(path => {
+    const document = isDocumentPath(path) || /\.ya?ml$/i.test(path)
+    if (!document && !path.includes('/')) return []
+    return [{ path, needed: alone || document || path.endsWith('/') || path.startsWith('~') || path.includes('://') }]
+  })
+}
+
 /** Le nom lisible d'un fichier et sa date (#343) : « …/2026-11-03-military-star-deck.html » → « Military star deck », « Nov 3 ». */
 export function fileTitle(path: string): { name: string; date?: string } {
   const base = (path.split('/').pop() ?? path).replace(/\.[A-Za-z0-9]+$/, '')

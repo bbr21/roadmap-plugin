@@ -60,9 +60,10 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
 - un jeton par filtre choisi (les jours, l'axe, une personne, un filtre rare, les livrées), avec sa croix pour
   l'enlever ; ils se cumulent, et le compte de la liste est au bout ;
 - une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe ;
-- à côté, trois icônes (RM-847) : la maison ouvre l'accueil ; l'horloge montre les plus récentes, la dernière task créée en tête, et c'est la vue de
-  l'ouverture, dans tout projet ; les quatre carrés rangent par axe. Leur nom vient au survol, et un clic repart de zéro :
-  ni filtre, ni recherche, ni livrées ;
+- à sa gauche, trois icônes (RM-847) : la maison range par axe ; les quatre carrés ouvrent l'accueil ; l'horloge montre les
+  plus récentes, la dernière task créée en tête, et c'est la vue de l'ouverture, dans tout projet. Leur nom vient au survol,
+  et un clic repart de zéro : ni filtre, ni recherche, ni livrées. Seule la recherche change de taille avec le panneau ; très
+  étroit, « Ranger… » passe dessous ;
 - l'accueil (RM-847) : « Aujourd'hui », cinq lignes au plus, puis une carte par thème, six d'abord : son nom, ce qui
   presse (« À toi », « On attend », « Claude avance »), une phrase et son compte ; une carte cliquée montre ses tasks par
   date ; « Sans thème » compte le reste. Dans un projet sans code, ce sont des « sujets », sans numéro ni compte, et ceux
@@ -269,7 +270,7 @@ sa place. Une task qui touche à un geste trop cher en cas d'erreur (une dépens
 permissions de Claude), rangée en « Plus tard » ou que le modèle n'a pas jugée garde sa carte et son
 clic. Quand la roadmap vit hors du dépôt de code (adBricks), les tasks de code partent aussi, dès que Maestro
 tourne dans ce dépôt ; celle d'un axe qui n'a jamais livré de branche garde son clic, et `travail:code` ou
-`travail:projet` sur la ligne tranche. L'option « Lancer en bypass » vaut aussi pour ces départs. Il fusionne seul la
+`travail:projet` sur la ligne tranche. L'option « Lancer en bypass » vaut aussi pour ces départs ; éteinte, ils prennent le mode de Maestro. Il fusionne seul la
 branche prête d'une de ses sessions (tests verts, à jour de `main`, diff relu par lui), une à la
 fois, tests rejoués après chaque fusion. Il publie seul aussi (release d'un plugin, déploiement)
 et donne seul la main sur une ressource unique (#105). Il répond aux questions techniques de
@@ -819,8 +820,8 @@ qui lance ; une carte refusée avec son effort est reposée sans lui ; « hérit
 qui cadre, planifie, relit et débogue ; borné par l'app au modèle de la session qui lance, refusé il tombe ;
 « hérite » n'en passe aucun), `codeModel` (« Modèle qui code », défaut sonnet : le modèle des sous-agents
 qui codent chaque étape du plan, que le brief nomme ; jamais plus cher que le modèle qui cadre, #327),
-`launchBypass` (« Lancer en bypass », défaut non : les sessions lancées du panneau, ou par une carte
-que pose Claude, Maestro compris, demandent le mode bypass ; l'app ne l'accorde que depuis une session déjà en bypass, sinon
+`launchBypass` (« Lancer en bypass », défaut non : les sessions lancées du panneau, par une carte
+que pose Claude, Maestro compris, ou parties seules (RM-857) demandent le mode bypass ; l'app ne l'accorde que depuis une session déjà en bypass, sinon
 la carte est reposée sans lui et la session lancée demande elle-même le bypass à son démarrage, par
 la carte d'approbation de l'app ; il faut d'abord activer le bypass dans Réglages → Claude Code).
 Depuis une session en mode auto, l'option ne vaut pas (#248) : le contrôle du mode auto refuse un agent
@@ -845,10 +846,9 @@ de l'ancienne échelle avant sa migration) porte un drapeau blanc dans un carré
 devant son titre, et sa fiche, à gauche du crayon, un carré de 22 px qui pose ou ôte la priorité d'un
 clic (gris clair quand elle est ôtée), par la voie d'écriture du projet. Éteint, ni l'un ni l'autre ;
 la priorité ne range jamais les tâches.
-`followColor` (« Gris qui suivent ta couleur », défaut non, à l'essai ; RM-847) : allumé, les gris du
-panneau, des cartes et de la barre (fonds, contours, textes pâles) deviennent un voile de la couleur du
-texte, qui laisse voir la couleur choisie dans l'app. Sur l'app de bureau seulement ; les axes et les états
-gardent leur couleur. Éteint, les gris fixes d'avant.
+Sans réglage (RM-847) : sur l'app de bureau, les gris du panneau, des cartes et de la barre (fonds, contours,
+textes pâles) sont un voile de la couleur du texte, qui laisse voir la couleur choisie dans l'app. Les axes et
+les états gardent leur couleur ; le terminal, VS Code et le téléphone gardent des gris fixes.
 `dateFormat` (« Format des dates », défaut `us` ; #201) : `us` écrit les dates du panneau, de la fiche
 et de l'en-tête d'une session à l'américaine, « Nov 4 », l'heure sur 12 h (« Nov 1 à 8:11 PM ») ; `fr`
 à la française, « 04/11 », « 4 nov. » et « 01/11 à 20:11 ». Les mots (aujourd'hui, hier, dans 4 j)
@@ -894,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.391.0 (2026-12-23)** : roadmap-panel : les icônes à gauche de la recherche et les gris pour tous (RM-847, lot I), une provenance en phrase ne retient plus un départ seul (RM-857)
 - **0.390.0 (2026-12-23)** : roadmap-panel : un brouillon écrit par une session se rattache seul à sa task (RM-299)
 - **0.389.0 (2026-12-23)** : roadmap-panel : le banc du panneau n'attend plus sa propre place (RM-828), le retard se trie une task à la fois (RM-847, lot H)
 - **0.388.0 (2026-12-23)** : roadmap-panel : les tasks prêtes s'enchaînent sans clic (RM-857), la skill tasks donne un exemple à copier (RM-545)

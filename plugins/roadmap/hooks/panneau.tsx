@@ -5901,9 +5901,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     )
   })
-  // Les icônes des vues (RM-847, maquette finale) : l'accueil, la plus récente et les axes, à côté de la recherche ; celle de la vue
-  // montrée est allumée, aucune sous « Livrées » ; la maison l'est aussi dans un de ses thèmes. Le nom vient au survol, posé au-dessus de l'icône (un absolu se peint sous
-  // ce qui le suit). Sans dessin (terminal, mobile), les vues restent dans la liste « Ranger… ».
+  // Les icônes des vues (RM-847, rangée de BBR) : les axes, l'accueil et les plus récentes, serrées à gauche de la recherche ;
+  // celle de la vue montrée est allumée, aucune sous « Livrées » ; celle de l'accueil l'est aussi dans un de ses thèmes. Le nom
+  // vient au survol, posé au-dessus de l'icône (un absolu se peint sous ce qui le suit). Sans dessin (terminal, mobile), les
+  // vues restent dans la liste « Ranger… ».
   const viewIcons = graphic && Svg
     ? VIEW_ICONS.map(g => {
         const name = g === 'home' ? HOME_VIEW : groupingLabel(g, false, rangerPar)
@@ -6207,6 +6208,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Le haut tient sur une ligne (RM-847, maquette finale) : le pourcentage, la barre des axes, « N livrées sur M ». Le
   // pourcentage déplie dessous le compte par axe ; replié à chaque ouverture (`OPENING_VIEW`). La liste et le tableau le partagent.
   const tight = ((e.props as { bodyColumns?: number }).bodyColumns ?? 76) < 40
+  // Trois icônes et la liste laissent alors moins de 100 px à la recherche.
+  const rangerBelow = tight && viewIcons.length > 0
   const percent = `${pct(doneTasks.length, total)} %`
   const delivered = tight ? `${doneTasks.length}/${total}` : `${deliveredCount(doneTasks.length)} sur ${total}`
   const toggleHead = () => void setView($, v => ({ headOpen: !(v.headOpen ?? false) }))
@@ -6288,8 +6291,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
       <Box flexDirection="column" gap={SPACE.block}>
         {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
-        {/* La recherche, qui filtre à la frappe, les jetons des filtres choisis, les icônes des vues et la liste « Ranger… » (RM-847). */}
-        <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
+        {/* Les icônes des vues, la recherche, qui filtre à la frappe, les jetons des filtres choisis et la liste « Ranger… » (RM-847,
+            rangée de BBR). Seule la recherche change de taille ; trop étroit, « Ranger… » passe dessous. */}
+        <Box key="search-row" flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
+          {viewIcons.length > 0 && <Box flexDirection="row" alignItems="center" flexShrink={0}>{viewIcons}</Box>}
           {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. */}
           {Input && (
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -6305,11 +6310,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           )}
           {!Input && <Box flexGrow={1} />}
           {!tokensBelow && tokens}
-          {viewIcons.length > 0 && <Box flexDirection="row" alignItems="center" flexShrink={0} gap={SPACE.tight}>{viewIcons}</Box>}
-          <Box flexShrink={0}>{ranger()}</Box>
+          {!rangerBelow && <Box flexShrink={0}>{ranger()}</Box>}
         </Box>
-        {tokensBelow && tokens.length > 0 && (
-          <Box key="tokens" flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingX={SPACE.indent}>{tokens}</Box>
+        {(rangerBelow || (tokensBelow && tokens.length > 0)) && (
+          <Box key="tokens" flexDirection="row" flexWrap="wrap" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+            {tokens}
+            {rangerBelow && <Box flexShrink={0}>{ranger()}</Box>}
+          </Box>
         )}
         {/* Sans liste (mobile), les filtres rares en boutons, repliés. */}
         {!Select && onlyList.length > 0 && (

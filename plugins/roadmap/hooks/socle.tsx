@@ -621,6 +621,7 @@ import {
   reportReminder,
   roadmapChanges,
   withOpenKids,
+  srcDocuments,
   srcFile,
   axisName,
   axisSlug,
@@ -1362,7 +1363,7 @@ export function axisCount(tasks: Task[], axis: string): number {
 }
 
 /** Les réglages du plugin (userConfig), relus à chaque chargement du module. */
-export let settings = { me: [] as string[], autoOpen: true, titleModel: 'sonnet', capture: true, theme: 'auto', launchEffort: 'high', launchModel: 'opus', codeModel: 'sonnet', launchBypass: false, pruneBranches: true, launchQueue: true, projectSessions: '3', macSessions: '12', testSlots: '1', idleMinutes: '10', queueAlertMinutes: '30', autoCompact: true, compactAt: '350', compactAtLead: '250', axisPill: false, priorities: false, followColor: false, dateFormat: 'us', account: 'auto' as Account }
+export let settings = { me: [] as string[], autoOpen: true, titleModel: 'sonnet', capture: true, theme: 'auto', launchEffort: 'high', launchModel: 'opus', codeModel: 'sonnet', launchBypass: false, pruneBranches: true, launchQueue: true, projectSessions: '3', macSessions: '12', testSlots: '1', idleMinutes: '10', queueAlertMinutes: '30', autoCompact: true, compactAt: '350', compactAtLead: '250', axisPill: false, priorities: false, dateFormat: 'us', account: 'auto' as Account }
 /** Écrit `settings` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setSettings(v: typeof settings): typeof settings {
   return (settings = v)
@@ -1444,10 +1445,10 @@ async function desktopAppearance($: EngineInterface): Promise<ThemeName | undefi
  * l'impose quand les deux mentent.
  */
 /**
- * Les gris en voile (RM-847, lot B) : le réglage « Gris qui suivent ta couleur », sur le bureau seulement. Le terminal
- * ne mêle pas deux couleurs, et rien ne dit que VS Code ou le téléphone le fasse.
+ * Les gris en voile (RM-847, validés par BBR sur capture le 2026-12-23) : sur le bureau, pour tous. Le terminal ne mêle
+ * pas deux couleurs, et rien ne dit que VS Code ou le téléphone le fasse : ils gardent les gris pleins et leurs masques de coin.
  */
-export const followsColor = (surface: string): boolean => settings.followColor && surface === 'desktop'
+export const followsColor = (surface: string): boolean => surface === 'desktop'
 export const tinted = (palette: Palette, surface: string): Palette => (followsColor(surface) ? veiled(palette) : palette)
 /**
  * Les coins d'une Box à fond quand le panneau suit la couleur de l'app : un masque les peindrait d'une couleur qu'il ne
@@ -3956,7 +3957,7 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   await loadRecoCache($, source)
   const disk = recoCache.path ? await readOr($, recoCache.path) : undefined
   const cache = disk === undefined ? recoCache.cache : { ...recoCache.cache, ...parseRecoCache(disk) }
-  const found = await briefFound($, source, task)
+  const found: Record<string, 'file' | 'dir'> = { ...(await briefFound($, source, task)) }
   const docs: string[] = []
   const judged = briefDocs(source, task, found)
   for (const doc of judged) docs.push((await readOr($, doc)) ?? '')
@@ -3970,11 +3971,18 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
     if (text === undefined) sure = false
     else seen.push(text)
   }
-  for (const declared of [task.spec, task.fiche, task.src, ...(task.pj ?? []), ...(task.livrable ?? [])]) {
-    if (!declared) continue
+  // Une provenance en phrase n'est pas un document manquant : seul compte ce qu'elle nomme (RM-857).
+  const named = srcDocuments(task.src)
+  for (const path of named.flatMap(d => pathCandidates(source, d.path))) {
+    const kind = found[path] === undefined ? (await $.fs.stat(path).catch(() => undefined))?.kind : undefined
+    if (kind !== undefined) found[path] = kind === 'file' ? 'file' : 'dir'
+  }
+  // Peut manquer sans laisser de doute : un livrable pas encore produit, un mot de la provenance qui n'est pas un chemin.
+  // Jugé par champ, jamais par chemin : une spec introuvable que la provenance cite aussi laisse le doute.
+  const must = [task.spec, task.fiche, ...(task.pj ?? [])].flatMap(path => (path ? [{ path, needed: true }] : []))
+  for (const { path: declared, needed } of [...must, ...named, ...(task.livrable ?? []).map(path => ({ path, needed: false }))]) {
     const at = pathCandidates(source, declared).filter(c => found[c] !== undefined)
-    // Un livrable pas encore produit est normal : le brief ne le donne pas à lire.
-    if (at.length === 0 && !task.livrable?.includes(declared)) sure = false
+    if (at.length === 0 && needed) sure = false
     for (const c of at) {
       if (found[c] === 'file') await scan(c)
       else {

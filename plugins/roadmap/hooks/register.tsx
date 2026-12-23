@@ -560,7 +560,6 @@ export const register: Register = (on, options) => {
     compactAtLead: typeof options.compactAtLead === 'string' && options.compactAtLead !== '' ? options.compactAtLead : '250',
     axisPill: typeof options.axisPill === 'boolean' ? options.axisPill : false,
     priorities: options.priorities === true,
-    followColor: options.followColor === true,
     dateFormat: options.dateFormat === 'fr' ? 'fr' : 'us',
     account: declaredAccount(options.account, options.classicHooks) ?? 'auto',
   })
