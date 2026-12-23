@@ -1249,6 +1249,7 @@ def reglages_projet(main):
     rangement = cfg.get("rangement")
     if rangement is not None and not (isinstance(rangement, dict) and isinstance(rangement.get("skill"), str) and rangement["skill"]):
         soucis.append("rangement sans skill, ignoré : l'archivage ne l'attend pas")
+    soucis += ob.soucis_controles(cfg.get("controles"))  # RM-623 : la carte d'impact perdrait le contrôle
     soucis += soucis_de_mode(cfg)
     requis = cfg.get("requis", ob.requis_du_dossier(main, cfg)[0])
     if not isinstance(requis, list):

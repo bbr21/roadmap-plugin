@@ -820,7 +820,9 @@ Dans cet ordre, pour le projet de la session (un worktree remonte à son dossier
    `{ "name": "Clipping", "dir": "docs", "me": ["Alex"], "subjects": ["Montage", "Diffusion"] }`
    (`dir` relatif au projet ou absolu ; sans `subjects`, le modèle choisit ses sujets), et les
    réglages : `travail` (`code`, `projet` ou `hybride`, la nature déclarée, #508 ; les anciens `mode`, `sessions: "cloud"` et `cloud: "missions"` sont des anciennes formes), `requis`, `requis_sur`, `cles`, `impact`
-   (#418, les tests que la carte d'impact cite pour un fichier qui ne les nomme pas, voir la skill `impact`), et `rangement`
+   (#418, les tests que la carte d'impact cite pour un fichier qui ne les nomme pas, voir la skill `impact`), `controles`
+   (RM-623, les commandes qu'une session lance avant de se dire prête : `[{ "commande": "npm run lint", "fichiers": ["src/*"], "pourquoi": "…" }]` ;
+   sans `fichiers`, à chaque changement), et `rangement`
    (#101) : `{ "skill": "aafes-memory", "ligne": "Rangé dans" }`, la tâche de la session cochée,
    la fin de tour ne propose l'archivage qu'une fois la ligne de rangement (ou « Rien à ranger »)
    écrite dans une réponse de la session, et rappelle sinon la règle de rangement de la skill ;
@@ -922,6 +924,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.382.0 (2026-12-23)** : roadmap-panel : la carte d'impact liste les contrôles du projet à lancer avant « prête » (RM-623)
 - **0.381.0 (2026-12-23)** : roadmap-panel : le haut du panneau tient sur une ligne et une seule roue tourne (RM-847, lot C)
 - **0.380.1 (2026-12-23)** : roadmap-panel : un formulaire de choix dont le lien est écrit juste avant n'est plus refusé en boucle (RM-838)
 - **0.380.0 (2026-12-23)** : roadmap-panel : les gris peuvent suivre la couleur de l'app, derrière un réglage éteint (RM-847, lot B)

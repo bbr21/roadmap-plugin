@@ -150,6 +150,7 @@ the plan, not the whole scoping.
    `design <dossier> --poser '<JSON>'` writes the field without touching the rest of the file.
    Neither declared nor refused (`"aucun"`): offer to set one, with a multiple-choice question
    (« Je déclare `design/` ? », « J'ouvre la tâche « Poser le design system » ? », « S'en passer »).
+   **Project checks**: the answer `controles` (code only) is written as is into `.claude/roadmap.json`: commands, or `{commande, fichiers?, pourquoi?}`; no `fichiers` means always. The impact map lists those to run before « prête ».
 4. **Plugins of the project** (#659): every enabled plugin is loaded in every project and its skill and tool
    lists are re-read at each call. Run `python3 "<dossier de la skill>/scripts/onboarding.py" plugins <folder> --couts`:
    it lists what would be cut (families that do not serve the project: code analysis in a folder without

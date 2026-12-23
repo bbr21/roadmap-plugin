@@ -259,8 +259,8 @@ to it.
     asking the session (`enabled: true`). Maestro keeps its own Remote Control. Your panel also turns
     it off itself on each session you launched, once, from Bypass or Auto mode (#402): never turn it
     back off on a session where the person turned it on again;
-  - work on your branch, run only the tests its impact map names (none for a task without code: doc,
-    rule, roadmap line; the check script alone), through the Mac's test queue, the ones the map marks
+  - work on your branch, run only the tests its impact map names and the project controls it lists
+    (RM-623; a task without code, doc, rule, roadmap line: the check script and those controls, no test), through the Mac's test queue, the ones the map marks
     heavy last, never the whole suite (#448: Maestro runs it once on `main` before each publication);
     a cloud task runs them in its VM and pastes them in a PR comment; if `main` moved, merge it into
     the branch, settle the conflict yourself and rerun those tests; push it, open your PR if the project has them;

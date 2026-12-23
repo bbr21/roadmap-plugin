@@ -643,10 +643,11 @@ def texte_brief(e):
     # #444 : une roadmap hors du dépôt de code (`depot` de roadmap.json) : les tests sont ceux du dépôt, et la
     # ligne ne se voit pas depuis la VM.
     tests = (
-        "les seuls tests que nomme ta carte d'impact, lancés dans ta VM comme le dit docs/session-cloud.md, "
+        "les seuls tests et contrôles du projet que nomme ta carte d'impact, lancés dans ta VM comme le dit docs/session-cloud.md, "
         "sont verts"
         if repo
-        else "les seuls tests que nomme ta carte d'impact (node scripts/check.mjs seul pour une tâche sans code) "
+        else "les seuls tests et contrôles du projet que nomme ta carte d'impact (node scripts/check.mjs et ces "
+        "contrôles seuls pour une tâche sans code) "
         "sont verts dans ta VM"
     )
     entete = (

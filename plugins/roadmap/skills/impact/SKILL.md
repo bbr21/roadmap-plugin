@@ -32,7 +32,7 @@ found none of them; a systematic text scan found all three. Comparison:
 
    Without `--base`, the map covers only what is not committed yet (against `HEAD`).
 
-`<skill folder>` is the base directory the skill announces when it loads. `--json` gives `{"base", "cut", "heavy", "ranked", "files", "symbols"}` for a script. Exit 2 outside a git repository.
+`<skill folder>` is the base directory the skill announces when it loads. `--json` gives `{"base", "cut", "heavy", "ranked", "files", "symbols", "controls", "control_problems"}` for a script. Exit 2 outside a git repository.
 
 ## How to read it
 
@@ -96,6 +96,29 @@ tests, listed under « dont par règle du projet » (JSON: `declared`, also in `
 file or a malformed rule is skipped. When a test of this kind is missed, add its rule there rather
 than a path in this script.
 
+**Controls the project declares** (RM-623): some checks read the whole project (a security page, the
+language of the skills, a name written in the code), so no name links them to a changed file: a
+session that ran only the tests of the map went red after the merge. The project lists these commands
+in `.claude/roadmap.json`:
+
+```json
+"controles": [
+  {"commande": "python3 tools/release.py check --avant-prete", "fichiers": ["plugins/*", "tools/*"], "pourquoi": "…"},
+  "node scripts/lint.mjs"
+]
+```
+
+- `commande` (required): run from the project root.
+- `fichiers`: patterns (fnmatch from the project root, `*` crosses `/`). Absent or `null`: always.
+- `pourquoi` (optional): repeated in the map.
+- A string stands for `{"commande": <the string>}`.
+
+The map lists, under « Contrôles du projet avant « prête » » (JSON: `controls`,
+`[{command, why, files}]`), each control that a changed file calls for, deleted files and text-only
+changes included: run every one before saying the task is ready. A malformed entry never fails the
+map, but is named there as « déclaration ignorée » (JSON: `control_problems`): say it in your report
+and fix the declaration.
+
 **Heavy tests** (#434): a test file that takes over a minute in CI (`roadmap.test.tsx`, 312 s before #433 split it by theme) waits
 for the Mac's heavy-test queue, then holds it (#416: 42 min of queue and tests for 50 min of work).
 The project lists them in `.claude/roadmap.json`, kept up to date from the CI log (here
@@ -109,8 +132,9 @@ Each one the map names is marked « lourd : en dernier » (JSON: `heavy`, `{path
 last, with the other tests of the map, through the test queue (#448: the marks keep the order and
 the time, not a ban).
 
-Run only the tests the map names (none for a task without code: doc, rule, roadmap line; the
-project's check script alone). The whole suite runs once, on `main`, by Maestro, before each
+Run only the tests the map names, plus the controls it lists. A task without code (doc, rule,
+roadmap line, skill text) runs the project's check script plus the controls the map lists, so the map
+is run for it too. The whole suite runs once, on `main`, by Maestro, before each
 publication (#448): the map tells what to read and which test to write; a test reaching the change
 through intermediate calls is caught there, and a red `main` goes back to the task at fault.
 

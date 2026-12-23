@@ -46,6 +46,12 @@ roadmap panel, hit by any change of a render file, even one that only adds an `a
 A changed file that matches one of the globs (fnmatch, `*` crosses `/`) gets those tests in `declared`
 and in its `tests`.
 
+A project can declare the controls a session runs before saying a task is ready (RM-623: they read the whole plugin,
+so no name links them to a changed file), in `.claude/roadmap.json`:
+`"controles": [{"commande": "…", "fichiers": ["glob", …], "pourquoi": "…"}, "command always run"]`.
+Without `fichiers` (absent or null) a control always applies. The map lists in `controls` those a changed file calls
+for, and names in `control_problems` every entry it had to skip.
+
 A project can also list its heavy test files (#434: over a minute in CI, roadmap.test.tsx 312 s before #433 split it), in
 `.claude/roadmap.json`: `"lourds": {"seuil_s": 50, "releve": "…", "tests": {"path": seconds, …}}`, kept up
 to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one the map names is marked
@@ -53,7 +59,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
+JSON: {"base", "cut", "controls": [{"command", "why", "files"}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -465,6 +471,55 @@ def declared_tests(path, rules):
     return found
 
 
+def project_controls(repo):
+    """The `controles` of `.claude/roadmap.json` (RM-623): ([{"command", "globs" (list, or None: always), "why"}],
+    problems). A missing or unreadable file, or no key, gives none; a malformed entry is skipped but named in
+    `problems` (in French): a control that vanishes without a word is the very defect this fixes."""
+    try:
+        with open(os.path.join(repo, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            cfg = json.load(f)
+    except (OSError, ValueError):
+        return [], []
+    if not isinstance(cfg, dict) or "controles" not in cfg:
+        return [], []
+    entries = cfg["controles"]
+    if not isinstance(entries, list):
+        return [], ["`controles` n'est pas une liste"]
+    controls, problems = [], []
+    for rank, raw in enumerate(entries, 1):
+        entry = {"commande": raw} if isinstance(raw, str) else raw
+        if not isinstance(entry, dict):
+            problems.append("contrôle %d : ni un objet ni une commande" % rank)
+            continue
+        command, globs = entry.get("commande"), entry.get("fichiers")
+        if not (isinstance(command, str) and command.strip()):
+            problems.append("contrôle %d : `commande` absente, vide ou pas un texte" % rank)
+            continue
+        if globs is not None and not (isinstance(globs, list) and globs
+                                      and all(isinstance(g, str) and g for g in globs)):
+            problems.append("contrôle %d (`%s`) : `fichiers` n'est pas une liste de motifs non vides"
+                            % (rank, command))
+            continue
+        why = entry.get("pourquoi")
+        controls.append({"command": command, "globs": globs, "why": why if isinstance(why, str) else ""})
+    return controls, problems
+
+
+def matching_controls(files, controls):
+    """[{"command", "why", "files"}] of the controls the changed files call for (all of them when `globs` is None);
+    no changed file, no control. A command declared twice comes out once, its files merged."""
+    found = {}
+    for c in controls:
+        hit = [f for f in files
+               if c["globs"] is None or any(fnmatch.fnmatchcase(f, g) for g in c["globs"])]
+        if not hit:
+            continue
+        e = found.setdefault(c["command"], {"command": c["command"], "why": c["why"], "files": []})
+        e["why"] = e["why"] or c["why"]
+        e["files"] += [f for f in hit if f not in e["files"]]
+    return list(found.values())
+
+
 MAX_CANDIDATES = 32
 MAX_DEPTH = 24
 # An unknown part of a built path (a parameter, `self.d`): `*` inside the path, but a path that ends on it names a
@@ -864,6 +919,8 @@ def impact(repo, base="HEAD", files=None, symbols=None):
         "texts": [] if planned else cited_texts(repo, base, files, texts),
         "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
     }
+    controls, result["control_problems"] = project_controls(repo)
+    result["controls"] = matching_controls(files, controls)
     heavy = heavy_tests(repo)
     named = {t for e in reached(result) for t in e["tests"]}
     result["heavy"] = {p: heavy[p] for p in sorted(named) if p in heavy}
@@ -959,8 +1016,16 @@ def render(result):
         out += ["", "Tests lourds (plus d'une minute, .claude/roadmap.json, lourds) : %s. Lance-les en dernier, "
                 "avec tes autres tests ciblés, par la file des tests (#448)."
                 % ", ".join("`%s` (%d s)" % (p, s) for p, s in heavy.items())]
+    controls, problems = result.get("controls") or [], result.get("control_problems") or []
+    if controls or problems:
+        out += ["", "Contrôles du projet avant « prête » (.claude/roadmap.json, controles) : lance chacun, même pour "
+                "une tâche sans code."]
+        out += ["- `%s`%s" % (c["command"], " : %s" % c["why"] if c["why"] else "") for c in controls]
+        out += ["- déclaration ignorée : %s" % p for p in problems]
+    also = " ; chaque contrôle du projet se lance avant « prête »" if controls else ""
     out += ["", "À faire : chaque test nommé se lance (ou se met à jour), chaque fichier de code nommé se relit ; "
-            "un symbole changé sans test en reçoit un ; la suite entière ne se lance pas ici, Maestro la rejoue sur main (#448)."]
+            "un symbole changé sans test en reçoit un ; la suite entière ne se lance pas ici, Maestro la rejoue sur main "
+            "(#448)%s." % also]
     return "\n".join(out)
 
 

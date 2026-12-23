@@ -197,6 +197,7 @@ Written in the session's scratchpad, then passed to `init --reponses`. The full 
 | `secrets` | file patterns in addition to `.env`, `*.pem`, `*.key`, `*.p8`, `*.p12` |
 | `regles`, `ecriture`, `preuves` | what the project declares about its roadmap (#158): the path of its rules file when it is not `ROADMAP-REGLES.md` next to `ROADMAP.md` (#167: the template then goes there); `{"outil": "…", "consigne": "…"}`; a list of places (paths, or `source:requête` such as `gmail:in:sent`) or `"#<titre>"`. Absent: nothing declared. Written into `.claude/roadmap.json`, in both modes; whether they exist on disk is the doctor's job |
 | `design` | list of `{"chemin": "design/", "pour": "…"}` (a string stands for its path; relative to the project, absolute or `https://`), or `"aucun"`; absent: nothing declared. Written into `.claude/roadmap.json`, in both modes |
+| `controles` | code only (RM-623): the project's own checks to run before « prête » (lint, a page to keep true, a build): list of commands, or `{"commande": "npm run lint", "fichiers": ["src/*"], "pourquoi": "…"}`; no `fichiers`: on every change. Absent: nothing declared. Written into `.claude/roadmap.json`, listed by the impact map |
 | `fin_en_plus` | steps in addition to « Finir un chantier », one sentence each |
 | `github` | `<compte>/<nom>` or `""` |
 | `ignorer` | folders whose links `check.mjs` does not check: Markdown templates, like those of a plugin (`[]` by default) |

@@ -231,8 +231,14 @@ def main(argv=None):
     p.add_argument("--niveau", choices=["regroupé", "équilibré", "découpé"])
     p.add_argument("--apply", action="store_true")
     p.add_argument("--profil", action="store_true")
-    p.add_argument("--dossier")
+    p.add_argument("--dossier", help="un dossier absent ou vide, gardé à la fin ; sans lui, un dossier temporaire effacé")
     a = p.parse_args(argv)
+    # F133 (RM-623) : le banc écrit ROADMAP.md et .claude/roadmap.json ; il ne touche jamais à un dossier déjà rempli.
+    if a.dossier and os.path.exists(a.dossier):
+        if not os.path.isdir(a.dossier):
+            p.error("--dossier %s n'est pas un dossier" % a.dossier)
+        if os.listdir(a.dossier):
+            p.error("--dossier %s n'est pas vide : le banc y écraserait une roadmap ; nomme un dossier neuf" % a.dossier)
     dossier = a.dossier or tempfile.mkdtemp(prefix="banc-tasks-")
     try:
         generer(dossier, a.ouvertes, a.closes, a.graine, not a.sans_code, a.niveau)

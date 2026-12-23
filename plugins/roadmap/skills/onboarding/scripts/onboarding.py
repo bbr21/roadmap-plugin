@@ -549,6 +549,29 @@ def valider_declarations(r):
         raise Erreur("preuves : une liste de lieux (chemins, ou « source:requête »), ou « #<titre> » d'une section des règles")
 
 
+def soucis_controles(v):
+    """Les soucis de `controles` (RM-623), en phrases ; vide si la valeur est bonne ou absente. Chaque entrée
+    est une commande (texte) ou un objet `{commande, fichiers?, pourquoi?}`."""
+    if v is None:
+        return []
+    if not isinstance(v, list):
+        return ["controles : une liste de commandes ou d'objets {commande, fichiers, pourquoi}"]
+    soucis = []
+    for i, e in enumerate(v, 1):
+        if not isinstance(e, (str, dict)):
+            soucis.append("controles, entrée %d : ni une commande ni un objet {commande}" % i)
+            continue
+        e = {"commande": e} if isinstance(e, str) else e
+        commande = e.get("commande")
+        if not isinstance(commande, str) or not commande.strip():
+            soucis.append("controles, entrée %d : commande absente ou vide" % i)
+        motifs = e.get("fichiers")
+        if motifs is not None and not (isinstance(motifs, list) and motifs
+                                       and all(isinstance(m, str) and m.strip() for m in motifs)):
+            soucis.append("controles, entrée %d : fichiers attend une liste de motifs non vides (ou rien : toujours)" % i)
+    return soucis
+
+
 def _poser_declarations(cfg, r):
     for k in DECLARATIONS:
         if k in r:
@@ -590,6 +613,9 @@ def valider(r):
         r["travail"] = "code" if r["code"] else "projet"
     r["design"] = normaliser_design(r.get("design"))
     valider_declarations(r)
+    soucis = soucis_controles(r.get("controles"))
+    if soucis:
+        raise Erreur(" ; ".join(soucis))
     if not r["code"]:
         return valider_projet(r)
     if r.get("travail_arbre") is not None:
@@ -703,7 +729,8 @@ def variables(r, aujourdhui=None):
     etapes = []
     cmds_tests = ["`node scripts/check.mjs`"] + ["`%s`" % t["commande"] for t in tests if t.get("commande")]
     etapes.append("Tests : %s ; avant eux, la carte d'impact (`roadmap:impact`) sur tout le diff de la branche : "
-                  "chaque test qu'elle nomme passe, et un symbole changé sans test en a reçu un (#305)." % ", ".join(cmds_tests))
+                  "chaque test et chaque contrôle du projet qu'elle nomme (`controles` de `.claude/roadmap.json`) passe, "
+                  "et un symbole changé sans test en a reçu un (#305)." % ", ".join(cmds_tests))
     fusion = ("Fusion sur `main`, en le disant%s : `git -C %s pull --ff-only`, dans le worktree `git rebase main`, "
               "puis `git -C %s merge --ff-only <branche>`%s." % (
                   " (chaque push déploie)" if mode == "push" else "", dossier, dossier,
@@ -916,6 +943,8 @@ def fichiers(r, aujourdhui=None):
         cfg["design"] = r["design"]
     elif arbre and "modeles" in _fixe_posees(arbre):
         cfg["design"] = [{"chemin": TRAVAIL_MODELES, "pour": "les modèles de documents"}]
+    if r.get("controles"):
+        cfg["controles"] = r["controles"]
     _poser_declarations(cfg, r)
     _regles_declarees(out, r)
     out[".claude/roadmap.json"] = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"

@@ -2400,7 +2400,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
   return [
     `Tu travailles pour Maestro : la session qui t'a lancée, « ${maestro} », coordonne ses tâches et fusionne pour elles (skill \`roadmap:maestro\`).`,
     `- ${remoteControlClause()}`,
-    '- Travaille sur ta branche, dans ton worktree ; rejoue sur ta branche les seuls tests que nomme ta carte d\'impact (aucun pour une tâche sans code : doc, règle, roadmap ; `node scripts/check.mjs` seul), par la file des tests du Mac (les tests qu\'elle marque lourds en dernier), jamais la suite entière : Maestro la lance une fois sur main avant la publication (#448) ; si main a avancé, ramène main dans ta branche, règle toi-même ton conflit et relance tes tests ciblés ; pousse-la, et ouvre ta PR si le projet en a ; ton compte rendu « prête » dit ces tests et leur résultat.',
+    '- Travaille sur ta branche, dans ton worktree ; rejoue sur ta branche les seuls tests que nomme ta carte d\'impact et les contrôles du projet qu\'elle liste (tâche sans code, doc, règle, roadmap : `node scripts/check.mjs` et ces contrôles, aucun test ; RM-623), par la file des tests du Mac (les tests qu\'elle marque lourds en dernier), jamais la suite entière : Maestro la lance une fois sur main avant la publication (#448) ; si main a avancé, ramène main dans ta branche, règle toi-même ton conflit et relance tes tests ciblés ; pousse-la, et ouvre ta PR si le projet en a ; ton compte rendu « prête » dit ces tests, ces contrôles et leur résultat.',
     '- Ne fusionne pas sur main : Maestro fusionne, une branche à la fois, dans l\'ordre qu\'il choisit.',
     '- Une ressource unique (simulateur iOS, appareil, base, déploiement, compte de test) ne se prend qu\'avec la main de Maestro : dis-le en tête de ton compte rendu et termine ton tour ; il te la donne par message, et tu la rends dès que tu as fini.',
     `- ${maestroAutonome()}`,
@@ -4336,7 +4336,7 @@ const FOLDER_MAX = 20
  * Splitmybill #245 n'étaient pas des appels de fonctions, `docs/plans/spike-carte-impact/`).
  */
 const IMPACT_LINE =
-  "- Sa carte d'impact : avant ta première édition, lance la skill `roadmap:impact` sur les fichiers et les symboles que tu comptes changer ; elle dit les tests et le code qui les citent. Chaque test qu'elle nomme se lance ou se met à jour dans ton changement, et un symbole changé qu'aucun test ne nomme en reçoit un, rouge d'abord. Avant « prête », lance seulement ces tests (aucun test pour une tâche sans code : `node scripts/check.mjs` seul), jamais la suite entière : elle ne tourne qu'une fois, sur main, par Maestro, avant la publication (#448) ; un test qu'elle marque « lourd : en dernier » (plus d'une minute, #434) passe en dernier parmi les tiens. Si main a avancé, ramène-la dans ta branche, règle ton conflit toi-même et relance tes tests ciblés."
+  "- Sa carte d'impact : avant ta première édition, lance la skill `roadmap:impact` sur les fichiers et les symboles que tu comptes changer ; elle dit les tests et le code qui les citent. Chaque test qu'elle nomme se lance ou se met à jour dans ton changement, et un symbole changé qu'aucun test ne nomme en reçoit un, rouge d'abord. Avant « prête », lance seulement ces tests et les contrôles du projet qu'elle liste (`controles` de `.claude/roadmap.json` ; une tâche sans code lance `node scripts/check.mjs` et ces contrôles, aucun test), jamais la suite entière : elle ne tourne qu'une fois, sur main, par Maestro, avant la publication (#448) ; un test qu'elle marque « lourd : en dernier » (plus d'une minute, #434) passe en dernier parmi les tiens. Si main a avancé, ramène-la dans ta branche, règle ton conflit toi-même et relance tes tests ciblés."
 
 const FOLDER_RULES = ['CLAUDE.md', 'AGENTS.md'] as const
 const FOLDER_MAPS = ['INDEX.md', 'docs/README.md', 'README.md'] as const
@@ -4433,7 +4433,7 @@ const CODE_METHOD: readonly string[] = [
   '- Un écran ou une vue SwiftUI créé ou modifié : `swiftui-pro` sur les fichiers touchés, avant de dire fini.',
   '- La relecture selon les fichiers changés (#737), avant de dire fini : un écran web (HTML, CSS, composant React), `web-design-guidelines` ; un composant React ou Next.js, `vercel-react-best-practices` ; la base (SQL, Prisma, migrations), `supabase-postgres-best-practices` ; un accès, une API, une route ou un outil MCP, `security-review`. Une de ces skills absente de ta liste : relis à la main d\'après ses règles et dis-le dans ton compte rendu.',
   '- Un choix visuel : 2 ou 3 maquettes pour un écran entier ou un parcours ; une forme à trouver (graphique, carte, composant) : une planche de 8 à 20 versions numérotées et titrées, mêmes données, une seule chose qui change, son lien donné ; sur le design system du projet (ou en proposant d\'en poser un) ; seule la version validée d\'un oui se code (règle « Maquettes avant un choix visuel »).',
-  '- Avant de dire la task finie et de cocher sa ligne : `roadmap:impact` relancée sur tout ton diff (chaque test qu\'elle nomme passe), puis `superpowers:verification-before-completion`.',
+  '- Avant de dire la task finie et de cocher sa ligne : `roadmap:impact` relancée sur tout ton diff (chaque test et chaque contrôle du projet qu\'elle nomme passe), puis `superpowers:verification-before-completion`.',
   '- `superpowers:brainstorming` seulement si je suis là pour répondre : il pose des questions.',
   'Une retouche de doc ou d\'une ligne s\'en passe.',
 ]
@@ -9397,8 +9397,8 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
   // et la ligne n'existe que sur le Mac.
   const tests = o.depot
-    ? 'les seuls tests que nomme ta carte d\'impact, lancés dans ta VM comme le dit docs/session-cloud.md, sont verts'
-    : 'les seuls tests que nomme ta carte d\'impact (node scripts/check.mjs seul pour une tâche sans code) sont verts dans ta VM'
+    ? 'les seuls tests et contrôles du projet que nomme ta carte d\'impact, lancés dans ta VM comme le dit docs/session-cloud.md, sont verts'
+    : 'les seuls tests et contrôles du projet que nomme ta carte d\'impact (node scripts/check.mjs et ces contrôles seuls pour une tâche sans code) sont verts dans ta VM'
   const rel = o.rel ?? 'roadmap/ROADMAP.md'
   const head = o.depot
     ? `Ta ligne, telle qu'écrite dans la roadmap du projet, qui vit sur le Mac hors du dépôt ${o.depot} (prise pour toi, tu ne la vois pas d'ici) :`
@@ -12301,12 +12301,14 @@ export function heavyTest(command: string): boolean {
 
 /**
  * La voie de la file (#323) : 0 quand une étape lourde est `release.py release` (la publication passe devant),
- * 1 quand toutes les étapes lourdes sont `un_test.sh` (un seul fichier de test), sinon `undefined`.
+ * 1 quand toutes les étapes lourdes sont courtes, `un_test.sh` (un seul fichier de test) ou
+ * `release.py check --avant-prete` (le contrôle allégé, environ une minute, RM-623), sinon `undefined`.
  */
 export function queueLane(command: string): 0 | 1 | undefined {
   const heavy = heavySteps(commandSteps(command).steps)
   if (heavy.some(h => /release\.py\s+release(?=\s|$)/.test(h.start))) return 0
-  if (heavy.length > 0 && heavy.every(h => /un_test\.sh(?=\s|$)/.test(h.start))) return 1
+  const short = /un_test\.sh(?=\s|$)|release\.py\s+check(?:\s+[^\s|;&]+)*\s+--avant-prete(?=\s|$)/
+  if (heavy.length > 0 && heavy.every(h => short.test(h.start))) return 1
   return undefined
 }
 
