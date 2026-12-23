@@ -1899,19 +1899,6 @@ export function setTurnText(v: typeof turnText): typeof turnText {
   return (turnText = v)
 }
 
-// #756 : le texte (blocs `text` et `thinking`) que le modèle principal a écrit depuis le dernier formulaire : le lien que le garde du formulaire cherche.
-export let askText = ''
-/** Écrit `askText` depuis un autre module : un import ne s'écrit pas (#646). */
-export function setAskText(v: string): string {
-  return (askText = v)
-}
-// #756 : depuis le dernier formulaire, le modèle principal a-t-il écrit un texte à relire (un bloc `text` d'au moins 40 mots, `draftWritten`) ?
-export let askDraft = false
-/** Écrit `askDraft` depuis un autre module : un import ne s'écrit pas (#646). */
-export function setAskDraft(v: boolean): boolean {
-  return (askDraft = v)
-}
-
 // #710 : le cadrage de départ d'une session de tâche : le brief du premier message, le cadrage dit ou non, les refus faits.
 // #712 : `scripts`, les scripts que les commandes Bash de la session ont posés dans /tmp ou le scratchpad, relus s'ils sont lancés.
 export let cadrage: { task?: { id: string; open: boolean }; said: boolean; refusals: number; scripts?: Record<string, string> } = { said: false, refusals: 0 }

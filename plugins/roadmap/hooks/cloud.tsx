@@ -31,8 +31,10 @@ import {
   designReminder,
   designSkills,
   findingReminder,
-  draftWritten,
-  formGate,
+  type FormTrail,
+  formCheck,
+  formTrailAfter,
+  freshFormTrail,
   hasArtifactLink,
   isCodeEdit,
   isDesignSkill,
@@ -53,7 +55,6 @@ import {
   prCommentBody,
   proposeTaskText,
   readsSource,
-  responseTexts,
   reviewAsked,
   reviewLinkText,
   rulesPlan,
@@ -113,12 +114,12 @@ type CloudTurn = {
   posted: (string | undefined)[]
   asked: boolean
   text: string
-  askText: string
-  askDraft: boolean
   mockup?: { what: string; page: string }
 }
-const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, merged: false, postedAfterMerge: false, posted: [], asked: false, text: '', askText: '', askDraft: false })
+const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, merged: false, postedAfterMerge: false, posted: [], asked: false, text: '' })
 let turn: CloudTurn = freshTurn()
+// #756, RM-838 : ce que le garde du formulaire retient.
+let trail: FormTrail = freshFormTrail()
 
 function knownOf(value: unknown): CloudKnown | undefined {
   if (value === null || typeof value !== 'object') return undefined
@@ -256,6 +257,7 @@ export async function cloudSessionEnd<E extends { reason?: string }, R>(_$: Engi
     methodAsked.clear()
     reviewSkillsAsked.clear()
     turn = freshTurn()
+    trail = freshFormTrail()
   }
   return next(e)
 }
@@ -268,6 +270,7 @@ type Ran = { deny?: string; isError?: boolean; block?: string }
 export async function cloudTurnStart<E extends { agentId?: unknown; turnId?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   if (e.agentId === undefined) {
     turn = freshTurn()
+    trail = freshFormTrail(trail.turns + 1)
     turn.id = e.turnId ?? ''
     turn.fromReminder = carried
     carried = false
@@ -352,11 +355,10 @@ export async function cloudAgent<E extends { agentId?: unknown }, R>(_$: EngineI
  * dernier formulaire (vidé ici, refusé ou non), et un choix demandé dans le tour pour le rappel de la planche, refusé ou non.
  * Un sous-agent passe sans garde : il n'a pas de texte de tour.
  */
-export async function cloudAsk<E extends { agentId?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudAsk<E extends { agentId?: unknown }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   if (e.agentId !== undefined) return next(e)
-  const gate = formGate(e, { text: turn.askText, draft: turn.askDraft, cloud: true })
-  turn.askText = ''
-  turn.askDraft = false
+  const { gate, next: after } = await formCheck(trail, e, true, () => $.session.messages({ last: 80 }))
+  trail = after
   // Le choix tenté compte pour la planche même refusé : son rappel dit ce que le refus ne voit pas, les versions de la page (#671).
   turn.asked = true
   if (gate) return gate as unknown as R
@@ -370,9 +372,7 @@ export function cloudAppend<E extends { agentId?: unknown }, R>(_$: EngineInterf
     const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
     if (texts.length > 0) turn.text = [turn.text, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000)
     // #756 : le lien du formulaire se lit aussi dans les blocs `thinking`.
-    const said = responseTexts(content)
-    if (said.length > 0) turn.askText = [turn.askText, ...said].filter(t => t !== '').join('\n\n').slice(-60_000)
-    if (draftWritten(content)) turn.askDraft = true
+    trail = formTrailAfter(trail, content)
   }
   return next(e)
 }

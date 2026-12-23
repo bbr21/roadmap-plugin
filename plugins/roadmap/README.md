@@ -922,6 +922,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.380.1 (2026-12-23)** : roadmap-panel : un formulaire de choix dont le lien est écrit juste avant n'est plus refusé en boucle (RM-838)
 - **0.380.0 (2026-12-23)** : roadmap-panel : les gris peuvent suivre la couleur de l'app, derrière un réglage éteint (RM-847, lot B)
 - **0.379.0 (2026-12-23)** : roadmap-panel : le panneau se dessine et lit ses fichiers plus vite, avec les mêmes lignes (RM-847, lot A)
 - **0.378.0 (2026-12-23)** : roadmap-panel : la recherche du panneau garde les lettres dans l'ordre tapé (RM-842)

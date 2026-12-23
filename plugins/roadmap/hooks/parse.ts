@@ -6961,14 +6961,61 @@ export function linkBefore(text: string | undefined, cloud: boolean): boolean {
   return !cloud && markdownTargets(prose).some(t => reviewTarget(t, { roots: [], relative: true }) === 'ok')
 }
 
-/** Le refus d'un formulaire (#756), en une ligne : `apercu` (un texte à relire dans l'aperçu) ou `lien` (un choix sans lien écrit avant lui). `cloud` : la variante de la VM. */
-export function formRefusal(kind: 'apercu' | 'lien', cloud: boolean): string {
+/**
+ * Un message du modèle a-t-il été reformulé par l'app (RM-838) ? Elle garde souvent la phrase écrite juste avant un outil en
+ * bloc `thinking` résumé, sans son adresse ; la vraie réflexion y arrive vide. Un tel bloc ne prouve ni le lien ni son absence.
+ */
+export function rewordedIn(content: unknown): boolean {
+  return Array.isArray(content) && content.some(b => b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim() !== '')
+}
+
+const OPENS_PAGE = /^mcp__.*__(?:navigate|preview_start|browser_batch)$/
+const PUBLISHES_PAGE = /^(?:Artifact|mcp__.*__(?:publish_files|publish_version|edit_version|create_from_type))$/
+const ARTIFACT_PAGE = /https:\/\/claude\.ai\/(?:code\/)?artifact\/[\w-]/i
+const LOCAL_PAGE = /http:\/\/(?:127\.0\.0\.1|localhost)(?![\w.-])/i
+
+/** Un appel d'outil réussi a-t-il ouvert ou publié une page à relire (RM-838) : un Artifact, ou au Mac une page de `serve.py` ? Une autre page visitée n'en est pas une. */
+function pageShown(use: { tool?: unknown; input?: unknown; text?: unknown; isError?: unknown }, cloud: boolean): boolean {
+  if (typeof use.tool !== 'string' || use.isError === true || typeof use.text !== 'string') return false
+  const where = OPENS_PAGE.test(use.tool) ? (JSON.stringify(use.input) ?? '') : PUBLISHES_PAGE.test(use.tool) ? use.text : ''
+  return ARTIFACT_PAGE.test(where) || (!cloud && LOCAL_PAGE.test(where))
+}
+
+/**
+ * Ce que la conversation (`$.session.messages`) dit avant le formulaire (RM-838) : le texte du modèle, et une page à relire
+ * ouverte ou publiée par un outil. Lu depuis la fin, jusqu'au dernier formulaire répondu ou au message de la personne ; un
+ * formulaire sans réponse ou coupé ne coupe pas. `resumed` (le module n'a entendu qu'un départ de tour au plus : session
+ * reprise, plugin rechargé) : un message de la personne se passe, car la reprise en ajoute un après le lien.
+ */
+export function formTrailOf(rows: unknown, o: { cloud?: boolean; resumed?: boolean }): { text: string; opened: boolean } {
+  const texts: string[] = []
+  let opened = false
+  let crossings = o.resumed === true ? 1 : 0
+  for (const raw of Array.isArray(rows) ? [...rows].reverse() : []) {
+    const row = (raw ?? {}) as { role?: unknown; text?: unknown; toolUses?: unknown; toolResults?: unknown }
+    const text = typeof row.text === 'string' ? row.text : ''
+    if (row.role === 'user') {
+      if (text.trim() === '' || (Array.isArray(row.toolResults) && row.toolResults.length > 0)) continue
+      if (crossings === 0) break
+      crossings -= 1
+      continue
+    }
+    const uses = (Array.isArray(row.toolUses) ? row.toolUses : []) as { tool?: unknown; input?: unknown; text?: unknown; isError?: unknown }[]
+    if (uses.some(u => u?.tool === 'AskUserQuestion' && typeof u.text === 'string' && u.isError !== true)) break
+    if (uses.some(u => pageShown(u ?? {}, o.cloud === true))) opened = true
+    if (text !== '') texts.unshift(text)
+  }
+  return { text: texts.join('\n\n'), opened }
+}
+
+/** Le refus d'un formulaire (#756), en une ligne : `apercu` (un texte à relire dans l'aperçu) ou `lien` (un choix sans lien écrit avant lui). `cloud` : la variante de la VM ; `reworded` : le message d'avant est arrivé reformulé (RM-838). */
+export function formRefusal(kind: 'apercu' | 'lien', cloud: boolean, reworded = false): string {
   if (kind === 'apercu')
     return "Plugin roadmap (#756) : ce formulaire porte dans l'aperçu (`preview`) d'une option un texte à relire (brouillon, email, plan) : le texte à relire va dans ton message, juste au-dessus du formulaire, en entier (un email : une ligne « À : … », un trait, puis le texte exact tel qu'il partira) ; le formulaire ne porte que le choix (oui, non, ou les noms des versions). L'aperçu ne sert qu'à un petit choix visuel (une disposition, un ordre). Écris le texte dans ton message, puis repose le formulaire sans cet aperçu."
   const where = cloud
     ? 'un lien d’Artifact `https://claude.ai/artifact/…`, jamais un chemin de la VM ni un lien GitHub'
     : 'un lien Markdown `[le nom](chemin depuis la racine du projet)`, l’url `http://127.0.0.1:…` de `serve.py`, ou un lien d’Artifact ; ouvre aussi le document à côté du chat'
-  return `Plugin roadmap (#756) : ce formulaire fait choisir entre des versions ou valider ou envoyer un texte, et aucun lien n'est écrit juste avant lui dans ton message. Écris d'abord dans ton message le texte à relire (un email, un plan court) ou le lien cliquable du document, de la maquette ou de la planche (${where}), puis repose le formulaire, court : oui, non, ou les noms des versions. Un lien posé dans le formulaire ne compte pas. Si ce formulaire ne fait ni choisir entre des versions ni valider ou envoyer un texte (un formulaire de cadrage), reformule sa question sans « version », « maquette » ni « j’envoie ».`
+  return `Plugin roadmap (#756) : ce formulaire fait choisir entre des versions ou valider ou envoyer un texte, et aucun lien n'est écrit juste avant lui dans ton message. Écris d'abord dans ton message le texte à relire (un email, un plan court) ou le lien cliquable du document, de la maquette ou de la planche (${where}), l'adresse seule sur sa ligne, puis repose le formulaire, court : oui, non, ou les noms des versions.${reworded ? " Si tu l'avais déjà écrit : l'app a gardé ton message reformulé, sans l'adresse, et la personne ne l'a sans doute pas vue ; un message d'une seule ligne, l'adresse en clair, reste tel quel." : ''} Un lien posé dans le formulaire ne compte pas. Si ce formulaire ne fait ni choisir entre des versions ni valider ou envoyer un texte (un formulaire de cadrage), reformule sa question sans « version », « maquette » ni « j’envoie ».`
 }
 
 /**
@@ -6977,14 +7024,51 @@ export function formRefusal(kind: 'apercu' | 'lien', cloud: boolean): string {
  * (`text`, depuis le dernier formulaire, blocs `thinking` compris). Pour valider ou envoyer un texte, le texte à relire
  * écrit dans le message tient lieu de lien (`draft` : un bloc `text` d'au moins 40 mots depuis le dernier formulaire,
  * `draftWritten`) : le brouillon est sous les yeux ; pas pour un choix entre des versions.
+ * Un message reformulé par l'app (`reworded`, RM-838) ne dit plus s'il portait le lien : une page à relire ouverte ou publiée
+ * dans le tour (`opened`) vaut alors le lien d'un choix de versions, et le même formulaire n'est pas refusé deux fois (`refusedOnce`).
  */
-export function formGate(input: unknown, o: { text?: string; draft?: boolean; cloud?: boolean } = {}): { deny: string } | undefined {
+export function formGate(input: unknown, o: { text?: string; draft?: boolean; cloud?: boolean; reworded?: boolean; opened?: boolean; refusedOnce?: boolean } = {}): { deny: string } | undefined {
   const cloud = o.cloud === true
   if (formQuestions(input).some(q => questionOptions(q).some(opt => reviewPreview(opt.preview)))) return { deny: formRefusal('apercu', cloud) }
   const kind = formKind(input)
   if (kind === undefined || linkBefore(o.text, cloud)) return undefined
   if (kind === 'text' && o.draft === true) return undefined
-  return { deny: formRefusal('lien', cloud) }
+  if (o.reworded === true && (o.refusedOnce === true || (kind === 'version' && o.opened === true))) return undefined
+  return { deny: formRefusal('lien', cloud, o.reworded === true) }
+}
+
+/** Ce que le garde du formulaire retient (#756, RM-838) : le texte, le brouillon et la reformulation depuis le dernier formulaire, la question refusée faute de lien dans le tour, et les départs de tour entendus par ce module. */
+export type FormTrail = { text: string; draft: boolean; reworded: boolean; refused?: string; turns: number }
+
+export function freshFormTrail(turns = 0): FormTrail {
+  return { text: '', draft: false, reworded: false, turns }
+}
+
+/** La trace après une réponse du modèle ; les 60 000 derniers signes suffisent, le lien se donne juste avant le formulaire. */
+export function formTrailAfter(trail: FormTrail, content: unknown): FormTrail {
+  return {
+    ...trail,
+    text: [trail.text, ...responseTexts(content)].filter(t => t !== '').join('\n\n').slice(-60_000),
+    draft: trail.draft || draftWritten(content),
+    reworded: trail.reworded || rewordedIn(content),
+  }
+}
+
+/**
+ * Le garde sur un formulaire du fil principal : son refus ou rien, et la trace d'après, vidée, refusé ou non. La conversation
+ * (`read`, un aller-retour) ne se relit que sur le point de refuser : elle rend le lien écrit avant une reprise de la session.
+ */
+export async function formCheck(trail: FormTrail, input: unknown, cloud: boolean, read: () => Promise<unknown>): Promise<{ gate?: { deny: string }; next: FormTrail }> {
+  const asked = JSON.stringify(formQuestions(input).map(q => q.question))
+  const known = { text: trail.text, draft: trail.draft, reworded: trail.reworded, refusedOnce: trail.refused === asked, cloud }
+  let gate = formGate(input, known)
+  const forLink = gate !== undefined && gate.deny !== formRefusal('apercu', cloud)
+  if (forLink) {
+    const past = formTrailOf(await read().catch(() => undefined), { cloud, resumed: trail.turns <= 1 })
+    gate = formGate(input, { ...known, text: `${past.text}\n\n${trail.text}`, opened: past.opened })
+  }
+  const next = freshFormTrail(trail.turns)
+  return gate ? { gate, next: forLink ? { ...next, refused: asked } : next } : { next }
 }
 
 /** Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. */

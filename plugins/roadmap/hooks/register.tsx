@@ -48,9 +48,10 @@ import {
   openingBrand,
   axisOrder,
   proposeTaskText,
-  formGate,
-  draftWritten,
-  responseTexts,
+  type FormTrail,
+  formCheck,
+  formTrailAfter,
+  freshFormTrail,
   reviewLinkText,
   crossProjectText,
   PANEL_SKILL,
@@ -439,8 +440,6 @@ import {
   setTitlesMemo,
   setToldMaestro,
   setTurnText,
-  setAskText,
-  setAskDraft,
   cadrageGate,
   noteCadrageBrief,
   noteCadrageReply,
@@ -480,8 +479,6 @@ import {
   trackedSession,
   turnReport,
   turnText,
-  askText,
-  askDraft,
   typedFields,
   typedRelease,
   unsentAsk,
@@ -516,6 +513,9 @@ import { drawPane, lighterDrawOf } from './panneau'
 
 /** #617 : l'outil qui lie une PR à la session ; le gardien n'en lie aucune. */
 const BIND_PR_TOOL = 'mcp__ccd_pr__bind_pr'
+
+// #756, RM-838 : ce que le garde du formulaire retient, depuis le dernier formulaire et dans le tour.
+let formTrail: FormTrail = freshFormTrail()
 
 export const register: Register = (on, options) => {
   setCloudRead(undefined)
@@ -1177,9 +1177,9 @@ export const register: Register = (on, options) => {
     if (fromAgent(e)) return next(e)
     // #756 : un formulaire de choix ou de validation suit le lien (ou le texte à relire) écrit dans le message, et son aperçu ne porte jamais un texte à relire ;
     // le texte se vide après chaque formulaire du fil principal, refusé ou non : un refus demande d'écrire le lien, puis de reposer.
-    const gate = formGate(e, { text: askText, draft: askDraft, cloud: false })
-    setAskText('')
-    setAskDraft(false)
+    // RM-838 : sur le point de refuser, la conversation se relit (`formCheck`).
+    const { gate, next: after } = await formCheck(formTrail, e, false, () => $.session.messages({ last: 80 }))
+    formTrail = after
     // Le choix tenté compte pour la planche même refusé : son rappel dit ce que le refus ne voit pas, les versions de la page (#671).
     reportTurn.choice = true
     if (gate) return gate
@@ -1358,9 +1358,7 @@ export const register: Register = (on, options) => {
       // Les 60 000 derniers signes suffisent : le lien de la planche se donne juste avant le formulaire.
       if (texts.length > 0) setTurnText([turnText, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000))
       // #756 : le lien du formulaire se lit aussi dans les blocs `thinking` (sous Opus, l'app y garde une phrase écrite entre deux outils, #714).
-      const said = responseTexts(content)
-      if (said.length > 0) setAskText([askText, ...said].filter(t => t !== '').join('\n\n').slice(-60_000))
-      if (draftWritten(content)) setAskDraft(true)
+      formTrail = formTrailAfter(formTrail, content)
     }
     return next(e)
   })
@@ -1369,8 +1367,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return cloudTurnStart($, e, next)
     if (e.agentId === undefined) {
       setTurnText('')
-      setAskText('')
-      setAskDraft(false)
+      formTrail = freshFormTrail(formTrail.turns + 1)
       setSourceTurn({ reads: 0 })
     }
     if (e.agentId === undefined) {
