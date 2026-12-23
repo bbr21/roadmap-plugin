@@ -1,8 +1,8 @@
-// Le titre d'une carte de session (#436, #643) : le signe du lieu, la forme à axe d'une tâche
+// Le titre d'une carte de session (#436, #643) : le nuage du cloud, la forme à axe d'une tâche
 // `projet`. Fonctions pures, sans moteur : `register.tsx` les appelle (sorties de lui pour sa limite de taille).
 import { clientTitle, sessionName, sessionTitleId, sessionTitleKind, targetTitle, taskWork, type Source, type Task } from './parse'
 
-/** #436 : la carte native avec le signe de son lieu en tête du titre (☁️ pour `target: 'cloud'`, ⌨️ sinon), dans tous les projets (RM-858). */
+/** #436 : la carte native avec son lieu dans le titre (☁️ en tête pour `target: 'cloud'`, aucun signe sinon, RM-862), dans tous les projets (RM-858). */
 export function withTargetTitle(card: Record<string, unknown>): Record<string, unknown> {
   return typeof card.title === 'string' ? { ...card, title: targetTitle(card.title, card.target === 'cloud' ? 'cloud' : 'mac') } : card
 }

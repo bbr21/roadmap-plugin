@@ -198,8 +198,8 @@ to it.
   « What is left after the merge »). A session's
   title never changes: an open session with a wrong name is not renamed, the screen shows its title.
   For a task whose work is `projet` (#643) the title is `<axis> #<id> · <nom>` (the line's first field in front); the panel rewrites a `#<id> · <nom>` card of such a task to that form before it leaves, and reads both forms.
-  In every project the posted card's title opens with the sign of its place (RM-858): `⌨️` on the Mac, `☁️` in the
-  cloud, session or mission; the panel adds it, or replaces an old mark. Maestro, the gardien and PR titles carry none.
+  In every project a cloud card's title opens with `☁️`, session or mission (RM-858); a Mac card carries no sign at
+  all (RM-862). The panel adds the cloud, or removes an old mark. Maestro, the gardien and PR titles carry none.
 - **The panel's ▶**: title `#<id> · <nom>`, full brief opened by its mission, and the
   Maestro clause added by itself.
 - **Which model on the card** (#327, #490, #492): the recommendation gives it. `reco_cloud.py <main folder> <id>
@@ -484,7 +484,7 @@ follows the recommendation** (#458, BBR's request of 2026-11-11: a task recommen
 the cloud, never on the Mac): before posting a task card, run
 `python3 "<skill folder>/scripts/reco_cloud.py" <main folder> <id> --carte`. It prints the card as JSON: `target`
 « cloud » when the recommendation says cloud, « mac » otherwise; `titre`,
-`☁️ #<id> · <nom>` for the cloud or `⌨️ #<id> · <nom>` for the Mac (the sign of the place in front, as the panel writes it, RM-858; an open session may still carry `(C)` / `(L)` after the number or end in `· cloud` / `· local`, read the same); for a task whose work is `projet` (#643) the axis follows the sign, `⌨️ <axis> #<id> · <nom>` (the axis is the line's first field); `branche`, the
+`☁️ #<id> · <nom>` for the cloud or `#<id> · <nom>` for the Mac (only the cloud has a sign, as the panel writes it, RM-858, RM-862; an open session may still carry `⌨️` in front, `(C)` / `(L)` after the number or end in `· cloud` / `· local`, read the same); for a task whose work is `projet` (#643) the axis comes before the number, `☁️ <axis> #<id> · <nom>` (the axis is the line's first field); `branche`, the
 cloud session's branch (`feat/<slug>` of the `nom:`, as the panel's), null for the Mac. Post the card on that target
 with that title, without asking the target first: the person still chooses by clicking Start, and can switch the
 target in the card's options. **The plugin enforces it** (#465): in any project, a

@@ -20,8 +20,8 @@ La reco rend un profil de besoins (#461), liste fermée de BESOINS (celle de REC
 vrai rendu, ressource unique, secrets, maquettes, code seul ; le lieu en découle (`lieu_des_besoins`).
 
 Avec `--carte` (#458), la carte que Maestro pose, en JSON : `target` « cloud » quand la reco dit cloud, « mac » sinon
-(#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « ☁️ #ID · <nom:> » (ou
-« ⌨️ » pour le Mac : le signe du lieu en tête, l'axe après lui pour une tâche de projet, RM-858), coupé à 58 signes, le nom finissant par « … »,
+(#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « ☁️ #ID · <nom:> » (sans
+aucun signe pour le Mac, RM-862 ; l'axe devant le numéro pour une tâche de projet), coupé à 58 signes, le nom finissant par « … »,
 comme `targetTitle` du panneau ; `branche`, celle que nommeront le brief
 (`brief_cloud.py --branche`) et la prise (`prendre_cloud.py`) pour une carte cloud, sinon null ; `mission`, vrai pour
 une carte cloud dont le travail est « projet » (#476, #508, #776) : la nature que déclare `travail` dans
@@ -252,16 +252,16 @@ def nom_sans_axe(axe, nom):
     return reste or nom
 
 
-# RM-858 : le signe du lieu en tête du titre d'une session, les mêmes que `PLACE_SIGN` du panneau.
-SIGNES = {"cloud": "\u2601\ufe0f", "mac": "\u2328\ufe0f"}
+# RM-858, RM-862 : le signe en tête du titre d'une session cloud, le même que `PLACE_SIGN` du panneau ; le Mac n'en a aucun.
+SIGNES = {"cloud": "\u2601\ufe0f"}
 
 
 def titre_carte(id_, nom, target, axe=None, projet=False, prefixe=None):
-    """Le titre de la carte, comme `sessionTitleFor` et `targetTitle` du panneau : « ☁️ #N · nom » en cloud, « ⌨️ #N · nom »
-    au Mac (#436, RM-858) ; pour une tâche de projet (#643) l'axe suit le signe, « ⌨️ <axe> #N · nom »."""
+    """Le titre de la carte, comme `sessionTitleFor` et `targetTitle` du panneau : « ☁️ #N · nom » en cloud, « #N · nom »
+    au Mac (#436, RM-858, RM-862) ; pour une tâche de projet (#643) l'axe précède le numéro, « ☁️ <axe> #N · nom »."""
     axe = re.sub(r"[#·\n]", " ", axe or "").strip()[:40] if projet else ""
-    base = "%s %s%s · %s" % (SIGNES["cloud" if target == "cloud" else "mac"], axe + " " if axe else "",
-                             numeros.etiquette(id_, prefixe), nom_sans_axe(axe, nom) if axe else nom)
+    signe = SIGNES["cloud"] + " " if target == "cloud" else ""
+    base = "%s%s%s · %s" % (signe, axe + " " if axe else "", numeros.etiquette(id_, prefixe), nom_sans_axe(axe, nom) if axe else nom)
     return base if len(base) <= 58 else base[:57].rstrip() + "…"
 
 

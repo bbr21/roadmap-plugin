@@ -1370,7 +1370,8 @@ export function meaningfulWords(text: string): string[] {
  * Le préfixe des sessions lancées depuis le panneau (`launchBrief`) : « #47 · » depuis le
  * 2026-10-23 ; « Roadmap #47 · » et « Roadmap · » (sans numéro) avant ; « <axe> #47 · » d'une tâche `projet` (#643).
  * « Tester #N · » est une session de test (`testTitle`), pas une session de la tâche.
- * RM-858 : le signe du lieu, ⌨️ ou ☁️ (avec ou sans U+FE0F), ouvre le titre ; l'axe ne commence jamais par lui.
+ * RM-858 : un signe de lieu, ☁️ en cloud (avec ou sans U+FE0F), ouvre le titre ; l'axe ne commence jamais par lui.
+ * RM-862 : le Mac n'en écrit plus ; le ⌨️ d'un titre d'avant se lit toujours.
  * RM-818 : avant, la lettre du lieu, « (C) » ou « (L) », suivait le numéro (« RM-825 (C) · »).
  */
 const SESSION_PREFIX = /^(?:[\u2328\u2601]\uFE0F?\s*)?(?:roadmap\s*(?:#(?:[A-Z]{2,4}-)?([1-9]\d*)\s*(?:\([CL]\)\s*)?)?|(?!tester\s+(?:#|[A-Z]{2,4}-\d))(?:([^#·\s\u2328\u2601\uFE0F][^#·\n]{0,39}?)\s+)?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\s*(?:\([CL]\)\s*)?)·\s*/i
@@ -1412,7 +1413,7 @@ function nameWithoutAxis(axis: string, name: string): string {
 /**
  * Le titre d'une session qui travaille sur une tâche, 58 caractères au plus : « #47 · <titre court> » pour du code ;
  * pour une tâche `projet` (#643) « <axe> #47 · <titre court> », l'axe étant le premier champ de la ligne. Le signe du lieu
- * s'ajoute à la carte (`targetTitle`).
+ * d'une session cloud s'ajoute à la carte (`targetTitle`).
  */
 export function sessionTitleFor(task: Task, shortTitle: string, travail?: Travail): string {
   if (task.id && travail === 'projet' && task.axis) {
@@ -1442,10 +1443,10 @@ const TARGET_MARK = /\s*·\s*(?:cloud|mac|local)\s*$/i
 /** La lettre du lieu au bout d'un préfixe lu par `SESSION_PREFIX`, juste avant son « · ». */
 const PLACE_LETTER = /\s*\([CL]\)(?=\s*·\s*$)/i
 
-/** Le signe du lieu en tête du titre d'une session (RM-858) ; les mêmes que `SIGNES` de reco_cloud.py. */
-const PLACE_SIGN = { cloud: '☁️', mac: '⌨️' } as const
+/** Le signe en tête du titre d'une session cloud (RM-858), le même que `SIGNES` de reco_cloud.py ; le Mac n'en a aucun (RM-862). */
+const PLACE_SIGN = { cloud: '☁️' } as const
 
-/** Le signe du lieu en tête, écrit avec ou sans U+FE0F. */
+/** Un signe de lieu en tête, écrit avec ou sans U+FE0F, le ⌨️ d'avant RM-862 compris. */
 const LEADING_SIGN = /^[\u2328\u2601]\uFE0F?\s*/
 
 /** Le titre d'une session sans son lieu, sous toutes ses formes : le signe en tête (RM-858), la lettre après le numéro (RM-818), la marque en fin (#436). */
@@ -1456,14 +1457,15 @@ export function withoutPlace(title: string): string {
 }
 
 /**
- * Le titre de la carte native « New session » avec le signe de son lieu en tête (#436, RM-858), dans tous les projets :
- * « ☁️ RM-842 · Refonte du plugin » pour le cloud, « ⌨️ produit AB-867 · Lectures de prod » pour le Mac. Un lieu déjà
- * dit, sous l'une ou l'autre forme, est remplacé ; le tout est coupé en fin pour tenir dans les 58 signes.
+ * Le titre de la carte native « New session » avec son lieu (#436, RM-858, RM-862), dans tous les projets : le nuage en
+ * tête pour le cloud, « ☁️ RM-842 · Refonte du plugin », aucun signe pour le Mac, « produit AB-867 · Lectures de prod ».
+ * Un lieu déjà dit, sous n'importe quelle forme, est retiré ; le tout est coupé en fin pour tenir dans les 58 signes.
  * Un titre qui n'est pas celui d'une tâche (Maestro, gardien) ne change pas.
  */
 export function targetTitle(title: string, target: Sessions): string {
   if (sessionTitleId(title) === undefined) return title
-  return clip(`${PLACE_SIGN[target === 'cloud' ? 'cloud' : 'mac']} ${withoutPlace(title)}`, 58)
+  const bare = withoutPlace(title)
+  return clip(target === 'cloud' ? `${PLACE_SIGN.cloud} ${bare}` : bare, 58)
 }
 
 /** Après le préfixe, la marque d'une session de vérification (`checkBrief`) : « #47 · Vérifier · … ». */

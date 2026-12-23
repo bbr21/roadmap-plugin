@@ -894,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.392.0 (2026-12-23)** : roadmap-panel : plus de signe devant les sessions du Mac, le nuage seul pour le cloud (RM-862)
 - **0.391.0 (2026-12-23)** : roadmap-panel : les icônes à gauche de la recherche et les gris pour tous (RM-847, lot I), une provenance en phrase ne retient plus un départ seul (RM-857)
 - **0.390.0 (2026-12-23)** : roadmap-panel : un brouillon écrit par une session se rattache seul à sa task (RM-299)
 - **0.389.0 (2026-12-23)** : roadmap-panel : le banc du panneau n'attend plus sa propre place (RM-828), le retard se trie une task à la fois (RM-847, lot H)
