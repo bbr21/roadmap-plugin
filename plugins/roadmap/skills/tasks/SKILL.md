@@ -447,7 +447,9 @@ Every operation, and a question (the keys of each are below):
   `livrable` (deliverables, #234) has the same format and holds what the task produces (a drafted
   email, a deck, an export), while `pj` holds its sources. When a session writes a draft for a
   task, set `livrable` to its file: the panel shows a preview of a text or Markdown deliverable
-  (#236). A deliverable not written yet is allowed.
+  (#236). A deliverable not written yet is allowed. At the end of a turn the plugin adds by itself
+  the email, deliverable or new document its session wrote (RM-299); when it cannot write the
+  roadmap it says so, and the update is yours to make here.
   `nom` (the task's short name, #235) is the name the panel shows in its list, the task's card and
   the title of the sessions it launches, instead of the one it draws from the label. When the
   person asks to rename a task (« change le nom », « appelle-la … », « renomme »), set `nom` and

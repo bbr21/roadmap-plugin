@@ -96,6 +96,7 @@ import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
+import { withOutputs } from './livrables'
 import type { TypedFields } from './frappe'
 import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThreshold, compactToast } from './compactage'
 import type { CompactRole } from './compactage'
@@ -3306,7 +3307,7 @@ async function load($: EngineInterface, path: string, file: string): Promise<Tas
  */
 export const parsedFiles = new Map<string, { stamp: string; tasks: Task[] }>()
 
-async function loadParsed($: EngineInterface, path: string, file: string): Promise<Task[] | string> {
+export async function loadParsed($: EngineInterface, path: string, file: string): Promise<Task[] | string> {
   let stamp: string | undefined
   try {
     const st = await statOnce($, path)
@@ -12359,7 +12360,7 @@ async function axisConfigOf($: EngineInterface, source: Source): Promise<{ path:
 let axisSaving = false
 
 /** Un toast, sans lever sur une surface qui n'en a pas. */
-function sayToast($: EngineInterface, text: string): void {
+export function sayToast($: EngineInterface, text: string): void {
   try {
     $.ui.toast(text)
   } catch {
@@ -12389,6 +12390,65 @@ export async function setVerified($: EngineInterface, source: Source, ids: reado
     await setView($, v => ({ verifyPick: (v.verifyPick ?? []).filter(id => !ids.includes(id)) }))
   }
   await afterCheck($, 'error' in out ? out : { note: out.note ?? '', id: ids.length === 1 ? ids[0] as string : `${ids.length} tasks` }, on ? 'vérifiée' : 'repassée non vérifiée', source.prefix)
+}
+
+/**
+ * `livrable:` de la task `id` gagne les chemins que rend `missing`, calculés sur la ligne relue (RM-299), par le
+ * chemin de l'édition d'une fiche. `added` : ceux écrits ; `error` : rien ne l'est.
+ */
+export async function saveOutputs(
+  $: EngineInterface,
+  source: Source,
+  id: string,
+  missing: (tasks: readonly Task[]) => string[],
+): Promise<{ added: string[]; note?: string } | { error: string }> {
+  try {
+    await afterBackgroundWrites()
+    // Aucun script du projet ne part sans geste (#277).
+    if (source.ecriture !== undefined || (await coworkPyFor($, source))) return { error: "ce projet écrit sa roadmap par son propre outil" }
+    // Ce que la capture savait avant notre écriture : elle seule dit si la session avait touché la roadmap.
+    const c = capture?.source.dir === source.dir ? capture : undefined
+    const before = c ? joined(await roadmapNow($, c.source)) : undefined
+    // Lues avant la roadmap : entre sa lecture et son écriture, plus aucun aller-retour.
+    const rules = await editRules($, source)
+    let added: string[] = []
+    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: livrable ${taskLabel(id, source.prefix)}`, async () => {
+      // Personne n'a demandé cette écriture : une autre session a pu écrire la roadmap pendant le pull, la sienne ne s'emporte pas.
+      const status = await $.process.run(['git', '-C', source.dir, 'status', '--porcelain', '--', 'ROADMAP.md'], { timeoutMs: 60_000 }).catch(() => undefined)
+      if (status?.exitCode === 0 && status.stdout.trim() !== '') return { error: "une autre session vient d'écrire la roadmap" }
+      const text = await $.fs.read(files(source).open)
+      const tasks = parseRoadmap(text, 'ROADMAP.md')
+      const task = tasks.find(t => t.id === id && !t.done)
+      if (!task) return { error: `${taskLabel(id, source.prefix)} n'est plus ouverte dans ROADMAP.md` }
+      added = missing(tasks)
+      if (added.length === 0) return {}
+      const livrable = withOutputs(task.livrable, added)
+      if (livrable === undefined) return { error: 'un chemin que la ligne ne sait pas porter' }
+      const edited = editInTexts(text, task, { livrable }, rules)
+      return 'error' in edited ? edited : { 'ROADMAP.md': edited.open }
+    })
+    if ('error' in out) return out
+    if (added.length > 0) {
+      paneCache = undefined
+      parsedFiles.clear()
+      knownSource = undefined
+      try {
+        await restamp($, source)
+        if (c) {
+          // L'écriture du plugin ne passe pas pour celle de la session.
+          const after = await roadmapNow($, c.source)
+          if (c.atStart === before) c.atStart = joined(after)
+          if (c.roadmapAtTurn === before) c.roadmapAtTurn = joined(after)
+          if (joined(c.seen) === before) c.seen = after
+        }
+      } catch {
+        // la ligne est écrite : le panneau et la capture se rattraperont
+      }
+    }
+    return { added, ...(out.note !== undefined ? { note: out.note } : {}) }
+  } catch (err) {
+    return { error: `écriture impossible : ${err instanceof Error ? err.message : String(err)}` }
+  }
 }
 
 /**

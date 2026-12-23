@@ -894,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.390.0 (2026-12-23)** : roadmap-panel : un brouillon écrit par une session se rattache seul à sa task (RM-299)
 - **0.389.0 (2026-12-23)** : roadmap-panel : le banc du panneau n'attend plus sa propre place (RM-828), le retard se trie une task à la fois (RM-847, lot H)
 - **0.388.0 (2026-12-23)** : roadmap-panel : les tasks prêtes s'enchaînent sans clic (RM-857), la skill tasks donne un exemple à copier (RM-545)
 - **0.387.0 (2026-12-23)** : roadmap-panel : la barre de Maestro dit une ligne ou rien (RM-847, lot G), le titre d'un commit de roadmap est gardé (RM-830), la consigne de capture ne se lit plus à tort (RM-785)

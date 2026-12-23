@@ -20,6 +20,7 @@ import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { cardTargetOf } from './depart'
+import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
 import { startedAtCall } from './prise-cloud'
 import {
@@ -191,7 +192,6 @@ import {
   delivered,
   deliveredBy,
   doseLaunch,
-  endOfTurnBlock,
   ensurePane,
   focusHeld,
   settingsFocusHeld,
@@ -967,7 +967,7 @@ export const register: Register = (on, options) => {
     if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
-    return yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => next(e), e.file_path)))
+    return yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
   })
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
@@ -976,7 +976,7 @@ export const register: Register = (on, options) => {
     if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
-    return yesNote(e, await handWriteNote($, e, 'Write', await written($, () => next(e), e.file_path)))
+    return yesNote(e, await handWriteNote($, e, 'Write', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
   })
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
     if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
@@ -1302,7 +1302,7 @@ export const register: Register = (on, options) => {
     }
     const heavy = !fromAgent(e) && e.run_in_background !== true && heavyTest(e.command)
     const began = heavy ? await timingNow($) : undefined
-    let ran = await handWriteNote($, e, 'Bash', await written($, async () => next(await inQueue($, e)), undefined, writesRoadmap(e.command, capture?.source.ecriture?.outil), tasksOut))
+    let ran = await handWriteNote($, e, 'Bash', await written($, () => trackWrites($, e, async () => next(await inQueue($, e))), undefined, writesRoadmap(e.command, capture?.source.ecriture?.outil), tasksOut))
     // Une suite lourde : l'attente de la file et une suite tombée en délai dépassé vont au relevé des temps (#314).
     if (began !== undefined && ran.deny === undefined) {
       const result = ran.result as { stdout?: unknown; stderr?: unknown } | undefined
@@ -1479,7 +1479,7 @@ export const register: Register = (on, options) => {
     }
     // Un réveil de Maestro ne laisse pas de rappel, qui ferait écrire son fil (#133).
     if (e.turnId === stopTurn.id && !stopTurn.stopRan && e.reason === 'answer' && !closingTurn.wake) {
-      const block = await endOfTurnBlock($, e.answer, stopTurn.fromReminder, false)
+      const block = await endOfTurnWithOutputs($, e.answer, stopTurn.fromReminder, false)
       if (block !== undefined) setPendingReminder(block)
     }
     // #657 : au-delà du seuil, la session se compacte, réveil de Maestro compris.
@@ -1539,7 +1539,7 @@ export const register: Register = (on, options) => {
       const result = await next(e)
       // La fin du tour relit git une fois (#523), comme turn.complete.
       forgetGit()
-      const block = await endOfTurnBlock($, e.last_assistant_message, e.stop_hook_active === true, result.block !== undefined)
+      const block = await endOfTurnWithOutputs($, e.last_assistant_message, e.stop_hook_active === true, result.block !== undefined)
       return block === undefined ? result : { ...result, block }
     })
   }

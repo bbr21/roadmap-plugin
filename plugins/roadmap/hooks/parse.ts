@@ -5410,7 +5410,7 @@ export function closeWithParentInTexts(
  * Un champ que la fiche d'une tâche modifie (#161) : le libellé, l'axe, une clé de la grammaire, ou
  * `cle:<k>`, une clé que le projet déclare dans `cles`.
  */
-export type EditField = 'nom' | 'label' | 'axis' | 'due' | 'resp' | 'qui' | 'attend' | 'apres' | 'parent' | 'prio' | 'tous' | `cle:${string}`
+export type EditField = 'nom' | 'label' | 'axis' | 'due' | 'resp' | 'qui' | 'attend' | 'apres' | 'parent' | 'prio' | 'tous' | 'livrable' | `cle:${string}`
 /** Les changements d'une tâche (#161) : un champ absent ne change pas, une valeur vide retire le champ. */
 export type TaskEdit = Partial<Record<EditField, string>>
 
@@ -5535,7 +5535,8 @@ export function editInTexts(
   }
   // RM-833 : la task a changé, la phrase de son thème (l'ancien et le nouveau) part.
   const parentAt = (text: readonly string[]) => parseRoadmap(text[at] ?? '', 'ROADMAP.md')[0]?.parent
-  cascade.push(...dropStates(lines, [parentAt(open.split('\n')), parentAt(lines)]))
+  // Un fichier rattaché (RM-299) n'y change rien : le plugin l'écrit seul, souvent juste après la phrase.
+  if (Object.keys(edit).some(k => k !== 'livrable')) cascade.push(...dropStates(lines, [parentAt(open.split('\n')), parentAt(lines)]))
   const after = lines.join('\n')
   const axes = rules.axes ?? declaredAxes(open)
   const ofLine = (text: string) => lintRoadmap(text, false, { ...rules, axes }).filter(p => p.line === at + 1)

@@ -71,7 +71,9 @@ import {
   sourceFirstReminder,
   voiceCallReminder,
   unreadableFindings,
+  taskWork,
 } from './parse'
+import { cloudOutputsReminder, unnamedOutputs } from './livrables'
 import type { Design, SessionPrefs } from './parse'
 
 /** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
@@ -82,7 +84,7 @@ type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?:
 
 let known: CloudKnown | undefined
 /** Le design system et la roadmap du dépôt, lus une fois (`.claude/roadmap.json`). */
-let repo: { design?: Design; roadmap: boolean; boite?: string } | undefined
+let repo: { design?: Design; roadmap: boolean; boite?: string; code?: boolean } | undefined
 /** Le bloc entier déjà donné ('' : aucun). */
 let given = ''
 /** La mémoire de `rulesPlan` : les règles entières ou la ligne courte. */
@@ -97,6 +99,8 @@ let skills: string[] = []
 const methodAsked = new Set<string>()
 /** Les skills de relecture déjà rappelées (#737) : une fois par skill et par session, remis à zéro avec `skills`. */
 const reviewSkillsAsked = new Set<string>()
+/** Les documents neufs déjà rappelés (RM-299) : une fois chacun par session. */
+const outputsAsked = new Set<string>()
 /** Le tour du fil principal : ce que ses outils et ses messages ont fait, pour le rappel de fin de tour. */
 type CloudTurn = {
   id: string
@@ -167,11 +171,12 @@ async function learn($: EngineInterface, text: string | undefined): Promise<Clou
 }
 
 /** Le design system du dépôt (`.claude/roadmap.json`, lu comme au Mac) et la présence d'une roadmap ; lu une fois. */
-async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean; boite?: string }> {
+async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean; boite?: string; code?: boolean }> {
   if (repo !== undefined) return repo
   let design: Design | undefined
   let found = false
   let boite: string | undefined
+  let code: boolean | undefined
   try {
     const root = await $.session.root()
     const text = await $.fs.read(`${root}/.claude/roadmap.json`)
@@ -179,10 +184,11 @@ async function readRepo($: EngineInterface, project: string | undefined): Promis
     const source = text === undefined ? undefined : parseProjectConfig(text, root, { name: project ?? 'projet', me: [] })
     design = source?.design
     boite = source?.boite
+    if (source) code = taskWork(source) !== 'projet'
   } catch {
     // dépôt sans fichier, ou illisible : pas de design system lu
   }
-  repo = { ...(design ? { design } : {}), ...(boite ? { boite } : {}), roadmap: found || project !== undefined }
+  repo = { ...(design ? { design } : {}), ...(boite ? { boite } : {}), ...(code !== undefined ? { code } : {}), roadmap: found || project !== undefined }
   return repo
 }
 
@@ -256,6 +262,7 @@ export async function cloudSessionEnd<E extends { reason?: string }, R>(_$: Engi
     skills = []
     methodAsked.clear()
     reviewSkillsAsked.clear()
+    outputsAsked.clear()
     turn = freshTurn()
     trail = freshFormTrail()
   }
@@ -428,6 +435,13 @@ async function planChanged($: EngineInterface, root: string): Promise<boolean> {
   return pendingFiles.exitCode === 0 && pendingFiles.stdout.split('\n').some(isPlanLine)
 }
 
+/** Les fichiers que la branche ajoute à `origin/main` ; `quotepath=off` : un chemin accentué reste lisible. */
+async function addedFiles($: EngineInterface, root: string): Promise<string[]> {
+  const diff = await $.process.run(['git', '-c', 'core.quotepath=off', '-C', root, 'diff', '--name-only', '--diff-filter=A', 'origin/main...HEAD'])
+  if (diff.exitCode !== 0) return []
+  return diff.stdout.split('\n').map(l => l.trim()).filter(l => l !== '')
+}
+
 /**
  * Le rappel de fin de tour d'une VM, ou rien : ceux du Mac qui ont un sens en cloud, chacun dans sa version cloud. Jamais
  * la roadmap, ni `ideas.md`, ni le rangement, ni la livraison : la VM n'écrit pas `roadmap/`, Maestro le fait.
@@ -497,6 +511,18 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   if (typeof last === 'string') {
     const gaps = [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)]
     notes.push(cloudReadyReminder(gaps))
+    // RM-299 : prête, les documents neufs de la branche se nomment, sinon Maestro ne les pose pas sur la ligne.
+    if (root !== undefined && known?.project !== undefined && wakeWordOf(last) === 'ready') {
+      try {
+        const paths = unnamedOutputs(await addedFiles($, root), last, (await readRepo($, known.project)).code !== false).filter(p => !outputsAsked.has(p))
+        if (paths.length > 0) {
+          notes.push(cloudOutputsReminder(paths))
+          for (const p of paths) outputsAsked.add(p)
+        }
+      } catch {
+        // git illisible : pas de rappel
+      }
+    }
     // #745 : la langue et le relais, réglage français lu du brief (défaut oui).
     notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true)))
     // Le document à valider : son lien d'Artifact.
