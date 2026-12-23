@@ -1,12 +1,12 @@
-# roadmap 0.379.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.379.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-aca7076deac47dc90f19f125a1b0cc9a5fcf4cb32c0533897cf963d00a1cd6ac  .claude-plugin/plugin.json
-756eb47400d9aa4d427a6c7976ad72540336e64afd2019e0ce9ebb8c3006757d  README.md
-ca807d5ddb5877e79b92c362b347c111e016621acd1968f945d05aa27a235143  SECURITE.md
+# roadmap 0.380.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.380.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+b53e5ca3efb4c17b137e5b266497e1be85d7f5800bda264e77d8cd0f71e341bd  .claude-plugin/plugin.json
+01eb60701a9c1f0b45279ba8868c2dff032d54cf117ac76ff020446f132861d4  README.md
+ef4eb11a7dc73bacdef2e69953cabb895c44bee0a63bc2a28716293ff209b7fc  SECURITE.md
 5aa97d24730152a528dd34e662f1970a1b5310246cd0085663da8112792378ae  hooks/annuaire.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
-3b193c7ad031083f5d134725830dece8e680fcec74a9002d03623f6aaa92c0ea  hooks/cartes.tsx
+9e745f9ee4e0c083bd8f756e899b13ade71749065b339594b743a2127415e594  hooks/cartes.tsx
 d00126b32994fd8201c5c9d393cdc661ea8b90caae8a0bd6d69cf4a1ecc88e01  hooks/cloud.tsx
 261aa8e26458b526a3615af51f1450c325983a03bef015badb8c1d0559c7b94f  hooks/compactage.ts
 6492ac2771340bbfff8f1b3fe2d99ea46fc2020b2ece9d8adad2efdca9856cf6  hooks/controle.tsx
@@ -18,22 +18,22 @@ d00126b32994fd8201c5c9d393cdc661ea8b90caae8a0bd6d69cf4a1ecc88e01  hooks/cloud.ts
 c855599b405f3a4deb796fcc748e61545e578bd402904cf93800cc4cb500169f  hooks/frappe.ts
 8d1acd9f698b547bd6e01b57311f4f4bc9478cff926c3976492e0f0af0f7d515  hooks/gardien.ts
 d842d789476d67282d0f04b7e5fdc68a3d981ccec65dd79cfa2d11eed13fb828  hooks/hooks.json
-1a594efa97fd7ab98fabeb6358f1487e99054cceb9c7e891e3e434110a5e77c1  hooks/icons.ts
+34d9e7ebcc74cd1012107e5eb9d4d0434a2e6c38660c27be517f44b482fd63ed  hooks/icons.ts
 b15f14fc717147c18681737b54d78deba2a754c206f95a0b8ad29c299e9eff6b  hooks/lecture.ts
-889d234e9fee0b90d946cdbfdce5b4212a78776147f9de77828d0d61ddd546fc  hooks/panneau.tsx
+09d3cd555e3dda4b389f710b08a90fa4785425ecbb69e8780f35e0541856a770  hooks/panneau.tsx
 15eccfee558b731b659c438d472be4cff7b3bb0b92e000f791a54e137b2b2b85  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 b57e3ee864ff83476157cb2b4d3273db594412f72a5ffe9a4a0b75456e4e53ef  hooks/prise-cloud.ts
 b42d0921624d20a36bdf781fb073a082bd0fbabecf51bf09e48826ac6abf1a8c  hooks/prise-pr.ts
-53b38cd084d66c6de98aa2cfa0f5af61a87def1bbbbaff485f0950ec056c30e0  hooks/register.tsx
-dce3ce69666ab424c049e81c49977b351d1d8e5b8d00904608737113f05e9283  hooks/reglages.tsx
+14c1acbf6f53892905542be3967cba58d6b2fece74fa9bdf49ea5996ac1c9406  hooks/register.tsx
+d0baab32cd6d6174cbe7e9aa151f4f25e9e38435ec8e1c6eb3b952d766a4184d  hooks/reglages.tsx
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts
 ad1ffb222d96928297d456bb6db4955d26596c00620616f906e575825325c72d  hooks/reveil-cloud.ts
 e6d4505bf3a00641560782b6284b37e26777606f5168c24fccfdb68673ead3fa  hooks/reveil-mission.ts
-2e460b2f76e5f33923800a6bf22c5dda9b9421c8acd3b996e338dd05ebd15951  hooks/socle.tsx
+409f8e236d62fb9f12abff2212542d8f0e42bc42d4bdeae7f4a30eb96acc0c1c  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 ef470fb09cd2f95fe68b6170337ccd481a358c2953ce21c4cb300509e21df959  hooks/titre.ts
-ee3e0d04f7d05c2d22300d69accad8bfedf06ecc1f86452e4537fc20ffe68905  hooks/tokens.ts
+4daf2ca63a5ed8d874e76261ebcefbc86cd4c90388011f17686715edcd515003  hooks/tokens.ts
 be1055c33675b146c70cc84464c3c5cf8c10c97df8927492629b021919d5a3a5  scripts/one-at-a-time.sh
 075dd0483cb8d520120f22de2999844d35a7ddf82bd560be4c8245665df48f8b  skills/audit/SKILL.md
 fe009a06b1fd26d8249b3f8894147260be2624c6f6fcd703a65465bbe405e2b6  skills/audit/scripts/audit.py

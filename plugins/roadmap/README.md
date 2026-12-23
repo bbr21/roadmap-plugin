@@ -873,6 +873,10 @@ de l'ancienne échelle avant sa migration) porte un drapeau blanc dans un carré
 devant son titre, et sa fiche, à gauche du crayon, un carré de 22 px qui pose ou ôte la priorité d'un
 clic (gris clair quand elle est ôtée), par la voie d'écriture du projet. Éteint, ni l'un ni l'autre ;
 la priorité ne range jamais les tâches.
+`followColor` (« Gris qui suivent ta couleur », défaut non, à l'essai ; RM-847) : allumé, les gris du
+panneau, des cartes et de la barre (fonds, contours, textes pâles) deviennent un voile de la couleur du
+texte, qui laisse voir la couleur choisie dans l'app. Sur l'app de bureau seulement ; les axes et les états
+gardent leur couleur. Éteint, les gris fixes d'avant.
 `dateFormat` (« Format des dates », défaut `us` ; #201) : `us` écrit les dates du panneau, de la fiche
 et de l'en-tête d'une session à l'américaine, « Nov 4 », l'heure sur 12 h (« Nov 1 à 8:11 PM ») ; `fr`
 à la française, « 04/11 », « 4 nov. » et « 01/11 à 20:11 ». Les mots (aujourd'hui, hier, dans 4 j)
@@ -918,6 +922,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.380.0 (2026-12-23)** : roadmap-panel : les gris peuvent suivre la couleur de l'app, derrière un réglage éteint (RM-847, lot B)
 - **0.379.0 (2026-12-23)** : roadmap-panel : le panneau se dessine et lit ses fichiers plus vite, avec les mêmes lignes (RM-847, lot A)
 - **0.378.0 (2026-12-23)** : roadmap-panel : la recherche du panneau garde les lettres dans l'ordre tapé (RM-842)
 - **0.377.0 (2026-12-22)** : maestro : un sujet réunit ses tasks sur plusieurs axes, avec sa phrase d'état (RM-833)

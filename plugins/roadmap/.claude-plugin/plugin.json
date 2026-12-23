@@ -1,6 +1,6 @@
 {
   "name": "roadmap",
-  "version": "0.379.0",
+  "version": "0.380.0",
   "description": "Panneau Claude Code à côté du chat : la roadmap du projet de la session, filtrable, avec le détail d'une tâche et son lancement dans une nouvelle session",
   "author": {
     "name": "Bertrand Fargheon"
@@ -57,6 +57,12 @@
         "sombre",
         "clair"
       ]
+    },
+    "followColor": {
+      "type": "boolean",
+      "title": "Gris qui suivent ta couleur",
+      "description": "À l'essai. Allumé, les gris du panneau, des cartes et de la barre (fonds, contours, textes pâles) laissent voir la couleur que tu as choisie dans l'app, au lieu d'un gris fixe. Sur l'app de bureau seulement. Éteint par défaut : les gris d'avant.",
+      "default": false
     },
     "dateFormat": {
       "type": "string",

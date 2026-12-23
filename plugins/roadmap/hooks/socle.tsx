@@ -8,6 +8,7 @@ import type { EngineInterface, RenderElement, RenderInput, ToolCallResult } from
 import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
 import {
   PALETTES,
+  veiled,
   axisColor,
   brandLanesIcon,
   brandMarkIcon,
@@ -49,7 +50,7 @@ import {
   textColumnPx,
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
-import { MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { CLEAR, MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
 import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
@@ -1380,7 +1381,7 @@ export function axisCount(tasks: Task[], axis: string): number {
 }
 
 /** Les réglages du plugin (userConfig), relus à chaque chargement du module. */
-export let settings = { me: [] as string[], autoOpen: true, titleModel: 'sonnet', capture: true, theme: 'auto', launchEffort: 'high', launchModel: 'opus', codeModel: 'sonnet', launchBypass: false, pruneBranches: true, launchQueue: true, projectSessions: '3', macSessions: '12', testSlots: '1', idleMinutes: '10', queueAlertMinutes: '30', autoCompact: true, compactAt: '350', compactAtLead: '250', axisPill: false, priorities: false, dateFormat: 'us', account: 'auto' as Account }
+export let settings = { me: [] as string[], autoOpen: true, titleModel: 'sonnet', capture: true, theme: 'auto', launchEffort: 'high', launchModel: 'opus', codeModel: 'sonnet', launchBypass: false, pruneBranches: true, launchQueue: true, projectSessions: '3', macSessions: '12', testSlots: '1', idleMinutes: '10', queueAlertMinutes: '30', autoCompact: true, compactAt: '350', compactAtLead: '250', axisPill: false, priorities: false, followColor: false, dateFormat: 'us', account: 'auto' as Account }
 /** Écrit `settings` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setSettings(v: typeof settings): typeof settings {
   return (settings = v)
@@ -1461,6 +1462,18 @@ async function desktopAppearance($: EngineInterface): Promise<ThemeName | undefi
  * l'app de bureau (#417), puis dans le thème de Claude Code, et le réglage « Thème du panneau »
  * l'impose quand les deux mentent.
  */
+/**
+ * Les gris en voile (RM-847, lot B) : le réglage « Gris qui suivent ta couleur », sur le bureau seulement. Le terminal
+ * ne mêle pas deux couleurs, et rien ne dit que VS Code ou le téléphone le fasse.
+ */
+export const followsColor = (surface: string): boolean => settings.followColor && surface === 'desktop'
+export const tinted = (palette: Palette, surface: string): Palette => (followsColor(surface) ? veiled(palette) : palette)
+/**
+ * Les coins d'une Box à fond quand le panneau suit la couleur de l'app : un masque les peindrait d'une couleur qu'il ne
+ * connaît pas ; un filet rond qui ne se voit pas arrondit le fond, dont il faut alors dire le `paddingY` (#352).
+ */
+export const roundEdge = (follows: boolean) => (follows ? ({ borderStyle: 'round', borderColor: CLEAR, paddingY: 0 } as const) : {})
+
 export async function paletteOf($: EngineInterface): Promise<Palette> {
   let configured: unknown
   let app: ThemeName | undefined
@@ -9876,7 +9889,7 @@ export async function paneFailure($: EngineInterface, e: RenderInput<'Pane'>, fa
   const bounded = <T,>(p: Promise<T>) => withinMs($, p, PANE_FAILURE_WAIT_MS).catch(() => 'late' as const)
   const versionRead = await bounded(loadSessionVersion($))
   const version = versionRead === 'late' ? sessionVersion ?? '?' : versionRead
-  const paletteRead = await bounded(paletteOf($))
+  const paletteRead = await bounded(paletteOf($).then(p => tinted(p, e.surface)))
   const palette = paletteRead === 'late' ? undefined : paletteRead
   // Lu pour que « Réessayer » redessine le panneau.
   await bounded(read($, retryAtom))
@@ -14005,13 +14018,13 @@ export function maestroBandTree(
   }
   if (hide?.hidden) {
     return (
-      <Box flexDirection="row" justifyContent="flex-end" backgroundColor={palette.bg} padding="sm">
+      <Box flexDirection="row" justifyContent="flex-end" backgroundColor={palette.clear} padding="sm">
         {hiddenTab()}
       </Box>
     )
   }
   return (
-    <Box flexDirection="column" gap={SPACE.tight} backgroundColor={palette.bg} padding="sm">
+    <Box flexDirection="column" gap={SPACE.tight} backgroundColor={palette.clear} padding="sm">
       {/* L'en-tête commence comme une ligne, par le même trait d'espace : « Maestro » au droit des pastilles (#326). */}
       <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
         {strut}
@@ -14168,7 +14181,7 @@ export async function paneBrand(
   if (!found) return null
   // Chez Maestro, rien en tête (#149) : ses sessions vivent dans la ligne « En cours » et son arbre.
   if (found.brand.kind !== 'task') return null
-  return brandTree($, e, found.brand, found.data.palette, 'header', today, {
+  return brandTree($, e, found.brand, tinted(found.data.palette, e.surface), 'header', today, {
     key: 'task-focus',
     press: () => void setView($, () => ({ whole: false, selected: '' })),
   })
@@ -14642,7 +14655,8 @@ export function ficheSteps(
     const icon = stepRailIcon(palette, { ...o, tone: tone.line })
     return <Svg source={icon.source} alt={alt} width={icon.width} height={icon.height} />
   }
-  const corners = Svg
+  const follows = followsColor(e.surface)
+  const corners = Svg && !follows
     ? CORNERS.map(([corner, at]) => (
         <Box position="absolute" {...at}>
           <Svg source={cornerIcon(corner, RADIUS.control, palette.bg)} alt="coin" width={RADIUS.control} height={RADIUS.control} />
@@ -14664,7 +14678,7 @@ export function ficheSteps(
               {rail({ node: r.status, ...(r.top ? { top: r.top } : {}), ...(r.bottom ? { bottom: r.bottom } : {}) }, `étape ${STEP_WORDS[r.status]}`)}
               {!Svg && <Text size="footnote" color={palette.text2}>{STEP_MARKS[r.status]}</Text>}
               {r.status === 'now' ? (
-                <Box key="fiche-step-now" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} flexShrink={1} minWidth={0} backgroundColor={tone.tint}>
+                <Box key="fiche-step-now" {...roundEdge(follows)} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} flexShrink={1} minWidth={0} backgroundColor={tone.tint}>
                   {corners}
                   <Box flexGrow={1} flexShrink={1} minWidth={0}>
                     <Text size="footnote" weight="semibold" color={palette.text} wrap="truncate-end">{r.content}</Text>

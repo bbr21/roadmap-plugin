@@ -8,6 +8,8 @@ export type ThemeName = 'dark' | 'light'
 export type Palette = {
   /** Fond du panneau. */
   bg: string
+  /** Ce qu'il y a dessous : `bg`, ou rien (transparent) quand le panneau laisse voir la couleur de l'app (`veiled`). */
+  clear: string
   /** Survol des lignes. */
   hover: string
   /** Pastilles grises. */
@@ -74,6 +76,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     // Le fond réel du panneau dans l'app (relevé sur capture, 2026-10-22) ; le design disait #1F1E1D.
     // Les masques des coins arrondis prennent cette couleur : elle doit être exacte, sinon ils se voient.
     bg: '#191919',
+    clear: '#191919',
     hover: '#2A2927',
     sel: '#353330',
     border: '#3A3835',
@@ -118,6 +121,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
   },
   light: {
     bg: '#FFFFFF',
+    clear: '#FFFFFF',
     hover: '#F5F3EE',
     sel: '#ECE9E1',
     border: '#E3DFD5',
@@ -157,6 +161,55 @@ export const PALETTES: Record<ThemeName, Palette> = {
     axes: ['#3F74D9', '#C8603F', '#3C9150', '#C9961F', '#8A5FE0', '#20958E', '#CC5590', '#6E7C91'],
     axisTintRatio: 0.16,
   },
+}
+
+/** Rien : le dessous d'une palette en voile, et le filet qui arrondit une Box sans se voir. */
+export const CLEAR = '#00000000'
+
+/** `hex` à `ratio` d'opacité, en `#RRGGBBAA`. */
+const veil = (hex: string, ratio: number): string => `${hex}${Math.round(ratio * 255).toString(16).padStart(2, '0').toUpperCase()}`
+
+/**
+ * Les parts des voiles (RM-847, lot B), celles de la maquette validée : la couleur du texte pour les gris, celle de
+ * l'état pour son fond pâle. Mesurées sur huit fonds, chaque texte y garde 4,5:1 (`tests/voiles.test.tsx`).
+ */
+const VEILS = {
+  dark: {
+    ink: { hover: 0.075, btn: 0.09, btnHover: 0.14, sel: 0.125, border: 0.15, text2: 0.66, text3: 0.57, note: 0.06, planTint: 0.13, planEdge: 0.22 },
+    tint: 0.18,
+    // La pastille rose et le vert d'une ligne cochée gardent leur teinte d'aujourd'hui sur un fond neutre.
+    own: { recurTint: ['#E14B99', 0.18], doneTint: ['#5BAE6A', 0.16] },
+  },
+  light: {
+    ink: { hover: 0.058, btn: 0.077, btnHover: 0.13, sel: 0.105, border: 0.15, text2: 0.76, text3: 0.65, note: 0.058, planTint: 0.13, planEdge: 0.22 },
+    tint: 0.09,
+    own: { recurTint: ['#A63A72', 0.09], doneTint: ['#2E8540', 0.16], blockTint: ['#F08000', 0.12] },
+  },
+} as const
+
+/** La palette dont les gris et les fonds pâles laissent voir la couleur de l'app : le panneau ne la connaît pas, il pose un voile. */
+function veiledOf(theme: ThemeName): Palette {
+  const p = PALETTES[theme]
+  const v = VEILS[theme]
+  const all = (o: Readonly<Record<string, readonly [string, number]>>) => Object.fromEntries(Object.entries(o).map(([k, [hex, ratio]]) => [k, veil(hex, ratio)]))
+  return {
+    ...p,
+    clear: CLEAR,
+    ...Object.fromEntries(Object.entries(v.ink).map(([k, ratio]) => [k, veil(p.text, ratio)])),
+    lateTint: veil(p.late, v.tint),
+    waitTint: veil(p.wait, v.tint),
+    finishedTint: veil(p.finished, v.tint),
+    liveTint: veil(p.live, v.tint),
+    blockTint: veil(p.block, v.tint),
+    ...all(v.own),
+  }
+}
+
+const VEILED: Record<ThemeName, Palette> = { dark: veiledOf('dark'), light: veiledOf('light') }
+
+/** `palette`, ses gris en voile. */
+export function veiled(palette: Palette): Palette {
+  return palette === PALETTES.dark ? VEILED.dark : palette === PALETTES.light ? VEILED.light : palette
 }
 
 /** La police des dessins SVG : celle du système, comme le texte de l'app. */

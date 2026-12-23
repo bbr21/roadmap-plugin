@@ -389,8 +389,8 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
     )
     return (
       <Box key={`written:${c.id}${suffix}`} flexDirection="column" width="60%" borderStyle="round" borderColor={edge} paddingX={0} paddingY={0} {...(done ? { backgroundColor: palette.finishedTint } : {})}>
-        {/* Le filet du bandeau est de la couleur de son fond : ses coins s'arrondissent dans ceux de la carte. */}
-        <Box key={`written-band:${c.id}${suffix}`} backgroundColor={bandBg} borderStyle="round" borderColor={bandBg} paddingX="lg" paddingY="sm">
+        {/* Le filet du bandeau est de la couleur de son fond : ses coins s'arrondissent dans ceux de la carte. En voile, il ne se peint pas : deux voiles l'un sur l'autre feraient un liseré. */}
+        <Box key={`written-band:${c.id}${suffix}`} backgroundColor={bandBg} borderStyle="round" borderColor={palette.clear === palette.bg ? bandBg : palette.clear} paddingX="lg" paddingY="sm">
           <Box key={`written-band-row:${c.id}${suffix}`} flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.tight}>
             <Box key="written-kind" flexDirection="row" alignItems="center" gap={SPACE.tight}>
               {c.mother

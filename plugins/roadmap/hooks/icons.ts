@@ -6,10 +6,10 @@
 import { activityCount, type ActivityMode } from './parse'
 import type { Pass } from './parse'
 import type { BandGlyph, ContextView, DurationKind, GaugeKind, SisterState, StepSegment, TodoIcon } from './parse'
-import { FONT, MIX, PALETTES, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
+import { FONT, MIX, PALETTES, veiled, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
 
 // Les palettes et les traits sont des tokens du design system (#108) ; on les sert aussi d'ici.
-export { PALETTES, STROKE, type Palette, type ThemeName }
+export { PALETTES, veiled, STROKE, type Palette, type ThemeName }
 
 /** Les couleurs d'axe en couleurs du thème, pour le terminal, dans le même ordre. */
 export const AXIS_THEME = ['suggestion', 'claude', 'success', 'warning', 'permission', 'ide', 'merged', 'planMode']
@@ -46,25 +46,32 @@ export function axisColor(palette: Palette, index: number): string {
   return palette.axes[(index < 0 ? 0 : index) % palette.axes.length] ?? palette.done
 }
 
-function channels(hex: string): [number, number, number] {
+/** Rouge, vert, bleu (0 à 255) et opacité (0 à 1) d'un `#RRGGBB` ou d'un `#RRGGBBAA`. */
+function channels(hex: string): [r: number, g: number, b: number, a: number] {
   const h = hex.replace('#', '')
-  return [0, 2, 4].map(i => Number.parseInt(h.slice(i, i + 2), 16)) as [number, number, number]
+  const at = (i: number) => Number.parseInt(h.slice(i, i + 2), 16)
+  return [at(0), at(2), at(4), h.length < 8 ? 1 : at(6) / 255]
 }
 
-/** `color-mix(in srgb, <hex> <ratio>, transparent)` posé sur `under` : la couleur obtenue, en hex. */
+const hexByte = (n: number) => Math.round(n).toString(16).padStart(2, '0')
+
+/**
+ * `hex` à `ratio` sur `under` : la couleur obtenue, en hex. Un dessous transparent (`palette.clear` d'une palette en
+ * voile, RM-847) laisse le résultat translucide, en `#RRGGBBAA`.
+ */
 export function mixOver(hex: string, under: string, ratio: number): string {
-  const top = channels(hex)
-  const bottom = channels(under)
-  return `#${top
-    .map((c, i) => Math.round(c * ratio + (bottom[i] ?? 0) * (1 - ratio)))
-    .map(c => c.toString(16).padStart(2, '0'))
-    .join('')
-    .toUpperCase()}`
+  const [r, g, b, a] = channels(hex)
+  const [ur, ug, ub, ua] = channels(under)
+  const top = a * ratio
+  const bottom = ua * (1 - ratio)
+  const alpha = top + bottom
+  const mix = (c: number, u: number) => hexByte(alpha === 0 ? c : (c * top + u * bottom) / alpha)
+  return `#${mix(r, ur)}${mix(g, ug)}${mix(b, ub)}${alpha > 0.999 ? '' : hexByte(alpha * 255)}`.toUpperCase()
 }
 
 /** Le fond de la pastille d'axe du détail. */
 export function axisTint(palette: Palette, hex: string): string {
-  return mixOver(hex, palette.bg, palette.axisTintRatio)
+  return mixOver(hex, palette.clear, palette.axisTintRatio)
 }
 
 // --- Dessins ---------------------------------------------------------------------------------
@@ -268,17 +275,18 @@ export function brandStationsIcon(
   const anchorOf = (x: number) => (x === a ? 'start' : x === c ? 'end' : 'middle')
   let body = ''
   if (o.before) {
-    body += `<path d="M${a} ${y}H${b}" stroke="${accent}" stroke-width="4" stroke-linecap="round"/>`
+    // Les deux voies s'arrêtent au bord des stations : creuses, elles n'ont plus de disque à la couleur du fond (RM-847).
+    body += `<path d="M${o.before.done ? a : a + 7} ${y}H${b - 12}" stroke="${accent}" stroke-width="4" stroke-linecap="round"/>`
   }
   if (o.next) {
-    body += `<path d="M${b} ${y}H${c}" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 7" stroke-opacity="0.6"/>`
-    body += `<circle cx="${c}" cy="${y}" r="6" fill="${palette.bg}" stroke="${accent}" stroke-width="2"/>`
+    body += `<path d="M${b + 12} ${y}H${c - 7}" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 7" stroke-dashoffset="12" stroke-opacity="0.6"/>`
+    body += `<circle cx="${c}" cy="${y}" r="6" fill="none" stroke="${accent}" stroke-width="2"/>`
     body += label(c, o.next, 'end', palette.text2, TEXT.weight.soft)
   }
   if (o.before) {
     body += o.before.done
       ? `<circle cx="${a}" cy="${y}" r="6" fill="${palette.done}"/><path d="M${a - 2.6} ${y}l2 2 3.4-3.6" fill="none" stroke="${palette.bg}" stroke-width="1.6"/>`
-      : `<circle cx="${a}" cy="${y}" r="6" fill="${palette.bg}" stroke="${palette.block}" stroke-width="2"/>`
+      : `<circle cx="${a}" cy="${y}" r="6" fill="none" stroke="${palette.block}" stroke-width="2"/>`
     body += label(a, o.before.text, 'start', o.before.done ? palette.text2 : palette.block, TEXT.weight.soft)
   }
   body += `<circle cx="${b}" cy="${y}" r="12" fill="${axisTint(palette, accent)}"/><circle cx="${b}" cy="${y}" r="7" fill="${accent}"/>`
@@ -1364,16 +1372,18 @@ export function stepRailIcon(
   const height = o.height ?? 28
   const mid = height / 2
   const stroke = (s: StepSegment) => (s === 'done' ? palette.ok : palette.sel)
-  const top = o.top ? `<rect x="7" y="0" width="2" height="${mid}" fill="${stroke(o.top)}"/>` : ''
-  const bottom = o.bottom ? `<rect x="7" y="${mid}" width="2" height="${height - mid}" fill="${stroke(o.bottom)}"/>` : ''
+  // Le trait s'arrête sous l'anneau d'un rond creux : il n'a plus de disque à la couleur du fond pour le cacher (RM-847).
+  const gap = o.node === 'now' ? 7 : o.node === 'todo' ? 5.5 : 0
+  const top = o.top ? `<rect x="7" y="0" width="2" height="${mid - gap}" fill="${stroke(o.top)}"/>` : ''
+  const bottom = o.bottom ? `<rect x="7" y="${mid + gap}" width="2" height="${height - mid - gap}" fill="${stroke(o.bottom)}"/>` : ''
   const tone = o.tone ?? palette.live
   const node =
     o.node === 'done'
       ? `<circle cx="8" cy="${mid}" r="7" fill="${palette.ok}"/><path d="M4.8 ${mid + 0.2}l2.1 2.1 4.3-4.4" fill="none" stroke="${palette.bg}" stroke-width="${STROKE.base}" stroke-linecap="round" stroke-linejoin="round"/>`
       : o.node === 'now'
-        ? `<circle cx="8" cy="${mid}" r="7" fill="${palette.bg}" stroke="${tone}" stroke-width="2"/><circle cx="8" cy="${mid}" r="3" fill="${tone}"/>`
+        ? `<circle cx="8" cy="${mid}" r="7" fill="none" stroke="${tone}" stroke-width="2"/><circle cx="8" cy="${mid}" r="3" fill="${tone}"/>`
         : o.node === 'todo'
-          ? `<circle cx="8" cy="${mid}" r="5.5" fill="${palette.bg}" stroke="${palette.text3}" stroke-width="1.4"/>`
+          ? `<circle cx="8" cy="${mid}" r="5.5" fill="none" stroke="${palette.text3}" stroke-width="1.4"/>`
           : ''
   return {
     source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${top}${bottom}${node}</svg>`,
@@ -1528,6 +1538,6 @@ export function activityGridIcon(o: {
 }
 
 /** Les couleurs des paliers de la grille (#335) : rien (`sel`), puis `hex` mêlé au fond aux parts de `MIX.activity`, puis plein. */
-export function activityFills(hex: string, p: Pick<Palette, 'sel' | 'bg'>): [string, string, string, string] {
-  return [p.sel, mixOver(hex, p.bg, MIX.activity[0]), mixOver(hex, p.bg, MIX.activity[1]), hex]
+export function activityFills(hex: string, p: Pick<Palette, 'sel' | 'clear'>): [string, string, string, string] {
+  return [p.sel, mixOver(hex, p.clear, MIX.activity[0]), mixOver(hex, p.clear, MIX.activity[1]), hex]
 }

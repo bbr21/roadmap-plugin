@@ -292,6 +292,7 @@ import {
   ownSession,
   ownSteps,
   paletteOf,
+  tinted,
   paneCache,
   paneData,
   paneFailure,
@@ -575,6 +576,7 @@ export const register: Register = (on, options) => {
     compactAtLead: typeof options.compactAtLead === 'string' && options.compactAtLead !== '' ? options.compactAtLead : '250',
     axisPill: typeof options.axisPill === 'boolean' ? options.axisPill : false,
     priorities: options.priorities === true,
+    followColor: options.followColor === true,
     dateFormat: options.dateFormat === 'fr' ? 'fr' : 'us',
     account: declaredAccount(options.account, options.classicHooks) ?? 'auto',
   })
@@ -1722,14 +1724,14 @@ export const register: Register = (on, options) => {
       // Le choix du bouton de la grille (#335) : lu ici, son écriture redessine la carte.
       if (welcome?.activity) welcome.activity = { ...welcome.activity, mode: await readWelcomeGridAtom($) }
       const brand = welcome ? { ...opened, welcome } : opened
-      const card = brandTree($, e, brand, data.palette, 'card', todayOf(await $.clock.now()))
+      const card = brandTree($, e, brand, tinted(data.palette, e.surface), 'card', todayOf(await $.clock.now()))
       if ('welcome' in brand && brand.welcome) void noteWelcomeCard($, 'drawnAt')
       if (!e.props.isExpanded || brand.kind === 'maestro') return card
       const { Box, Text } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" gap={SPACE.block}>
           {card}
-          <Text size="footnote" color={data.palette.text2} wrap="wrap">{e.props.text}</Text>
+          <Text size="footnote" color={tinted(data.palette, e.surface).text2} wrap="wrap">{e.props.text}</Text>
         </Box>
       )
     } catch (err) {
@@ -1779,7 +1781,7 @@ export const register: Register = (on, options) => {
         const entry = sessions.get(id)
         void (entry ? openSession($, entry) : openTaskFiche($, source, id))
       }
-      return drawWrittenMessage($.ui.resolve(e), parts, cards, data.palette, { open: id => void openTaskFiche($, source, id), openSession: openSessionOf, close: id => void storeGet($, CLOSED_KEY).catch(() => undefined).then(stored => storeSet($, CLOSED_KEY, keepClosed(stored, `${fingerprint}:${id}`) as StoreValue)).then(() => updateRetryAtom($, v => v + 1)) })
+      return drawWrittenMessage($.ui.resolve(e), parts, cards, tinted(data.palette, e.surface), { open: id => void openTaskFiche($, source, id), openSession: openSessionOf, close: id => void storeGet($, CLOSED_KEY).catch(() => undefined).then(stored => storeSet($, CLOSED_KEY, keepClosed(stored, `${fingerprint}:${id}`) as StoreValue)).then(() => updateRetryAtom($, v => v + 1)) })
     } catch (err) {
       $.ui.log(`roadmap : cartes des tâches écrites non dessinées (${err instanceof Error ? err.message : String(err)})`, { to: 'debug' })
       return next(e)
@@ -1825,7 +1827,8 @@ export const register: Register = (on, options) => {
       // La durée live de chaque ligne, puis son compte et son étape (#385, version corrigée 2).
       // Retour de test de #385 (maquette « version corrigée ») : « 6/7 · étape », la durée à part au bord droit ;
       // la case de l'axe du panneau, cochée quand la tâche est close.
-      const { tasks: all, source: src, palette: pal } = found.data
+      const { tasks: all, source: src } = found.data
+      const pal = tinted(found.data.palette, e.surface)
       const ranks = axisPalette(axisOrder(all.filter(x => !x.done), all.filter(x => x.done)), src.axes)
       // #480 : les passes de ses livraisons, les PR de la lecture déjà gardée (60 s) , une ligne de la bande a sa session.
       const bandPrs = await prsOfDelivered($, src, all.filter(x => band.tasks.some(t => t.id === x.id)))
@@ -1841,7 +1844,7 @@ export const register: Register = (on, options) => {
           ...(task ? { square: { hex: axisColor(pal, ranks.get(task.axis) ?? 0), axis: task.axis, done: bandSquareDone(task.done === true, t) } } : {}),
         }
       })
-      return maestroBandTree($, e, band, found.data.palette, views, infos, {
+      return maestroBandTree($, e, band, tinted(found.data.palette, e.surface), views, infos, {
         // #583 : une ligne cloud ouvre sa conversation quand son lien est connu, sinon sa fiche.
         open: t => {
           const link = t.cloud ? cloudSessionLinkOf(t) : undefined
@@ -1934,7 +1937,7 @@ export const register: Register = (on, options) => {
   // #767 : le volet Réglages, redessiné à chaque cran, faisait remonter la fenêtre jusqu'à l'élément tenu (un On / Off
   // du haut) que l'app refocalise sans `preventScroll`. Les mêmes gardes que le panneau (#154, #228, #751), à part.
   on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) =>
-    retireFocusKeys(await drawSettings($, e, await paletteOf($), await settingsProject($)), settingsFocusHeld.epochs),
+    retireFocusKeys(await drawSettings($, e, tinted(await paletteOf($), e.surface), await settingsProject($)), settingsFocusHeld.epochs),
   )
   on('ui.scroll', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
@@ -1956,5 +1959,5 @@ export const register: Register = (on, options) => {
     if (e.surface === 'desktop') retireActedFocus(settingsFocusHeld, e.element)
     return result
   })
-  on('ui.render', { component: 'Pane', requestId: CONTROL_PANE }, async ($, e) => drawControl($, e, await paletteOf($), controlDeps($)))
+  on('ui.render', { component: 'Pane', requestId: CONTROL_PANE }, async ($, e) => drawControl($, e, tinted(await paletteOf($), e.surface), controlDeps($)))
 }

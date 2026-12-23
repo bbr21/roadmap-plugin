@@ -363,6 +363,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
       { field: 'axisPill', name: 'Axe en pastille', def: 'Off' },
       { field: 'priorities', name: 'Priorités', def: 'Off' },
       { field: 'theme', name: 'Thème', def: 'auto' },
+      { field: 'followColor', name: 'Gris qui suivent ta couleur', def: 'Off' },
       { field: 'dateFormat', name: 'Format des dates', def: 'us' },
     ],
   },

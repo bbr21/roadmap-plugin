@@ -92,7 +92,7 @@ import {
   textColumnPx,
 } from './icons'
 import type { PillMark } from './icons'
-import { MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { openControl } from './controle'
 import { openSettings } from './reglages'
 import {
@@ -425,6 +425,9 @@ import {
   openWritten,
   ownSession,
   paletteOf,
+  followsColor,
+  roundEdge,
+  tinted,
   paneBrand,
   paneCapView,
   paneData,
@@ -544,13 +547,19 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const SvgEl = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
   // Les coins arrondis d'une Box à fond : quatre masques de la couleur qui l'entoure, posés dans
   // ses coins (une Box n'a pas d'arrondi). Rien au terminal.
+  // Quand le panneau suit la couleur de l'app (RM-847, lot B), un filet rond invisible à la place (`roundEdge`).
+  const follows = followsColor(e.surface)
+  const rounded = roundEdge(follows)
   // Une cale : un Svg de 1 px de large et de la hauteur voulue, qui fixe la hauteur d'une ligne au
   // pixel près (une unité verticale vaut une ligne de texte, un pas d'espacement ne se règle pas).
   // Un Svg sans `alt` ne se dessine pas. Rien au terminal.
-  const strut = (height: number) =>
-    SvgEl ? <SvgEl source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${height}"/>`} alt="espace" width={1} height={height} /> : null
+  const strut = (tall: number, framed = false) => {
+    // Une Box arrondie par son filet a 1 px de plus en haut et en bas : sa cale les rend.
+    const height = framed && follows ? tall - 2 : tall
+    return SvgEl ? <SvgEl source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${height}"/>`} alt="espace" width={1} height={height} /> : null
+  }
   const corners = (radius: number, around: string) =>
-    SvgEl
+    SvgEl && !follows
       ? CORNERS.map(([corner, at]) => (
           <Box position="absolute" {...at}>
             <SvgEl source={cornerIcon(corner, radius, around)} alt="coin" width={radius} height={radius} />
@@ -558,7 +567,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ))
       : null
   const pathChip = (path: string, bg: string, around: string) => (
-    <Box alignSelf="flex-start" paddingX={SPACE.indent} backgroundColor={bg}>
+    <Box {...rounded} alignSelf="flex-start" paddingX={SPACE.indent} backgroundColor={bg}>
       {corners(RADIUS.chip, around)}
       <Text mono size="caption" wrap="wrap">{path}</Text>
     </Box>
@@ -574,7 +583,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const source = fromDisk && pendingAxes.length > 0 ? { ...fromDisk, axes: applyAxisMoves(fromDisk.axes, pendingAxes) } : fromDisk
   if (!source) {
     // Pas de roadmap pour le dossier de la session : ce qui en déclare une.
-    const p = await paletteOf($)
+    const p = tinted(await paletteOf($), e.surface)
     return (
       <Box flexDirection="column" gap={SPACE.block} paddingX={SPACE.screen} paddingTop="sm">
         {SvgEl && <SvgEl source={folderIcon(p.text2)} alt="dossier" width={24} height={24} />}
@@ -616,7 +625,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   let lineCap = paneLineCap
   setPaneStage('les fichiers de la roadmap')
   const data = await paneData($, source, [stamp, titlesVersion, themeStamp, retry].join('|'), liveVersion)
-  const { palette, bilan: bilanData, titles, live: liveEntries, ignored } = data
+  const { bilan: bilanData, titles, live: liveEntries, ignored } = data
+  const palette = tinted(data.palette, e.surface)
+  // La case choisie d'un sélecteur : creusée jusqu'au fond, ou relevée d'un voile quand le fond n'est pas connu.
+  const segmentOn = follows ? palette.sel : palette.bg
   const [versionKept, ownVersion] = await Promise.all([readVersionNoteAtom($), loadSessionVersion($)])
   // La note du dernier « Rafraîchir » vit dans l'état de la session, qui survit au rechargement du module :
   // seule celle que ce module a écrite se montre, sinon le pied dit la version du module chargé (#505).
@@ -644,7 +656,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {pathChip(paths.open, palette.btn, palette.bg)}
         <Text mono size="caption" color={palette.late}>{open}</Text>
         <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} marginTop="sm">
-          <Box key="retry-row" paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+          <Box key="retry-row" {...rounded} paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
             {corners(RADIUS.control, palette.bg)}
             <Button key="retry" plain label="Réessayer" onPress={() => void updateRetryAtom($, v => v + 1)} />
           </Box>
@@ -686,13 +698,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
         <Text color={palette.text2} wrap="wrap">{`Cette session travaille sur ${taskLabel(titleId, source.prefix)}, ${where}.`}</Text>
         <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} marginTop="sm">
-          <Box key="missing-retry-row" paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+          <Box key="missing-retry-row" {...rounded} paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
             {corners(RADIUS.control, palette.bg)}
             <Button key="missing-retry" plain label="Réessayer" onPress={retryMissing} />
           </Box>
           {/* Chez un enfant de Maestro, pas de chemin vers la liste : elle reste à Maestro (#233). */}
           {!child && (
-            <Box key="missing-whole-row" paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+            <Box key="missing-whole-row" {...rounded} paddingX={SPACE.indent} paddingY="xs" alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
               {corners(RADIUS.control, palette.bg)}
               <Button key="missing-whole" plain label="Toute la roadmap" onPress={() => void setView($, () => ({ whole: true }))} />
             </Box>
@@ -813,7 +825,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Une note d'attente (#169, maquette A) : une bande bleue aux coins arrondis, la roue, le titre en
   // gras et son explication dessous ; `after` à droite (« Relancer »). Au terminal, le texte seul.
   const waitBand = (key: string, note: WaitNote, after?: RenderElement) => (
-    <Box key={key} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={Svg ? palette.liveTint : undefined}>
+    <Box key={key} {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={Svg ? palette.liveTint : undefined}>
       {corners(RADIUS.control, palette.bg)}
       {Svg && <Svg source={spinnerIcon(palette.liveOn, 16, undefined)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />}
       <Box flexDirection="column" flexGrow={1} flexShrink={1}>
@@ -862,7 +874,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const countPillWidth = (n: number | string) => pillIcon({ text: String(n), bg: '', fg: '', weight: TEXT.weight.soft, size: TEXT.count, height: SIZE.pill.count }).width
   const countPill = (n: number | string, dim: boolean, ink: string) => {
     if (!Svg) return <Text tabular color={ink}>{String(n)}</Text>
-    const pill = pillIcon({ text: String(n), bg: mixOver(palette.sel, palette.bg, MIX.countBg), fg: palette.text2, weight: TEXT.weight.soft, size: TEXT.count, height: SIZE.pill.count })
+    const pill = pillIcon({ text: String(n), bg: mixOver(palette.sel, palette.clear, MIX.countBg), fg: palette.text2, weight: TEXT.weight.soft, size: TEXT.count, height: SIZE.pill.count })
     return <Svg source={fade(pill.source, dim)} alt={String(n)} width={pill.width} height={pill.height} />
   }
   // Le numéro d'une tâche devant son titre : petit, discret, suivi d'un point de séparation. Hors du
@@ -940,7 +952,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     Svg ? <Svg source={rowMark(source, size, 24)} alt={alt} width={size} height={24} /> : <Text color={color}>{glyph}</Text>
   // Sélection sans fond : sous un filtre, les autres lignes du groupe passent à l'opacité 0,4. Une
   // Box n'a pas d'opacité : le texte prend la couleur mélangée au fond, le dessin une opacité.
-  const faded = (hex: string, dim: boolean) => (dim ? mixOver(hex, palette.bg, MIX.faded) : hex)
+  const faded = (hex: string, dim: boolean) => (dim ? mixOver(hex, palette.clear, MIX.faded) : hex)
   const fade = (source: string, dim: boolean) => (dim ? faint(source) : source)
 
   // Couleur d'axe : les axes les plus chargés d'abord, comme les captures du design.
@@ -1178,7 +1190,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {hit(id, onPress, 1)}
         </Box>
       )
-    const fadeClip = (id: string, body: RenderElement, bg: string, onPress: () => void, arrow = true) => (
+    // Sur un fond qu'on ne connaît pas (RM-847), pas de fondu à sa couleur : quatre lignes nettes, la flèche dessous.
+    const fadeClip = (id: string, body: RenderElement, bg: string, onPress: () => void, arrow = true) => follows ? (
+      <Box key={`clip:${id}`} flexDirection="column">
+        <Box flexDirection="column" height={4} overflow="hidden" flexShrink={0}>{body}</Box>
+        {arrow && foldedRow(id, false, bg, onPress)}
+      </Box>
+    ) : (
       <Box key={`clip:${id}`} flexDirection="column" height={4} overflow="hidden" flexShrink={0}>
         {body}
         {Svg && (
@@ -1426,7 +1444,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const lastCut = fades && !opened && shown.length > 0 && shown[shown.length - 1]!.fold.cut
       const tone =
         fin.ressenti === 'fluide'
-          ? { bg: mixOver(palette.ok, palette.bg, MIX.smooth), fg: palette.ok }
+          ? { bg: mixOver(palette.ok, palette.clear, MIX.smooth), fg: palette.ok }
           : fin.ressenti === 'bloqué'
             ? { bg: palette.lateTint, fg: palette.lateOn }
             : { bg: palette.sel, fg: palette.text }
@@ -1463,14 +1481,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 )}
                 <Box flexShrink={1} minWidth={0} flexGrow={1} paddingLeft={SPACE.row}>
                   {fades && r.fold.cut
-                    ? fadeClip(`fin:${r.name}`, finValue(r, r.md), palette.bg, toggleFin, lastCut && r === shown[shown.length - 1])
+                    ? fadeClip(`fin:${r.name}`, finValue(r, r.md), palette.clear, toggleFin, lastCut && r === shown[shown.length - 1])
                     : finValue(r, r.fold.md)}
                 </Box>
               </Box>
             </Box>
           ))}
           {canOpen && !fades && moreLink('fin', opened ? 'Replier' : 'Tout voir', toggleFin)}
-          {canOpen && fades && !lastCut && foldedRow('fin', opened, palette.bg, toggleFin)}
+          {canOpen && fades && !lastCut && foldedRow('fin', opened, palette.clear, toggleFin)}
         </Box>,
         {
           before: fin.emoji && <Text>{fin.emoji}</Text>,
@@ -1580,10 +1598,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const pending = launchNote === LAUNCHING
       const label = pending ? 'Lancement…' : 'Lancement demandé'
       return Svg ? (
-        <Box key="launch-requested" flexDirection="row" justifyContent="center" alignItems="center" gap={SPACE.row} flexGrow={1} backgroundColor={palette.btn}>
+        <Box key="launch-requested" {...rounded} flexDirection="row" justifyContent="center" alignItems="center" gap={SPACE.row} flexGrow={1} backgroundColor={palette.btn}>
           {corners(RADIUS.control, palette.bg)}
           <Box flexDirection="row" alignItems="center">
-            {strut(SIZE.strut.control)}
+            {strut(SIZE.strut.control, true)}
             {pending ? (
               <Svg source={spinnerIcon(palette.text2, 14, undefined)} alt="lancement" width={SIZE.icon.sm} height={SIZE.icon.sm} isInteractive />
             ) : (
@@ -1604,7 +1622,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       mark: string,
       label: string,
       onPress: () => void,
-      tone: { bg: string; fg: string; around: string } = { bg: palette.pri, fg: palette.priText, around: palette.bg },
+      tone: { bg: string; fg: string; around: string } = { bg: palette.pri, fg: palette.priText, around: palette.clear },
     ) =>
       asking && !current.done ? (
         <Button key={id} plain dimColor label={label} onPress={onPress} />
@@ -1612,6 +1630,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         id,
         onPress,
         <Box
+          {...rounded}
           flexDirection="row"
           justifyContent="center"
           alignItems="center"
@@ -1622,7 +1641,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         >
           {corners(RADIUS.control, tone.around)}
           <Box flexDirection="row" alignItems="center">
-            {strut(SIZE.strut.control)}
+            {strut(SIZE.strut.control, true)}
             {Svg && <Svg source={mark} alt="icône" width={SIZE.icon.sm} height={SIZE.icon.sm} />}
           </Box>
           <Text weight="semibold" color={tone.fg}>{label}</Text>
@@ -1641,6 +1660,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         key,
         onPress,
         <Box
+          {...rounded}
           flexDirection="row"
           justifyContent="center"
           alignItems="center"
@@ -1649,7 +1669,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           hover={{ backgroundColor: palette.btnHover, ...(scope ? { scope } : {}) }}
         >
           {corners(chip ? RADIUS.chip : RADIUS.control, palette.bg)}
-          {strut(chip ? SIZE.strut.chip : small ? SIZE.strut.row : SIZE.strut.control)}
+          {strut(chip ? SIZE.strut.chip : small ? SIZE.strut.row : SIZE.strut.control, true)}
           {Svg && <Svg source={mark} alt={label} width={iconSize} height={iconSize} />}
         </Box>,
         <Button key={key} plain label={label} onPress={onPress} />,
@@ -1687,9 +1707,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {pressable(
               'reopen-session',
               confirm,
-              <Box flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri}>
+              <Box {...rounded} flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri}>
                 {corners(RADIUS.control, palette.bg)}
-                {strut(SIZE.strut.row)}
+                {strut(SIZE.strut.row, true)}
                 <Text weight="semibold" color={palette.priText}>Désarchiver et ouvrir</Text>
               </Box>,
               <Button key="reopen-session" variant="primary" label="Désarchiver et ouvrir" onPress={confirm} />,
@@ -1742,7 +1762,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         pressable(
           `brouillon:pj:${i}`,
           () => void openWritten($, ficheSource, written, `brouillon:pj:${i}`),
-          <Box flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.tight} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }} minWidth={0}>
+          <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.tight} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }} minWidth={0}>
             {corners(RADIUS.chip, palette.bg)}
             {Svg && <Svg source={documentIcon(palette.text2, SIZE.icon.xs)} alt="pièce jointe" width={SIZE.icon.xs} height={SIZE.icon.xs} />}
             <Text size="caption" wrap="truncate-end">{written.split('/').pop() || written}</Text>
@@ -1751,7 +1771,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ),
       )
       const statusPill = p?.status && (
-        <Box key="draft-status" flexDirection="row" alignItems="center" paddingX={SPACE.tight} backgroundColor={sent ? palette.sel : palette.blockTint}>
+        <Box key="draft-status" {...rounded} flexDirection="row" alignItems="center" paddingX={SPACE.tight} backgroundColor={sent ? palette.sel : palette.blockTint}>
           {corners(RADIUS.chip, palette.bg)}
           <Text size="caption" weight="semibold" color={sent ? palette.ok : palette.blockOn} wrap="truncate-end">
             {p.status.tone === 'todo' ? 'non envoyé' : sent ? 'envoyé' : p.status.text}
@@ -1762,9 +1782,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         pressable(
           id,
           onPress,
-          <Box flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={primary ? palette.pri : palette.btn} hover={{ backgroundColor: primary ? palette.pri : palette.btnHover }}>
+          <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={primary ? palette.pri : palette.btn} hover={{ backgroundColor: primary ? palette.pri : palette.btnHover }}>
             {corners(RADIUS.control, palette.bg)}
-            {strut(SIZE.strut.row)}
+            {strut(SIZE.strut.row, true)}
             {primary && Svg && <Svg source={externalIcon(palette.priText, SIZE.icon.sm)} alt={text} width={SIZE.icon.sm} height={SIZE.icon.sm} />}
             <Text weight="semibold" color={primary ? palette.priText : palette.text}>{text}</Text>
           </Box>,
@@ -1974,9 +1994,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   : undefined
       const row = (
         <Box key="state-band-row" paddingX={SPACE.indent}>
-          <Box key="state-band" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={bg}>
+          <Box key="state-band" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={bg}>
             {corners(RADIUS.control, palette.bg)}
-            {strut(SIZE.strut.field)}
+            {strut(SIZE.strut.field, true)}
             {Svg && mark && <Svg source={mark} alt={BAND_MARK_WORDS[band.mark!]} width={SIZE.icon.sm} height={SIZE.icon.sm} {...(band.mark === 'spinner' ? { isInteractive: true } : {})} />}
             {band.tone === 'cancel' && <Text color={fg}>⊘</Text>}
             <Text weight="semibold" color={fg}>{band.word}</Text>
@@ -2037,9 +2057,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 pressable(
                   key,
                   run,
-                  <Box flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri}>
+                  <Box {...rounded} flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri}>
                     {corners(RADIUS.control, palette.bg)}
-                    {strut(SIZE.strut.row)}
+                    {strut(SIZE.strut.row, true)}
                     <Text weight="semibold" color={palette.priText}>{label}</Text>
                   </Box>,
                   <Button key={key} variant="primary" label={label} onPress={run} />,
@@ -2069,6 +2089,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box key="mockup-row" paddingX={SPACE.indent}>
           <Box
             key="mockup-band"
+            {...rounded}
             flexDirection="row"
             alignItems="center"
             gap={SPACE.row}
@@ -2079,7 +2100,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             hover={{ backgroundColor: palette.btnHover }}
           >
             {corners(RADIUS.control, palette.bg)}
-            {strut(SIZE.strut.control)}
+            {strut(SIZE.strut.control, true)}
             <Svg source={browserIcon(fg, SIZE.icon.md)} alt="Navigateur" width={SIZE.icon.md} height={SIZE.icon.md} />
             <Text size="footnote" weight="semibold" color={palette.text}>{word}</Text>
             <Box flexGrow={1} flexShrink={1} minWidth={0} alignItems="flex-end">
@@ -2173,9 +2194,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         // inerte ; la ligne sous « Lancer » dit pourquoi.
         if (t === 'cloud' && !cloudReachable(source)) {
           return Svg ? (
-            <Box key="launch-target:cloud" flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={palette.btn}>
+            <Box key="launch-target:cloud" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={palette.btn}>
               {corners(RADIUS.chip, palette.btn)}
-              {strut(SIZE.strut.field)}
+              {strut(SIZE.strut.field, true)}
               <Svg source={cloudIcon(palette.text3, SIZE.icon.sm)} alt="Cloud indisponible : aucun dépôt joignable" width={SIZE.icon.sm} height={SIZE.icon.sm} />
               <Text size="footnote" color={palette.text3}>Cloud</Text>
             </Box>
@@ -2189,19 +2210,19 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         return pressable(
           `launch-target:${t}`,
           () => void setLaunchTarget($, current, t),
-          <Box flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={on ? palette.bg : palette.btn} hover={{ backgroundColor: on ? palette.bg : palette.btnHover }}>
+          <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={on ? segmentOn : palette.btn} hover={{ backgroundColor: on ? segmentOn : palette.btnHover }}>
             {corners(RADIUS.chip, palette.btn)}
-            {strut(SIZE.strut.field)}
+            {strut(SIZE.strut.field, true)}
             {Svg && <Svg source={t === 'cloud' ? cloudIcon(ink, SIZE.icon.sm) : playIcon(ink, SIZE.icon.sm)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} />}
             <Text size="footnote" weight={on ? 'semibold' : 'regular'} color={ink}>{word}</Text>
-            {t === reco.lieu && <Text size="caption" color={palette.text3}>conseillé</Text>}
+            {t === reco.lieu && <Text size="caption" color={on && follows ? palette.text2 : palette.text3}>conseillé</Text>}
           </Box>,
           <Button key={`launch-target:${t}`} plain dimColor={!on} label={`${on ? '● ' : ''}${word}${t === reco.lieu ? ' (conseillé)' : ''}`} onPress={() => void setLaunchTarget($, current, t)} />,
         )
       }
       return (
         <Box key="launch-target" flexDirection="row">
-          <Box flexDirection="row" backgroundColor={palette.btn}>
+          <Box {...rounded} flexDirection="row" backgroundColor={palette.btn}>
             {corners(RADIUS.control, palette.bg)}
             {seg('cloud')}
             {seg('mac')}
@@ -2238,9 +2259,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {pressable(
             'archive-self',
             press,
-            <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} minWidth={0} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+            <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} minWidth={0} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
               {corners(RADIUS.control, palette.bg)}
-              {strut(SIZE.strut.control)}
+              {strut(SIZE.strut.control, true)}
               <Svg source={archiveIcon(palette.text, SIZE.icon.md)} alt="Archiver" width={SIZE.icon.md} height={SIZE.icon.md} />
               <Text size="footnote" weight="semibold" color={palette.text}>Archiver cette session</Text>
               <Box flexGrow={1} flexShrink={1} minWidth={0} alignItems="flex-end">
@@ -2275,7 +2296,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Text size="footnote" color={palette.text2} wrap="wrap">
               {stoppedLots.since !== undefined ? `Session arrêtée depuis ${durationLabel(now - stoppedLots.since)}, au lot ${stoppedLots.letter}.` : `Session arrêtée, au lot ${stoppedLots.letter}.`}
             </Text>
-            <Box flexDirection="row">{primary('resume-lots', playIcon(palette.bg, 14), `Reprendre au lot ${stoppedLots.letter}`, resume, { bg: palette.live, fg: palette.bg, around: palette.bg })}</Box>
+            <Box flexDirection="row">{primary('resume-lots', playIcon(palette.bg, 14), `Reprendre au lot ${stoppedLots.letter}`, resume, { bg: palette.live, fg: palette.bg, around: palette.clear })}</Box>
           </Box>
         )
       }
@@ -2289,9 +2310,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {pressable(
               'open-session',
               openIt,
-              <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={palette.live} hover={{ backgroundColor: mixOver(palette.live, palette.bg, MIX.primaryHover) }}>
+              <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={palette.live} hover={{ backgroundColor: mixOver(palette.live, palette.clear, MIX.primaryHover) }}>
                 {corners(RADIUS.control, palette.bg)}
-                {strut(SIZE.strut.control)}
+                {strut(SIZE.strut.control, true)}
                 {Svg && <Svg source={externalIcon(palette.bg, 14)} alt="Ouvrir" width={SIZE.icon.sm} height={SIZE.icon.sm} />}
                 <Text weight="semibold" color={palette.bg}>{openWord}</Text>
                 <Box flexGrow={1} />
@@ -2388,10 +2409,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     })
     const cartonLook = {
       plan: { bg: palette.planTint, edge: palette.planEdge, on: palette.pri },
-      live: { bg: palette.liveTint, edge: mixOver(palette.liveOn, palette.bg, MIX.sessionBorder), on: palette.liveOn },
-      wait: { bg: palette.blockTint, edge: mixOver(palette.blockOn, palette.bg, MIX.sessionBorder), on: palette.blockOn },
-      merge: { bg: palette.waitTint, edge: mixOver(palette.waitOn, palette.bg, MIX.sessionBorder), on: palette.waitOn },
-      done: { bg: palette.finishedTint, edge: mixOver(palette.finishedOn, palette.bg, MIX.sessionBorder), on: palette.finishedOn },
+      live: { bg: palette.liveTint, edge: mixOver(palette.liveOn, palette.clear, MIX.sessionBorder), on: palette.liveOn },
+      wait: { bg: palette.blockTint, edge: mixOver(palette.blockOn, palette.clear, MIX.sessionBorder), on: palette.blockOn },
+      merge: { bg: palette.waitTint, edge: mixOver(palette.waitOn, palette.clear, MIX.sessionBorder), on: palette.waitOn },
+      done: { bg: palette.finishedTint, edge: mixOver(palette.finishedOn, palette.clear, MIX.sessionBorder), on: palette.finishedOn },
       cancel: { bg: palette.sel, edge: palette.border, on: palette.text2 },
     }[carton.tone]
     // La mission telle que la fiche la montrait (#146, #205, #278), sur le fond du carton.
@@ -2484,9 +2505,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const label = `${missionShown ? '▾' : '▸'} Mission`
       return graphic && Client ? (
         <Box key="mission-tag-row" flexDirection="row">
-          <Box key="hit:mission-tag" flexDirection="row" alignItems="center" paddingX="xs" backgroundColor={mixOver(palette.bg, cartonLook.bg, MIX.tag)} hover={{ backgroundColor: mixOver(palette.bg, cartonLook.bg, MIX.tagHover) }}>
+          <Box key="hit:mission-tag" {...rounded} flexDirection="row" alignItems="center" paddingX="xs" backgroundColor={mixOver(palette.bg, follows ? palette.clear : cartonLook.bg, MIX.tag)} hover={{ backgroundColor: mixOver(palette.bg, follows ? palette.clear : cartonLook.bg, MIX.tagHover) }}>
             {corners(RADIUS.chip, cartonLook.bg)}
-            {strut(SIZE.strut.chip)}
+            {strut(SIZE.strut.chip, true)}
             <Text size="caption" weight="medium" color={palette.text2}>{label}</Text>
             {hit('mission-tag', toggleMission, 1)}
           </Box>
@@ -3002,7 +3023,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     look,
                     ask,
                     kind === 'done' ? (
-                      <Box key="close-look:done" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} borderStyle="round" borderColor={palette.btn} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover, borderColor: palette.btnHover }}>
+                      <Box key="close-look:done" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} borderStyle="round" borderColor={follows ? CLEAR : palette.btn} backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover, ...(follows ? {} : { borderColor: palette.btnHover }) }}>
                         {corners(RADIUS.control, palette.bg)}
                         {struck}
                         {Svg && <Svg source={checkIcon(palette.ok, SIZE.icon.sm)} alt="icône" width={SIZE.icon.sm} height={SIZE.icon.sm} />}
@@ -3127,9 +3148,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               <Box flexDirection="column" gap={SPACE.block}>
                 {/* Bloquée : l'avertissement au-dessus des actions ; « Lancer » reste possible. */}
                 {holder && (
-                  <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.blockTint}>
+                  <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.blockTint}>
                     {corners(RADIUS.control, palette.bg)}
-                    {strut(SIZE.strut.control)}
+                    {strut(SIZE.strut.control, true)}
                     {Svg ? (
                       <Svg source={lockIcon(palette.blockOn, 14, STROKE.small)} alt="bloquée" width={SIZE.icon.sm} height={SIZE.icon.sm} />
                     ) : (
@@ -3146,7 +3167,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 )}
                 {/* En session : une carte bleue, l'état et depuis quand, puis « Ouvrir la session ». */}
                 {live && (
-                  <Box key="live-card" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={mixOver(palette.liveOn, palette.bg, MIX.sessionBorder)} backgroundColor={palette.liveTint}>
+                  <Box key="live-card" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={mixOver(palette.liveOn, palette.clear, MIX.sessionBorder)} backgroundColor={palette.liveTint}>
                     <Box flexDirection="row" justifyContent="space-between" alignItems="center">
                       <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
                         {live.state === 'open' && Svg && (live.entry.sessionId && runningBySession.get(live.entry.sessionId) === false ? (
@@ -3661,16 +3682,17 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             'edit-done',
             stopEditing,
             <Box
+              {...rounded}
               flexDirection="row"
               justifyContent="center"
               alignItems="center"
               gap={SPACE.row}
               paddingX={SPACE.indent}
               backgroundColor={palette.pri}
-              hover={{ backgroundColor: mixOver(palette.pri, palette.bg, MIX.primaryHover) }}
+              hover={{ backgroundColor: mixOver(palette.pri, palette.clear, MIX.primaryHover) }}
             >
               {corners(RADIUS.control, palette.bg)}
-              {strut(SIZE.strut.row)}
+              {strut(SIZE.strut.row, true)}
               {Svg && <Svg source={checkIcon(palette.priText, SIZE.icon.sm)} alt="coche" width={SIZE.icon.sm} height={SIZE.icon.sm} />}
               <Text weight="semibold" color={palette.priText}>Terminé</Text>
             </Box>,
@@ -3686,9 +3708,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             return pressable(
               'edit-task',
               startEditing,
-              <Box flexDirection="row" justifyContent="center" alignItems="center" paddingX={SPACE.tight} hover={{ backgroundColor: palette.btnHover }}>
+              <Box {...rounded} flexDirection="row" justifyContent="center" alignItems="center" paddingX={SPACE.tight} hover={{ backgroundColor: palette.btnHover }}>
                 {corners(RADIUS.chip, palette.bg)}
-                {strut(SIZE.strut.row)}
+                {strut(SIZE.strut.row, true)}
                 {Svg && <Svg source={pencilIcon(palette.text2, SIZE.icon.xs)} alt="Modifier" width={SIZE.icon.xs} height={SIZE.icon.xs} />}
               </Box>,
               <Button key="edit-task" plain label="Modifier" onPress={startEditing} />,
@@ -4546,7 +4568,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Son survol tombe sur le carré (#282) : une Box en % de la marque, dont le centre est celui du carré
     // (après un trait de chaîne, après un coude), le centre ; un décalage en cellules glissait d'une app à
     // l'autre (une cellule de ~7,8 ou ~9 pt), et le bouton posé par la gauche débordait à droite.
-    const ghostRing = squareGhostRingIcon(mixOver(palette.live, palette.bg, MIX.ring))
+    const ghostRing = squareGhostRingIcon(mixOver(palette.live, palette.clear, MIX.ring))
     const squareCenter = child ? MARK_SQUARE_CENTER.child : chain ? MARK_SQUARE_CENTER.chain : MARK_SQUARE_CENTER.mark
     if (checkable && Svg) ghostPressKeys.add(checkKey)
     if (Svg) ghostPressKeys.add(t.key)
@@ -5187,7 +5209,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {lead}
             {/* Le compte en petite pastille arrondie, d'un gris discret (choix de Bertrand, 2026-10-22). */}
             {Svg ? (
-              drawnPill({ text: String(tasks.length), bg: mixOver(palette.sel, palette.bg, MIX.countBg), fg: palette.text2, weight: TEXT.weight.soft, size: TEXT.count, height: SIZE.pill.count })
+              drawnPill({ text: String(tasks.length), bg: mixOver(palette.sel, palette.clear, MIX.countBg), fg: palette.text2, weight: TEXT.weight.soft, size: TEXT.count, height: SIZE.pill.count })
             ) : (
               <Text tabular color={palette.text2}>{String(tasks.length)}</Text>
             )}
@@ -5557,13 +5579,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const on = kind === 'verify' ? showVerify : kind === 'cancelled' ? showCancelled : !showCancelled && !showVerify
       const text = `${word} ${n}`
       return graphic && kind === 'verify' ? (
-        <Box key={`hit:done-kind:${kind}`} flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: palette.bg } : { hover: { backgroundColor: palette.hover } })}>
+        <Box key={`hit:done-kind:${kind}`} flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
           <Text size="caption" color={on ? palette.text : palette.text2} {...(on ? { weight: 'semibold' as const } : {})}>{word}</Text>
           <Text size="caption" tabular weight="semibold" color={palette.blockOn}>{String(n)}</Text>
           {hit(`done-kind:${kind}`, pickKind(kind))}
         </Box>
       ) : graphic ? (
-        <Box key={`hit:done-kind:${kind}`} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: palette.bg } : { hover: { backgroundColor: palette.hover } })}>
+        <Box key={`hit:done-kind:${kind}`} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
           <Text size="caption" tabular color={on ? palette.text : palette.text2} {...(on ? { weight: 'semibold' as const } : {})}>{text}</Text>
           {hit(`done-kind:${kind}`, pickKind(kind))}
         </Box>
@@ -5572,7 +5594,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )
     }
     return (
-      <Box key="done-kinds" flexDirection="row" gap={SPACE.row} paddingX={0} paddingY={0} {...(graphic ? { backgroundColor: palette.btn } : {})}>
+      <Box key="done-kinds" {...rounded} flexDirection="row" gap={SPACE.row} paddingX={0} paddingY={0} {...(graphic ? { backgroundColor: palette.btn } : {})}>
         {graphic && corners(RADIUS.control, palette.bg)}
         {seg('done', 'Faites', doneTasks.length)}
         {unverifiedTasks.length > 0 && seg('verify', 'À vérifier', unverifiedTasks.length)}
@@ -5682,7 +5704,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const moreRow = graphic && Svg ? (
     (() => {
       const label = moreOpen ? 'Moins ‹' : 'Plus ›'
-      const p = pillIcon({ text: label, bg: palette.bg, fg: palette.text2, height: SIZE.pill.axis, size: TEXT.axis, weight: TEXT.weight.soft })
+      const p = pillIcon({ text: label, bg: palette.clear, fg: palette.text2, height: SIZE.pill.axis, size: TEXT.axis, weight: TEXT.weight.soft })
       return (
         <Box key="hit:more-filters" flexDirection="row" flexShrink={0}>
           <Svg source={p.source} alt="Plus de filtres" width={p.width} height={p.height} />
@@ -6113,7 +6135,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
           <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.row} paddingX={SPACE.indent}>
             <Text color={palette.text2} wrap="wrap">{`Plus anciennes : ${doneWin.rest} ${showCancelled ? 'annulée' : 'faite'}${doneWin.rest > 1 ? 's' : ''} sur ${doneWin.restDays} jour${doneWin.restDays > 1 ? 's' : ''}`}</Text>
-            <Box key="done-older-row" flexShrink={0} paddingX={SPACE.indent} alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+            <Box key="done-older-row" {...rounded} flexShrink={0} paddingX={SPACE.indent} alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
               {corners(RADIUS.control, palette.bg)}
               <Button key="done-older" plain label={`Voir ${DONE_DAYS_STEP} jours de plus`} onPress={() => void setView($, () => ({ doneDays: doneDaysChosen + DONE_DAYS_STEP }))} />
             </Box>
@@ -6141,7 +6163,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               <Button key="version-update" variant="primary" label="Mettre à jour" onPress={() => void updateLocal($)} />
             </Box>
           ) : (
-            <Box key="version-refresh-row" flexShrink={0} marginLeft={1} paddingX={SPACE.indent} alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
+            <Box key="version-refresh-row" {...rounded} flexShrink={0} marginLeft={1} paddingX={SPACE.indent} alignItems="center" backgroundColor={palette.btn} hover={{ backgroundColor: palette.btnHover }}>
               {corners(RADIUS.control, palette.bg)}
               <Button key="version-refresh" plain label={versionCheck.state === 'checking' ? 'Rafraîchir…' : '↻ Rafraîchir'} onPress={() => void refreshAll($)} />
             </Box>
@@ -6150,7 +6172,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {/* L'encart (#162) : pourquoi, puis le geste ; quand l'app retarde, le lien vers la page Plugins de claude.ai. */}
         {versionCheck.state === 'late' && versionCheck.gesture && (
           <Box paddingX={SPACE.indent}>
-            <Box key="version-callout" paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.blockTint}>
+            <Box key="version-callout" {...rounded} paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.blockTint}>
               {corners(RADIUS.control, palette.bg)}
               <Text size="caption" color={palette.blockOn} wrap="wrap">
                 {`${versionCheck.text} `}
