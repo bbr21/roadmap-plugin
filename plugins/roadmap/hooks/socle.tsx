@@ -50,7 +50,7 @@ import {
   withFreshBackground,
 } from './depart'
 import type { Place } from './depart'
-import { isCodeTask, reservedFor, selfLaunchShort, selfLaunchText, selfLaunchable } from './depart-seul'
+import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchText, selfLaunchable } from './depart-seul'
 import type { SelfLaunch } from './depart-seul'
 import {
   CLOUD_WATCH_EVERY_MS,
@@ -276,6 +276,7 @@ import {
   launchable,
   isMother,
   onceBlocks,
+  type OnceBlock,
   archiveContext,
   archiveVerdicts,
   cloudArchiveSessions,
@@ -7447,41 +7448,81 @@ export async function selfLaunch($: EngineInterface, woken: boolean): Promise<st
       if (!cloud) mac++
     }
     if (picked.length === 0) return undefined
-    // Les briefs ne se refont que si la liste a changé depuis qu'ils ont été donnés dans cette conversation.
-    const key = `${woken ? 'mac' : 'tous'}|${picked.map(p => `${p.task.id}:${p.task.label}:${p.point ?? ''}`).join('|')}`
-    const names: SelfLaunch[] = picked.map(({ task: t }) => ({ id: t.id!, ...(t.prefix ? { prefix: t.prefix } : {}), title: '', prompt: '', background: '', fields: [] }))
-    const given = onceBlocks(await read($, blocksGivenAtom), [{ key: 'depart-seul', full: '', short: 'déjà', same: key }]).texts[0]
-    if (given !== '') {
-      selfLaunchIds = new Set(picked.map(p => p.task.id!))
-      return selfLaunchShort(names)
-    }
-    const launches: SelfLaunch[] = []
-    for (const { task: t, cloud, point } of picked) {
-      const brief = await releaseBrief($, { id: t.id!, title: taskTitle(t, titles), launch: { shortTitle: taskTitle(t, titles), ...(cloud ? { target: 'cloud' as const } : {}) }, at: now, maestro: own.id, project, match, after: [] }, source, open, point === undefined ? '' : `\n\n> Point ouvert de ses documents, à trancher avec ${person()} dans cette session : « ${point} »`)
-      if (!brief) continue
-      launches.push({
-        id: t.id!,
-        ...(t.prefix ? { prefix: t.prefix } : {}),
-        title: brief.title,
-        prompt: brief.prompt,
-        background: brief.background,
-        fields: [
+    // Une task se donne une fois par conversation, la règle aussi (`blocksGivenAtom`, vidé à la compaction) : ensuite, une ligne.
+    const bypass = wantsBypass(settings.launchBypass, await ownMode($))
+    const rule: OnceBlock = { key: 'depart-seul', full: 'à dire', short: '', same: 'règle' }
+    const blockOf = (p: (typeof picked)[number]): OnceBlock => ({ key: `depart-seul:${p.task.id}`, full: 'à dire', short: '', same: `${p.task.label}|${p.point ?? ''}|${p.cloud}|${bypass}` })
+    const [ruleSeen, ...seen] = onceBlocks(await read($, blocksGivenAtom), [rule, ...picked.map(blockOf)]).texts
+    const fresh: SelfLaunch[] = []
+    const told: typeof picked = []
+    const given: { id: string; prefix?: string }[] = []
+    for (const [i, p] of picked.entries()) {
+      const name = { id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) }
+      if (seen[i] === '') given.push(name)
+      else {
+        const brief = await selfBrief($, source, open, p.task, { shortTitle: taskTitle(p.task, titles), cloud: p.cloud, own: own.id, now, ...(p.point !== undefined ? { point: p.point } : {}) })
+        if (!brief) continue
+        const fields = [
           ...(brief.target === 'cloud' ? ['target cloud'] : []),
           ...(brief.effort ? [`effort ${brief.effort}`] : []),
           ...(brief.model ? [`model ${brief.model}`] : []),
           ...(brief.bypass ? ['permission_mode bypassPermissions'] : []),
-        ],
-      })
+        ]
+        fresh.push({ ...name, title: brief.title, fields })
+      }
+      told.push(p)
     }
-    if (launches.length === 0) return undefined
-    selfLaunchIds = new Set(launches.map(l => l.id))
-    const text = selfLaunchText(launches, { woken, waiting: woken ? 0 : free.length - launches.length })
-    return await onceGiven($, raw => {
-      const r = onceBlocks(raw, [{ key: 'depart-seul', full: text, short: selfLaunchShort(names), same: key }])
-      return { text: r.texts[0], next: r.next }
-    })
+    if (told.length === 0) return undefined
+    selfLaunchIds = new Set(told.map(p => p.task.id!))
+    const text = selfLaunchText(fresh, { woken, waiting: woken ? 0 : free.length - told.length, given, rules: ruleSeen !== '' })
+    return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
   } catch {
     return undefined
+  }
+}
+
+/** Le brief d'une task qui part seule, celui du ▶ : son point ouvert, puis ce que Maestro ajoute, le ferment. */
+async function selfBrief($: EngineInterface, source: Source, open: readonly Task[], task: Task, o: { shortTitle: string; cloud: boolean; point?: string; added?: string; own: string; now: number }): Promise<Parameters<typeof releasePrompt>[0] | undefined> {
+  const { project, match } = doseProject()
+  const point = o.point === undefined ? '' : `\n\n> Point ouvert de ses documents, à trancher avec ${person()} dans cette session : « ${o.point} »`
+  const added = o.added ? `\n\nAjouté par Maestro :\n${o.added}` : ''
+  return releaseBrief($, { id: task.id!, title: o.shortTitle, launch: { shortTitle: o.shortTitle, ...(o.cloud ? { target: 'cloud' as const } : {}) }, at: o.now, maestro: o.own, project, match, after: [] }, source, open, `${point}${added}`)
+}
+
+/**
+ * La carte dont le brief est la ligne « Brief du plugin roadmap : #N » (`selfBriefAsk`) : le brief entier et son contexte y
+ * prennent sa place, refaits à l'appel depuis la ligne et ses documents. Un numéro autre que celui du titre, ou un brief qui
+ * ne se fait pas, refuse la carte : une session ne part jamais sans son brief. Un départ sans clic repasse les gardes de la
+ * consigne sur ce qui part vraiment : task de la consigne de ce tour, documents relus. Toute autre carte : `undefined`.
+ */
+export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ card: Record<string, unknown> } | { deny: string } | undefined> {
+  const card = e as Record<string, unknown>
+  const ask = selfBriefAsk(card.prompt)
+  if (ask === undefined || card.proposal_id !== undefined) return undefined
+  const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
+  if (id !== ask.id) return { deny: `Rien n'est parti : le titre et le brief ne disent pas la même task (brief demandé : #${ask.id}). Reprends la carte avec le même numéro dans les deux.` }
+  const missing = { deny: `Rien n'est parti : le plugin n'a pas pu écrire le brief de #${id} (ligne introuvable, close ou illisible). Relis sa ligne dans la roadmap ; si elle est bien à lancer, écris son brief toi-même.` }
+  try {
+    const source = await sourceNow($)
+    const open = source ? await load($, files(source).open, 'ROADMAP.md') : undefined
+    if (!source || open === undefined || typeof open === 'string') return missing
+    const task = open.find(t => t.id === id && !t.done)
+    if (!task) return missing
+    const repo = await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot)
+    const { reco, docs, sure } = await cardReco($, source, task, repo)
+    if (card.initiation !== 'own_initiative') {
+      const click = `pose sa carte (initiation own_initiative, la même ligne de brief), que ${person()} lance d'un clic.`
+      if (!selfLaunchIds.has(id!)) return { deny: `Rien n'est parti : #${id} n'est pas dans la consigne « Départ seul » de ce tour. Si ${person()} vient de demander ce départ, écris son brief toi-même ; sinon ${click}` }
+      const held = reservedFor(task, reco.besoins, docs)
+      if (held !== undefined || !sure || task.attend !== undefined || task.branche !== undefined)
+        return { deny: `Rien n'est parti : la ligne ou les documents de #${id} ont changé depuis la consigne (${held ?? 'task prise, en attente, ou pas encore rejugée'}) : ${click}` }
+    }
+    const point = docs.map(openPointOf).find(p => p !== undefined)
+    const [own, titles, now] = await Promise.all([readOwnSession($), loadTitles($), $.clock.now()])
+    const brief = await selfBrief($, source, open, task, { shortTitle: taskTitle(task, titles), cloud: cardTargetOf(card) === 'cloud', added: ask.note, own: own.id ?? '', now, ...(point !== undefined ? { point } : {}) })
+    return brief ? { card: { ...card, prompt: brief.prompt, background: brief.background } } : missing
+  } catch {
+    return missing
   }
 }
 

@@ -77,34 +77,55 @@ export function selfLaunchable(ready: readonly Task[], o: { besoinsOf: (t: Task)
   return [...free.filter(isPriority), ...free.filter(t => !isPriority(t))]
 }
 
-/** Une task prête à partir : son titre, son brief, son contexte et les champs de `start_session` que veut sa charge. */
-export type SelfLaunch = { id: string; prefix?: string; title: string; prompt: string; background: string; fields: readonly string[] }
+/** Une task prête à partir : son titre et les champs de `start_session` que veut sa charge. Son brief n'y est pas (`selfBriefAsk`). */
+export type SelfLaunch = { id: string; prefix?: string; title: string; fields: readonly string[] }
+
+/**
+ * La ligne que Maestro écrit à la place du brief : le crochet de `start_session` met le brief entier au départ. Recopiés
+ * dans la consigne, les briefs pesaient 23 000 caractères par task, gardés dans la conversation (2026-12-23).
+ */
+const SELF_BRIEF = 'Brief du plugin roadmap'
+const SELF_BRIEF_ASK = /^\s*`?Brief du plugin roadmap ?: ?(?:#|[A-Z]{2,4}-)([1-9]\d*)\b`?[ .]*([\s\S]*)$/
+
+/** Le numéro dont une carte demande le brief, et ce que Maestro ajoute dessous ; `undefined` : la carte porte son propre brief. */
+export function selfBriefAsk(prompt: unknown): { id: string; note: string } | undefined {
+  const m = typeof prompt === 'string' ? SELF_BRIEF_ASK.exec(prompt) : null
+  return m ? { id: m[1]!, note: m[2]!.trim() } : undefined
+}
+
+type Named = Pick<SelfLaunch, 'id' | 'prefix'>
+const named = (tasks: readonly Named[]): string => tasks.map(t => taskLabel(t.id, t.prefix)).join(', ')
+
+/** La règle de la consigne, la même à chaque fois : donnée une fois par conversation. */
+function selfLaunchRules(): string {
+  return [
+    `- Le message de ${person()} l'emporte : s'il dit de ne rien lancer, d'attendre ou de faire autre chose d'abord, ne lance rien. Sinon, réponds-lui et lance chaque task nommée dans ce tour, sans menu ni question.`,
+    "- Outil start_session, initiation user_asked, contexte fresh, avec le titre et les champs donnés (chaque champ si l'outil l'accepte, sinon sans).",
+    `- Dans prompt et dans background, écris la seule ligne « ${SELF_BRIEF} : » suivie du numéro : le plugin y met le brief entier et le contexte au départ. Un mot à ajouter pour la session va dans prompt, sous cette ligne.`,
+    "- Un refus de l'app : ne réessaie pas en user_asked, pose sa carte (initiation own_initiative, la même ligne de brief) et dis en une ligne qu'un clic sur Start la lance. Sous Remote Control, ou un refus du plugin (place, file, lieu), suis ce que dit le refus.",
+    `- Un vrai choix structurel se pose dans la session de la task, où ${person()} répond : ne le tranche pas et ne le demande pas ici.`,
+    '- Puis une ligne qui dit les tasks parties.',
+  ].join('\n')
+}
 
 /**
  * La consigne jointe au contexte de Maestro. L'accord est la règle du plugin, pas un mot que la
  * personne viendrait d'écrire : la consigne le dit, laisse son message l'emporter, et rend toute task refusée à sa carte.
- * `woken` : le tour que l'app ouvre à la fin des sessions de Maestro, où elle n'accepte que le Mac.
+ * `woken` : le tour que l'app ouvre à la fin des sessions de Maestro, où elle n'accepte que le Mac. `given` : les tasks
+ * déjà données dans cette conversation, redites en une ligne ; `rules` faux : la règle l'est aussi.
  */
-export function selfLaunchText(tasks: readonly SelfLaunch[], o: { woken: boolean; waiting: number }): string {
-  const many = tasks.length > 1
-  const names = tasks.map(t => taskLabel(t.id, t.prefix)).join(', ')
+export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean; waiting: number; given?: readonly Named[]; rules?: boolean }): string {
+  const given = o.given ?? []
+  const all = [...fresh, ...given]
+  const many = all.length > 1
+  if (fresh.length === 0 && o.rules === false)
+    return `Départ seul (RM-857) : ${named(all)} ${many ? 'restent prêtes' : 'reste prête'} ; la consigne, ${many ? 'leurs titres et leurs champs' : 'son titre et ses champs'} donnés plus haut valent, inchangés, sauf si ${person()} a dit de ne pas lancer.`
   const rest = o.waiting > 0 ? ` ${o.waiting} ${o.waiting > 1 ? 'autres suivront' : 'autre suivra'} quand une place se libère.` : ''
-  const mac = o.woken ? ", au Mac seulement (ce tour vient de la fin d'une de tes sessions, l'app n'y accepte pas le cloud)" : ''
+  const mac = o.woken ? " Au Mac seulement : ce tour vient de la fin d'une de tes sessions, l'app n'y accepte pas le cloud." : ''
   return [
-    `Départ seul (RM-857), écrit par le plugin roadmap, dont c'est la règle dans un projet de code : ${many ? 'ces tasks sont prêtes et leurs places sont libres' : 'cette task est prête et sa place est libre'} : ${names}.`,
-    `- Le message de ${person()} l'emporte : s'il dit de ne rien lancer, d'attendre ou de faire autre chose d'abord, ne lance rien. Sinon, réponds-lui et lance ${many ? 'chacune' : 'la'} dans ce tour, sans menu ni question.`,
-    `- Outil start_session, initiation user_asked, contexte fresh${mac}, avec le titre, les champs, le brief et le contexte ci-dessous.`,
-    "- Un refus de l'app : ne réessaie pas en user_asked, pose sa carte (initiation own_initiative) et dis en une ligne qu'un clic sur Start la lance. Sous Remote Control, ou un refus du plugin (place, file, lieu), suis ce que dit le refus.",
-    `- Un vrai choix structurel se pose dans la session de la task, où ${person()} répond : ne le tranche pas et ne le demande pas ici.`,
-    `- Puis une ligne : « ${names} : ${many ? 'parties' : 'partie'} ».${rest}`,
-    ...tasks.map(t =>
-      ['', `### ${t.title}`, ...(t.fields.length > 0 ? [`Champs : ${t.fields.join(', ')} (chaque champ si l'outil l'accepte, sinon sans)`] : []), 'Brief :', t.prompt, `Contexte : ${t.background}`].join('\n'),
-    ),
+    `Départ seul (RM-857), écrit par le plugin roadmap, dont c'est la règle dans un projet de code : ${many ? 'ces tasks sont prêtes et leurs places sont libres' : 'cette task est prête et sa place est libre'} : ${named(all)}.${mac}${rest}`,
+    o.rules === false ? `La consigne donnée plus haut vaut, inchangée, sauf si ${person()} a dit de ne pas lancer.` : selfLaunchRules(),
+    ...(given.length > 0 ? [`Déjà données, inchangées : ${named(given)}.`] : []),
+    ...fresh.map(t => ['', `### ${t.title}`, ...(t.fields.length > 0 ? [`Champs : ${t.fields.join(', ')}`] : []), `${SELF_BRIEF} : ${taskLabel(t.id, t.prefix)}`].join('\n')),
   ].join('\n')
-}
-
-/** La ligne courte quand la même consigne a déjà été donnée dans cette conversation. */
-export function selfLaunchShort(tasks: readonly SelfLaunch[]): string {
-  const many = tasks.length > 1
-  return `Départ seul (RM-857) : ${tasks.map(t => taskLabel(t.id, t.prefix)).join(', ')} ${many ? 'restent prêtes' : 'reste prête'} ; la consigne et ${many ? 'les briefs donnés' : 'le brief donné'} plus haut valent, inchangés, sauf si ${person()} a dit de ne pas lancer.`
 }

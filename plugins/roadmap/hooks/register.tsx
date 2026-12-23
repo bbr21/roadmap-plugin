@@ -462,6 +462,7 @@ import {
   turnText,
   typedFields,
   typedRelease,
+  selfBriefCard,
   selfLaunch,
   selfLaunchModel,
   closeSelfLaunch,
@@ -996,9 +997,13 @@ export const register: Register = (on, options) => {
   })
   // La carte New task d'une sous-session remonte à son Maestro (#67).
   // Option « Lancer en bypass » : la carte qui reste ici demande le bypass (#87).
-  on('tool.call', { tool: START_SESSION_TOOL }, async ($, raw, next) => {
-    if (await inCloud($)) return next(raw)
-    const byModel = next.origin.plugin === 'engine' && !fromAgent(raw)
+  on('tool.call', { tool: START_SESSION_TOOL }, async ($, sent, next) => {
+    if (await inCloud($)) return next(sent)
+    const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
+    // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.
+    const briefed = byModel ? await selfBriefCard($, sent) : undefined
+    if (briefed !== undefined && 'deny' in briefed) return { deny: briefed.deny }
+    const raw = briefed === undefined ? sent : (briefed.card as typeof sent)
     // #512 : la carte de mission part avec sa consigne seule : ni arbre, ni dossier, ni bypass, ni file du Mac.
     const mission = byModel ? await missionCardOf($, raw) : undefined
     // #515 : la carte d'un ▶ Cloud refusé au panneau part avec le brief que le panneau a écrit.

@@ -251,8 +251,12 @@ to it.
 - **On its own** (RM-857, the person, 2026-12-23: « si les tests sont good, ça enchaîne tout seul »): in
   a code project, on a message the person typed, or on the turn the app opens when your sessions end (Mac tasks only), the
   panel adds a « Départ seul » block: the ready tasks, as many as there are free
-  places, with their briefs. Launch each one in that turn, `user_asked`, without menu or question, unless the person's
-  message says to wait or to do something else first. A task stays out, and keeps its click, when it sits in « Plus tard »
+  places, each with its title and fields. Launch each one in that turn, `user_asked`, without menu or question, unless the
+  person's message says to wait or to do something else first. Write no brief: `prompt` and `background` hold the one line
+  « Brief du plugin roadmap : #N », which the plugin replaces with the whole brief when the card is posted; a word of yours
+  for the session goes in `prompt`, under that line. The line starts a session without a click only for a task of this
+  turn's block, its documents read again; anywhere else it is refused, or serves an `own_initiative` card. A task already
+  given comes back by its number only. A task stays out, and keeps its click, when it sits in « Plus tard »
   or « Attend BBR », waits for someone or for a prerequisite, is held, or when its line, its spec folder or its summary
   names a gesture that costs too much when wrong (a spend or a campaign, a message in their name, a secret, a deletion with no way back,
   Claude's permissions), or when the model has not judged its current text. When the roadmap lives outside the code
