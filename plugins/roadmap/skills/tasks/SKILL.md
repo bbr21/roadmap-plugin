@@ -38,9 +38,25 @@ A theme's date is the date of its next open task: the panel computes it, never w
 `due:` set on a theme stays the subject's final deadline). Priority is yes or no, on any task,
 a task under a theme included (#300): `prio:oui`, or no `prio:` at all; the old scale `prio:1`, `2`, `3` is no
 longer written (see « Migrating the old priorities »). Marking the last open task done closes its theme too, except
-a recurring theme (`tous:`), which stays open for the next period's steps. A task has no axis
-of its own (#190): it takes its theme's, and the roadmap check refuses a task whose axis differs
-from its theme's; a theme whose axis changes in the panel takes its open tasks with it.
+a recurring theme (`tous:`), which stays open for the next period's steps. With code
+(nature `code` or `hybride`), a task has no axis of its own (#190): it takes its theme's, and the roadmap
+check refuses a task whose axis differs from its theme's; a theme whose axis changes in the panel takes its
+open tasks with it. **In a project without code** (`mode` « projet » in the context, RM-833), a theme is a
+subject that may span several axes: each task keeps its own.
+
+**A subject and its state sentence** (RM-833, project without code only). Each open theme says in one
+sentence where its subject stands, on its own line: `état:AAAA-MM-JJ HH:MM <sentence>`.
+- **File a new task in its subject yourself**: give the `add` its `parent` when an open theme covers its
+  subject, whatever its axis, without asking, and say it in the reply (« Rangée dans « Devis du client » »).
+  Ask only when two themes fit; no theme fits: leave it on its own. This holds once the person has
+  accepted the first arrangement (`audit` skill, « Arranging the subjects »); before it, offer that one.
+- **Rewrite the sentence in the same `write`** that touches one of the theme's tasks (added, updated,
+  rescheduled, done, dropped, paused, moved): op `state`. One plain French sentence, 140 characters at most,
+  what is done and what comes next, understood without opening the tasks, and no task number:
+  « Deux scénarios sont prêts, il faut en choisir un. » Only what the tasks or a source say, never a guess.
+- **Never a false sentence**: without a `state`, `write` removes the old one and prints « Phrase d'état à
+  écrire (op state) : … » for each theme concerned. It never refuses for that; write them in a second `write`
+  before you report. Meanwhile the panel computes a sentence from the theme's tasks.
 Announcing a task's result (the email that passes it on) is the last step of that task, never a
 task of its own (#330, AAFES #598 split into #599 for the work and #600 for the email to the
 client, both carried by one session): split into tasks only when different sessions carry the
@@ -116,7 +132,7 @@ setting, value off the list) is skipped, not fatal: `grain.erreurs` names it, th
   jour #N », « Tâche à part », « Ne rien ajouter ». An action already covered is still not a new task.
 - **`regroupement`**: what makes two tasks one theme, so one theme. Two tasks that can be grouped always
   get a theme (the trunk rule, not a setting). `strict`: § 2's rule, a rare place plus a second sign;
-  it suits code. `large`: same axis and one sign is enough, a rare place, a rare mark of the project (same
+  it suits code. `large`: same axis (any, without code) and one sign is enough, a rare place, a rare mark of the project (same
   client, same awaited person, #538) or the words; it suits a project without files, where `strict` almost
   never groups. A pair (one `add`, one open task) then gets the `group` question too. The theme is always
   proposed, never written alone: « Tâche à part » stays.
@@ -229,7 +245,7 @@ The groupings of #438 and #552 already put the distinct `nom` on each task they 
 **One theme per subject (#438).** `write` first looks for a **theme**: the open tasks and the other
 `add`s of the batch that share a rare place (a file, function, command or area carried by `filles_max` open
 tasks at most, 8 unless the grain says otherwise) plus a second sign (another place, a chain link, a `#N` or a `src:` they both cite,
-such as the same study, or a quarter of the shorter label's weighted words), same axis. When the
+such as the same study, or a quarter of the shorter label's weighted words), same axis (any axis in a project without code, RM-833). When the
 theme has several sibling tasks (two `add`s, two open tasks, or a task already under its theme), its
 `add`s are not written as lines of their own: they become one `group` question: « Regrouper sous un
 nouveau thème « … » (recommandé) » (an `add` of the theme, key `mere-<key>`, with the latest `due:`
@@ -351,6 +367,7 @@ Write `<scratchpad>/operations.json`:
     {"op": "drop", "id": "7", "reason": "remplacée par le vendor agreement"},
     {"op": "pause", "id": "22", "until": "2026-11-30", "reason": "budget gelé jusqu'à la clôture"},
     {"op": "handoff", "id": "529", "date": "2026-11-02", "proof": "récap envoyé à DaVinci le 02/11 (40-deliverables/emails/…)", "delivered": "preview contrôlée, récap envoyé à DaVinci", "key": "s1", "label": "Recevoir de DaVinci l'activation du qualifier et la correction du 300x250", "waiting": "Navneet", "src": "40-deliverables/emails/2026-11-02-…-navneet.md", "fields": {"due": "2026-11-06"}},
+    {"op": "state", "id": "20", "text": "Le devis est parti : on attend le client."},
     {"op": "handoff", "id": "684", "date": "2026-11-11", "proof": "plan envoyé, interface TTD non ouverte", "delivered": "plan envoyé", "key": "r1", "missing": "ouvrir l'interface TTD (connexion)"}
   ],
   "questions": [
@@ -386,8 +403,8 @@ Write `<scratchpad>/operations.json`:
   ready for the next `write`; ask them in the same form as yours.
 
 - **add**: `key` (unique, not a number), `label` (in French: an infinitive verb and its object; a
-  theme carries a subject name), `axis` (a task's is its theme's: leave it out, another one is
-  refused), `parent` (an `id`
+  theme carries a subject name), `axis` (under a theme, left out: the theme's; another one is refused with code, kept without
+  code, RM-833), `parent` (an `id`
   or a `key`), `section` (default « Prochain », else the first open section), `distinct` (#288: why this action
   is a task of its own though an open task looks like the same subject, naming that task (`#N`,
   #538: without its number the subject question is still asked); never written in the
@@ -403,7 +420,7 @@ Write `<scratchpad>/operations.json`:
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
   update, unless its take is dead, below); `parent` and `après` are
-  allowed, and checked; a task given a `parent` takes that theme's axis. `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
+  allowed, and checked; a task given a `parent` takes that theme's axis (it keeps its own without code, RM-833). `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
   is never removed.
   `pj` (attachments, #204) is a field like the others: project file paths (screenshots, PDFs,
   photos), comma-separated, relative to the project root; copy the file into the project first.
@@ -418,6 +435,10 @@ Write `<scratchpad>/operations.json`:
   words that say what the task is about (« DCO Veterans Prospects »); `null` removes it and the
   panel draws its own again. It is written right after `id:` and stays when the label changes.
 - **reschedule**: `due`.
+- **state** (RM-833, project without code): `id` (an open theme, or the `key` of one added in this batch), `text`
+  (the sentence alone: `write` dates it). Played after every other operation. Refused, with the whole batch: an
+  empty sentence, over 140 characters, or naming a task number; a line without an open task under it, so none for a
+  theme this batch closes.
 - **done**: `date` (the date of the proof, `AAAA-MM-JJ` or `AAAA-MM-JJ HH:MM`), `proof` (what
   proves it, and where), `bilan` (#262). The line moves to the top of `ROADMAP-fait.md` with
   `fait:AAAA-MM-JJ HH:MM` (the time of the write when the date is today; a past date gets no

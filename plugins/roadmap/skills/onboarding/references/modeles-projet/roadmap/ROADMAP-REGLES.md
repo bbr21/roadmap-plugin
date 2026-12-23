@@ -13,7 +13,8 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 - Deux niveaux au plus : une task rangée sous un thème n'a pas de tasks à elle.
 - Le grain est celui du projet : sa section « Grain », plus bas, dit si une étape nouvelle d'un sujet suivi s'ajoute à sa tâche ou devient une task rangée sous un thème, ce qui rapproche deux tâches, et ce qui part dans sa propre session. Sans cette section, le niveau `équilibré` s'applique.
 - Découper est une lecture, jamais un compte : un « ; » dans un libellé ne décide rien. Avant de découper une tâche, on lit sa mission, sa fiche, ses fichiers et ses pièces jointes, puis on applique le critère du niveau du projet.
-- Une task prend l'axe de son thème ; la priorité (`prio:oui`) se pose sur n'importe quelle tâche, thème, task rangée ou seule ; la date d'un thème est celle de sa prochaine task ouverte.
+- Un thème réunit les tasks d'un même sujet, même d'axes différents : chaque task garde son axe. Il dit en une phrase où en est le sujet (`état:`), sans numéro ; qui change une de ses tasks récrit la phrase ou la retire.
+- La priorité (`prio:oui`) se pose sur n'importe quelle tâche, thème, task rangée ou seule ; la date d'un thème est celle de sa prochaine task ouverte.
 - `après:` relie deux tasks d'un même thème, ou deux tâches hors thème, jamais en boucle.
 
 ### Numéros et champs

@@ -197,7 +197,8 @@ CLES_GRAMMAIRE = {"id", "nom", "qui", "attend", "resp", "branche", "verrou", "ou
                   "feedback", "pj", "livrable", "livré", "fait", "annulée", "spec", "fiche", "src",
                   "optim",  # #744 : la tâche d'optimisation (#739), comme check.mjs
                   "lots",  # #774 : les lots d'une task
-                  "tous", "relance", "lieu", "skill", "vérifié", "essai"}  # #748 : comme le panneau (GRAMMAR_KEYS)
+                  "tous", "relance", "lieu", "skill", "vérifié", "essai",  # #748 : comme le panneau (GRAMMAR_KEYS)
+                  "état"}  # RM-833 : la phrase d'état d'un thème
 AXE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DATE_FAIT = re.compile(r"^\d{4}-\d{2}-\d{2}( ([01]\d|2[0-3]):[0-5]\d)?$")

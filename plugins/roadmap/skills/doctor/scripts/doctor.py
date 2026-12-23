@@ -783,7 +783,7 @@ const e = JSON.parse(readFileSync(0, 'utf8'))
 const m = await import(e.lecture)
 const axes = m.declaredAxes(e.ouvertes)
 const closed = new Set(m.parseRoadmap(e.faites, 'ROADMAP-fait.md').map(t => t.id).filter(Boolean))
-const base = { axes, requis: e.regles.requis, requiredOn: e.regles.requiredOn, cles: e.regles.cles, today: e.regles.today }
+const base = { axes, requis: e.regles.requis, requiredOn: e.regles.requiredOn, cles: e.regles.cles, today: e.regles.today, freeAxes: e.regles.freeAxes }
 const sortie = { ouvertes: m.lintRoadmap(e.ouvertes, false, { ...base, closed }), faites: [] }
 if (e.faites !== '') sortie.faites = m.lintRoadmap(e.faites, true, base)
 process.stdout.write(JSON.stringify(sortie))
@@ -828,7 +828,8 @@ def grammaire_des_lignes(main, node="auto", lecture=LECTURE, aujourdhui=None):
             if isinstance(v, list) and all(isinstance(x, str) for x in v)}
     donnees = {"lecture": pathlib.Path(os.path.abspath(lecture)).as_uri(), "ouvertes": ouvertes, "faites": faites or "",
                "regles": {"requis": requis, "requiredOn": "launched" if sur == "lancees" else "open", "cles": cles,
-                          "today": aujourdhui or time.strftime("%Y-%m-%d")}}
+                          "today": aujourdhui or time.strftime("%Y-%m-%d"),
+                          "freeAxes": ob.nature_du_projet(main)[0] == "projet"}}
     try:
         r = subprocess.run(["node", "--no-warnings", "--input-type=module", "-e", _PROGRAMME_GRAMMAIRE],
                            input=json.dumps(donnees), capture_output=True, text=True, timeout=60)

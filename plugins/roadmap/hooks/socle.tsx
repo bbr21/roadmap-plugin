@@ -2749,7 +2749,7 @@ async function bilanNote($: EngineInterface, source: Source, before: string | un
 }
 
 /**
- * La source avec `cles`, `requis` et `requisSur` relus dans `<racine>/.claude/roadmap.json` (#591) ;
+ * La source avec `cles`, `requis`, `requisSur` et la nature (RM-833) relus dans `<racine>/.claude/roadmap.json` (#591) ;
  * la source captée au début du tour sinon (pas de racine, fichier absent ou illisible).
  */
 async function liveSource($: EngineInterface, source: Source): Promise<Source> {
@@ -2758,7 +2758,7 @@ async function liveSource($: EngineInterface, source: Source): Promise<Source> {
     const config = `${source.root}/.claude/roadmap.json`
     if (!(await $.fs.exists(config))) return source
     const fresh = parseProjectConfigSafe(await readOr($, config), source.root, { name: source.name, me: source.me })
-    return fresh ? { ...source, cles: fresh.cles, requis: fresh.requis, requisSur: fresh.requisSur, ...(fresh.prefix ? { prefix: fresh.prefix } : {}) } : source
+    return fresh ? { ...source, cles: fresh.cles, requis: fresh.requis, requisSur: fresh.requisSur, nature: fresh.nature, mode: fresh.mode, cloud: fresh.cloud, ...(fresh.prefix ? { prefix: fresh.prefix } : {}) } : source
   } catch {
     return source
   }
@@ -2783,8 +2783,8 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
     const after = now[key]
     if (after === undefined || after === c.seen[key]) continue
     const old = new Set((c.seen[key] ?? '').split('\n').map(l => l.replace(/\r$/, '')))
-    const { requis, requiredOn, cles, prefix } = projectSettings(live)
-    const problems = [...newProblems(c.seen[key], after, done, { requis, requiredOn, cles, ...(prefix ? { prefix } : {}), today: todayOf(Date.now()), closed: doneIds(now.done) }), ...ids[key].filter(p => !old.has(p.text))]
+    const { requis, requiredOn, cles, prefix, freeAxes } = projectSettings(live)
+    const problems = [...newProblems(c.seen[key], after, done, { requis, requiredOn, cles, freeAxes, ...(prefix ? { prefix } : {}), today: todayOf(Date.now()), closed: doneIds(now.done) }), ...ids[key].filter(p => !old.has(p.text))]
     if (problems.length > 0) notes.push(problemsText(file, problems))
     if (!done) {
       const added = addedOpenTasks((before ?? c.seen).open, after)
@@ -11852,7 +11852,7 @@ export function clearDrafts(key: string): void {
 /** Les règles du projet qui contrôlent la ligne éditée (#155), les parents clos compris : refusés à la fiche comme à l'écriture (#289). */
 async function editRules($: EngineInterface, source: Source): Promise<Partial<LintRules>> {
   const settings = projectSettings(source)
-  return { requis: settings.requis, requiredOn: settings.requiredOn, cles: settings.cles, closed: doneIds(await readOr($, files(source).done)) }
+  return { requis: settings.requis, requiredOn: settings.requiredOn, cles: settings.cles, freeAxes: settings.freeAxes, closed: doneIds(await readOr($, files(source).done)) }
 }
 
 /**
@@ -11891,10 +11891,10 @@ async function saveEdit(
       runPython($, [`${source.dir}/_cowork/cowork.py`, 'roadmap', 'update', source.dir, '--match-b64', utf8Base64(label), '--line-b64', utf8Base64(line)], source.dir)
     const run = await writeLine(task.label, out.line)
     if (run.exitCode !== 0) return { error: `cowork.py a refusé, rien n'a été écrit : ${lastLine(run.stderr || run.stdout)}` }
-    // Les sous-tâches emmenées par le nouvel axe de leur mère (#190), une ligne à la fois.
+    // Les autres lignes changées (axe emmené, #190 ; phrase d'état retirée, RM-833), une à la fois.
     for (const child of out.cascade ?? []) {
       const sub = await writeLine(child.label, child.line)
-      if (sub.exitCode !== 0) return { error: `Axe changé, mais cowork.py a refusé la sous-task « ${clip(child.label, 60)} » : ${lastLine(sub.stderr || sub.stdout)}` }
+      if (sub.exitCode !== 0) return { error: `Task écrite, mais cowork.py a refusé la ligne « ${clip(child.label, 60)} » qui suivait : ${lastLine(sub.stderr || sub.stdout)}` }
     }
     return { ...(task.id ? { id: task.id } : {}), warnings: out.warnings }
   }

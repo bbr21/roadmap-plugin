@@ -71,6 +71,7 @@ OPS = {
     "pause": {"op", "id", "until", "reason"},
     "handoff": {"op", "id", "date", "proof", "delivered", "key", "label", "waiting", "src", "fields", "bilan",
                 "missing", "version", "holds"},
+    "state": {"op", "id", "text"},
 }
 # Le bilan d'une clôture (#262), au contrat de `cowork.py roadmap close --bilan-b64` : ses colonnes, les
 # valeurs admises du journal par défaut, la borne d'une ligne de conclusion.
@@ -1017,9 +1018,10 @@ def _sans_ref(v):
 
 
 def _refs_op(op):
-    """Les numéros et clés qu'une opération vise : son parent et ses `après:`."""
+    """Les numéros et clés qu'une opération vise : son parent, ses `après:`, le thème d'une phrase d'état."""
     champs = op.get("fields") or {}
-    refs = {_ref(x) for x in (op.get("parent"), champs.get("parent")) if not _sans_ref(x)}
+    theme = op.get("id") if op.get("op") == "state" else None
+    refs = {_ref(x) for x in (op.get("parent"), champs.get("parent"), theme) if not _sans_ref(x)}
     apres = champs.get("après")
     if apres is not None:
         try:
@@ -1068,9 +1070,21 @@ def _op_verser(ctx, tache, a, texte):
     return dict(op, fields=champs) if champs else op
 
 
-def _op_sous(a, ident):
-    """L'ajout rangé sous une mère : il n'a plus d'axe, de section ni de `distinct` à lui (il prend ceux de sa mère)."""
-    return dict({c: v for c, v in a.items() if c not in ("axis", "section", "distinct")}, parent=ident)
+def _axes_libres(ctx):
+    """RM-833 : dans un projet sans code, une task garde son axe sous un thème d'un autre axe."""
+    return ctx.get("mode") == "projet"
+
+
+def _cles_du_theme(ctx):
+    """Les clés d'un ajout rangé sous un thème qu'il prend de lui : sa section et `distinct` n'ont plus d'objet, et
+    son axe seulement là où #190 vaut."""
+    return ("section", "distinct") + (() if _axes_libres(ctx) else ("axis",))
+
+
+def _op_sous(ctx, a, ident):
+    """L'ajout rangé sous un thème."""
+    ecartees = _cles_du_theme(ctx)
+    return dict({c: v for c, v in a.items() if c not in ecartees}, parent=ident)
 
 
 def un_sujet(ctx, operations, deja=frozenset()):
@@ -1143,11 +1157,13 @@ def un_sujet(ctx, operations, deja=frozenset()):
                                      "operations": []}]})
                     continue
             if enfants:
-                # Ses enfants passent sous la cible, la mère proposée s'efface.
-                sous = [dict(_sans_cle_apres(op, k), parent=cible) if op in enfants else _sans_cle_apres(op, k)
+                # Ses enfants passent sous la cible, la mère proposée s'efface ; sa phrase d'état va à la cible.
+                sous = [dict(_sans_cle_apres(op, k), parent=cible) if op in enfants
+                        else dict(op, id=cible) if op.get("op") == "state" and _ref(op.get("id")) == k
+                        else _sans_cle_apres(op, k)
                         for op in groupe if op is not a]
             else:
-                sous = [_op_sous(a, cible)] + groupe[1:]
+                sous = [_op_sous(ctx, a, cible)] + groupe[1:]
             questions.append({
                 "key": "subject-%s" % k, "about": libelle, "kind": "subject",
                 "question": "« %s » : même sujet que %s « %s » ; l'ajouter sous %s, ou en tâche à part ?"
@@ -1163,7 +1179,7 @@ def un_sujet(ctx, operations, deja=frozenset()):
             continue
         if m["net"] and not audit._propre(a.get("distinct")) and not m["branche"]:
             if m["role"] == "parent":
-                a_la_place[k] = [_op_sous(a, m["id"])]
+                a_la_place[k] = [_op_sous(ctx, a, m["id"])]
             else:
                 a_la_place[k] = [_op_verser(ctx, par_id[m["id"]], a, texte)]
             versees.append({"key": k, "id": m["id"], "comment": "sous" if m["role"] == "parent" else "versee",
@@ -1184,7 +1200,7 @@ def un_sujet(ctx, operations, deja=frozenset()):
             options = []
             for c in ouvertes[:CANDIDATES_MAX]:
                 if c["role"] == "parent":
-                    options.append({"label": "Sous %s" % _nom(c["id"]), "operations": [_op_sous(a, c["id"])]})
+                    options.append({"label": "Sous %s" % _nom(c["id"]), "operations": [_op_sous(ctx, a, c["id"])]})
                 elif c["branche"]:
                     options.append({"label": "Verser dans %s, tenue par la session de %s" % (_nom(c["id"]), c["branche"]),
                                     "operations": [],
@@ -1215,7 +1231,7 @@ def _question_fille(ctx, ctx_ouvert, par_id, a, k, m, libelle, texte, pourquoi):
         return None
     t = par_id[m["id"]]
     if m["role"] == "enfant" and m["parent"]:
-        premiere = {"label": "Sous %s (recommandé)" % _nom(m["parent"]), "operations": [_op_sous(a, m["parent"])]}
+        premiere = {"label": "Sous %s (recommandé)" % _nom(m["parent"]), "operations": [_op_sous(ctx, a, m["parent"])]}
         geste = "l'ajouter sous %s, son thème" % _nom(m["parent"])
     else:
         noeuds = {t["id"]: dict(_noeud_tache(ctx, t, {t["id"]: contexte_tache(ctx["dossier"], t)}), parent=None),
@@ -1413,13 +1429,13 @@ def _total_de(n, mots, poids):
     return total
 
 
-def _meme_theme(x, y, rares, poids, large=False):
-    """Deux nœuds (tâche ouverte ou ajout) du même thème : même axe, un lieu rare en commun, et un second signe : un
-    autre lieu, une chaîne (l'un cite l'autre, ou `après:`), une même étude citée (un `#N` commun, ou la même `src:`),
+def _meme_theme(x, y, rares, poids, large=False, axes_libres=False):
+    """Deux nœuds (tâche ouverte ou ajout) du même thème : même axe (sauf axes libres), un lieu rare en commun, et un
+    second signe : un autre lieu, une chaîne (l'un cite l'autre, ou `après:`), une même étude citée (un `#N` commun, ou la même `src:`),
     ou des mots (SEUIL_THEME du plus court, deux mots communs). Rend les lieux communs, ou rien. `large` (#566,
     `regroupement : large`) : même axe et un seul signe suffit, un lieu rare, une marque rare commune (`marques` des
     nœuds : même client, même personne attendue) ou les mots ; rend alors ces signes."""
-    if x["axe"] and y["axe"] and x["axe"] != y["axe"]:
+    if not axes_libres and x["axe"] and y["axe"] and x["axe"] != y["axe"]:
         return None
     px, py = x.get("portes"), y.get("portes")
     if px is not None and py is not None:
@@ -1482,7 +1498,7 @@ def _themes(ctx, ajouts=()):
     lieux = {}
     for i, x in enumerate(noeuds):
         for y in noeuds[i + 1:]:
-            communs = _meme_theme(x, y, rares, poids, large)
+            communs = _meme_theme(x, y, rares, poids, large, _axes_libres(ctx))
             if communs:
                 chef[racine(x["ref"])] = racine(y["ref"])
                 lieux.setdefault((x["ref"], y["ref"]), communs)
@@ -1540,18 +1556,19 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
         if n["parent"]:
             meres[n["parent"]] = meres.get(n["parent"], 0) + 1
     ajouts = [n for n in membres if n["op"] is not None]
+    ecartees = _cles_du_theme(ctx) + ("zone",)
     libres = [n for n in membres if n["op"] is None and not n["parent"] and not n["prise"]]
     dedans = {n["ref"] for n in membres} | {n["id"] for n in membres if n["id"]}
     if meres:
         cible = max(meres, key=lambda p: (meres[p], -int(p) if p.isdigit() else 0))
         par_id = {t["id"]: t for t in ctx["taches"]}
         axe = (par_id.get(cible) or {}).get("axe")
-        libres = [n for n in libres if not axe or n["axe"] == axe]
+        libres = [n for n in libres if _axes_libres(ctx) or not axe or n["axe"] == axe]
         mere_nom = audit._propre(((par_id.get(cible) or {}).get("champs") or {}).get("nom")) \
             or titre_court((par_id.get(cible) or {}).get("libelle") or "")
         ops = []
         for n in ajouts:
-            op = dict({c: v for c, v in n["op"].items() if c not in ("axis", "section", "distinct", "zone")}, parent=cible)
+            op = dict({c: v for c, v in n["op"].items() if c not in ecartees}, parent=cible)
             propose = _nom_propose(mere_nom, (n["op"].get("fields") or {}).get("nom"))
             if propose:
                 op["fields"] = dict(op.get("fields") or {}, nom=propose)
@@ -1571,7 +1588,7 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
     if len(ajouts) + len(libres) < minimum:
         return None
     ranges_n = ajouts + libres
-    axe = next((n["axe"] for n in ranges_n if n["axe"]), None)
+    axe = audit.axe_du_theme([n["axe"] for n in ranges_n if n["axe"]])
     hors = set()
     for n in ranges_n:
         hors |= {r for r in n["apres"] if r not in dedans}
@@ -1594,7 +1611,7 @@ def _options_de_groupe(ctx, par_ref, refs, cle_mere, ajouts_du_lot, minimum=2):
         mere["section"] = section
     ops = [mere]
     for n in ajouts:
-        op = dict({c: v for c, v in n["op"].items() if c not in ("axis", "section", "distinct", "zone")}, parent=cle_mere)
+        op = dict({c: v for c, v in n["op"].items() if c not in ecartees}, parent=cle_mere)
         propose = _nom_propose(nom, (n["op"].get("fields") or {}).get("nom"))
         if propose:
             op["fields"] = dict(op.get("fields") or {}, nom=propose)
@@ -1658,7 +1675,8 @@ def un_groupe(ctx, operations, retenues):
         options = [{"label": libelle_opt + " (recommandé)", "operations": ops}]
         if len(n_ajouts) == 1:
             libres = [n for n in taches if not n["parent"] and not n["prise"]]
-            direct = [n for n in libres if _meme_theme(n, n_ajouts[0], set(communs), {}, large)] or libres
+            direct = [n for n in libres
+                      if _meme_theme(n, n_ajouts[0], set(communs), {}, large, _axes_libres(ctx))] or libres
             if direct:
                 t = direct[0]
                 op = {"op": "update", "id": t["id"], "append": n_ajouts[0]["texte"]}
@@ -1755,6 +1773,8 @@ def sous_une_feuille(ctx, operations, retenues):
         dependants = [op for op in operations if all(op is not x for x in ops_visees)
                       and _ref(op.get("parent") or "") in cles_ajouts]
         prise = par_ref[i]["prise"]
+        # La phrase d'état donnée à la tâche seule suit le thème proposé, et s'efface avec les autres choix.
+        phrases = [op for op in operations if op.get("op") == "state" and _ref(op.get("id")) == i]
         court = ["« %s »" % _court(n["libelle"]) for n in noeuds_ajouts] \
             + ["%s « %s »" % (_nom(x["id"]), _court(x["libelle"])) for x in taches[1:]]
         items = ([] if prise else [_nom(i)]) + court
@@ -1769,12 +1789,12 @@ def sous_une_feuille(ctx, operations, retenues):
             "question": "%s : à ranger sous %s « %s », une tâche seule qui a son propre travail%s ; un thème reste vide : "
                         "regrouper sous un nouveau thème « %s », ou en tâche à part ?"
                         % (" et ".join(court), _nom(i), _court(t["libelle"]), _tenues([par_ref[i]]), nom),
-            "options": [{"label": libelle, "operations": ops + dependants},
+            "options": [{"label": libelle, "operations": ops + dependants + [dict(p, id=cle_mere) for p in phrases]},
                         {"label": "Tâche à part" if len(ops_visees) == 1 else "Tâches à part",
                          "operations": a_part + dependants},
                         {"label": "Ne rien ajouter", "operations": []}]})
         cles |= {op["key"] for op in ops_visees + dependants if op.get("key") is not None}
-        ecartees += ops_visees + dependants
+        ecartees += ops_visees + dependants + phrases
     return cles, questions, ecartees
 
 
@@ -2303,8 +2323,8 @@ class _Tenue(audit._Preparation):
         elif "parent" in self.requis:
             champs["parent"] = "-"
         axe = audit._propre(op.get("axis")) or (mere.axe if mere else "")
-        # Un enfant n'a pas d'axe à lui (#190) : il prend celui de son parent.
-        if mere is not None and axe != mere.axe:
+        # Un enfant n'a pas d'axe à lui (#190) : il prend celui de son parent, sauf axes libres (RM-833).
+        if not self.axes_libres and mere is not None and axe != mere.axe:
             raise Erreur("%s : axe « %s » différent de celui du thème %s (« %s ») : une task prend l'axe de son thème, omets axis"
                          % (quoi, axe, _nom(mere.id), mere.axe))
         if not im.AXE.match(axe) or (self.axes and axe not in self.axes):
@@ -2389,8 +2409,9 @@ class _Tenue(audit._Preparation):
                 if self.enfants_ouverts(t):
                     raise Erreur("%s : %s est un thème, elle ne se range pas sous un autre (deux niveaux au plus)" % (quoi, _nom(t.id)))
                 t.set("parent", mere.id)
-                # Rattachée, elle prend l'axe de son parent (#190).
-                t.axe = mere.axe
+                # Rattachée, elle prend l'axe de son parent (#190), sauf axes libres (RM-833).
+                if not self.axes_libres:
+                    t.axe = mere.axe
         if apres is not None:
             self.poser_apres(t, apres, quoi)
         # #598 : un nom posé ou une mère changée se contrôle ; une mère qui change de nom contrôle ses filles.
@@ -2406,6 +2427,11 @@ class _Tenue(audit._Preparation):
             self.changer(t, "complétée d'office (%s)" % self.versees_maj[t.id], d_office=True)
         else:
             self.changer(t, "complétée : %s" % ", ".join(dit))
+
+    def dire_etat(self, op):
+        t = self.tache(op.get("id"), "phrase d'état")
+        self.poser_etat(t, op.get("text"), "phrase d'état de %s" % _nom(t.id))
+        self.changer(t, "phrase d'état : « %s »" % audit.lire_etat(t.get("état"), audit.PREFIXE_COURANT)[1])
 
     def redater(self, op):
         t = self.tache(op.get("id"), "redate")
@@ -2470,7 +2496,7 @@ class _Tenue(audit._Preparation):
         à la main d'Adbricks Cowork ; une note déjà portée par la ligne reste où elle était."""
         t.retiree = True
         fait = self.moment(date)
-        champs = [(k, v) for k, v in t.champs if k not in ("fait", "attend", "annulée")] + [("fait", fait)]
+        champs = [(k, v) for k, v in t.champs if k not in ("fait", "attend", "annulée", "état")] + [("fait", fait)]
         if annulee:  # #624 : la marque d'une annulée, juste après fait:
             champs.append(("annulée", "oui"))
         champs += list(extra)  # #634 : `vérifié:non` et `essai:`, juste après fait:
@@ -3084,13 +3110,16 @@ def preparer(ctx, props, maintenant=None):
     for op in operations:
         if op.get("op") == "add" and op.get("key") in a_la_place:
             a_ecrire += a_la_place[op["key"]]
-        elif op.get("key") not in retenues and all(op is not x for x in feuille_ops):
+        elif op.get("key") not in retenues and all(op is not x for x in feuille_ops) \
+                and not (op["op"] == "state" and _ref(op.get("id")) in retenues):
             a_ecrire.append(op)
+    # RM-833 : les phrases d'état se jouent après tout le reste, sur les tasks telles qu'elles seront.
+    a_ecrire.sort(key=lambda op: op["op"] == "state")
     for op in a_ecrire:
         {"add": prep.ajouter, "update": prep.completer_tache, "reschedule": prep.redater,
          "done": prep.cocher, "drop": prep.abandonner, "pause": prep.mettre_en_pause,
          "handoff": prep.passer_la_main, "verify": prep.verifier,
-         "lot-done": prep.cocher_lot}[op["op"]](op)
+         "lot-done": prep.cocher_lot, "state": prep.dire_etat}[op["op"]](op)
     questions = props.get("questions") or []
     if not isinstance(questions, list):
         raise Erreur("questions : une liste de questions (le format de l'audit)")
@@ -3106,6 +3135,12 @@ def preparer(ctx, props, maintenant=None):
         prep.attendre(q)
     prep.boucles()
     prep.controler_noms()
+    avec_etat = [t for t in prep.ouvertes() if t.get("état") is not None]
+    etats_a_ecrire = prep.retirer_etats()
+    for t in avec_etat:
+        # Une phrase retirée change la ligne du thème : son numéro va au `commit --ids`.
+        if t.get("état") is None:
+            prep.changer(t, "phrase d'état retirée")
     apres_o = prep.rendre_ouvert()
     apres_f = prep.rendre_fait()
     prep.controler(apres_o, apres_f or "")
@@ -3119,7 +3154,8 @@ def preparer(ctx, props, maintenant=None):
         fichiers[chemin_bilans] = bilans
     fichiers = {p: t for p, t in fichiers.items() if audit._lire_fichier(p) != t}
     bilan = dict(prep.tenue, ids_crees=prep.bilan["ids_crees"], notes=prep.notes, comptes=prep.bilan.get("comptes"),
-                 questions=du_lot, versees=versees, signaux=[dict(x, etat="a_poster") for x in prep.signaux], conclusions=list(prep.conclusions),
+                 questions=du_lot, versees=versees, etats_a_ecrire=etats_a_ecrire,
+                 signaux=[dict(x, etat="a_poster") for x in prep.signaux], conclusions=list(prep.conclusions),
                  compte_rendu=dict(prep.compte, grain=grain_de(ctx)["message"]) if grain_de(ctx)["erreurs"]
                  else prep.compte, jour=prep.jour,
                  lignes={os.path.basename(p): audit.lignes_changees(audit._lire_fichier(p), t) for p, t in fichiers.items()})
@@ -3311,6 +3347,8 @@ def afficher(bilan, decl, en_json=False):
         print()
         print("Questions du lot (#288), à poser par le formulaire ; l'option choisie part dans un nouveau write :")
         print(json.dumps(bilan["questions"], ensure_ascii=False, indent=2))
+    for ligne in audit.lignes_etats(bilan):
+        print(ligne)
     print()
     print(bilan["markdown"])
 

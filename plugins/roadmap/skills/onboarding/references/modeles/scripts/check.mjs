@@ -142,6 +142,20 @@ function declaredKeys() {
   }
 }
 
+// RM-833 : projet sans code, les axes sont libres (une task garde le sien sous son thème). Sans `travail` connu,
+// les anciennes formes : `cloud: "missions"` ou `mode: "projet"`.
+function freeAxes() {
+  const file = '.claude/roadmap.json';
+  if (!existsSync(join(root, file))) return false;
+  try {
+    const c = JSON.parse(read(file));
+    if (['code', 'projet', 'hybride'].includes(c.travail)) return c.travail === 'projet';
+    return c.cloud === 'missions' || c.mode === 'projet';
+  } catch {
+    return false;
+  }
+}
+
 // #813 : le préfixe de numéro que déclare .claude/roadmap.json (`prefixe`, 2 à 4 majuscules) ; une ligne neuve porte
 // id:RM-815, une ancienne id:815, et au-dedans la clé d'une task reste son numéro.
 function declaredPrefix() {
@@ -166,10 +180,11 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
   if (badPrefix !== undefined) err('.claude/roadmap.json', `prefixe:${JSON.stringify(badPrefix)} : 2 à 4 lettres majuscules attendues (RM)`);
   const foreign = (ref) => ref.prefix !== null && ref.prefix !== PREFIX;
   const locks = knownLocks();
+  const axesLibres = freeAxes();
   const axes = knownAxes();
   if (!axes.size) err(OPEN, 'liste des axes introuvable (puce « - **axe** »)');
   // Les clés que lit et contrôle le panneau Roadmap (plugin roadmap).
-  const keys = new Set(['id', 'nom', 'qui', 'attend', 'resp', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'fait', 'annulée', 'vérifié', 'essai', 'spec', 'fiche', 'src', 'tous', 'relance', 'skill', 'lieu', 'optim', 'lots']);
+  const keys = new Set(['id', 'nom', 'qui', 'attend', 'resp', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'fait', 'annulée', 'vérifié', 'essai', 'spec', 'fiche', 'src', 'tous', 'relance', 'skill', 'lieu', 'optim', 'lots', 'état']);
   const declared = declaredKeys();
   // id: unique sur les deux fichiers, gardé quand la ligne descend dans ROADMAP-fait.
   const ids = new Map();
@@ -235,6 +250,13 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
         if (key === 'vérifié' && value.trim() !== 'non' && !isDate(value.trim())) err(at, `vérifié:${value.trim()} : non ou une date AAAA-MM-JJ attendue`);
         if (key === 'vérifié' && isDate(value.trim()) && value.trim() > TODAY) err(at, `vérifié:${value.trim()} : date dans le futur (aujourd'hui : ${TODAY}, heure locale)`);
         if (key === 'essai' && !value.trim()) err(at, 'essai: vide : écrire où regarder et quoi voir (#634)');
+        // RM-833 : état:AAAA-MM-JJ HH:MM <phrase>, 140 caractères au plus, sans numéro de task.
+        if (key === 'état') {
+          const m = /^(\d{4}-\d{2}-\d{2}) ([01]\d|2[0-3]):[0-5]\d +(.+)$/.exec(value.trim());
+          const numbered = new RegExp(`(#|\\bid:\\s*)([A-Z]{2,4}-)?\\d+${PREFIX ? `|\\b${PREFIX}-\\d+` : ''}`);
+          if (!m || !isDate(m[1]) || [...m[3].trim()].length > 140 || numbered.test(m[3])) err(at, `état: AAAA-MM-JJ HH:MM puis une phrase de 140 caractères au plus, sans numéro de task (« ${value.trim().slice(0, 50)} »)`);
+          else if (m[1] > TODAY) err(at, `état:${m[1]} : date dans le futur (aujourd'hui : ${TODAY}, heure locale)`);
+        }
         // Une date de clôture ou d'ouverture n'est jamais après aujourd'hui (#201).
         if ((key === 'ouvert' || key === 'fait') && value.trim().slice(0, 10) > TODAY && isDone(value.trim())) err(at, `${key}:${value.trim()} : date dans le futur (aujourd'hui : ${TODAY}, heure locale)`);
         // #300 : prio:oui ; l'ancienne échelle 1, 2, 3 (#130) reste tolérée jusqu'à la migration (tasks.py prio-oui).
@@ -325,7 +347,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
       }
     }
   }
-  // Une sous-tâche n'a pas d'axe à elle : elle prend celui de sa mère ouverte (#190).
+  // Une sous-tâche n'a pas d'axe à elle : elle prend celui de sa mère ouverte (#190), sauf sans code (RM-833).
   const openById = new Map();
   for (const row of open) if (row.id && !openById.has(row.id)) openById.set(row.id, row);
   // Les règles de structure que la skill tasks refuse à l'écriture (#125), refusées aussi à la main (#289) :
@@ -336,7 +358,7 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
   for (const row of open) {
     const p = parentOf(row);
     const mother = openById.get(p);
-    if (mother && mother.axis !== row.axis) {
+    if (!axesLibres && mother && mother.axis !== row.axis) {
       err(row.at, `axe « ${row.axis} » différent de celui de son thème #${p} (« ${mother.axis} ») : une task rangée sous un thème prend l'axe de son thème`);
     }
     if (p && !mother) {

@@ -274,18 +274,72 @@ def _expressions(libelle, noms):
     return exp
 
 
-def regroupements(taches, noms=frozenset()):
+# ---------------------------------------------------------------- RM-833 : la phrase d'état d'un thème
+
+# La grammaire de `parseState` (hooks/lecture.ts), à l'identique.
+ETAT_MAX = 140
+ETAT_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2} (?:[01][0-9]|2[0-3]):[0-5][0-9]) +(.+)")
+
+
+def _numeros_cites(prefixe=None):
+    """Les numéros de task d'un texte : `#12`, `id:12`, et ceux au préfixe du projet (`RM-12`)."""
+    debut = r"(?<![A-Za-z0-9_])"
+    motif = r"(?:#|%sid:\s*)(?:[A-Z]{2,4}-)?[0-9]+" % debut
+    return re.compile(motif + (r"|%s%s-[0-9]+" % (debut, prefixe) if prefixe else ""))
+
+
+def lire_etat(valeur, prefixe=None):
+    """(moment, phrase) d'une valeur `état:` ; None quand elle est mal formée, trop longue ou cite un numéro."""
+    m = ETAT_RE.fullmatch((valeur or "").strip())
+    if not m:
+        return None
+    try:
+        datetime.date.fromisoformat(m.group(1)[:10])  # un jour impossible se refuse, comme par check.mjs
+    except ValueError:
+        return None
+    phrase = m.group(2).strip()
+    if len(phrase) > ETAT_MAX or _numeros_cites(prefixe).search(phrase):
+        return None
+    return m.group(1), phrase
+
+
+def etat_perime(moment, taches_du_theme):
+    """La phrase est-elle dépassée (`stateStale`) ? `taches_du_theme` : les champs de ses tasks, ouvertes et
+    closes. Oui quand l'une s'est close après elle (au jour pour un `fait:` sans heure) ou ouverte un jour d'après."""
+    return any((c.get("fait") or "") > moment[:len(c.get("fait") or "")] or (c.get("ouvert") or "") > moment[:10]
+               for c in taches_du_theme)
+
+
+def _sans_numeros(texte):
+    """Un nom montré sans aucun numéro de task, ni les parenthèses qu'ils laissent vides."""
+    cite = _numeros_cites(PREFIXE_COURANT)
+    # Une parenthèse qui cite un numéro part entière.
+    texte = re.sub(r"\([^()]*\)", lambda m: "" if cite.search(m.group()) else m.group(), texte)
+    texte = cite.sub("", texte)
+    return re.sub(r"\s+", " ", re.sub(r"\([\s,;/]*\)", "", texte)).strip()
+
+
+def axe_du_theme(axes):
+    """L'axe d'un thème neuf : le plus fréquent de ses tasks, à égalité celui de la première."""
+    return max(axes, key=axes.count) if axes else None
+
+
+def regroupements(taches, noms=frozenset(), axes_libres=False):
     """Les tâches à plat d'un axe groupées par sujet : des pistes de mères, que Claude nomme et
     valide. Un groupe naît d'une tâche citée par deux tâches à plat ou plus (« (id:213) » : elle en
     est la mère), puis d'une expression partagée, la plus large d'abord (couverture gloutonne).
-    Jamais à cheval sur deux axes."""
+    Jamais à cheval sur deux axes, sauf axes libres (projet sans code, RM-833) : un seul passage, sous
+    la clé `tous`, chaque piste portant ses `axes`."""
     ouvertes = {t["id"]: t for t in taches}
     parent_de = {t["id"]: _normaliser("parent", t["parent"] or "") or None for t in taches}
     meres = {p for p in parent_de.values() if p}
     a_plat = [t for t in taches if not parent_de[t["id"]] and t["id"] not in meres]
     sortie = {"axes_a_plat": {}, "regroupements": [], "seules": {}}
-    for axe in sorted({t["axe"] for t in a_plat}):
-        plats = [t for t in a_plat if t["axe"] == axe]
+    if axes_libres:
+        passes = [("tous", a_plat)]
+    else:
+        passes = [(axe, [t for t in a_plat if t["axe"] == axe]) for axe in sorted({t["axe"] for t in a_plat})]
+    for axe, plats in passes:
         if len(plats) < MIN_A_PLAT:
             continue
         sortie["axes_a_plat"][axe] = [t["id"] for t in plats]
@@ -296,7 +350,7 @@ def regroupements(taches, noms=frozenset()):
         for t in plats:
             for n in set(citations(t["libelle"] + " " + (t["note"] or ""), PREFIXE_COURANT)):
                 c = ouvertes.get(n)
-                if c and n != t["id"] and c["axe"] == axe and not parent_de[n]:
+                if c and n != t["id"] and (axes_libres or c["axe"] == axe) and not parent_de[n]:
                     citees.setdefault(n, []).append(t["id"])
         for n in sorted(citees, key=lambda n: (-len(citees[n]), int(n))):
             enfants = [i for i in citees[n] if i not in pris and i != n]
@@ -327,7 +381,7 @@ def regroupements(taches, noms=frozenset()):
             _, e, libres = meilleure
             pris.update(libres)
             nom = exp[libres[0]][e][1]
-            mere = next((m for m in sorted(meres, key=lambda m: (len(m), m)) if m in ouvertes and ouvertes[m]["axe"] == axe
+            mere = next((m for m in sorted(meres, key=lambda m: (len(m), m)) if m in ouvertes and (axes_libres or ouvertes[m]["axe"] == axe)
                          and not parent_de[m] and e in _expressions(ouvertes[m]["libelle"], noms)), None)
             groupes.append({"sujet": e, "nom": nom[:1].upper() + nom[1:], "mere": mere, "enfants": libres})
         for g in groupes:
@@ -338,7 +392,11 @@ def regroupements(taches, noms=frozenset()):
                     n = n.strip().lstrip("#")
                     if n in ouvertes and n not in dedans:
                         hors.append({"id": i, "apres": n})
-            sortie["regroupements"].append(dict(g, axe=axe, apres_hors_groupe=hors))
+            piste = dict(g, axe=axe, apres_hors_groupe=hors)
+            if axes_libres:
+                membres = g["enfants"] + ([g["mere"]] if g["mere"] else [])
+                piste["axes"] = sorted({ouvertes[i]["axe"] for i in membres})
+            sortie["regroupements"].append(piste)
         sortie["seules"][axe] = [i for i in sorted(ids_plats - pris, key=int)]
     return sortie
 
@@ -557,6 +615,8 @@ CONTROLES = (
     ("grain_trop_de_filles", "ecart", "un thème n'a pas trop de tasks ouvertes"),
     ("grain_fille_unique", "piste", "un thème a assez de tasks pour exister"),
     ("mere_sans_nom", "piste", "un thème porte un nom:"),
+    ("sujet_sans_etat", "piste", "un thème dit en une phrase où en est son sujet (état:)"),
+    ("etat_perime", "piste", "la phrase d'un thème suit les dernières clôtures et ouvertures de ses tasks"),
     ("sans_source", "piste", "une tâche dit d'où elle vient"),
 )
 # Ce qui dit d'où vient une tâche : une attribution, un nom et une date entre parenthèses, une date,
@@ -565,6 +625,8 @@ SOURCE_TEXTE = re.compile(
     r"demande\s+de\b|demandé\s+par\b|retour\s+de\b|retour\s+d['’]un|vu\s+par\b|validé\s+par\b"
     r"|\([^()]*,\s*\d{1,2}/\d{1,2}(?:/\d{4})?\s*\)|\d{4}-\d{2}-\d{2}|\b\d{1,2}/\d{1,2}\b|#(?:[A-Z]{2,4}-)?\d+|\bid:(?:[A-Z]{2,4}-)?\d+",
     re.I)
+# RM-833 : les contrôles d'un projet sans code seulement.
+CONTROLES_SUJETS = ("sujet_sans_etat", "etat_perime")
 VERDICTS = ("tenue", "ecarts", "sans_objet", "non_verifiee")
 VERDICTS_A_NOTE = ("ecarts", "non_verifiee")
 
@@ -657,7 +719,7 @@ def _chemin_boucle(depart, apres):
     return None
 
 
-def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
+def conformite(ouvertes, closes, requis, sur, axes_declares, grain, axes_libres=False):
     """La conformité de chaque tâche ouverte (#567) : `ouvertes` et `closes` sont les tâches lues par
     `im.lire_checklist`. Fonction pure ; rend l'objet `conformite` du relevé."""
     champs = {im.champ(t, "id"): _dico(t) for t in ouvertes + closes if im.champ(t, "id")}
@@ -703,7 +765,7 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
                 ajouter(i, "parent_introuvable", "parent:%s introuvable" % p)
             if p in champs and parent[p]:
                 ajouter(i, "trois_niveaux", "parent:%s est lui-même rangé sous %s : trois niveaux" % (p, nom_tache(parent[p])))
-            if p in ids_ouverts and t["axe"] and axe[p] and t["axe"] != axe[p]:
+            if not axes_libres and p in ids_ouverts and t["axe"] and axe[p] and t["axe"] != axe[p]:
                 ajouter(i, "axe_autre_que_mere", "axe « %s » autre que celui de son thème %s (« %s »)" % (t["axe"], nom_tache(p), axe[p]))
         for n in apres[i]:
             if n not in ids_ouverts and n not in ids_clos:
@@ -720,6 +782,12 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
             ajouter(i, "grain_fille_unique", "%d task seulement (%d au moins pour un thème)" % (filles_tot[i], grain["filles_min"]))
         if filles_ouv.get(i) and not c.get("nom"):
             ajouter(i, "mere_sans_nom", "thème sans nom:")
+        if axes_libres and filles_ouv.get(i):
+            etat = lire_etat(c.get("état"), PREFIXE_COURANT)
+            if etat is None:
+                ajouter(i, "sujet_sans_etat", "sujet sans phrase d'état (état:)")
+            elif etat_perime(etat[0], [champs[f] for f in champs if parent[f] == i]):
+                ajouter(i, "etat_perime", "phrase d'état dépassée : « %s »" % etat[1])
         if i in sans and not (p in ids_ouverts and p not in sans):
             ajouter(i, "sans_source", "aucune source")
         if len(t["libelle"]) > LIBELLE_LONG:
@@ -736,7 +804,8 @@ def conformite(ouvertes, closes, requis, sur, axes_declares, grain):
                 par_controle.setdefault(cle, []).append(i)
     par_controle = {cle: par_controle[cle] for cle, _, _ in CONTROLES if cle in par_controle}
     avec_ecart = sum(1 for m in taches.values() if any(x["niveau"] == "ecart" for x in m))
-    return {"controles": [{"cle": cle, "niveau": n, "regle": regle} for cle, n, regle in CONTROLES],
+    return {"controles": [{"cle": cle, "niveau": n, "regle": regle} for cle, n, regle in CONTROLES
+                          if axes_libres or cle not in CONTROLES_SUJETS],
             "taches": taches, "par_controle": par_controle, "total": len(ids),
             "conformes": len(ids) - len(taches), "avec_ecart": avec_ecart,
             "avec_piste_seule": len(taches) - avec_ecart}
@@ -876,6 +945,24 @@ def lots_attendus(taches, dossier, rdir):
     return sorted(pistes, key=lambda p: (int(p["task"]) if p["task"].isdigit() else 10 ** 9, p["task"], p["lettre"]))
 
 
+def _sujets(ouvertes, closes):
+    """Les sujets d'un projet sans code : chaque thème ouvert qui range une task ouverte, avec sa phrase."""
+    lues = [(t, _dico(t), _num(im.champ(t, "parent"))) for t in ouvertes + closes]
+    sortie = []
+    for theme in ouvertes:
+        i = im.champ(theme, "id")
+        ses_taches = [(t, c) for t, c, p in lues if p == i]
+        ouverts = [t for t, _ in ses_taches if not t["fait"]]
+        if not ouverts:
+            continue
+        etat = lire_etat(im.champ(theme, "état"), PREFIXE_COURANT)
+        sortie.append({"id": i, "nom": _nom_court({"champs": _dico(theme), "libelle": theme["libelle"]}),
+                       "axes": sorted({t["axe"] for t in ouverts}), "taches": [im.champ(t, "id") for t in ouverts],
+                       "etat": etat[1] if etat else None,
+                       "perime": bool(etat) and etat_perime(etat[0], [c for _, c in ses_taches])})
+    return sortie
+
+
 def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
     """Le relevé du contenu de la roadmap (le JSON de la spec). Lecture seule."""
     jour = jour or datetime.date.today().isoformat()
@@ -963,7 +1050,9 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
     noms_confus = familles_confondues(taches)
     # Hors de main (#570) : le relevé dit la branche lue, celle où rien ne s'écrira.
     branche = hors_main(dossier) if mode == "code" else None
-    return dict(regroupements(taches, noms), **({"lu_sur": branche} if branche else {}), **{
+    libres = mode == "projet"  # RM-833 : axes libres
+    return dict(regroupements(taches, noms, libres), **({"lu_sur": branche} if branche else {}),
+                **({"sujets": _sujets(ouvertes, closes)} if libres else {}), **{
         "roadmap": os.path.join(rdir, FICHIER_OUVERT), "fait": os.path.join(rdir, FICHIER_FAIT),
         "dossier": dossier, "jour": jour, "mode": mode, "requis": requis, "me": me, "relance": relance,
         "prefixe": prefixe, "empreinte": empreinte(rdir), "taches": taches,
@@ -976,7 +1065,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         "en_attente": _en_attente(_lire_questions(rdir), taches)[0],
         "frictions": _frictions(dossier, jour),
         "regles": lire_regles(dossier, cfg), "grain": grain,
-        "conformite": conformite(ouvertes, closes, requis, requis_sur, ob._axes_declares(texte_o), grain),
+        "conformite": conformite(ouvertes, closes, requis, requis_sur, ob._axes_declares(texte_o), grain, libres),
         "lots_possibles": lots_possibles(taches, closes),
         "lots_attendus": lots_attendus(taches, dossier, rdir),
     })
@@ -985,7 +1074,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
 def _nom_court(tache):
     """Le nom d'une tâche pour le compte rendu : son `nom:`, sinon son libellé coupé à 60 caractères."""
     nom = (tache["champs"].get("nom") or "").strip()
-    if nom:
+    if nom and nom != "-":
         return nom
     lib = re.sub(r"\s+", " ", tache["libelle"]).strip()
     return lib if len(lib) <= 60 else lib[:59].rstrip() + "…"
@@ -1321,11 +1410,13 @@ NON_HERITES = {"id", "ouvert", "parent", "après", "qui", "branche", "verrou", "
 # Les clés permises dans proposals.json, par niveau : une faute de frappe perdrait un choix validé.
 # Le contrat est en anglais, comme la skill (#159) ; le code garde le vocabulaire de l'audit.
 SCHEMA = {
-    "": {"survey", "splits", "groups", "merges", "closures", "after", "values", "inherit", "lots", "unlots"},
+    "": {"survey", "splits", "groups", "merges", "closures", "after", "values", "inherit", "lots", "unlots",
+         "states"},
     "splits": {"id", "parent", "parent_fragments", "children"},
     "splits.parent": {"label", "note", "fields"},
     "splits.children": {"key", "label", "note", "fragments", "fields"},
-    "groups": {"parent", "children"},
+    "groups": {"parent", "children", "state"},
+    "states": {"id", "text"},
     "groups.parent": {"key", "label", "note", "axis", "fields"},
     "merges": {"keep", "drop", "label", "reason"},
     "closures": {"id"},
@@ -1499,6 +1590,10 @@ def _remplacer_lot(texte, lettre, ligne):
 class _Preparation:
     def __init__(self, releve, props):
         self.r, self.p = releve, props
+        # RM-833 : dans un projet sans code, une task garde son axe sous un thème d'un autre axe.
+        self.axes_libres = releve.get("mode") == "projet"
+        self.maintenant = None
+        self.etats_poses = set()
         self.rdir = os.path.dirname(releve["roadmap"])
         self.prefixe = PREFIXE_COURANT if releve.get("dossier") is None else fixer_prefixe(releve["dossier"])
         self.jour = releve["jour"]
@@ -1534,12 +1629,15 @@ class _Preparation:
                       "taches_a_lots": 0, "taches_a_lots_neuves": 0, "lots_verses": 0, "lots_coches": 0,
                       "lots_sortis": 0, "fiches": [],
                       "ids_crees": [], "non_repris": {}}
+        self.themes_avant = self._taches_des_themes()
 
     # -- aides
 
     def champ_propose(self, k, v, quoi, interdits=CHAMPS_INTERDITS):
         """Une valeur proposée, contrôlée comme le panneau la contrôlerait ; `Erreur` sinon."""
         val = _propre(v)
+        if k == "état":
+            raise Erreur("%s : état: ne se pose pas en champ : states (audit) ou l'op state (tasks)" % quoi)
         if k in interdits:
             raise Erreur("%s : le champ %s ne se pose pas par l'audit" % (quoi, k))
         if k not in CLES_PANNEAU and k not in self.declarees:
@@ -1703,11 +1801,11 @@ class _Preparation:
             enfants = [self.tache(e, quoi) for e in g.get("children") or []]
             if not enfants:
                 raise Erreur("%s : aucune task" % quoi)
-            # #284 : sans axe donné, la mère nouvelle prend celui de ses enfants.
-            axes = sorted({e.axe for e in enfants if e.axe})
-            if not _propre(m.get("axis")) and len(axes) > 1:
+            # #284 : sans axe donné, la mère nouvelle prend celui de ses enfants (axes libres : le plus fréquent).
+            axes = [e.axe for e in enfants if e.axe]
+            if not self.axes_libres and not _propre(m.get("axis")) and len(set(axes)) > 1:
                 raise Erreur("%s : tasks sur deux axes (%s) : donne l'axe du thème (axis), "
-                             "ou regroupe-les à part" % (quoi, ", ".join(axes)))
+                             "ou regroupe-les à part" % (quoi, ", ".join(sorted(set(axes)))))
             brut = dict(m.get("fields") or {})
             qui = brut.pop("qui", None)
             champs = self.champs_proposes(brut, quoi)
@@ -1720,7 +1818,7 @@ class _Preparation:
             self.completer(champs, None, quoi, sauf=("due",))
             champs["id"] = self.numero(m.get("key"))
             mere = _Tache(id=champs["id"], libelle=_propre(m.get("label")), note=_propre(m.get("note")),
-                          axe=_propre(m.get("axis")) or (axes[0] if axes else "dossier"), champs=_ordonnes(champs))
+                          axe=_propre(m.get("axis")) or axe_du_theme(axes) or "dossier", champs=_ordonnes(champs))
             self.cles[m["key"]] = mere
             ancre = min(t.ligne or t.ancre for t in enfants)
             self.avant_ligne.setdefault(ancre, []).append(mere)
@@ -1734,17 +1832,66 @@ class _Preparation:
         for e in enfants:
             if e is mere:
                 raise Erreur("regroupement : %s ne peut pas être son propre thème" % nom_tache(e.id))
-            if e.axe and mere.axe and e.axe != mere.axe:
+            if not self.axes_libres and e.axe and mere.axe and e.axe != mere.axe:
                 raise Erreur("regroupement sous %s : %s est sur l'axe %s, son thème %s sur %s : une task prend "
                              "l'axe de son thème (regroupe-le ailleurs, ou change son axe d'abord)"
                              % (nom_tache(mere.id), nom_tache(e.id), e.axe, nom_tache(mere.id), mere.axe))
             e.set("parent", mere.id)
             self.liens.add(e.id)
         self.bilan["regroupements"] += 1
+        return mere
+
+    # -- la phrase d'état (RM-833)
+
+    def _taches_des_themes(self):
+        """{numéro du thème: {numéro: ce que dit sa task ouverte}}, pour comparer avant et après."""
+        themes = {}
+        for t in self.ouvertes():
+            p = _num(t.get("parent"))
+            if p:
+                themes.setdefault(p, {})[t.id] = (t.libelle, t.note, t.axe, tuple(t.champs))
+        return themes
+
+    def poser_etat(self, t, texte, quoi):
+        """Écrit `état:` sur le thème `t`, daté du moment de l'écriture."""
+        if not self.axes_libres:
+            raise Erreur("%s : la phrase d'état ne s'écrit que dans un projet sans code" % quoi)
+        if texte is not None and not isinstance(texte, str):
+            raise Erreur("%s : la phrase d'état est un texte" % quoi)
+        phrase = _propre(texte or "")
+        if not phrase:
+            raise Erreur("%s : phrase d'état vide" % quoi)
+        if len(phrase) > ETAT_MAX:
+            raise Erreur("%s : phrase d'état de %d caractères (%d au plus)" % (quoi, len(phrase), ETAT_MAX))
+        if _numeros_cites(PREFIXE_COURANT).search(phrase):
+            raise Erreur("%s : la phrase d'état ne cite aucun numéro de task (« %s »)" % (quoi, phrase[:60]))
+        if not any(e is not t and _num(e.get("parent")) == t.id for e in self.ouvertes()):
+            raise Erreur("%s : %s n'a aucune task ouverte rangée sous elle : pas de sujet à dire" % (quoi, nom_tache(t.id)))
+        moment = (self.maintenant.strftime("%Y-%m-%d %H:%M") if self.maintenant
+                  else "%s %s" % (self.jour, datetime.datetime.now().strftime("%H:%M")))
+        t.set("état", "%s %s" % (moment, phrase))
+        self.etats_poses.add(t.id)
+
+    def retirer_etats(self):
+        """Un thème dont les tasks changent sans phrase neuve perd `état:`, jamais une phrase fausse. Rend les
+        sujets à phrase manquante [{"id", "nom"}] : ouverts, avec une task ouverte, dans un projet sans code."""
+        apres = self._taches_des_themes()
+        par_id = {t.id: t for t in self.ouvertes()}
+        manquants = []
+        for i in sorted(set(self.themes_avant) | set(apres), key=lambda i: (len(i), i)):
+            theme = par_id.get(i)
+            if theme is None or i in self.etats_poses or self.themes_avant.get(i) == apres.get(i):
+                continue
+            if theme.get("état") is not None:
+                theme.champs = [(k, v) for k, v in theme.champs if k != "état"]
+                theme.touche = True
+            if self.axes_libres and apres.get(i):
+                manquants.append({"id": i, "nom": _nom_court({"champs": dict(theme.champs), "libelle": theme.libelle})})
+        return manquants
 
     def _clore(self, t, suffixe, souci):
         t.retiree = True
-        champs = [(k, v) for k, v in t.champs if k != "fait"] + [("fait", self.jour)]
+        champs = [(k, v) for k, v in t.champs if k not in ("fait", "état")] + [("fait", self.jour)]
         libelle = t.libelle + suffixe
         self.vers_fait.append(im.rendre_ligne(True, libelle, t.axe, ecrire_champs(champs, t.origine_neuve or t.id_prefixe), t.note))
         self.bilans.append([self.jour, t.id, t.libelle, souci, "", "", "", ""])
@@ -2165,7 +2312,7 @@ class _Preparation:
         self.bilan["comptes"] = comptes
 
 
-LISTES = {"splits", "groups", "merges", "closures", "after", "values", "inherit",
+LISTES = {"states", "splits", "groups", "merges", "closures", "after", "values", "inherit",
           "splits.children", "splits.parent_fragments", "splits.children.fragments",
           "groups.children", "after.after", "after.drop", "lots", "lots.lots", "unlots"}
 DICOS = {"splits.parent", "splits.parent.fields", "splits.children.fields", "groups.parent.fields",
@@ -2213,17 +2360,22 @@ def _references_cassees(*textes):
             for v in (_normaliser(k, im.champ(t, k)) or "-").split(",") if v.strip() not in ("-", "") and v.strip() not in ids}
 
 
-def preparer(releve, props):
-    """Les fichiers préparés ({chemin: texte}) et le bilan ; `Erreur` au premier écart, rien d'écrit."""
+def preparer(releve, props, maintenant=None):
+    """Les fichiers préparés ({chemin: texte}) et le bilan ; `Erreur` au premier écart, rien d'écrit.
+    `maintenant` date les phrases d'état."""
     rdir = os.path.dirname(releve["roadmap"])
     if empreinte(rdir) != releve.get("empreinte"):
         raise Erreur("la roadmap a changé depuis le relevé : relance le relevé, puis refais les propositions")
     _verifier_schema(props)
     prep = _Preparation(releve, props)
+    prep.maintenant = maintenant
+    etats = []  # (thème ou sa référence, phrase) : posés après toutes les opérations
     for d in props.get("splits") or []:
         prep.decouper(d)
     for g in props.get("groups") or []:
-        prep.regrouper(g)
+        theme = prep.regrouper(g)
+        if g.get("state") is not None:
+            etats.append((theme, g["state"]))
     for f in props.get("merges") or []:
         prep.fusionner(f)
     for f in props.get("closures") or []:
@@ -2240,6 +2392,10 @@ def preparer(releve, props):
     prep.controler_lots()
     prep.boucles()
     prep.fratries()
+    etats += [(prep.tache(e.get("id"), "phrase d'état"), e.get("text")) for e in props.get("states") or []]
+    for theme, texte in etats:
+        prep.poser_etat(theme, texte, "phrase d'état de %s" % nom_tache(theme.id))
+    prep.bilan["etats_a_ecrire"] = prep.retirer_etats()
     apres_o = prep.rendre_ouvert()
     apres_f = prep.rendre_fait()
     prep.controler(apres_o, apres_f or "")
@@ -2339,7 +2495,7 @@ def appliquer(dossier, chemin_props, maintenant=None):
     if decl["ecriture_illisible"]:
         raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
                      "corrigée (skill doctor)")
-    fichiers, bilan = preparer(rel, props)
+    fichiers, bilan = preparer(rel, props, maintenant)
     bilan.update(sauvegarde=None, ecrit=False, ecriture=decl["ecriture"],
                  lignes={(os.path.relpath(p, projet) if os.path.relpath(p, projet) in bilan["fiches"] else os.path.basename(p)):
                         lignes_changees(_lire_fichier(p), t) for p, t in fichiers.items()})
@@ -2354,6 +2510,61 @@ def appliquer(dossier, chemin_props, maintenant=None):
         bilan["ecrit"] = True
     afficher_bilan(bilan)
     return bilan
+
+
+def lignes_etats(bilan):
+    """RM-833 : les sujets dont la phrase reste à écrire."""
+    return ["Phrase d'état à écrire (op state) : « %s » (%s)" % (s["nom"], nom_tache(s["id"]))
+            for s in bilan.get("etats_a_ecrire") or []]
+
+
+# Les sections d'un rangement montré (`arrange`) : ce qui range et dit, rien qui ferme ou découpe.
+SECTIONS_RANGEMENT = {"survey", "groups", "after", "states", "inherit"}
+
+
+def montrer_rangement(dossier, chemin_props, maintenant=None):
+    """Prépare le rangement sans rien écrire et le montre par sujet : son nom, sa phrase, ses tasks, puis les
+    tasks sans sujet, sans aucun numéro. Refuse un sujet qui resterait sans phrase."""
+    props, rel = _charger_props(chemin_props)
+    _verifier_schema(props)
+    autres = sorted(set(props) - SECTIONS_RANGEMENT)
+    if autres:
+        raise Erreur("arrange ne montre qu'un rangement (%s), pas %s"
+                     % (", ".join(sorted(SECTIONS_RANGEMENT - {"survey"})), ", ".join(autres)))
+    _, rdir, _ = situer(dossier, lecture=True)
+    if os.path.realpath(os.path.dirname(rel["roadmap"])) != os.path.realpath(rdir):
+        raise Erreur("le relevé porte sur %s, pas sur la roadmap de %s" % (rel["roadmap"], dossier))
+    fichiers, _ = preparer(rel, props, maintenant)
+    texte_o = fichiers.get(rel["roadmap"]) or _lire_fichier(rel["roadmap"]) or ""
+    texte_f = fichiers.get(rel["fait"]) or _lire_fichier(rel["fait"]) or ""
+    toutes = im.lire_checklist(texte_o)[0] + im.lire_checklist(texte_f)[0]
+    ouvertes = [t for t in im.lire_checklist(texte_o)[0] if not t["fait"]]
+
+    def nom(t):
+        return _sans_numeros(_nom_court({"champs": _dico(t), "libelle": _sans_numeros(t["libelle"])}))
+
+    blocs, ranges, muets = [], set(), []
+    for theme in ouvertes:
+        i = im.champ(theme, "id")
+        ses_taches = [t for t in toutes if _num(im.champ(t, "parent")) == i]
+        ouverts = [t for t in ses_taches if not t["fait"]]
+        if not ouverts:
+            continue
+        ranges.update([i] + [im.champ(t, "id") for t in ouverts])
+        etat = lire_etat(im.champ(theme, "état"), PREFIXE_COURANT)
+        if etat is None or etat_perime(etat[0], [_dico(t) for t in ses_taches]):
+            muets.append(nom(theme))
+            continue
+        blocs.append([nom(theme), "  « %s »" % etat[1]] + ["  - " + nom(t) for t in ouverts])
+    if muets:
+        raise Erreur("sujet sans phrase : %s ; donne-la (groups[].state ou states)"
+                     % ", ".join("« %s »" % n for n in muets))
+    seules = ["  - " + nom(t) for t in ouvertes if im.champ(t, "id") not in ranges]
+    blocs.append(["Sans sujet"] + (seules or ["  Rien."]))
+    print("Rangement proposé, rien n'est écrit.")
+    for bloc in blocs:
+        print()
+        print("\n".join(bloc))
 
 
 def afficher_bilan(bilan):
@@ -2383,6 +2594,8 @@ def afficher_bilan(bilan):
                 print("    %s" % l)
     else:
         print("Sauvegarde : %s" % bilan["sauvegarde"] if bilan["sauvegarde"] else "Rien à changer.")
+    for ligne in lignes_etats(bilan):
+        print(ligne)
 
 
 def main(argv=None):
@@ -2394,6 +2607,9 @@ def main(argv=None):
     a = sous.add_parser("apply", help="apply the validated proposals, all or nothing")
     a.add_argument("dossier")
     a.add_argument("--proposals", dest="propositions", required=True)
+    g = sous.add_parser("arrange", help="show the proposed filing by subject, writing nothing")
+    g.add_argument("dossier")
+    g.add_argument("--proposals", dest="propositions", required=True)
     q = sous.add_parser("pending", help="the questions waiting in ROADMAP-questions.json: add, resolve, count")
     q.add_argument("dossier")
     q.add_argument("--add", dest="ajouter", help="a JSON file: a list of questions (the survey's format)")
@@ -2401,7 +2617,7 @@ def main(argv=None):
     c = sous.add_parser("report", help="the report of the audit by the project's rules, from the survey and the verdicts")
     c.add_argument("--survey", required=True, help="the survey JSON (audit.py survey)")
     c.add_argument("--verdicts", required=True, help="a JSON file: {\"R1\": {\"verdict\": …, \"note\": …}}")
-    for s in (r, a, q):
+    for s in (r, a, q, g):
         s.add_argument("--day", dest="jour", help="YYYY-MM-DD (today by default)")
         s.add_argument("--perso", default="~/.claude/roadmap-perso.json", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
@@ -2416,7 +2632,8 @@ def main(argv=None):
             maintenant = datetime.datetime.now()
             if args.jour:
                 maintenant = datetime.datetime.combine(datetime.date.fromisoformat(args.jour), maintenant.time())
-            appliquer(args.dossier, args.propositions, maintenant)
+            geste = montrer_rangement if args.commande == "arrange" else appliquer
+            geste(args.dossier, args.propositions, maintenant)
     except Erreur as e:
         print("Refusé : %s" % e, file=sys.stderr)
         return 1

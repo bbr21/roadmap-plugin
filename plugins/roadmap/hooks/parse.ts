@@ -5211,7 +5211,8 @@ export function closeInTexts(
   // Un parent avance depuis son `due:` écrit (`ownDue`), jamais depuis sa date calculée (#125).
   const base = task.ownDue ?? task.due
   const recurring = kind === 'done' && task.tous !== undefined && base !== undefined
-  const fields = all.filter(f => !f.startsWith('attend:') && !(recurring && /^(tous|relance|src|id):/.test(f)))
+  // Un thème qui part n'emporte pas sa phrase d'état (RM-833), comme les scripts Python.
+  const fields = all.filter(f => !/^(attend|état):/.test(f) && !(recurring && /^(tous|relance|src|id):/.test(f)))
   let id = task.id
   let kept: string | undefined
   const numbered = (n: string) => `id:${task.prefix ? taskLabel(n, task.prefix) : n}`
@@ -5249,6 +5250,8 @@ export function closeInTexts(
   const rest = done.slice(cut).replace(/^\n+/, '')
   if (kept !== undefined) lines.splice(at, 1, kept)
   else lines.splice(at, 1)
+  // RM-833 : une task close périme la phrase de son thème ; récrite en place, aucune ligne ne bouge.
+  dropStates(lines, [task.parent])
   const ref = fields.find(f => f.startsWith('id:'))?.slice('id:'.length).trim() ?? id
   return { open: lines.join('\n'), done: `${done.slice(0, cut)}\n\n${line}\n${rest}`, line, id, ref }
 }
@@ -5264,6 +5267,31 @@ function reopenedLine(raw: string): string | undefined {
     .replace(new RegExp(`(?:^| ; )${DONE_NOTE}$`), '')
     .replace(/(?:^| ; )abandonné le \d{4}-\d{2}-\d{2}(?: : .*)?$/, '')
   return `- [ ] ${label} \`[${fields.join(' | ')}]\`${note !== '' ? ` ${note}` : ''}`
+}
+
+/** Une ligne ouverte récrite d'après ses champs. */
+function openLine(label: string, fields: readonly string[], note: string): string {
+  return `- [ ] ${label} \`[${fields.join(' | ')}]\`${note !== '' ? ` ${note}` : ''}`
+}
+
+/**
+ * Retire `état:` (RM-833) des thèmes ouverts nommés : une de leurs tasks change, leur phrase ne vaut plus.
+ * Récrit `lines` en place et rend les lignes changées, sous le libellé qui les retrouve.
+ */
+function dropStates(lines: string[], ids: readonly (string | undefined)[]): { label: string; line: string }[] {
+  const out: { label: string; line: string }[] = []
+  for (const t of parseRoadmap(lines.join('\n'), 'ROADMAP.md')) {
+    if (t.done || t.id === undefined || !ids.includes(t.id)) continue
+    const i = Number(t.key.slice(t.key.lastIndexOf(':') + 1)) - 1
+    const m = LINE_RE.exec((lines[i] ?? '').replace(/\r$/, ''))
+    if (!m) continue
+    const fields = (m[3] ?? '').split('|').map(f => f.trim()).filter(f => f !== '')
+    const kept = fields.filter((f, j) => j === 0 || !f.startsWith('état:'))
+    if (kept.length === fields.length) continue
+    lines[i] = openLine(m[2] ?? '', kept, (m[4] ?? '').trim())
+    out.push({ label: t.label, line: lines[i] })
+  }
+  return out
 }
 
 /**
@@ -5307,6 +5335,8 @@ export function reopenInTexts(
   const family = task.parent === undefined ? [] : now.filter(t => t.id === task.parent || t.parent === task.parent)
   const anchor = after.length > 0 ? after : family.length > 0 ? family : now
   lines.splice(Math.max(-1, ...anchor.map(lineOf)) + 1, 0, line)
+  // RM-833 : la phrase de son thème ne la comptait plus parmi les ouvertes.
+  dropStates(lines, [task.parent])
   return { open: lines.join('\n'), done: doneLines.join('\n'), id: task.id ?? '', ...(parent ? { parent } : {}) }
 }
 
@@ -5429,7 +5459,7 @@ function fieldOfProblem(why: string, cles: Readonly<Record<string, readonly stri
  * L'ordre de la grammaire, où se place un champ que la ligne n'avait pas (#161) ; `*` : les clés
  * déclarées par le projet, et toute clé inconnue.
  */
-const EDIT_ORDER = ['id', 'nom', 'resp', 'qui', 'attend', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'tous', 'relance', 'feedback', '*', 'spec', 'fiche', 'pj', 'livrable', 'livré', 'lots', 'vérifié', 'essai', 'src']
+const EDIT_ORDER = ['id', 'nom', 'resp', 'qui', 'attend', 'branche', 'verrou', 'ouvert', 'due', 'parent', 'après', 'prio', 'tous', 'relance', 'feedback', '*', 'spec', 'fiche', 'pj', 'livrable', 'livré', 'lots', 'vérifié', 'essai', 'état', 'src']
 function editRank(field: string): number {
   const k = field.slice(0, Math.max(0, field.indexOf(':')))
   const at = EDIT_ORDER.indexOf(k)
@@ -5449,7 +5479,8 @@ function isCalendarDate(v: string): boolean {
  * encore celle affichée (`task.key`). Contrôlée par `lintRoadmap` avec les règles du projet (#155) :
  * seuls refusent les problèmes nouveaux de cette ligne (un défaut ancien ne bloque pas) ; une règle du
  * modèle (`soft`, #125) avertit sans bloquer. Le refus nomme le champ quand il le peut. Une mère qui
- * change d'axe emmène ses sous-tâches ouvertes (#190) : `cascade` les donne à qui écrit ligne à ligne.
+ * change d'axe emmène ses sous-tâches ouvertes là où #190 vaut (`freeAxes` sinon), et une task changée
+ * retire la phrase d'état de son thème (RM-833) : `cascade` donne ces autres lignes à qui écrit ligne à ligne.
  */
 export function editInTexts(
   open: string,
@@ -5506,12 +5537,11 @@ export function editInTexts(
     }
   }
   if (!changed) return { open, line: raw, changed: false, warnings: [] }
-  const note = (m[4] ?? '').trim()
-  const line = `- [ ] ${label} \`[${fields.join(' | ')}]\`${note !== '' ? ` ${note}` : ''}`
+  const line = openLine(label, fields, (m[4] ?? '').trim())
   lines[at] = line
   // Une mère qui change d'axe emmène ses sous-tâches ouvertes (#190) : elles n'en ont pas à elles.
   const cascade: { label: string; line: string }[] = []
-  if (task.id !== undefined && fields[0] !== axisBefore) {
+  if (!rules.freeAxes && task.id !== undefined && fields[0] !== axisBefore) {
     for (const t of parseRoadmap(open, 'ROADMAP.md')) {
       if (t.done || t.parent !== task.id || t.axis === fields[0]) continue
       const j = Number(t.key.slice(t.key.lastIndexOf(':') + 1)) - 1
@@ -5519,11 +5549,13 @@ export function editInTexts(
       if (!cm) continue
       const cf = (cm[3] ?? '').split('|').map(f => f.trim()).filter(f => f !== '')
       cf[0] = fields[0] ?? ''
-      const cnote = (cm[4] ?? '').trim()
-      lines[j] = `- [ ] ${cm[2] ?? ''} \`[${cf.join(' | ')}]\`${cnote !== '' ? ` ${cnote}` : ''}`
+      lines[j] = openLine(cm[2] ?? '', cf, (cm[4] ?? '').trim())
       cascade.push({ label: t.label, line: lines[j] })
     }
   }
+  // RM-833 : la task a changé, la phrase de son thème (l'ancien et le nouveau) part.
+  const parentAt = (text: readonly string[]) => parseRoadmap(text[at] ?? '', 'ROADMAP.md')[0]?.parent
+  cascade.push(...dropStates(lines, [parentAt(open.split('\n')), parentAt(lines)]))
   const after = lines.join('\n')
   const axes = rules.axes ?? declaredAxes(open)
   const ofLine = (text: string) => lintRoadmap(text, false, { ...rules, axes }).filter(p => p.line === at + 1)
@@ -12496,9 +12528,11 @@ function fieldsOf(t: Task): Map<string, string> {
   const skip = new Set(['key', 'done', 'label', 'axis', 'section', 'note', 'due', 'fait', 'isParent', 'ownDue', 'extra'])
   const out = new Map<string, string>()
   for (const [k, v] of Object.entries(t)) {
-    if (skip.has(k) || v === undefined) continue
+    if (skip.has(k) || k === 'etat' || v === undefined) continue
     out.set(k === 'apres' ? 'après' : k, Array.isArray(v) ? v.join(',') : String(v))
   }
+  // `etat` est un objet (RM-833) : seule sa phrase compte.
+  if (t.etat) out.set("phrase d'état", t.etat.text)
   for (const [k, v] of Object.entries(t.extra ?? {})) out.set(k, v.join(','))
   return out
 }
@@ -12518,7 +12552,7 @@ export function changeText(before?: Task, after?: Task): string | undefined {
   // #275 : les noms des clés, jamais leurs valeurs brutes (un src: de trois lignes dans le compte rendu).
   const set = [...a].filter(([k, v]) => b.get(k) !== v).map(([k]) => k)
   if (set.length > 0) parts.push(`complétée : ${set.join(', ')}`)
-  for (const k of b.keys()) if (!a.has(k)) parts.push(`${k} retiré`)
+  for (const k of b.keys()) if (!a.has(k)) parts.push(k === "phrase d'état" ? `${k} retirée` : `${k} retiré`)
   if (before.axis !== after.axis) parts.push(`axe ${after.axis}`)
   if (before.label !== after.label) parts.push('libellé changé')
   if (before.note !== after.note) parts.push('note changée')

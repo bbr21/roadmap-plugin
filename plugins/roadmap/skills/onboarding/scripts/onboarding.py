@@ -69,7 +69,8 @@ CLES_GRAMMAIRE = {"id", "nom", "qui", "attend", "resp", "branche", "verrou", "ou
                   "feedback", "pj", "livrable", "livré", "fait", "annulée", "spec", "fiche", "src",
                   "optim",  # #744 : la tâche d'optimisation (#739), comme check.mjs
                   "lots",  # #774 : les lots d'une task
-                  "tous", "relance", "lieu", "skill", "vérifié", "essai"}  # #748 : comme le panneau (GRAMMAR_KEYS)
+                  "tous", "relance", "lieu", "skill", "vérifié", "essai",  # #748 : comme le panneau (GRAMMAR_KEYS)
+                  "état"}  # RM-833 : la phrase d'état d'un thème
 CLE_DECLAREE = re.compile(r"^[a-zà-ÿ][a-zà-ÿ0-9-]*$")
 SECTIONS_CLAUDE_PROJET = ["Où vit quoi", "Selon ce qui arrive", "Règles"]
 # #699 : les projets posés avant l'entrée qui route ont ces cinq sections, et restent conformes.

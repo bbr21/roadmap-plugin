@@ -77,7 +77,7 @@ threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
 (the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
 `frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
-(#598, below), and `lots_possibles` and `lots_attendus` (#792, step 3, « Lots »).
+(#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles` and `lots_attendus` (#792, step 3, « Lots »).
 
 **Rules and conformity** (#567):
 
@@ -103,10 +103,10 @@ it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, bel
   what each check looks at; `total`, `conformes`, `avec_ecart`, `avec_piste_seule` count the tasks. An
   **`ecart`** breaks a rule as written (a required field missing, a taken line outside « En cours », an
   unknown axis, a `nom:` over 40 characters, a `parent:` unknown, closed or three levels deep, a task on
-  another axis than its theme, an `après:` unknown, looping or between two families, a theme
+  another axis than its theme (with code only, RM-833), an `après:` unknown, looping or between two families, a theme
   with more open tasks than `filles_max`). A **`piste`** is a lead to read before calling it a lack (a label over 400 characters, to read in
   full before judging its split; a theme with a single
-  task or without `nom:`, a task whose source is said nowhere: no `src:`, `feedback:` nor attribution in
+  task or without `nom:`, without code a theme with no state sentence or an outdated one, a task whose source is said nowhere: no `src:`, `feedback:` nor attribution in
   its label).
 
 For each rule of `regles.liste`, write its verdict in `<scratchpad>/verdicts.json`
@@ -164,8 +164,8 @@ Claude reads **all** the tasks of the survey, not only the computed pairs, and w
 }
 ```
 
-They are applied in this order: splits, groups, merges, closures, unlots, after, values, lots (last: it redirects the
-`après:` already set).
+They are applied in this order: splits, groups, merges, closures, unlots, after, values, lots (it redirects the
+`après:` already set), then the state sentences (RM-833).
 
 An existing task is named by its `id:`, a task created by the audit by its `key` (`n1`, `n2`…,
 unique in the file). An unknown key is refused, as is a wrong type (`"after": "12"` instead of
@@ -226,8 +226,8 @@ theme per subject, with its tasks:
 - **Name the theme by its subject, never by an action**: « Carte de setup », « Pages d'arrivée »,
   « Garde-fous des écritures MCP », not « Corriger la carte ». 2 to 8 tasks (the doctor flags
   more than 8); a task that fits no subject stays standalone.
-- **The theme's axis is its tasks'**: never one group across two axes. `apply` gives a new
-  theme its tasks' axis and refuses a task of another axis.
+- **The theme's axis is its tasks'**, with code: never one group across two axes. `apply` gives a new
+  theme its tasks' axis and refuses a task of another axis. Without code: « Arranging the subjects », below.
 - **`après:` stays between sibling tasks**: a lead's `apres_hors_groupe` lists the tasks whose
   `après:` points at an open task outside the group. Bring that task into the same group, or link
   the two themes instead and drop the task's link (`after` with `drop`); `apply` refuses an
@@ -237,6 +237,37 @@ theme per subject, with its tasks:
   its reason, even when `doublons_possibles` missed the pair.
 - Validate one question per proposed theme (step 5), the message above the form listing the theme's
   name and each task's label (never the form's `preview`, #756), then the merges.
+
+**Arranging the subjects** (RM-833, `mode` « projet » only). In a project without code a theme gathers one subject's
+tasks whatever their axes, each task keeping its own, and says where it stands in one sentence.
+
+- The survey helps: `sujets` lists each theme with an open task (`nom`, `axes`, `taches`, `etat`, the sentence or null,
+  and `perime`, true when a task was closed or opened since); `regroupements` compares the tasks of all axes in one pass
+  (key `tous`, each lead with its `axes`). A new theme takes the most frequent axis of its tasks.
+- Read every open task, then propose the **whole** arrangement at once: `groups` (an existing theme, or a new one
+  named by its subject), each with its `state`; `states` for the themes you do not touch but whose sentence is missing
+  or outdated. A task that fits no subject stays alone. A sentence follows the `tasks` skill's rules: plain French,
+  140 characters at most, no task number, nothing the tasks or a source do not say.
+
+  ```json
+  {"survey": "<scratchpad>/survey.json",
+   "groups": [{"parent": {"key": "n1", "label": "Devis du client", "fields": {"nom": "Devis du client"}},
+               "children": ["21", "23"], "state": "Le devis est prêt, il reste à l'envoyer."}],
+   "states": [{"id": "20", "text": "Le budget est validé, les archives suivent."}]}
+  ```
+
+- Show it, nothing written:
+
+  ```bash
+  python3 "<skill folder>/scripts/audit.py" arrange <project folder> --proposals <scratchpad>/proposals.json
+  ```
+
+  It prints each subject with its sentence and its tasks by name, then « Sans sujet », without a number. It refuses a
+  subject left without a true sentence, and any section other than `groups`, `after`, `states` and `inherit`: splits,
+  merges and closures keep their own questions.
+- **One question for the whole**: that text as is in the message above the form (a private Artifact and its link when it
+  is over 40 lines), then « Ranger ainsi (recommandé) », « Laisser tel quel ». What the person corrects in writing is
+  fixed and shown again. On a yes, `apply`, the same file. From then on the `tasks` skill files each new task alone.
 
 **Lots** (#792): read every theme and every task that names a lot, starting from two leads.
 
@@ -330,7 +361,8 @@ answer in writing, and their answer corrects the proposal:
 2. **Inheritance**, one question: « Les tasks reprennent de leur thème : fiche, projet, dept ? ».
 3. **One bundle per question**: the message just above the form shows the theme and its tasks, one
    line each with `due:`, `resp:`, `attend:` and its `après:`. « Découper ainsi (recommandé) », « Laisser tel quel ».
-4. **One question per merge and per group**, both labels in the message above the form.
+4. **One question per merge and per group**, both labels in the message above the form; without code, one single
+   question for all the groups (« Arranging the subjects »).
 5. **One question per task with lots and per lot given back its line** (#792): the message above the form shows the
    task, then each lot (letter, name, « fini quand », the line it comes from), or the lot and the task that waits on it.
    « En faire les lots de #N (recommandé) », « Les garder en tasks » ; « Sortir le lot D en task (recommandé) », « Le
@@ -359,7 +391,7 @@ python3 "<skill folder>/scripts/audit.py" apply <project folder> --proposals <sc
 A refusal (« Refusé : … ») leaves nothing written and names the problem: a fragment without a
 target, a lost word, the roadmap changed since the survey (run the survey again and redo the
 proposals), a line taken by a session, an unknown id, a loop, a wrong date, a task on another
-axis than its theme, an `après:` between two families, a merge without its reason, a lot out of rule (« Lots » above). Fix and run again.
+axis than its theme (with code), a state sentence out of rule, an `après:` between two families, a merge without its reason, a lot out of rule (« Lots » above). Fix and run again.
 Otherwise it shows the bilan as is: bundles split and tasks created, fragments found (n of n),
 groups, merges, closures, dependencies, values, tasks with lots and lots given back their line (with the fiches
 written), counts before and after, ids created, backup (the fiches included).
@@ -402,7 +434,7 @@ When a scheduled task runs the audit (the prompt says so) or nobody can answer, 
 1. Survey; look for proofs (step 4). Write only the `done` operations whose proof is **clear**,
    through `tasks.py write` (step 6). Apply no structure change.
 2. Every other question waits: the survey's `questions` you did not settle, the `partial_proof`
-   ones, the `frictions` propositions as they are, and each structure proposal as a `structure` question (a `lots` or `unlots` one included; its options carry `proposals`, a
+   ones, the `frictions` propositions as they are, and each structure proposal as a `structure` question (a `lots` or `unlots` one included; the arrangement of the subjects as a single question, RM-833; its options carry `proposals`, a
    piece of proposals.json, instead of `operations`). Write them to a JSON list and add them:
 
    ```bash

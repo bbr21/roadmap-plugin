@@ -918,6 +918,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.377.0 (2026-12-22)** : maestro : un sujet réunit ses tasks sur plusieurs axes, avec sa phrase d'état (RM-833)
 - **0.376.0 (2026-12-22)** : maestro : le préfixe de projet tenu partout, clôture du panneau et numéro d'un autre projet refusé (RM-829)
 - **0.375.0 (2026-12-21)** : maestro : les états qui changent chaque minute sortent du store partagé (RM-817)
 - **0.374.0 (2026-12-21)** : maestro : le lieu d'une session s'écrit en lettre après son numéro, et le rappel de bilan lit les numéros préfixés (RM-818, RM-821)

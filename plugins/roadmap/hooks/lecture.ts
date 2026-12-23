@@ -62,6 +62,8 @@ export type Task = {
   optim?: 'oui'
   /** `lots:<faits>/<total>` (#774) : le compte des lots cochés de la fiche de la tâche. */
   lots?: { done: number; total: number }
+  /** `état:` (RM-833) : la phrase qui dit où en est un thème, et son moment (`parseState`). */
+  etat?: SubjectState
   /** `annulée:oui` (#624) : la tâche close a été annulée, non faite ; les anciennes formes se lisent par `isAbandoned`. */
   annulee?: true
   /** `vérifié:` (#634) : `non` tant que BBR n'a pas essayé la livraison, sinon la date de son « c'est bon ». Sur une ligne close seulement. */
@@ -243,6 +245,8 @@ export type ProjectSettings = {
   travail: Travail
   /** La nature du projet (#482) : déclarée, sinon d'après les anciennes formes, sinon la détection. */
   nature: Nature
+  /** Projet sans code (RM-833) : une task garde son axe sous un thème d'un autre axe ; sinon #190. */
+  freeAxes: boolean
   /** Vrai quand `travail` est écrit dans roadmap.json (le doctor dit KO sinon). */
   natureDeclared: boolean
   requis: string[]
@@ -352,6 +356,7 @@ export function projectSettings(source: Source): ProjectSettings {
   return {
     travail: taskWork(source),
     nature: natureOf(source),
+    freeAxes: natureOf(source) === 'projet',
     natureDeclared: source.nature !== undefined,
     requis: source.requis ?? [...(ancienProjet ? PROJECT_REQUIRED : CODE_REQUIRED)],
     ...(prefixOf(source.prefix) ? { prefix: prefixOf(source.prefix) } : {}),
@@ -758,6 +763,10 @@ export function parseRoadmap(text: string, file: string, prefix?: string): Task[
       else if (k === 'optim' && v === 'oui') task.optim = v // #739
       else if (k === 'lots' && lotsOf(v)) task.lots = lotsOf(v) // #774
       else if (k === 'annulée' && v === 'oui') task.annulee = true // #624
+      else if (k === 'état') {
+        const state = parseState(v, prefix) // RM-833
+        if (state) task.etat = state
+      }
       else if (k === 'vérifié' && (v === 'non' || DATE_RE.test(v))) task.verifie = v // #634
       else if (k === 'essai' && v !== '') task.essai = v // #634
       else if (k === 'relance' && DATE_RE.test(v)) task.relance = v
@@ -925,7 +934,7 @@ export function parseLots(text: string): { lots: FicheLot[]; toi?: { letter: str
 // Le contrôle de la grammaire, plus strict que la lecture : la lecture ignore une ligne qu'elle ne
 // comprend pas, le contrôle la signale. Clés admises : celles que la lecture garde, plus `verrou`
 // (Splitmybill).
-export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'optim' /* #739 */, 'lots' /* #774 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */]
+export const KEYS: readonly string[] = [...FIELDS, 'après', 'parent', 'id', 'nom', 'prio', 'feedback', 'pj', 'livrable', 'livré', 'verrou', 'tous', 'relance', 'skill', 'lieu' /* #408 */, 'optim' /* #739 */, 'lots' /* #774 */, 'annulée' /* #624 */, 'vérifié' /* #634 */, 'essai' /* #634 */, 'état' /* RM-833 */]
 /** Les clés de la grammaire : une clé déclarée dans `cles` ne peut en reprendre aucune. */
 export const GRAMMAR_KEYS: readonly string[] = KEYS
 export const DECLARED_KEY_RE = /^[a-zà-ÿ][a-zà-ÿ0-9-]*$/
@@ -964,6 +973,8 @@ export type LintRules = {
   cles: Readonly<Record<string, readonly string[]>>
   /** Le préfixe de projet (#813) : un `id:`, `parent:` ou `après:` à autre préfixe se refuse. */
   prefix?: string
+  /** Les axes libres d'un projet sans code (RM-833) : l'axe d'une task ne se compare pas à celui de son thème. */
+  freeAxes?: boolean
   /** Aujourd'hui, à l'heure locale (#201) : `fait:` et `ouvert:` ne tombent pas après ; sans lui, rien n'est comparé. */
   today?: string
   /**
@@ -1058,6 +1069,9 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       else if (k === 'vérifié' && v !== 'non' && !DATE_RE.test(v)) say(`vérifié:${v} : non ou une date AAAA-MM-JJ attendue (#634)`)
       else if (k === 'vérifié' && v !== 'non' && rules.today !== undefined && v > rules.today) say(`vérifié:${v} : date dans le futur (aujourd'hui : ${rules.today}, heure locale)`)
       else if (k === 'essai' && v === '') say('essai: vide : écrire où regarder et quoi voir (#634)')
+      else if (k === 'état' && !parseState(v, rules.prefix))
+        say(`état: AAAA-MM-JJ HH:MM puis une phrase de ${STATE_MAX} caractères au plus, sans numéro de task (« ${clip(v, 50)} »)`)
+      else if (k === 'état' && rules.today !== undefined && v.slice(0, 10) > rules.today) say(`état:${clip(v, 50)} : date dans le futur (aujourd'hui : ${rules.today}, heure locale)`)
       else if (k === 'feedback' && !FEEDBACK_RE.test(v)) say(`feedback: des numéros de retours séparés par des virgules (« ${v} »)`)
       else if ((k === 'pj' || k === 'livrable') && (v === '' || v.split(',').some(x => x.trim() === ''))) say(`${k}: des chemins de fichiers séparés par des virgules (« ${v} »)`)
       else if (k === 'livré' && parseDelivered(v) === null) say(`livré: <version>@<AAAA-MM-JJ>[#<PR>] ou <AAAA-MM-JJ>, séparés par des virgules (« ${v} »)`) // #480
@@ -1082,8 +1096,8 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
     if (!done && !checked) {
       const parentId = PARENT_RE.exec(keys.get('parent') ?? '')?.[1]
       const parent = parentId === undefined ? undefined : openById.get(parentId)
-      // Une sous-tâche n'a pas d'axe à elle (#190) : elle prend celui de sa mère ouverte, ou se refuse.
-      if (parent !== undefined && AXIS_RE.test(axis) && parent.axis !== axis) {
+      // Une sous-tâche n'a pas d'axe à elle (#190) : elle prend celui de sa mère ouverte, ou se refuse ; libre sans code (RM-833).
+      if (!rules.freeAxes && parent !== undefined && AXIS_RE.test(axis) && parent.axis !== axis) {
         const parentText = (lines[Number(parent.key.slice(parent.key.lastIndexOf(':') + 1)) - 1] ?? '').replace(/\r$/, '')
         say(`axe « ${axis} » différent de celui de son thème ${lbl(parentId ?? '')} (« ${parent.axis} ») : une task rangée sous un thème prend l'axe de son thème`, false, parentText)
       }
@@ -4035,6 +4049,80 @@ export function prereqsOf(task: Task, tasks: readonly Task[], titleOf: (t: Task)
     return title !== undefined && normalizeTitle(title) === wanted
   })
   return byTitle.length === 1 ? [byTitle[0] as Task] : []
+}
+
+/** `état:` d'un thème (RM-833) : à quand la phrase remonte (`AAAA-MM-JJ HH:MM`), et la phrase. */
+export type SubjectState = { at: string; text: string }
+
+/** La longueur d'une phrase d'état, en caractères. */
+export const STATE_MAX = 140
+const STATE_RE = /^(\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d) +(.+)$/
+
+/** Les numéros de task d'un texte : `#12`, `id:12`, et ceux au préfixe du projet (`RM-12`). */
+function taskNumbers(prefix?: string): RegExp {
+  return new RegExp(`(?:#|\\bid:\\s*)(?:[A-Z]{2,4}-)?\\d+${prefix ? `|\\b${prefix}-\\d+` : ''}`, 'g')
+}
+
+/** La valeur de `état:` ; rien quand elle est mal formée, trop longue ou cite un numéro de task. */
+export function parseState(v: string, prefix?: string): SubjectState | undefined {
+  const m = STATE_RE.exec(v.trim())
+  if (!m) return undefined
+  // Un jour impossible (`2026-02-30`) roule au mois suivant : refusé, comme par check.mjs.
+  if (new Date(`${m[1]!.slice(0, 10)}T00:00:00Z`).toJSON()?.slice(0, 10) !== m[1]!.slice(0, 10)) return undefined
+  const text = m[2]!.trim()
+  return [...text].length > STATE_MAX || taskNumbers(prefix).test(text) ? undefined : { at: m[1]!, text }
+}
+
+/**
+ * La phrase du thème est-elle dépassée ? Oui quand une de ses tasks s'est close après elle, ou s'est
+ * ouverte un jour d'après. `tasks` : les ouvertes et les closes. Un `fait:` sans heure se compare au jour.
+ */
+export function stateStale(theme: Task, tasks: readonly Task[]): boolean {
+  const at = theme.etat?.at
+  if (at === undefined || theme.id === undefined) return false
+  return tasks.some(
+    t => t.parent === theme.id && ((t.fait !== undefined && t.fait > at.slice(0, t.fait.length)) || (t.ouvert !== undefined && t.ouvert > at.slice(0, 10))),
+  )
+}
+
+/** Le nom d'une task dans une phrase d'état : `nom:`, sinon le début du libellé ; jamais de numéro. */
+function stateName(t: Task): string {
+  // Les numéros partent avant la coupe : le « : » de `id:12` n'est pas une fin de titre.
+  const name = t.nom !== undefined ? withoutNumbers(t.nom, t.prefix) : withoutNumbers(t.label, t.prefix).split(/\s:|:\s|;/)[0]!.trim()
+  return clip(name.replace(/\.+$/, ''), 60)
+}
+
+function withoutNumbers(text: string, prefix?: string): string {
+  // Une parenthèse qui cite un numéro part entière : « (suite de #9) » ne laisse pas « (suite de ) ».
+  const cited = text.replace(/\([^()]*\)/g, p => (taskNumbers(prefix).test(p) ? '' : p))
+  return cited.replace(taskNumbers(prefix), '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * La phrase d'état d'un thème (RM-833) : celle écrite tant qu'elle n'est pas dépassée, sinon une phrase
+ * calculée (`computed`) : la task libre à la date la plus proche, sinon qui on attend, sinon tout est fait.
+ */
+export function subjectState(theme: Task, tasks: readonly Task[], me: readonly string[] = []): { text: string; computed: boolean } {
+  if (theme.etat && !stateStale(theme, tasks)) return { text: theme.etat.text, computed: false }
+  const open = tasks.filter(t => !t.done)
+  // Le tri est stable : à date égale, et sans date (en dernier), l'ordre du fichier.
+  const due = (t: Task) => t.due ?? '9999-99-99'
+  const own = open.filter(t => theme.id !== undefined && t.parent === theme.id).sort((a, b) => (due(a) < due(b) ? -1 : due(a) > due(b) ? 1 : 0))
+  const first = own[0]
+  if (!first) {
+    const text = isThirdParty(theme.attend, me) ? `On attend ${withoutNumbers(attendWho(theme.attend!), theme.prefix)}.` : "Tout est fait, rien n'est attendu."
+    return { text, computed: true }
+  }
+  // `attend:#12` attend une task, pas un tiers : une prérequise.
+  const blocked = (t: Task) => {
+    const ref = t.attend === undefined ? undefined : idRef(attendWho(t.attend).replace(/^id:/, ''))
+    return (ref !== undefined && open.some(o => o.id === ref.num)) || prereqsOf(t, open).length > 0
+  }
+  const free = own.find(t => !isThirdParty(t.attend, me) && !blocked(t))
+  const waiting = free ? undefined : own.find(t => isThirdParty(t.attend, me))
+  if (waiting) return { text: `On attend ${withoutNumbers(attendWho(waiting.attend!), waiting.prefix)} : ${stateName(waiting)}.`, computed: true }
+  // Tout bloqué sans tiers à nommer (prérequise hors du thème, boucle) : la première reste la suite.
+  return { text: `Prochaine étape : ${stateName(free ?? first)}.`, computed: true }
 }
 
 /**
