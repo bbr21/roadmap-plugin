@@ -56,30 +56,35 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   jours ; au terminal, un bouton par case ;
 - un jeton par filtre choisi (les jours, l'axe, une personne, un filtre rare, les livrées), avec sa croix pour
   l'enlever ; ils se cumulent, et le compte de la liste est au bout ;
-- une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe,
-  et à côté le menu « Ranger » qui montre le rangement en cours et porte, au bas, les filtres rares : « Seulement ce qui
+- une recherche par mots ou par numéro (#47), dans les ouvertes et les faites, qui filtre à la frappe ;
+- à côté, deux icônes (RM-847) : l'horloge montre les plus récentes, la dernière task créée en tête, et c'est la vue de
+  l'ouverture, dans tout projet ; les quatre carrés rangent par axe. Leur nom vient au survol, et un clic repart de zéro :
+  ni filtre, ni recherche, ni livrées ;
+- une seule liste, « Ranger… », pour tout le reste : les autres rangements, les filtres rares (« Seulement ce qui
   t'attend », « Seulement ce qu'on attend d'un autre », « Seulement à moi », en cours, retours, et chaque personne nommée,
-  avec leur nombre, absents à 0 ;
-- par défaut, l'arbre par axe (#168), dans tout projet : une section par axe, dans
+  avec leur nombre, absents à 0), puis déplier ou replier les sections et les sous-tasks ;
+- une section s'ouvre sur ses premières lignes, 24 quand elle est seule, 6 quand il y en a plusieurs ; « Voir les
+  N autres », au bas, montre la suite, « Revenir au début » ramène ;
+- par axe, l'arbre (#168) : une section par axe, dans
   l'ordre de la légende, la flèche dans le carré de l'axe ; dedans, ce qui est en session d'abord,
   puis ce qui attend quelqu'un, puis la plus récente ; une mère au niveau des tâches seules, sa
   flèche dans son carré, ses filles un cran à droite, reliées par des coudes ; plus de rond
   (#198) : le carré d'axe de la tâche la choisit (#316), mère comprise avec ses étapes ; la barre
   de sélection, à la place de la ligne de la liste, coche les choisies (« Faites ») ou les édite
-  (Date ▾ : raccourcis, mois et « Répéter » ; Statut ▾) ; toutes les lignes s'alignent en colonnes : carré, numéro, tags, échéance,
-  titre, département, âge, ▶ (une colonne vide pour toute la liste laisse sa place à la suivante) ;
-- les tâches par sujet (au menu « Ranger ») en sections repliables, une ligne par tâche (pastilles échéance, tiers,
+  (Date ▾ : raccourcis, mois et « Répéter » ; Statut ▾) ; toutes les lignes s'alignent en colonnes : carré, numéro, titre, tags,
+  département, ▶ au survol, puis la date, en gris, un point rouge devant un retard (RM-847) ;
+- les sections se replient, une ligne par tâche (pastilles tiers,
   « à revoir », âge), triées : en session, puis par échéance, puis de la plus récente à la plus
   ancienne ; une tâche se range sous sa prérequise ; au bout de chaque tâche ouverte (ni en session,
-  ni bloquée, ni déjà demandée), un ▶ lance sa session sans ouvrir la fiche (#149 : à la place du
-  chevron ›) : même brief et même carte que « Lancer » (un bouton de l'app, sans zone de clic : il
+  ni bloquée, ni déjà demandée), un ▶ lance sa session sans ouvrir la fiche ; il paraît au survol de la ligne, sa
+  place toujours gardée (RM-847), celui d'une routine due reste montré : même brief et même carte que « Lancer » (un bouton de l'app, sans zone de clic : il
   tient sur toutes les lignes) ; chez Maestro, une tâche en session n'y porte que la pastille
   « en session », sa barre et son étape sont dans l'arbre ;
 - toutes les faites, rangées par jour de clôture ou par sujet ;
-- dans toutes les vues, le menu « Ranger » (Par sujet, le défaut ; Par jour et Par échéance quand une ouverte a `due:`, Par responsable quand une a `resp:`, #176 ; Par numéro, la vue « Récentes », partout, #192 ; un bouton sur mobile) : un seul choix pour toutes les vues ; les ouvertes sont toujours en arbre, que le rangement trie sans le couper, et par jour chaque arbre se range à sa prochaine échéance, l'étape du jour sous sa mère repliée (#189) ;
+- les rangements : Plus récentes, le défaut, et Par axe, partout, par leur icône (dans la liste au terminal) ; Par jour et Par échéance quand une ouverte a `due:`, Par responsable quand une a `resp:` (#176), dans la liste « Ranger… » (un bouton sur mobile) ; « Par sujet » ne reste qu'aux faites (#272) ; les ouvertes sont toujours en arbre, que le rangement trie sans le couper, et par jour chaque arbre se range à sa prochaine échéance, l'étape du jour sous sa mère repliée (#189) ;
   par jour, une ouverte se range au jour de son `ouvert:` (« En retard » reste en tête), une faite
-  au jour de son `fait:` ; sans choix, les ouvertes vont en arbre par sujet, dans tout projet
-  (#168, #238 : plus de `vue` déclarée) et les faites par jour ;
+  au jour de son `fait:` ; sans choix, les ouvertes vont de la plus récente à la plus ancienne, dans
+  tout projet (RM-847 ; plus de `vue` déclarée depuis #238), et les faites par jour ;
 - la modification d'une tâche ouverte depuis sa fiche (#161, en place depuis #342) : le petit crayon
   à droite du titre devient « Terminé » ; la fiche garde sa mise en page et chaque valeur (nom,
   mission (au carton « À lancer » seulement), Après, Parent, Axe, Responsable (`resp:`, la personne, #176), les clés que le
@@ -352,7 +357,7 @@ close et rien en attente suffisent. Une phrase qui parle d'archiver (« quoi arc
 ## Un seul mode (#176)
 
 Décidé par Bertrand le 01/11/2026 : plus de mode Code ni de mode Projet. Le panneau, l'accueil et
-Maestro sont les mêmes dans tout projet : la frise du temps, les filtres rares du menu « Ranger », chacun absent
+Maestro sont les mêmes dans tout projet : la frise du temps, les filtres rares de la liste « Ranger… », chacun absent
 quand il vaut 0, une personne dès qu'une autre que soi est nommée, « Par échéance » et « Par responsable »
 seulement si une tâche ouverte a `due:` ou `resp:`, et le filtre choisi qui tient quand on change d'axe. Le
 panneau s'ouvre sur toutes les tasks (#188).
@@ -442,9 +447,8 @@ filtres, les rangements) vaut dans tout projet.
 - **La date d'un parent** (#125) : l'échéance la plus proche de ses enfants ouverts ; filtres, tri
   et pastilles la lisent. `due:` n'est plus exigé d'un parent (sauf `tous:`) ; posé, il reste
   l'échéance finale du sujet.
-  La date d'une ligne est rouge en retard (« 23/10 · 6 j »), orange dans
-  les 7 jours, grise au-delà ; la pastille d'un tiers attendu dit son attente à partir de 7 jours
-  (« Rong · 16 j », orange, rouge à 14). « Tout afficher » revient à toutes les tâches.
+  La date d'une ligne est grise ; en retard (« 23/10 · 6 j »), un point rouge la précède (RM-847) ; la pastille d'un tiers attendu dit son attente à partir de 7 jours
+  (« Rong · 16 j », orange, rouge à 14). La croix d'un jeton enlève son filtre ; une icône de vue les enlève tous.
 - **Récurrence et relance** (#99) : `tous:jour|ouvré|semaine|2semaines|mois|trimestre|an` (#280 :
   `jour` chaque jour, `ouvré` du lundi au vendredi), avec `due:` à la prochaine occurrence (pastille
   rose « mensuel », ses flèches en boucle devant) ; « Marquer faite » envoie l'occurrence dans
@@ -462,17 +466,16 @@ filtres, les rangements) vaut dans tout projet.
   est reconduit à la place, depuis son `due:` écrit (« parent #411 reconduit au 10/11 »). Une
   annulation ou un enfant récurrent ne ferment rien d'autre ; par `cowork.py`, la note dit le parent
   à cocher.
-- **La vue** : par sujet à l'ouverture, dans tout projet (#238 : `vue` de `.claude/roadmap.json`
-  ne sert plus, le doctor dit de la retirer) ; le menu « Ranger » propose aussi l'échéance (en
-  retard, cette semaine, plus tard, sans échéance), le responsable (si une tâche a `resp:`), le jour
-  et le numéro ; un choix dans « Ranger » reste. Hors sujet, chaque section est un bandeau teinté à
-  son icône (#238).
+- **La vue** : les plus récentes à l'ouverture, dans tout projet (RM-847 ; `vue` de `.claude/roadmap.json`
+  ne sert plus depuis #238, le doctor dit de la retirer) ; une icône range par axe ; la liste « Ranger… »
+  propose l'échéance (en retard, cette semaine, plus tard, sans échéance), le responsable (si une tâche a
+  `resp:`) et le jour ; un choix reste. Hors axe, chaque section a son icône (#238).
   L'arbre « Le fil » (#125, redessiné par #163, maquette A) : une tâche est seule, mère ou étape ; un
   bloc par mère, sa ligne en tête une seule fois, au poids d'une tâche seule (#447), avec sa case, son département, sa barre
   d'avancement (`1/3`) et la date de sa prochaine étape, sans ▶ ni « Lancer » : elle n'a rien à livrer seule (#447) ; ses étapes dessous, en retrait sur
   un fil fin qui porte leur rang (1, 2 : en séquence par `après:` ; 1, 1 : en parallèle), avec leur
-  case, leur département, puis « Rodney · 29/10 » (responsable et date en texte, rouge en retard,
-  orange dans les 7 jours) ou le cadenas « après #437 ». Lignes de 30 px, plus d'âge sur la ligne.
+  case, leur département, puis « Rodney · 29/10 » (responsable et date en gris, un point rouge en
+  retard) ou le cadenas « après #437 ». Lignes de 30 px, plus d'âge sur la ligne.
   **Choisir, puis cocher ou éditer** (#316, maquette C) : le carré d'axe d'une ligne la choisit,
   sans rien écrire (fond et filet bleus) ; une mère emmène ses étapes, une étape se choisit seule,
   à travers sujets et filtres. La barre de sélection compte les choisies : « ✓ Faites » les clôt
@@ -488,8 +491,8 @@ filtres, les rangements) vaut dans tout projet.
   `ecriture` (#164) : la barre n'écrit pas, elle le demande à Claude (« Coche
   #N par la skill tasks », « Rouvre #N … »). Une mère cochée aujourd'hui garde son
   bloc jusqu'au lendemain. Un dossier Cowork ne
-  rouvre pas : `cowork.py` ne le sait pas, le toast le dit. « Déplier les sous-tâches » /
-  « Replier les sous-tâches », à droite au-dessus de la liste, à côté de l'action de la liste,
+  rouvre pas : `cowork.py` ne le sait pas, le toast le dit. « Déplier les sous-tasks » /
+  « Replier les sous-tasks », dans la liste « Ranger… » (RM-847),
   déplie ou replie toutes les mères, dans toutes les vues (#203). En vue Done, une sous-tâche
   reste sous sa mère, par jour comme par sujet, et la mère s'ouvre repliée avec « 3/3 ». Une mère bloquée dit « après #12 » à la place de sa date ; les tâches seules
   ont la même ligne, sans fil. Une mère hors du filtre reste
@@ -922,6 +925,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.384.0 (2026-12-23)** : roadmap-panel : le panneau s'ouvre sur les plus récentes, deux icônes et une seule liste « Ranger… » (RM-847, lot E)
 - **0.383.0 (2026-12-23)** : roadmap-panel : la frise du temps et ses jetons de filtre remplacent Ma journée et les étiquettes (RM-847, lot D) ; le garde des gestes irréparables arrête sans carte (RM-824)
 - **0.382.0 (2026-12-23)** : roadmap-panel : la carte d'impact liste les contrôles du projet à lancer avant « prête » (RM-623)
 - **0.381.0 (2026-12-23)** : roadmap-panel : le haut du panneau tient sur une ligne et une seule roue tourne (RM-847, lot C)

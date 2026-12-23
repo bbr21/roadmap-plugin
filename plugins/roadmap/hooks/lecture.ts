@@ -3772,11 +3772,11 @@ export function hasData(by: Grouping, data: GroupingData): boolean {
   return by === 'deadline' || by === 'day' ? data.due : by === 'owner' ? data.resp : true
 }
 export const GROUPING_LABELS: Record<Grouping, string> = {
+  number: 'Plus récentes',
+  subject: 'Par axe',
   day: 'Par jour',
-  subject: 'Par sujet',
   deadline: 'Par échéance',
   owner: 'Par responsable',
-  number: 'Par numéro',
 }
 
 /** L'ordre des filles de #238, sur des ouvertes et des faites quelconques : celui de `treeSteps`, et de la carte Chaîne (#246). */

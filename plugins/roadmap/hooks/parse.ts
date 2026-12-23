@@ -44,7 +44,6 @@ import {
   conclusionOf,
   daysBetween,
   declaredAxes,
-  deliveredCount,
   depotOf,
   depotsOf,
   designLead,
@@ -128,17 +127,16 @@ import type {
 export * from './lecture'
 
 /**
- * Le rangement d'une vue : un choix enregistré l'emporte ; sinon (`auto`) les faites par jour et les
- * ouvertes par sujet, dans tout projet (#168, #189 ; plus de `vue` déclarée depuis #238). Les faites
- * se rangent par jour de clôture ou par sujet ; l'échéance, le jour ou le responsable restés en
- * mémoire ne s'imposent pas aux ouvertes d'une roadmap qui n'a plus leur donnée (#176). Un ancien
- * « En arbre » (`tree`) se lit par sujet (#189).
+ * Le rangement d'une vue : un choix enregistré l'emporte ; sinon (`auto`) les faites par jour et les ouvertes de la plus
+ * récente à la plus ancienne, avec ou sans code (RM-847 : BBR, « par défaut on est en mode plus récent »). Les faites se
+ * rangent par jour de clôture ou par sujet ; l'échéance, le jour ou le responsable restés en mémoire ne s'imposent pas aux
+ * ouvertes d'une roadmap qui n'a plus leur donnée (#176). Un ancien « En arbre » (`tree`) se lit par axe (#189).
  */
 export function groupingOf(groupBy: string | undefined, showDone: boolean, data: GroupingData = ALL_DATA): Grouping {
   if (showDone) return groupBy === 'subject' ? 'subject' : 'day'
   if (groupBy === 'subject' || groupBy === 'tree') return 'subject'
-  if ((groupBy === 'day' || groupBy === 'deadline' || groupBy === 'owner' || groupBy === 'number') && hasData(groupBy, data)) return groupBy
-  return 'subject'
+  if ((groupBy === 'day' || groupBy === 'deadline' || groupBy === 'owner') && hasData(groupBy, data)) return groupBy
+  return 'number'
 }
 
 /** Une ouverte au moins a sa mère ouverte (`parent:N`) : la roadmap a un arbre (#163). */
@@ -148,19 +146,19 @@ export function hasOpenParent(tasks: readonly Task[]): boolean {
 }
 
 /**
- * Les rangements du menu « Ranger » (#115, #176, #189) : échéance si une ouverte a `due:`, responsable
- * si une ouverte a `resp:`, sujet, jour si une ouverte a `due:`, puis numéro, partout (#192) ; pour les
- * faites, sujet et jour.
+ * Les rangements d'une vue (#115, #176, #189), dans l'ordre de la maquette de RM-847 : plus récentes et par axe, partout,
+ * qui ont leur icône à côté de la recherche ; puis jour et échéance si une ouverte a `due:`, responsable si une ouverte a
+ * `resp:`, dans la liste « Ranger… ». Pour les faites, jour et sujet, dans la liste.
  */
 export function groupings(data: GroupingData, showDone: boolean): Grouping[] {
-  if (showDone) return ['subject', 'day']
-  return (['deadline', 'owner', 'subject', 'day', 'number'] as const).filter(g => hasData(g, data))
+  if (showDone) return ['day', 'subject']
+  return (['number', 'subject', 'day', 'deadline', 'owner'] as const).filter(g => hasData(g, data))
 }
 
 /** Le rangement suivant, au bouton du mobile (sans menu) : le suivant de `groupings`, le premier après le dernier. */
 export function nextGrouping(by: Grouping, data: GroupingData, showDone: boolean): Grouping {
   const list = groupings(data, showDone)
-  return list[(list.indexOf(by) + 1) % list.length] ?? 'subject'
+  return list[(list.indexOf(by) + 1) % list.length] as Grouping
 }
 
 /** Un filtre rare (RM-847, lot D), rangé dans la liste « Ranger » : `key`, la valeur de `attend` ; `name`, son nom en jeton. */
@@ -190,6 +188,14 @@ export function rareOf(attend: string, maestro = false): string {
   return attend === 'live' && maestro ? 'all' : attend
 }
 
+/**
+ * Les deux vues qui ont leur icône à côté de la recherche (RM-847, maquette finale : « Acceuil, par creation devrait avoir
+ * leur icone ») ; la maison vient avec l'accueil. Les autres rangements sont dans la liste « Ranger… ».
+ */
+export const VIEW_ICONS: readonly Grouping[] = ['number', 'subject']
+/** Le premier choix de la liste, montré tant qu'une icône est allumée ; le reprendre ramène aux plus récentes. */
+export const RANGER = 'Ranger…'
+
 /** Son choix dans la liste « Ranger » : « Seulement à moi · 12 » ; le nom d'une personne garde sa capitale. */
 export function onlyLabel(name: string, n: number, person = false): string {
   return `Seulement ${person ? name : name.charAt(0).toLowerCase() + name.slice(1)} · ${n}`
@@ -206,15 +212,19 @@ export function doneViewOn(chosen: boolean | undefined, open: number, done: numb
 
 /**
  * La vue à l'ouverture du panneau (#188, capture de Bertrand) : toutes les tâches, aucun jour choisi,
- * tous les axes, rangées selon `groupingOf` (l'arbre par sujet), « Plus de filtres »
+ * tous les axes, rangées selon `groupingOf` (les plus récentes en haut, RM-847), « Plus de filtres »
  * replié, le compte par axe aussi (RM-847), chez Maestro comme ailleurs. Remplace les choix d'ouverture de #149, #160 et #176. La vue Done
  * n'est pas choisie : `doneViewOn` la montre d'office à 0 tâche ouverte (#202).
  */
 export const OPENING_VIEW = { axis: 'all', attend: 'all', when: undefined, who: 'all', moreFilters: false, showDone: undefined, groupBy: 'auto', headOpen: false } as const
 
-/** Le nom d'un rangement sur le bouton : « Par échéance », « Par sujet »… */
-export function groupingLabel(by: Grouping): string {
-  return GROUPING_LABELS[by]
+/**
+ * Le nom d'un rangement : « Par échéance », « Par axe »… Les faites se rangent par vrai sujet, celui de leur titre court (#203) ;
+ * les ouvertes d'un projet qui déclare `ranger_par`, par cette clé : « Par projet » (#125, RM-847).
+ */
+export function groupingLabel(by: Grouping, showDone = false, rangerPar?: string): string {
+  if (by !== 'subject') return GROUPING_LABELS[by]
+  return showDone ? 'Par sujet' : rangerPar ? `Par ${rangerPar}` : GROUPING_LABELS.subject
 }
 
 /**
@@ -834,13 +844,13 @@ export function dayTree(blocks: readonly TreeBlock[], today: string, isLive: (t:
 /** Le ton d'un bandeau de section (#238) : une couleur de la palette, avec sa teinte et son encre. */
 export type BandTone = 'late' | 'live' | 'block' | 'neutral' | 'mine' | 'finished'
 /** L'icône d'un bandeau de section (#238), dessinée au trait dans icons.ts. */
-export type BandGlyph = 'clock' | 'sun' | 'calendar' | 'list' | 'person' | 'spark'
+export type BandGlyph = 'clock' | 'sun' | 'calendar' | 'list' | 'person'
 
 /**
  * Le bandeau d'une section hors sujet (#238, maquette C choisie par Bertrand le 2026-11-02), d'après
  * sa clé : en retard (rouge, horloge), aujourd'hui (bleu, soleil), demain et cette semaine (orange,
  * calendrier), une date et plus tard (gris, calendrier), « Sans … » (gris, liste), une personne
- * (bleu si c'est moi, silhouette), Récentes (violet, étoile). Les sections de Ma journée aussi (#265) :
+ * (bleu si c'est moi, silhouette), « Plus récentes » (gris, horloge, l'icône de sa vue). Les sections de Ma journée aussi (#265) :
  * « Aujourd'hui et demain » (bleu, soleil), « Récurrentes qui tombent » (orange, calendrier), et les jours
  * de la vue Done (`fait-jour:`, #353). Le ton ne colore plus que l'icône : le nom et le trait sont blancs (#353).
  */
@@ -848,7 +858,7 @@ export function bandLook(key: string, today: string, me: readonly string[]): { t
   const cut = key.indexOf(':')
   const kind = cut < 0 ? key : key.slice(0, cut)
   const value = cut < 0 ? '' : key.slice(cut + 1)
-  if (kind === 'numero') return { tone: 'finished', glyph: 'spark' }
+  if (kind === 'numero') return { tone: 'neutral', glyph: 'clock' }
   // Un jour de la vue Done (#353) prend le ton de son jour, comme un jour des ouvertes.
   const day = kind === 'jour' || kind === 'fait-jour'
   if (value === 'late' || value === LATE) return { tone: 'late', glyph: 'clock' }
@@ -902,17 +912,20 @@ export function ownerTree(blocks: readonly TreeBlock[], me: readonly string[], i
 }
 
 /**
- * Les arbres par numéro, la vue « Récentes » (#192, décision de Bertrand du 2026-11-01) : une seule
- * section, chaque arbre au numéro de sa racine, le plus grand (le plus récent) en haut, sans numéro en
- * bas. Une sous-tâche reste sous sa mère, quel que soit son numéro. Le numéro et non `ouvert:`, que la
- * prise d'une ligne réécrit.
+ * La vue « Plus récentes » (#192, décision de Bertrand du 2026-11-01 ; celle d'ouverture depuis RM-847) : une seule
+ * section, le plus grand numéro en haut, sans numéro en bas. Une sous-tâche reste sous sa mère, et la famille prend le
+ * rang de sa task la plus récente : une fille ajoutée hier à un vieux thème resterait sinon introuvable. Le numéro et non
+ * `ouvert:`, que la prise d'une ligne réécrit. `found` : les résultats d'une recherche, les closes sous les ouvertes.
  */
-export function numberTree(blocks: readonly TreeBlock[]): TreeSection[] {
+export function numberTree(blocks: readonly TreeBlock[], found = false): TreeSection[] {
   const items = treeUnits(blocks)
-    .map(u => ({ num: idNum(rootTask(u)), items: u.items }))
-    .sort((a, b) => b.num - a.num)
+    .map(u => {
+      const tasks = u.items.flatMap(i => (i.kind === 'alone' ? [i.task] : [i.block.head as Task, ...i.block.tasks]))
+      return { num: Math.max(...tasks.map(idNum)), closed: found && tasks.every(t => t.done), items: u.items }
+    })
+    .sort((a, b) => Number(a.closed) - Number(b.closed) || b.num - a.num)
     .flatMap(p => p.items)
-  return items.length === 0 ? [] : [{ key: 'numero', label: 'Récentes', count: items.reduce((n, i) => n + itemCount(i), 0), items }]
+  return items.length === 0 ? [] : [{ key: 'numero', label: found ? 'Trouvées' : GROUPING_LABELS.number, count: items.reduce((n, i) => n + itemCount(i), 0), items }]
 }
 
 /** Le préfixe des clés des mères de la vue Done (#203) : repliées par défaut, sans toucher aux mêmes mères des ouvertes. */
@@ -1084,18 +1097,6 @@ export function sectionFold(sectionIds: readonly string[], isOpen: (id: string) 
   if (sectionIds.length === 0) return undefined
   const fold = sectionIds.every(isOpen)
   return { label: fold ? 'Replier les sections' : 'Déplier les sections', fold }
-}
-
-/** La ligne de la liste sans filtre : « 128 tasks ouvertes, par échéance » ; sous un filtre, ses jetons disent tout (RM-847). */
-export function openSummary(shown: number, groupBy?: string): string {
-  const by = groupingOf(groupBy, false)
-  // Les ouvertes se rangent par sujet d'ordinaire (#168, #189) : seuls les autres rangements se disent.
-  return `${shown} task${shown > 1 ? 's' : ''} ouverte${shown > 1 ? 's' : ''}${by === 'subject' ? '' : `, ${GROUPING_LABELS[by].toLowerCase()}`}`
-}
-
-/** Celle des livrées : « 40 livrées, par jour ». */
-export function doneSummary(shown: number, groupBy?: string): string {
-  return `${deliveredCount(shown)}, par ${groupingOf(groupBy, true) === 'subject' ? 'sujet' : 'jour'}`
 }
 
 /**
@@ -3893,21 +3894,14 @@ export function listPills(task: Task, today: string, me: readonly string[]): Pil
 /**
  * La pastille d'échéance (#99) : rouge en retard avec le retard, orange dans les 7 jours, grise au-delà.
  * Le jour même et le lendemain s'écrivent en toutes lettres, sans date (#257). `short` (une ligne de
- * l'arbre, la vue de référence de #258) : le retard seul, « 1 j de retard », sans la date.
+ * l'arbre, la vue de référence de #258) : le retard seul, « 1 j de retard », sans la date ; `narrow` (un
+ * panneau étroit, RM-847) : « 1 j », que son point rouge explique.
  */
-export function duePill(due: string, today: string, o?: { short?: boolean }): Pill {
+export function duePill(due: string, today: string, o?: { short?: boolean; narrow?: boolean }): Pill {
   const days = daysBetween(today, due)
-  if (days < 0) return { kind: 'late', text: o?.short ? `${-days} j de retard` : `${shortDate(due)} · ${-days} j de retard` }
+  if (days < 0) return { kind: 'late', text: o?.short ? `${-days} j${o.narrow ? '' : ' de retard'}` : `${shortDate(due)} · ${-days} j de retard` }
   if (days <= 7) return { kind: 'soon', text: days === 0 ? "aujourd'hui" : days === 1 ? 'demain' : shortDate(due) }
   return { kind: 'due', text: shortDate(due) }
-}
-
-/**
- * L'encre de l'échéance écrite au bout d'une ligne (#203, maquette C des étiquettes) : rouge en retard,
- * orange dans les 7 jours, grise au-delà et pour « à revoir », comme la date de l'arbre « Le fil » (#163).
- */
-export function dueInk(kind: PillKind, palette: { lateOn: string; blockOn: string; text2: string }): string {
-  return kind === 'late' ? palette.lateOn : kind === 'soon' ? palette.blockOn : palette.text2
 }
 
 const RECUR_LABELS: Record<Recurrence, string> = { jour: 'quotidien', ouvré: 'jours ouvrés', semaine: 'hebdo', '2semaines': '2 sem.', mois: 'mensuel', trimestre: 'trimestriel', an: 'annuel' }
@@ -6311,6 +6305,32 @@ export function searchTree(found: readonly Task[], all: readonly Task[], titleOf
     else if (!(t.parent !== undefined && chained.has(t.parent) && openById.has(t.parent))) add(t)
   }
   return byTree(listed, all, titleOf, prereqsOf)
+}
+
+/** Les lignes d'une section avant son « Voir les N autres » (RM-847, maquette finale) : seule, à plusieurs, ou trouvées. */
+export const BAND_LINES = 24
+export const BAND_LINES_MANY = 6
+export const BAND_LINES_FOUND = 14
+
+/**
+ * Ce qu'une section dessine de ses rangs (RM-847), `units` disant les lignes de chacun : une task seule 1, une mère
+ * ouverte 1 et ses filles. Sans clic (`turns` 0), ses `base` premiers, dans la place qui reste au dessin (`room`) ; au
+ * premier clic, le plafond du dessin (`cap`), au-delà duquel l'app laisse tomber l'arbre (#414) ; ensuite la fenêtre
+ * glisse d'une page de lecture : qui lit le bas de la liste y retrouve la suite, et la dernière task reste à portée.
+ */
+export function bandWindow(units: readonly number[], o: { turns: number; base: number; cap: number; room: number }): { from: number; to: number } {
+  const from = o.turns < 2 ? 0 : Math.max(0, Math.min((o.turns - 1) * Math.min(BAND_LINES, o.cap), units.length - 1))
+  const most = o.turns === 0 ? o.base : o.cap
+  let left = o.turns === 0 ? o.room : o.cap
+  let to = from
+  while (to < units.length && to - from < most && left > 0) left -= units[to++]!
+  return { from, to }
+}
+
+/** Le lien au bas d'une section coupée ; `none` : elle ne montre encore aucune ligne. */
+export function moreLabel(rest: number, none: boolean): string {
+  if (rest === 1) return none ? 'Voir la task' : "Voir l'autre"
+  return `Voir les ${rest} ${none ? 'tasks' : 'autres'}`
 }
 
 /** Les lignes montrées d'une section de recherche (#318) : chaque tâche seule, chaque mère et ses étapes, faites comprises. */

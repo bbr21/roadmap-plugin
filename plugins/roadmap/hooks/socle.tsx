@@ -746,6 +746,7 @@ import type {
   AxisStyle,
   HeavyQueue,
   StoreSeen,
+  Grouping,
 } from './parse'
 
 /**
@@ -12526,6 +12527,18 @@ export async function pressWhen($: EngineInterface, next: When): Promise<void> {
     await update($, searchAtom, () => '')
   }
   await setView($, v => ({ when: !searched && sameWhen(whenOf(v), next) ? undefined : next, attend: rareOf(v.attend), showDone: false, closedGroups: [], moreGroups: [] }))
+}
+
+/**
+ * Une vue à icône, les plus récentes ou les axes (RM-847, maquette finale) : elle repart de zéro. Ni filtre, ni recherche,
+ * ni livrées, ni pli : d'où qu'on soit, un clic ramène la même liste.
+ */
+export async function pressView($: EngineInterface, by: Grouping): Promise<void> {
+  if ((await read($, searchAtom)).trim() !== '') {
+    retirePressedFocus(focusHeld, 'search')
+    await update($, searchAtom, () => '')
+  }
+  await setView($, () => ({ groupBy: by, axis: 'all', attend: 'all', when: undefined, who: 'all', showDone: false, openGroups: [], closedGroups: [], moreGroups: [] }))
 }
 
 /** `shown` : la vue Done telle que dessinée, d'office comprise (#202) : le clic en sort. */

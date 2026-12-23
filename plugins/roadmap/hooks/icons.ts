@@ -742,6 +742,12 @@ export function discIcon(hex: string, size = 16): string {
   return svg(size, 16, `<circle cx="8" cy="8" r="4.5" fill="${hex}"/>`)
 }
 
+/** Le point d'un retard, devant sa date (RM-847) : celui de la légende de la frise. */
+export const LATE_DOT_PX = 6
+export function lateDotIcon(hex: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${LATE_DOT_PX}" height="${LATE_DOT_PX}" viewBox="0 0 6 6"><circle cx="3" cy="3" r="3" fill="${hex}"/></svg>`
+}
+
 /** Récentes : une petite étoile à quatre branches, pleine. */
 export function sparkIcon(hex: string, size = 16): string {
   return svg(size, 16, `<path d="M8 2.75c.45 2.6 1.65 3.8 4.25 4.25-2.6.45-3.8 1.65-4.25 4.25-.45-2.6-1.65-3.8-4.25-4.25 2.6-.45 3.8-1.65 4.25-4.25z" fill="${hex}"/>`)
@@ -764,6 +770,24 @@ export function halfDiscIcon(hex: string, size = 16): string {
 /** Le carré d'un axe : 10 × 10, rx 2,5, centré dans une case de 16. */
 export function squareIcon(hex: string, size = 16): string {
   return svg(size, 16, `<rect x="3" y="3" width="10" height="10" rx="${RADIUS.square}" fill="${hex}"/>`)
+}
+
+/** Les axes : quatre carrés au trait, l'icône de la vue « Par axe » (RM-847). */
+export function axesIcon(hex: string, size = 16, width: number = STROKE.base): string {
+  const cell = (x: number, y: number) => `<rect x="${x}" y="${y}" width="6.5" height="6.5" rx="1.5"/>`
+  return line(hex, size, width, cell(4, 4) + cell(13.5, 4) + cell(4, 13.5) + cell(13.5, 13.5))
+}
+
+/**
+ * L'icône d'une vue, à côté de la recherche (RM-847, maquette finale) : 28 × 28, son dessin de 16 px au milieu ; allumée,
+ * un carré arrondi au fond `sel`, cerné d'un filet, et le dessin à l'encre du texte. Un seul dessin par icône.
+ */
+export function viewIcon(palette: Palette, by: 'number' | 'subject', on: boolean): string {
+  const side = SIZE.token
+  const ink = on ? palette.text : palette.text2
+  const glyph = (by === 'number' ? clockIcon(ink, SIZE.icon.md, STROKE.base) : axesIcon(ink)).replace('<svg ', `<svg x="${(side - SIZE.icon.md) / 2}" y="${(side - SIZE.icon.md) / 2}" `)
+  const plate = on ? `<rect x="0.5" y="0.5" width="${side - 1}" height="${side - 1}" rx="${RADIUS.control - 0.5}" fill="${palette.sel}" stroke="${palette.text3}"/>` : ''
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${side}" height="${side}" viewBox="0 0 ${side} ${side}">${plate}${glyph}</svg>`
 }
 
 /**
@@ -972,8 +996,6 @@ export function bandGlyphIcon(glyph: BandGlyph, hex: string): string {
       ? calendarIcon(hex)
       : glyph === 'person'
       ? personIcon(hex, 16, STROKE.base)
-      : glyph === 'spark'
-      ? sparkIcon(hex)
       : listLineIcon(hex)
   return rowMark(icon)
 }

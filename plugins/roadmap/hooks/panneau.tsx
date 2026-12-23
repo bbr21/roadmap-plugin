@@ -76,6 +76,9 @@ import {
   stepsBarIcon,
   deliveryRailIcon,
   squareIcon,
+  lateDotIcon,
+  LATE_DOT_PX,
+  viewIcon,
   STROKE,
   gaugeIcon,
   FAMILY_MARK_PX,
@@ -151,13 +154,17 @@ import {
   doneTree,
   doneWindow,
   doneWindowDays,
-  dueInk,
   groupingOf,
   nextGrouping,
   groupingLabel,
   byTree,
   viewKeeps,
   axisTree,
+  BAND_LINES,
+  BAND_LINES_FOUND,
+  BAND_LINES_MANY,
+  bandWindow,
+  moreLabel,
   bandLook,
   bandQuiet,
   dayTree,
@@ -297,10 +304,10 @@ import {
   axisPalette,
   axisSlug,
   verifiedLabel,
-  doneSummary,
+  RANGER,
+  VIEW_ICONS,
   inWhen,
   onlyLabel,
-  openSummary,
   rareFilters,
   rareOf,
   rareTest,
@@ -312,6 +319,7 @@ import {
 } from './parse'
 import type {
   BrandTask,
+  Grouping,
   FinRow,
   FicheCard,
   EditField,
@@ -438,6 +446,7 @@ import {
   perfLoaded,
   pressAxis,
   pressDone,
+  pressView,
   pressWhen,
   pressHandlers,
   pressKey,
@@ -954,6 +963,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const faded = (hex: string, dim: boolean) => (dim ? mixOver(hex, palette.clear, MIX.faded) : hex)
   const fade = (source: string, dim: boolean) => (dim ? faint(source) : source)
 
+  // L'échéance au bout d'une ligne (RM-847, maquette finale ; #203 la colorait) : grise, quelle que soit son urgence, que
+  // la frise dit déjà ; un retard porte un petit point rouge, celui de la légende de la frise.
+  const dueMark = (key: string, due: Pill) => (
+    <Box key={key} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
+      {due.kind === 'late' && (Svg ? <Svg source={lateDotIcon(palette.late)} alt="en retard" width={LATE_DOT_PX} height={LATE_DOT_PX} /> : <Text size="caption" color="error">●</Text>)}
+      <Text size="caption" tabular color={palette.text2} wrap="end">{due.text}</Text>
+    </Box>
+  )
+
   // Couleur d'axe : les axes les plus chargés d'abord, comme les captures du design.
   const order = axisOrder(openTasks, doneTasks)
   // Un axe dont toutes les tâches sont faites n'a plus de ligne dans la légende ni de segment :
@@ -1311,7 +1329,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         const square = x.done ? squareCheckRowIcon(axisHex(x.axis), palette.onAxis) : squareRowIcon(axisHex(x.axis))
         const mark = o.mother ? treeMotherRowIcon(axisHex(x.axis), true, palette.text2) : treeChildRowIcon(square, o.last === true, palette.border)
         const blocker = x.done || o.mother ? undefined : blockerFor(x)
-        const due = !x.done && !o.mother && blocker === undefined && x.due !== undefined ? duePill(x.due, today, { short: true }) : undefined
+        const due = !x.done && !o.mother && blocker === undefined && x.due !== undefined ? duePill(x.due, today, { short: true, narrow }) : undefined
         const end = x.done ? (isAbandoned(x) ? 'annulée' : 'fait') : blocker?.pre ? `${blocker.parent ? 'parent ' : ''}après ${blocker.pre.id ? taskLabel(blocker.pre.id, blocker.pre.prefix) : short(blocker.pre).titre}` : undefined
         // Seule la tâche de la fiche en demi-gras : la mère au poids normal, comme dans la liste (#447).
         const strong = here
@@ -1340,11 +1358,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 </Box>
               )}
             </Box>
-            {due && (
-              <Box key={`chain-due:${x.key}`} flexShrink={0}>
-                <Text size="caption" tabular color={dueInk(due.kind, palette)} wrap="end">{due.text}</Text>
-              </Box>
-            )}
+            {due && dueMark(`chain-due:${x.key}`, due)}
             {end !== undefined && (
               <Box key={`chain-end:${x.key}`} flexShrink={0}>
                 <Text size="caption" color={x.done ? palette.text3 : palette.text2} wrap="end">{end}</Text>
@@ -1435,7 +1449,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       // Une conclusion réclamée garde sa carte, ne serait-ce que pour sa pastille.
       if (own.length === 0 && fin.more.length === 0 && !recapHere && !fin.missing) return null
       const shown = [...own, ...(opened ? fin.more : [])].map(r => ({ ...r, fold: opened ? { md: r.md, cut: false } : foldCell(r.md) }))
-      const canOpen = fin.more.length > 0 || shown.some(r => r.fold.cut)
+      // Mesuré sur les cellules repliées (F272) : ouvertes, aucune n'est coupée, et la carte perdait son « Replier ».
+      const canOpen = fin.more.length > 0 || own.some(r => foldCell(r.md).cut)
       // Sur le bureau, une cellule longue garde son texte entier sous le fondu (#205), la flèche au bout de la
       // dernière si elle est coupée, sinon sur sa ligne sous le tableau ; au terminal, la coupe en signes.
       const fades = graphic && Client !== undefined && Svg !== undefined
@@ -3952,9 +3967,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     retirePressedFocus(focusHeld, 'search')
     void updateSearchAtom($, () => '')
   }
-  const showAll = () => {
-    void setView($, () => ({ axis: 'all', attend: 'all', when: undefined, who: 'all', showDone: false, closedGroups: [], moreGroups: [] }))
-  }
   // Sous un filtre tout est déplié et l'on replie ; sans filtre tout est replié et l'on déplie.
   // Une mère de la vue Done (#203, maquette C) : repliée tant qu'on ne l'a pas dépliée, filtre ou non.
   const doneMother = (name: string) => name.startsWith(DONE_TREE_PREFIX)
@@ -4189,7 +4201,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // (#319), ni « en retard » ; ses filles disent les leurs. Son `due:` reste écrit sur sa ligne. La ligne se
   // lit sur `parentRowTask`, sa section sur la tâche elle-même.
   const rowParts = (row: Task, o: { tree: boolean; ghost: boolean; inSession: boolean; locked: boolean; open?: boolean; head?: boolean; parent?: Parameters<typeof keyPills>[3] }) => {
-    if (o.ghost || row.done) return { feedback: false, keys: [] as PillSpec[], tags: [] as PillSpec[], due: undefined as PillSpec | undefined }
+    if (o.ghost || row.done) return { feedback: false, keys: [] as PillSpec[], tags: [] as PillSpec[], due: undefined as Pill | undefined }
     const mother = o.head === true || row.isParent === true || isMother(row, allTasks)
     const t = parentRowTask(row, o.open === true)
     const feedback = t.feedback !== undefined
@@ -4209,7 +4221,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         : keyPills(t, clesVisibles, cles, o.parent).map(p => ({ text: p.text, bg: palette.sel, fg: palette.text2, weight: 600 as const }))
     const tags: PillSpec[] = [...(feedback ? [{ text: 'Retour', bg: palette.waitTint, fg: palette.waitOn, weight: TEXT.weight.soft }] : []), ...lotPills(t, me).map(rowPillSpec), ...listed.tags.map(rowPillSpec), ...keys]
     // Comme dans l'arbre (#258, vue de référence), dans toute vue (#259) : un retard se dit seul, « 1 j de retard ».
-    const due = mother ? undefined : listed.due !== undefined && t.due !== undefined ? duePill(t.due, today, { short: true }) : listed.due
+    const due = mother ? undefined : listed.due !== undefined && t.due !== undefined ? duePill(t.due, today, { short: true, narrow }) : listed.due
     return { feedback, keys, tags, due }
   }
 
@@ -4457,7 +4469,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ]
   }
 
-  // Une tâche, toujours sur une ligne : carré d'axe, pastilles, titre tronqué, âge, ▶ (#149).
+  // Une tâche, toujours sur une ligne : carré d'axe, pastilles, titre tronqué, ▶ au survol, âge (#149, RM-847).
   // Une tâche faite : la coche, le titre et son axe à droite.
   const buildRow = (t: Task, chain?: ChainStep, tree?: TreeMark, block?: BrandTask, inLiveBlock = block !== undefined) => {
     countRowBuilt()
@@ -4609,7 +4621,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Dans l'arbre aussi (#258, la ligne la plus chargée de la vue de référence) : sa marque, son # serré,
     // la jauge de la mère (à droite, à la place de l'échéance), le département et l'échéance comptent dans ce qui ne rétrécit pas.
     const gaugeCells = head && head.block.total > 0 ? pxCells(34) + 1 + pxCells(7.3 * `${head.block.done}/${head.block.total}`.length) + 1 : 0
-    const dueCells = parts.due ? Math.max(AGE_CELLS, pxCells(6.5 * [...parts.due.text].length)) : AGE_CELLS
+    const dueCells = parts.due ? Math.max(AGE_CELLS, pxCells(6.5 * [...parts.due.text].length + (parts.due.kind === 'late' ? LATE_DOT_PX + 4 : 0))) : AGE_CELLS
     // Jamais dans « En cours » (#177) : le bloc de Maestro ou le filtre ; le carré d'axe suffit.
     // La priorité (#300, maquette D1) : le drapeau blanc dans son carré rouge, juste devant le titre, le
     // réglage « Priorités » allumé, sur une ouverte ; il compte dans ce qui ne rétrécit pas.
@@ -4646,14 +4658,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           )
         : parts.tags
     const pills = shownTags.map(spec => drawnPill(spec))
-    // L'échéance en texte, de la couleur de son urgence (#203, maquette C des étiquettes).
-    const due = parts.due && !t.done ? (
-      <Box key={`dl:${t.key}`} flexShrink={0}>
-        <Text size="caption" tabular color={dueInk(parts.due.kind, palette)} wrap="end">
-          {parts.due.text}
-        </Text>
-      </Box>
-    ) : null
+    const due = parts.due && !t.done ? dueMark(`dl:${t.key}`, parts.due) : null
     // L'avancement de la mère (#163) : sa barre et ses filles faites sur leur total, calés à droite, à la place
     // de l'échéance que #552 lui a retirée (suite de #552, choix de BBR du 2026-11-13 ; #258 la posait juste
     // après le titre). Le titre gagne la place libérée.
@@ -4664,6 +4669,28 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Text size="caption" tabular color={palette.text2}>{`${head.block.done}/${head.block.total}`}</Text>
       </Box>
     ) : null
+    // Le ▶ (RM-847, maquette finale), juste avant la date et montré au survol de la ligne : sa place est toujours tenue, rien
+    // ne bouge quand il paraît. Une routine due garde son ▶ bleu (#280, maquette A) et une task à lots arrêtée son
+    // « Reprendre » (#774) : ils appellent un geste. Sans survol (terminal, mobile), il reste montré. La Box de sa place n'a
+    // pas de clé : elle ferait d'elle sa propre portée de survol, et le ▶ ne paraîtrait que sous la souris.
+    const play = playable && !stopped ? (
+      <Button key={`play:${t.key}`} plain dimColor onPress={() => void (isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
+        {!head && routineDue(t, today) ? <Text color={palette.live}>▶</Text> : '▶'}
+      </Button>
+    ) : null
+    const playHides = Svg !== undefined && e.surface !== 'mobile' && !routineDue(t, today)
+    const playPlace = inLiveBlock ? null : stopped ? (
+      launched.includes(taskKey(t)) ? null : (
+        // « Reprendre » a la taille de son mot, pour cette ligne seulement : un bouton de l'app, sans zone de clic.
+        <Button key={`resume:${t.key}`} plain onPress={() => void resumeLotsTask($, source, t, s.titre, liveOf(t)?.entry, stopped.letter)}>
+          <Text color={palette.live}>Reprendre</Text>
+        </Button>
+      )
+    ) : t.done || inSession || locked || kept ? null : (
+      <Box width={3} flexShrink={0} flexDirection="row" justifyContent="center">
+        {play && playHides ? <Box display="none" hover={{ display: 'flex' }}>{play}</Box> : play}
+      </Box>
+    )
     // #583 : le numéro d'une ligne cloud du bloc ouvre sa conversation quand son lien est connu.
     const cloudLink = rowSession === undefined && block?.cloud ? cloudSessionLinkOf(block) : undefined
     const number = t.id ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
@@ -4809,9 +4836,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             </Box>
           </Box>
         )}
+        {playPlace}
         {/* L'âge, à sa colonne calée à droite (#198) : les départements restent alignés. Une échéance
-            prend sa place, en texte coloré (#203, maquette C des étiquettes). */}
-        {/* Une mère y met sa jauge (suite de #552, #258) : calée à droite, avant le ▶, alignée sur les échéances de ses filles. */}
+            prend sa place, en gris (RM-847), au bord droit du panneau, sous le compte de la section. */}
+        {/* Une mère y met sa jauge (suite de #552, #258) : calée à droite, alignée sur les échéances de ses filles. */}
         {!kept && !inSession && !locked && (
           <Box key={`age:${t.key}`} minWidth={AGE_CELLS} flexShrink={0} flexDirection="row" justifyContent="flex-end">
             {gauge ?? due ?? (!head && right !== '' && (
@@ -4821,7 +4849,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             ))}
           </Box>
         )}
-        {/* Une mère en session, tenue ou bloquée n'a pas de colonne de l'âge : sa jauge garde sa place à droite, avant le ▶. */}
+        {/* Une mère en session, tenue ou bloquée n'a pas de colonne de l'âge : sa jauge garde sa place à droite. */}
         {(kept || inSession || locked) && gauge && (
           <Box key={`age:${t.key}`} minWidth={AGE_CELLS} flexShrink={0} flexDirection="row" justifyContent="flex-end">
             {gauge}
@@ -4831,26 +4859,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {t.done && t.verifie === 'non' && Svg && (
           <Box key={`unverified:${t.key}`} flexShrink={0}>
             <Svg source={ringIcon(palette.block, SIZE.icon.sm)} alt="non vérifiée" width={SIZE.icon.sm} height={SIZE.icon.sm} />
-          </Box>
-        )}
-        {/* Le ▶ au bout de la ligne, à la place du chevron (#149) : le titre ouvre la fiche. Sa colonne
-            reste, vide, sur une faite (#198) : les âges restent alignés. */}
-        {/* Dans le bloc « En cours », pas de colonne du ▶ : la main, la barre et la durée finissent au bord droit de
-            la carte (retour de test de #385), pour toutes ses lignes, celles d'un autre Maestro comprises (0.251.0). */}
-        {!inLiveBlock && (
-          <Box key={`p:${t.key}`} {...(stopped ? {} : { width: 3 })} flexShrink={0} flexDirection="row" justifyContent="center">
-            {/* « Reprendre » a la taille de son mot, pour cette ligne seulement : un bouton de l'app, sans zone de clic. */}
-            {stopped && !launched.includes(taskKey(t)) && (
-              <Button key={`resume:${t.key}`} plain onPress={() => void resumeLotsTask($, source, t, s.titre, liveOf(t)?.entry, stopped.letter)}>
-                <Text color={palette.live}>Reprendre</Text>
-              </Button>
-            )}
-            {!stopped && playable && (
-              <Button key={`play:${t.key}`} plain dimColor onPress={() => void (isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
-                {/* Une routine due (#280, maquette A) : le ▶ bleu, son clic la coche et la redate. */}
-                {!head && routineDue(t, today) ? <Text color={palette.live}>▶</Text> : '▶'}
-              </Button>
-            )}
           </Box>
         )}
       </Box>
@@ -5077,28 +5085,26 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Une section repliable : chevron, nom, et à droite le compte (et le disque rouge d'« En retard »).
   // `shownRows` : les lignes que le budget du dessin lui laisse ; au-delà, « Voir les N autres ».
   // `id` tient l'état de la section (dépliée, repliée, « Voir les N autres ») ; `name` est son libellé.
-  const section = (id: string, name: string, tasks: Task[], shownRows: number, lead?: RenderElement, mark?: RenderElement, block?: TreeBlock, bare = false, focus?: Task) => {
+  // Le lien au bas de ce qui est coupé : une mère ouverte, une section, ou, au haut d'une section qui a glissé, le retour.
+  const moreRow = (id: string, label: string, run: () => void, back = false) => (
+    <Box key={`${back ? 'back' : 'more'}-row:${id}`} flexDirection="row" paddingX={SPACE.indent} paddingLeft={SPACE.nest}>
+      <Button key={`${back ? 'back' : 'more'}:${keyPart(id)}`} plain dimColor label={label} onPress={run} />
+    </Box>
+  )
+  // Chaque clic compte : le premier prend le plafond du dessin, les suivants font glisser la section (`bandWindow`).
+  const bandLink = (link: { band: string; back: boolean; label: string }) =>
+    moreRow(link.band, link.label, () => void setView($, v => ({ moreGroups: link.back ? v.moreGroups.filter(m => m !== link.band) : [...v.moreGroups, link.band] })), link.back)
+  const showMore = (id: string) => () => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))
+  const section = (id: string, name: string, tasks: Task[], shownRows: number, lead?: RenderElement, mark?: RenderElement, block?: TreeBlock, bare = false, focus?: Task, from = 0) => {
     const isOpen = bare || isOpenGroup(id)
     const rest = tasks.length - shownRows
-    // Une suite de tâches seules d'une section d'axe (#168) : sans en-tête, toujours dépliée.
-    if (bare) {
+    // Une suite de tâches seules d'une section d'axe (#168) : sans en-tête, toujours dépliée. Son lien est celui de sa section.
+    if (bare)
       return (
         <Box key={`section:${id}`} flexDirection="column">
-          {tasks.slice(0, shownRows).map(t => row(t, undefined, { kind: 'alone' }))}
-          {rest > 0 && (
-            <Box key={`more-row:${id}`} flexDirection="row" paddingX={SPACE.indent} paddingLeft={SPACE.nest}>
-              <Button
-                key={`more:${keyPart(id)}`}
-                plain
-                dimColor
-                label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
-                onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
-              />
-            </Box>
-          )}
+          {tasks.slice(from, from + shownRows).map(t => row(t, undefined, { kind: 'alone' }))}
         </Box>
       )
-    }
     // Un bloc de l'arbre (#163 ; #168, maquettes de Bertrand) : la mère en tête, une seule fois, au
     // niveau des tâches seules, sa flèche dans son carré et son avancement (« Tout clore » passe par
     // sa fiche, #198) ; ses filles, ouvertes et faites, par rang, un cran à droite, reliées par leur coude.
@@ -5129,17 +5135,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {isOpen && (
             <Box flexDirection="column" paddingBottom="sm">
               {shown.map((t, i) => row(t, undefined, { kind: 'child', last: i === shown.length - 1 && rest <= 0, parent: mother }))}
-              {rest > 0 && (
-                <Box key={`more-row:${id}`} flexDirection="row" paddingX={SPACE.indent} paddingLeft={SPACE.nest}>
-                  <Button
-                    key={`more:${keyPart(id)}`}
-                    plain
-                    dimColor
-                    label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
-                    onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
-                  />
-                </Box>
-              )}
+              {rest > 0 && moreRow(id, moreLabel(rest, shownRows === 0), showMore(id))}
             </Box>
           )}
         </Box>
@@ -5203,17 +5199,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               // Les tâches seules de l'arbre (#163) : la ligne « Le fil », sa case et son seul département.
               return tasks.slice(0, shownRows).map(t => (block ? row(t, undefined, { kind: 'alone' }) : row(t, chains.get(t))))
             })()}
-            {rest > 0 && (
-              <Box key={`more-row:${id}`} flexDirection="row" paddingX={SPACE.indent} paddingLeft={SPACE.nest}>
-                <Button
-                  key={`more:${keyPart(id)}`}
-                  plain
-                  dimColor
-                  label={shownRows === 0 ? `Voir les ${rest} tasks` : `Voir les ${rest} autres`}
-                  onPress={() => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))}
-                />
-              </Box>
-            )}
+            {rest > 0 && moreRow(id, moreLabel(rest, shownRows === 0), showMore(id))}
           </Box>
         )}
       </Box>
@@ -5252,7 +5238,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // bande par section ; par numéro (#192), une seule bande, « Récentes ». Dedans, les arbres entiers : les mères en blocs, chaque suite de tâches seules
   // en groupe sans en-tête (`bare`). Par jour, une mère porte la tâche du jour de son arbre (`focus`).
   type BandLookOf = ReturnType<typeof bandLook>
-  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; look?: BandLookOf }; under?: string; bare?: boolean }
+  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; look?: BandLookOf }; under?: string; bare?: boolean; link?: { band: string; back: boolean; label: string } }
   const bandValue = (t: Task) => (rangerPar ? t.extra?.[rangerPar]?.[0] : undefined)
   const aloneBlock = (key: string, tasks: Task[]): TreeBlock => ({ key, label: '', ghost: false, tasks, rank: new Map(), done: 0, total: 0, doneTasks: [], closed: false })
   const lateLead = () => icon(discIcon(palette.late), 'en retard', 16, '●', 'error')
@@ -5277,7 +5263,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     return out
   }
   const rangedSections =
-    by === 'day' ? dayTree(tree, today, isLive) : by === 'deadline' ? deadlineTree(tree, today, isLive) : by === 'owner' ? ownerTree(tree, me, isLive) : by === 'number' ? numberTree(tree) : undefined
+    by === 'day' ? dayTree(tree, today, isLive) : by === 'deadline' ? deadlineTree(tree, today, isLive) : by === 'owner' ? ownerTree(tree, me, isLive) : by === 'number' ? numberTree(tree, searching) : undefined
   const treeGroups: ListGroup[] = rangedSections
     ? rangedSections.flatMap(sec => sectionGroups(sec.key, sec.label, searching ? shownLines(sec.items) : sec.count, sec.items, { look: bandLook(sec.key, today, me), ...(sec.late ? { lead: lateLead() } : {}) }))
     : !rangerPar
@@ -5441,71 +5427,106 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     }
     const ranked = searching ? allGroups : [...allGroups.filter(chosen), ...allGroups.filter(g => !chosen(g))]
     let lines = 0
-    for (const g of ranked) {
-      if (g.band) {
-        if (!searching && lines >= lineCap && !openGroups.includes(idOf(g)) && !closedGroups.includes(idOf(g))) autoFolded.add(idOf(g))
-        continue
-      }
-      if (g.under !== undefined && !bandOpen(g.under)) continue
-      if (g.block?.head) lines += 1
-      // Une mère repliée qui montre son étape du jour (#189) : une ligne.
-      if (!g.bare && !isOpenGroup(idOf(g)) && g.focus) {
-        budget -= 1
-        lines += 1
-      }
-      if (!g.bare && !isOpenGroup(idOf(g))) continue
-      // Une section dépliée en entier (« Voir les N autres ») prend les siennes, dans la limite du plafond.
-      const n = moreGroups.includes(idOf(g)) ? Math.min(g.tasks.length, lineCap) : Math.min(g.tasks.length, Math.max(budget, 0))
-      rowsOf.set(idOf(g), n)
+    const take = (n: number) => {
       budget -= n
       lines += n
     }
+    const openRows = (g: ListGroup) => g.bare || isOpenGroup(idOf(g))
+    // Les lignes d'un groupe sous sa tête : ses tasks s'il est ouvert, sinon l'étape du jour d'une mère repliée (#189).
+    const under = (g: ListGroup) => (openRows(g) ? g.tasks.length : g.focus ? 1 : 0)
+    const fit = (g: ListGroup, room: number) => {
+      if (!openRows(g)) return under(g)
+      // Une mère dépliée en entier (« Voir les N autres ») prend les siennes, dans la limite du plafond.
+      const n = moreGroups.includes(idOf(g)) ? Math.min(g.tasks.length, lineCap) : Math.min(g.tasks.length, Math.max(room, 0))
+      rowsOf.set(idOf(g), n)
+      return n
+    }
+    // Une section de l'arbre se coupe en un seul endroit, son bas (RM-847, maquette finale) : chaque mère ne coupe plus la
+    // liste du sien. Sa fenêtre se compte en rangs, une task seule ou une mère ; livrées, le budget du dessin suffit.
+    const bands = allGroups.filter(g => g.band).length
+    const base = searching ? BAND_LINES_FOUND : showDone ? LINE_CAP : bands > 1 ? BAND_LINES_MANY : BAND_LINES
+    const fromOf = new Map<string, number>()
+    const cut = new Set<string>()
+    const linkOf = new Map<string, { before?: ListGroup; after?: ListGroup }>()
+    const windowBand = (band: string) => {
+      const members = allGroups.filter(g => g.under === band)
+      const units = members.flatMap(g => (g.bare ? g.tasks.map((_, at) => ({ g, at, size: 1, all: 1 })) : [{ g, at: 0, size: 1 + under(g), all: (g.block?.ghost ? 0 : 1) + g.tasks.length }]))
+      const turns = moreGroups.filter(m => m === band).length
+      const { from, to } = bandWindow(units.map(u => u.size), { turns, base, cap: lineCap, room: budget })
+      const drawn = new Set(units.slice(from, to).map(u => u.g))
+      const spent = lines
+      for (const g of members) {
+        if (!drawn.has(g)) {
+          cut.add(idOf(g))
+          continue
+        }
+        if (g.bare) {
+          const mine = units.slice(from, to).filter(u => u.g === g)
+          fromOf.set(idOf(g), mine[0]!.at)
+          rowsOf.set(idOf(g), mine.length)
+          take(mine.length)
+        } else {
+          take(1)
+          take(fit(g, turns === 0 ? budget : lineCap - (lines - spent)))
+        }
+      }
+      const rest = units.slice(to).reduce((n, u) => n + u.all, 0)
+      const link = (back: boolean, label: string): ListGroup => ({ key: `${band}:${back ? 'debut' : 'suite'}`, name: '', tasks: [], under: band, bare: true, link: { band, back, label } })
+      linkOf.set(band, { ...(from > 0 ? { before: link(true, 'Revenir au début') } : {}), ...(rest > 0 ? { after: link(false, moreLabel(rest, to === from)) } : {}) })
+    }
+    for (const g of ranked) {
+      if (g.band) {
+        if (!searching && lines >= lineCap && !openGroups.includes(idOf(g)) && !closedGroups.includes(idOf(g))) autoFolded.add(idOf(g))
+        if (bandOpen(idOf(g))) windowBand(idOf(g))
+        continue
+      }
+      if (g.under !== undefined) continue
+      if (g.block?.head) lines += 1
+      take(fit(g, budget))
+    }
     // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
-    const groups = allGroups.filter(g => g.under === undefined || bandOpen(g.under))
-    for (const g of groups)
+    const listed = allGroups.filter(g => g.under === undefined || bandOpen(g.under))
+    for (const g of listed)
       if (g.under !== undefined) for (const t of [...(g.block?.head ? [g.block.head as Task] : []), ...g.tasks, ...(g.focus ? [g.focus] : [])]) sectionOf.set(t, g.under)
+    const groups = listed
+      .filter(g => !cut.has(idOf(g)))
+      .flatMap((g, i, all) => {
+        const band = g.band ? idOf(g) : g.under
+        const links = band === undefined ? undefined : linkOf.get(band)
+        const last = band !== undefined && all[i + 1]?.under !== band
+        return [g, ...(g.band && links?.before ? [links.before] : []), ...(last && links?.after ? [links.after] : [])]
+      })
     // La tête d'un bloc de l'arbre est une ligne de tâche dessinée, comme ses enfants (#125).
     const drawnTasks = groups.flatMap(g => [
       ...(g.block?.head ? [g.block.head] : []),
-      ...(rowsOf.has(idOf(g)) ? g.tasks.slice(0, rowsOf.get(idOf(g))) : g.focus ? [g.focus] : []),
+      ...(rowsOf.has(idOf(g)) ? g.tasks.slice(fromOf.get(idOf(g)) ?? 0, (fromOf.get(idOf(g)) ?? 0) + rowsOf.get(idOf(g))!) : g.focus ? [g.focus] : []),
     ])
-    // Les sections qui se déplient, celles des bandes repliées comprises. Un arbre sans mère (#168) :
-    // « Tout replier » replie ses bandes d'axe ; avec des mères, il ne replie qu'elles (#163).
-    const names = allGroups.filter(g => !g.band && !g.bare).map(idOf)
-    const bandIds = !searching && !showDone && names.length === 0 ? allGroups.filter(g => g.band).map(idOf) : []
-    // Les mères de l'arbre (#163) : « Tout replier » les ferme toutes, « Tout déplier » les rouvre.
-    const motherKeys = !searching ? groups.filter(g => g.block?.head !== undefined).map(idOf) : []
+    // Les deux replis, au bout de la liste « Ranger… » (RM-847) : les sous-tasks de toutes les mères dessinées, livrées
+    // comprises (#163, #203), puis les sections (#224) : les bandes, ouvertes par défaut (`closedGroups`), et les
+    // sections à en-tête sans mère (« Tasks seules »), qui ne s'ouvrent d'office que sous un filtre (`openGroups` sinon).
+    const motherKeys = !searching ? listed.filter(g => g.block?.head !== undefined).map(idOf) : []
     const subtasks = subtaskFold(motherKeys, isOpenGroup)
-    // Avec des mères (#224, #203 C) : l'action replie les sections, le bouton des sous-tâches les mères.
-    // Les bandes s'ouvrent par défaut (`closedGroups`), les sections à en-tête sans mère (« Tâches seules ») non (`openGroups`).
-    const withMothers = !searching && !showDone && allGroups.some(g => g.block?.head !== undefined)
-    const sectionBands = withMothers ? allGroups.filter(g => g.band).map(idOf) : []
-    const sectionHeads = withMothers ? allGroups.filter(g => !g.band && !g.bare && g.block?.head === undefined).map(idOf) : []
+    const sectionBands = searching || showDone ? [] : allGroups.filter(g => g.band).map(idOf)
+    const sectionHeads = searching || showDone ? [] : allGroups.filter(g => !g.band && !g.bare && g.block?.head === undefined).map(idOf)
     const sections = sectionFold([...sectionBands, ...sectionHeads], id => (sectionBands.includes(id) ? bandOpen(id) : isOpenGroup(id)))
-    const allOpen = bandIds.length > 0 ? bandIds.every(b => !closedGroups.includes(b)) : names.length > 0 && names.every(n => openGroups.includes(n))
-    const action = searching
-      ? {
-          label: 'Effacer',
-          run: clearSearch,
-        }
-      : filtered
-      ? { label: 'Tout afficher', run: showAll }
-      : sections
-      ? {
-          label: sections.label,
-          run: () =>
-            void setView($, v => ({
-              closedGroups: [...v.closedGroups.filter(c => !sectionBands.includes(c)), ...(sections.fold ? sectionBands : [])],
-              openGroups: [...v.openGroups.filter(g => !sectionHeads.includes(g)), ...(sections.fold ? [] : sectionHeads)],
-            })),
-        }
-      : allOpen
-        ? {
-            label: 'Tout replier',
-            run: () => void setView($, v => ({ openGroups: [], moreGroups: [], closedGroups: [...v.closedGroups.filter(c => !bandIds.includes(c)), ...bandIds] })),
-          }
-        : { label: 'Tout déplier', run: () => void setView($, v => ({ openGroups: names, closedGroups: v.closedGroups.filter(c => !bandIds.includes(c)) })) }
-    return { rowsOf, groups, drawnTasks, motherKeys, subtasks, action }
+    const closable = filtered ? [...sectionBands, ...sectionHeads] : sectionBands
+    const openable = filtered ? [] : sectionHeads
+    const folds: { label: string; run: () => void }[] = [
+      ...(subtasks ? [{ label: subtasks.label, run: () => void setView($, v => foldAllView(v, filtered && !showDone, motherKeys, subtasks.open)) }] : []),
+      ...(sections
+        ? [
+            {
+              label: sections.label,
+              run: () =>
+                void setView($, v => ({
+                  closedGroups: [...v.closedGroups.filter(c => !closable.includes(c)), ...(sections.fold ? closable : [])],
+                  openGroups: [...v.openGroups.filter(g => !openable.includes(g)), ...(sections.fold ? [] : openable)],
+                })),
+            },
+          ]
+        : []),
+    ]
+    return { rowsOf, fromOf, groups, drawnTasks, folds }
   }
   let plan = planRows()
 
@@ -5655,9 +5676,30 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           .map(p => ({ key: p, name: p, person: true, n: openTasks.filter(t => matches(t, axis, 'all', me) && matchesWho(t, p, me)).length, on: who === p, run: setWho(p) })),
       ]
 
-  // Les rangements de la liste, celui en cours compris.
-  const offered = groupings(rangeable, showDone)
-  const ranges = offered.includes(by) ? offered : [by, ...offered]
+  // La liste « Ranger… » (RM-847, maquette finale), une seule pour tout : les rangements sans icône, les filtres rares,
+  // puis les replis (`plan.folds`). Tant qu'une icône est allumée, elle montre son nom, son premier choix ; le reprendre
+  // ramène aux plus récentes. Un filtre ou un repli n'est pas un rangement : sous une clé neuve, elle remontre le sien.
+  const rangeTo = (g: Grouping) => () => void setView($, () => ({ groupBy: g }))
+  const ranger = () => {
+    const iconed = graphic && !showDone
+    const inMenu = groupings(rangeable, showDone).filter(g => !iconed || !VIEW_ICONS.includes(g))
+    const again = (run: () => void) => () => {
+      retirePressedFocus(focusHeld, 'group-by')
+      run()
+    }
+    const menu: { value: string; run: () => void }[] = [
+      ...(iconed ? [{ value: RANGER, run: rangeTo('number') }] : []),
+      ...inMenu.map(g => ({ value: groupingLabel(g, showDone, rangerPar), run: rangeTo(g) })),
+      ...onlyList.map(f => ({ value: onlyLabel(f.name, f.n, f.person), run: again(f.run) })),
+      ...plan.folds.map(f => ({ value: f.label, run: again(f.run) })),
+    ]
+    // Sur mobile, sans menu, le bouton montre le rangement en cours et passe au suivant.
+    return Select ? (
+      <Select key="group-by" options={menu.map(m => ({ value: m.value }))} value={inMenu.includes(by) ? groupingLabel(by, showDone, rangerPar) : RANGER} onSelect={(v: string) => menu.find(m => m.value === v)?.run()} />
+    ) : (
+      <Button key="group-by" plain label={groupingLabel(by, showDone, rangerPar)} onPress={rangeTo(nextGrouping(by, rangeable, showDone))} />
+    )
+  }
 
   // Les jetons (RM-847, maquette finale) : un par filtre, à côté de la recherche ; toute sa surface l'enlève. Le dernier
   // porte le nombre de tasks de la liste. Une recherche ignore les filtres : ses jetons attendent qu'elle s'efface.
@@ -5689,6 +5731,25 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     )
   })
+  // Les icônes des vues (RM-847, maquette finale) : la plus récente et les axes, à côté de la recherche ; celle de la vue
+  // montrée est allumée, aucune sous « Livrées ». Le nom vient au survol, posé au-dessus de l'icône (un absolu se peint sous
+  // ce qui le suit). Sans dessin (terminal, mobile), les deux vues restent dans la liste « Ranger… ».
+  const viewIcons = graphic && Svg
+    ? VIEW_ICONS.map(g => {
+        const name = groupingLabel(g, false, rangerPar)
+        const on = !showDone && by === g
+        return (
+          <Box key={`hit:view:${g}`} {...rounded} flexShrink={0} paddingX={0} paddingY={0} hover={{ backgroundColor: palette.hover }}>
+            <Svg source={viewIcon(palette, g as 'number' | 'subject', on)} alt={on ? `${name} : montré` : name} width={SIZE.token} height={SIZE.token} />
+            {hit(`view:${g}`, () => void pressView($, g))}
+            <Box position="absolute" top={-1.2} left={0} width={pxCells(textColumnPx([name])) + 2} paddingX={SPACE.indent} paddingY={0} backgroundColor={palette.pri} display="none" hover={{ display: 'flex' }}>
+              <Text size="caption" wrap="truncate-end" color={palette.priText}>{name}</Text>
+            </Box>
+          </Box>
+        )
+      })
+    : []
+
   // En étroit, ou à trois, ils passent sous la recherche : elle garde sa place.
   const tokensBelow = narrow || tokens.length > 2
 
@@ -5792,7 +5853,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Replié à chaque ouverture du panneau (RM-847) : le pourcentage seul le déplie.
   const headOpen = view.headOpen ?? false
   const shownAxes = headOpen ? axes : []
-  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + tokens.length + 2 * sessionRows.size
+  const fixedZones = 2 + shownAxes.length + (showLive ? 2 : 0) + (finishedBand ? 1 : 0) + 1 + (frise ? 1 : 0) + tokens.length + viewIcons.length + 2 * sessionRows.size
   const planZones = () => {
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
@@ -5955,6 +6016,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   )
   // L'assemblage, sous le plan et les zones du moment ; tout ce qui le précède est bâti une fois.
   const zonesTaken = [...drawnZones]
+  const kinds = showDone && (cancelledTasks.length > 0 || unverifiedTasks.length > 0)
+  const foldsHere = !Select && plan.folds.length > 0
   const list = () => (
     <Box flexDirection="column" gap={SPACE.root} {...bodyPad}>
       {/* Le compte par axe, sous le haut (RM-847), quand le pourcentage l'a déplié ; un axe choisi a son jeton. */}
@@ -5986,8 +6049,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
       <Box flexDirection="column" gap={SPACE.block}>
         {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
-        {/* La recherche, qui filtre à la frappe, les jetons des filtres choisis (RM-847) et le menu « Ranger » : le
-            rangement en cours (#115), puis les filtres rares. */}
+        {/* La recherche, qui filtre à la frappe, les jetons des filtres choisis, les icônes des vues et la liste « Ranger… » (RM-847). */}
         <Box flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
           {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. */}
           {Input && (
@@ -6004,32 +6066,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           )}
           {!Input && <Box flexGrow={1} />}
           {!tokensBelow && tokens}
-          {/* Un menu ou un bouton de l'app, pas une zone de clic : il ne compte pas dans ZONE_LIMIT. Sur
-              mobile, sans menu, le bouton montre le rangement en cours et passe au suivant. */}
-          <Box flexShrink={0}>
-            {Select ? (
-              <Select
-                key="group-by"
-                label="Ranger"
-                options={[...ranges.map(g => ({ value: groupingLabel(g) })), ...onlyList.map(f => ({ value: onlyLabel(f.name, f.n, f.person) }))]}
-                value={groupingLabel(by)}
-                onSelect={(v: string) => {
-                  const g = ranges.find(x => groupingLabel(x) === v)
-                  if (g) return void setView($, () => ({ groupBy: g }))
-                  // Un filtre rare n'est pas un rangement : sous une clé neuve, la liste remontre le rangement en cours.
-                  retirePressedFocus(focusHeld, 'group-by')
-                  onlyList.find(f => onlyLabel(f.name, f.n, f.person) === v)?.run()
-                }}
-              />
-            ) : (
-              <Button
-                key="group-by"
-                plain
-                label={groupingLabel(by)}
-                onPress={() => void setView($, () => ({ groupBy: nextGrouping(by, rangeable, showDone) }))}
-              />
-            )}
-          </Box>
+          {viewIcons.length > 0 && <Box flexDirection="row" alignItems="center" flexShrink={0} gap={SPACE.tight}>{viewIcons}</Box>}
+          <Box flexShrink={0}>{ranger()}</Box>
         </Box>
         {tokensBelow && tokens.length > 0 && (
           <Box key="tokens" flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingX={SPACE.indent}>{tokens}</Box>
@@ -6045,39 +6083,25 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
         {/* La barre de sélection (#316, maquette C) : à la place de la ligne de la liste tant qu'une tâche est
             choisie ; « Faites » coche les choisies, Éditer ouvre Date ▾ et Statut ▾ ; l'encart du calendrier et le bilan dessous. */}
-        {/* Sinon, la ligne de la liste, discrète : ce qui est montré, et une seule action selon le cas. */}
-        {asking.length > 0 ? confirmBar() : undoNow !== undefined ? undoBar() : picked.length > 0 ? batchBar() : (
+        {/* Sinon, rien (RM-847) : le compte est sur la section et sur le dernier jeton. Restent la recherche et son
+            « Effacer », le choix Faites | Annulées | À vérifier, et, sans liste (mobile), les replis en boutons. */}
+        {asking.length > 0 ? confirmBar() : undoNow !== undefined ? undoBar() : picked.length > 0 ? batchBar() : searching ? (
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={SPACE.indent}>
-            {showDone && !searching && (cancelledTasks.length > 0 || unverifiedTasks.length > 0) ? (
-              kindSelector()
-            ) : (
             <Text size="caption" color={palette.text2} wrap="truncate-end">
-              {searching
-                ? searchSummary(foundOpen.length, foundDone.length - foundCancelled, search, SEARCH_MAX, foundCancelled)
-                : showDone
-                  ? doneSummary(doneShown.length, by)
-                  : narrowed
-                    ? ''
-                    : openSummary(listed, by)}
+              {searchSummary(foundOpen.length, foundDone.length - foundCancelled, search, SEARCH_MAX, foundCancelled)}
             </Text>
-            )}
-            {/* Le bouton des sous-tâches (#203, choix de Bertrand du 2026-11-01) : dans toutes les vues dès
-                qu'une mère est dessinée, Done compris, il les déplie ou les replie toutes, à côté de l'action
-                de la liste. Les mères Done se tiennent dans `openGroups`, filtre ou non. */}
-            <Box flexDirection="row" gap={SPACE.row} flexShrink={0}>
-              {plan.subtasks && (
-                <Button
-                  key="subtasks-fold"
-                  plain
-                  dimColor
-                  label={plan.subtasks.label}
-                  onPress={() => void setView($, v => foldAllView(v, filtered && !showDone, plan.motherKeys, plan.subtasks.open))}
-                />
-              )}
-              <Button key="list-action" plain dimColor label={plan.action.label} onPress={plan.action.run} />
-            </Box>
+            <Button key="list-action" plain dimColor label="Effacer" onPress={clearSearch} />
           </Box>
-        )}
+        ) : kinds || foldsHere ? (
+          <Box flexDirection="column" gap={SPACE.tight}>
+            {kinds && <Box flexDirection="row" alignItems="center" paddingX={SPACE.indent}>{kindSelector()}</Box>}
+            {foldsHere && (
+              <Box key="folds" flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent}>
+                {plan.folds.map(f => <Button key={`fold:${keyPart(f.label)}`} plain dimColor label={f.label} onPress={f.run} />)}
+              </Box>
+            )}
+          </Box>
+        ) : null}
         {/* Le bilan du dernier lot (#316), sous la barre ou sous la ligne de la liste quand la sélection s'est vidée. */}
         {(view.batchNote ?? '') !== '' && (
           <Box key="batch-note" paddingX={SPACE.indent}>
@@ -6094,7 +6118,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )}
 
       {verifyView()}
-      <Box flexDirection="column">{plan.groups.map(g => (g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus)))}</Box>
+      <Box flexDirection="column">{plan.groups.map(g => (g.link ? bandLink(g.link) : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)))))}</Box>
 
       {/* La fin de la fenêtre des faites (#497, maquette A) : ce qui reste, et 14 jours de plus ; un dessin
           allégé par le plafond le dit dessous, au lieu de la carte d'erreur. */}

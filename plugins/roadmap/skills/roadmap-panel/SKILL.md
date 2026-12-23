@@ -91,7 +91,8 @@ How sessions work and the roadmap's settings (#76, #176), optional too:
   session start, such a line whose `due:` is past moves to the first `due + period × k` not before
   today, whatever its `tous:` and with or without a theme, so it is never late; a line with
   `cycle:` or under an `a_preuve` shell stays.
-- No `vue` any more (#238): the panel opens « Par sujet » in every project; a `vue` left in the
+- No `vue` any more (#238): the panel opens on « Plus récentes », the last task created first, in every
+  project (RM-847); a `vue` left in the
   file is ignored and the `doctor` skill says to remove it. « Par échéance » and « Par
   responsable » are offered only when an open task has `due:` or `resp:`.
 - `boite` (RM-822): the project's mailbox (`outlook`, `gmail`…), one short line of free text, no backtick; the fixed rule « La voix n'est pas une source » names it, so a search in another mailbox is never taken as proof that no email arrived.
