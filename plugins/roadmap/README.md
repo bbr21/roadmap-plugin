@@ -18,7 +18,7 @@ machine), vérifié à chaque version : [SECURITE.md](SECURITE.md).
 | `/roadmap` | le panneau de la roadmap du projet | |
 | `/roadmap settings` | le volet Réglages, dans tout projet | `/reglages` |
 | `/roadmap control` | le centre de contrôle des sessions de tâche du Mac | `/controle` |
-| `/roadmap bar` | la bande de Maestro au-dessus de la saisie, ou pourquoi elle ne paraît pas | `/maestro-bar` |
+| `/roadmap bar` | la barre de Maestro au-dessus de la saisie : sa ligne, ou pourquoi rien | `/maestro-bar` |
 | `/roadmap help` | la liste des sous-commandes | |
 
 L'argument se lit sans casse, et le mot français passe aussi (`/roadmap reglages`) ; un mot inconnu répond
@@ -228,41 +228,31 @@ fusionnée et liste d'étapes faite ; rien de non commité, aucune question ni s
 l'archivage, une session distante n'est jamais dite finie d'ici, et la branche de base est celle de
 la session (`main` sans elle) ; les notes de plus d'une semaine sortent du store (#90, #518). Il relance une fois un enfant silencieux
 (pas encore s'il a répondu sans changer d'étape), et dit les finis en une ligne, que Bertrand archive
-par leur icône dans la bande, sans question dans la boîte de fin, qui cacherait la bande (#267). Toute session reçoit aussi la consigne de tenir sa liste d'étapes, et un
+par leur icône dans « En session » du panneau, sans question dans la boîte de fin, qui cacherait la barre (#267). Toute session reçoit aussi la consigne de tenir sa liste d'étapes, et un
 rappel en fin de tour quand elle travaille sans (#98, #104) ; le parent tient la sienne, une étape
 par session lancée, son état en mots (#104). Il n'y a plus de carte HTML de Maestro. La liste d'étapes
 native est le seul affichage des étapes : la bande que le plugin dessinait au-dessus de la saisie
 (#104, #107) la doublait et est retirée (#109). La consigne la veut lisible : trois à sept étapes,
 un verbe et son objet chacune, jamais recopiée dans le message, à jour à chaque changement.
-Chez Maestro, la bande au-dessus de la saisie porte l'arbre des sessions du projet (#147 ; depuis
-#385, tous Maestro du même dossier confondus, comme la ligne « En cours » de #381 : elle paraît dès
-qu'une session tourne, même chez un Maestro qui n'a rien lancé) : une ligne par tâche, comme celles de la
-ligne « En cours » du panneau (#385, retour de test) : la case de son axe, cochée quand la tâche est close,
-le numéro, le nom qui ouvre la session, puis au bord droit l'icône de son état (roue, main, branche ou
-coche, sans mot), sa jauge, « 6/7 · étape en cours », et tout au bout « ◷ 42 min », depuis quand sa
-session tourne, sous « Contexte 40 % ». Elle
-reste visible quand le fil défile, cède à un sondage, et s'efface tant que la boîte de fin pose une
-question ; la liste native reste dans le fil. Une session close et à l'arrêt, encore ouverte, porte
-l'icône d'archivage entre sa case et son numéro : un clic l'archive (#174, #385) ; la ligne « En cours »
-dépliée du panneau la porte au même endroit. L'en-tête dit « Contexte 40 % » pour
-Maestro seul, sans tokens ni jauge (#174) ; sous la jauge d'étapes de chaque ligne, une jauge fine dit le
-contexte de sa session, noté à la fin de chacun de ses tours, orange à 70 %, rouge à 85 % (#157, revenue par #217). La jauge, l'info (compte et
-étape) et la durée se serrent au bord droit, chacun à la largeur de son plus long texte, alignés d'une
-ligne à l'autre (#174, #211, #385). Dans la ligne « En cours » dépliée du panneau, chaque session dit
-de même depuis quand elle tourne, l'horloge devant, à la place du compte « 6/8 », la main, la barre et
-la durée au bord droit de la carte, sans « Done » ni ▶ (#385).
-`/roadmap bar` (ancien nom `/maestro-bar`, #378) force la bande (#225, demande de Bertrand du 02/11/2026) : la commande relit la fiche
-de la session, pose la marque Maestro (comme dire « Maestro »), relit les sessions, redessine la bande
-et dit en une ligne ce qu'elle montre, ou pourquoi rien : session de tâche ou lancée par un Maestro
-(son Maestro porte la bande), aucune session en cours dans le projet (#385), roadmap absente ou illisible, question de la
-boîte de fin à l'écran, app qui n'a jamais demandé la bande. Une session renommée « Maestro … » ou
-qui vient de dire « Maestro » voit aussi sa bande paraître seule, sans attendre qu'une session bouge.
+Chez Maestro, la barre au-dessus de la saisie dit une seule ligne, la plus pressante, ou rien
+(RM-847) : une alerte (son contexte au-delà de 65 % et « Compacter », une entrée de la file bloquée, une
+question du Gardien), sinon la session qui t'attend et sa question, sinon une task livrée hier ou
+aujourd'hui à essayer et « C'est bon », sinon la close de la dernière heure et « Voir › ». Elle cède à un
+sondage et à une question de la boîte de fin. Les sessions, leurs étapes, leur durée et leur archive sont
+dans « En session », en haut du panneau : chaque session dit depuis quand elle tourne, l'horloge devant,
+la main, la barre et la durée au bord droit de la carte (#385).
+`/roadmap bar` (ancien nom `/maestro-bar`, #378) redessine la barre (#225, demande de Bertrand du 02/11/2026) : la commande relit la fiche
+de la session, pose la marque Maestro (comme dire « Maestro »), relit les sessions, et dit en une ligne ce
+qu'elle montre, ou pourquoi rien : rien ne presse, session de task ou lancée par un Maestro (son Maestro
+porte la barre), roadmap absente ou illisible, question de la boîte de fin à l'écran, app qui n'a jamais
+demandé la barre. Une session renommée « Maestro … » ou qui vient de dire « Maestro » voit aussi sa barre
+paraître seule, sans attendre qu'une session bouge.
 Une session qui dit « Maestro » prend le seul nom court de son projet (`name` de son
 `.claude/roadmap.json` : « AAFES », pas « AAFES Cowork »), que l'app l'ait titrée « Maestro » d'après ce
 premier message ou qu'elle porte un titre laissé à la main (#597, suite de #439), une fois : renommée
 ensuite, elle garde son nom ; un titre de tâche ne change pas. Elle reste reconnue par sa marque.
 
-**Les mots d'état du panneau** (#174) : « Completed » pour une tâche close (bande de Maestro, voies,
+**Les mots d'état du panneau** (#174) : « Completed » pour une tâche close (voies,
 pastille violette de sa fiche) et « Done » pour ce qui est fait (« 7/7 Done », « N Done » de l'en-tête,
 « Done » d'une tâche de la chaîne). Seuls les mots affichés changent : les textes envoyés à Claude, la
 roadmap et les docs restent en français.
@@ -345,7 +335,7 @@ session ouverte du projet, quel que soit le Maestro qui l'a lancée, plus les se
 
 | Session | Verdict | Pourquoi | Geste |
 |---|---|---|---|
-| #548 Règle publication · Mac | `oui` | close le 12/11, publiée en 0.291.0 | bouton Archiver de la bande |
+| #548 Règle publication · Mac | `oui` | close le 12/11, publiée en 0.291.0 | icône Archiver, dans « En session » du panneau |
 | #510 Un seul tronc · Mac | `pas encore` | PR 122 fusionnée, pas encore publiée | attendre la publication |
 | #558 Clôture gardée · cloud | `non` | PR 150 ouverte | — |
 ```
@@ -868,7 +858,7 @@ jamais (#494) : l'outil qui relève une session n'existe pas dans la VM.
 `idleMinutes` (« Repos avant de rendre sa place », défaut 10, #374) : les minutes après lesquelles une session de tâche au repos rend sa place dans la file, et une carte posée pas encore démarrée cesse de réserver la sienne ; avant, 15 min fixes.
 
 `autoCompact` (« Compactage automatique », défaut oui, #664) : au-delà du seuil de contexte, une session se compacte d'elle-même à la fin de son tour (#657) ; éteint, aucune ne le fait, sur aucun projet (l'app compacte encore près du plafond de sa fenêtre). `compactAt` (« Seuil de compactage d'une tâche », défaut 350, en milliers de jetons : 200 à 500) et `compactAtLead` (« Seuil de compactage de Maestro et du gardien », défaut 250 : 150 à 350) règlent le seuil. Le volet Réglages les range dans la section « Compactage », sous « Sessions lancées », avec la ligne « Cette session » (On | Off) qui coupe le compactage de la session seule, jusqu'à sa fin.
-`queueAlertMinutes` (« File bloquée après », défaut 30, #400) : les minutes après lesquelles une entrée de la file de lancement qui n'est pas partie paraît en tête de la bande de chaque Maestro ouvert, tous projets compris : une ligne par entrée, sa cause réelle (retenue par une session qui n'est pas un Maestro, pas lancée à sa relève, Remote Control, carte posée, départ raté, place qui manque) et le geste qui la débloque ; un clic ouvre le Maestro où se fait le geste. La relève la calcule sur ce qu'elle lit déjà, sans lecture du store de plus.
+`queueAlertMinutes` (« File bloquée après », défaut 30, #400) : les minutes après lesquelles une entrée de la file de lancement qui n'est pas partie paraît dans la barre de chaque Maestro ouvert, tous projets compris : la plus ancienne seule, sa cause réelle (retenue par une session qui n'est pas un Maestro, pas lancée à sa relève, Remote Control, carte posée, départ raté, place qui manque) et le geste qui la débloque ; « Ouvrir › » ouvre le Maestro où se fait le geste. La relève la calcule sur ce qu'elle lit déjà, sans lecture du store de plus.
 `axisPill` (« Axe en pastille », défaut non depuis #177 ; #156) : allumé, chaque tâche ouverte de la
 liste porte son axe en pastille grise, à droite du titre, avant l'âge ; jamais dans « En cours » (le bloc
 de Maestro ou le filtre, où le carré d'axe suffit et le titre garde sa place), ni sous un axe choisi, ni
@@ -929,6 +919,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.387.0 (2026-12-23)** : roadmap-panel : la barre de Maestro dit une ligne ou rien (RM-847, lot G), le titre d'un commit de roadmap est gardé (RM-830), la consigne de capture ne se lit plus à tort (RM-785)
 - **0.386.0 (2026-12-23)** : roadmap-panel : le titre d'une session commence par ⌨️ au Mac et ☁️ en cloud (RM-858)
 - **0.385.0 (2026-12-23)** : roadmap-panel : l'accueil, ta journée puis une carte par thème (RM-847, lot F)
 - **0.384.0 (2026-12-23)** : roadmap-panel : le panneau s'ouvre sur les plus récentes, deux icônes et une seule liste « Ranger… » (RM-847, lot E)

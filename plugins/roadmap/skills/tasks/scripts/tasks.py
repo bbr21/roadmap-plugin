@@ -8,7 +8,8 @@ python3 tasks.py match FOLDER --text "…" [--text "…"]
 python3 tasks.py lots FOLDER       (#320 : les tâches ouvertes à verser l'une dans l'autre)
 python3 tasks.py groupes FOLDER    (#438 : les tâches ouvertes d'un même thème à ranger sous un thème)
 python3 tasks.py write FOLDER --operations operations.json [--apply] [--json]
-python3 tasks.py commit FOLDER --ids 448[,450] -m "…"   (#684 : committe les seules lignes de ces numéros)
+python3 tasks.py commit FOLDER --ids 448[,450] -m "titre" [-m "corps"]   (#684 : committe les seules lignes de ces
+                                   numéros ; plusieurs -m se suivent en paragraphes, comme dans git commit, RM-830)
 
 `write` finit par le compte rendu (#232), en lignes de journal depuis #261 : une puce par tâche, son glyphe devant.
 Une clôture (`done`, `handoff`) d'une ligne cloud ou à PR poste, après l'écriture, « ligne close par Maestro le …, version X.Y.Z »
@@ -3561,7 +3562,8 @@ def main(argv=None):
     k = sous.add_parser("commit", help="commit only the roadmap lines that carry the given task ids (#684)")
     k.add_argument("dossier")
     k.add_argument("--ids", action="append", required=True, help="task numbers, 448 or 448,450; repeat it")
-    k.add_argument("-m", dest="message", required=True)
+    k.add_argument("-m", dest="messages", metavar="MESSAGE", action="append", required=True,
+                   help="the commit message; repeat it, each value is a paragraph, as in git commit (RM-830)")
     for s in (c, r, lo, gr, m, e):
         s.add_argument("--day", dest="jour", help="YYYY-MM-DD (today by default)")
         s.add_argument("--perso", default="~/.claude/roadmap-perso.json", help=argparse.SUPPRESS)
@@ -3570,7 +3572,8 @@ def main(argv=None):
         if args.commande == "context":
             print(json.dumps(contexte(args.dossier, args.jour, args.perso), ensure_ascii=False, indent=2))
         elif args.commande == "commit":
-            print(commit_lignes(args.dossier, [x.strip() for v in args.ids for x in v.split(",") if x.strip()], args.message))
+            print(commit_lignes(args.dossier, [x.strip() for v in args.ids for x in v.split(",") if x.strip()],
+                                "\n\n".join(args.messages)))
         elif args.commande == "lots":
             print(json.dumps({"questions": lots(contexte(args.dossier, args.jour, args.perso))}, ensure_ascii=False, indent=2))
         elif args.commande == "groupes":

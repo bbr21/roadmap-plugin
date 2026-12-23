@@ -5,7 +5,7 @@
 
 import { activityCount, type ActivityMode } from './parse'
 import type { Pass } from './parse'
-import type { BandGlyph, ContextView, DurationKind, GaugeKind, SisterState, StepSegment, ViewIcon } from './parse'
+import type { BandGlyph, DurationKind, GaugeKind, SisterState, StepSegment, ViewIcon } from './parse'
 import { FONT, MIX, PALETTES, veiled, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
 
 // Les palettes et les traits sont des tokens du design system (#108) ; on les sert aussi d'ici.
@@ -363,11 +363,6 @@ export function computerIcon(hex: string, size = 14, title?: string): string {
   return line(hex, size, 2, '<rect x="3.5" y="4.5" width="17" height="11" rx="1.5"/><path d="M2 19.5h20"/>', title)
 }
 
-/** Bouclier : la ligne du Gardien dans la bande de Maestro (#561), à la place de l'icône de lieu. Trait 2, bouts ronds. */
-export function shieldIcon(hex: string, size: number = 14, alt?: string): string {
-  return line(hex, size, 2, '<path d="M12 3l7.2 2.7v5.8c0 4.3-2.9 7.4-7.2 9.3-4.3-1.9-7.2-5-7.2-9.3V5.7z"/>', alt)
-}
-
 /**
  * Prise débranchée (#566, maquette v4) : une session cloud « sans nouvelles ». Une fiche pleine à gauche (deux broches),
  * une prise vide à droite (deux trous), un vide entre les deux ; viewBox 20x14, donc plus large que haute : `size` est la
@@ -448,7 +443,7 @@ export function folderIcon(hex: string, size = 24): string {
   return line(hex, size, 1.5, '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>')
 }
 
-/** Le chevron : ouvert vers le bas, fermé vers la droite ; `up` (#713) le tourne vers le haut, la languette de la bande. */
+/** Le chevron : ouvert vers le bas, fermé vers la droite ; `up` (#713) le tourne vers le haut. */
 export function chevronIcon(hex: string, isOpen: boolean, size = 16, up = false): string {
   return line(hex, size, STROKE.base, up ? '<path d="M6 14.5l6-6 6 6"/>' : isOpen ? '<path d="M6 9.5l6 6 6-6"/>' : '<path d="M9.5 6l6 6-6 6"/>')
 }
@@ -1268,29 +1263,6 @@ export function stepsBarIcon(
 }
 
 /**
- * La jauge fine du contexte d'une session (#157) : le fond gris, la part utilisée à la couleur du seuil
- * (bleu, orange, rouge), pleine au-delà de la fenêtre.
- */
-export function contextBarIcon(
-  palette: Palette,
-  view: ContextView,
-  opts: { width: number; height: number; top?: number },
-): { source: string; width: number; height: number } {
-  const { width, height } = opts
-  // `top` : des px transparents au-dessus de la barre, l'écart sous la jauge d'étapes de la bande (#241).
-  const top = opts.top ?? 0
-  const full = height + top
-  const rx = Math.min(RADIUS.bar, height / 2)
-  const used = (Math.min(100, Math.max(0, view.percent)) * width) / 100
-  const fill = view.tone === 'full' ? palette.late : view.tone === 'high' ? palette.block : palette.live
-  return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${full}" viewBox="0 0 ${width} ${full}"><rect x="0" y="${top}" width="${width}" height="${height}" rx="${rx}" fill="${palette.sel}"/>${used > 0 ? `<rect x="0" y="${top}" width="${used.toFixed(1)}" height="${height}" rx="${rx}" fill="${fill}"/>` : ''}</svg>`,
-    width,
-    height: full,
-  }
-}
-
-/**
  * Le rail d'une rangée du fil des étapes de la fiche (#214, maquette A) : 16 px de large, le demi-trait
  * du haut et du bas (vert quand l'étape qu'il suit est faite, gris sinon, absent sans étape), puis le
  * point : disque vert coché, anneau et cœur à la couleur du ton (bleu en cours, orange t'attend,
@@ -1332,17 +1304,6 @@ const passDot = (tone: Pass['tone'], cx: number, cy: number, palette: Palette) =
   tone === 'next'
     ? `<circle cx="${cx}" cy="${cy}" r="3.25" fill="none" stroke="${palette.text3}" stroke-width="1.5"/>`
     : `<circle cx="${cx}" cy="${cy}" r="4" fill="${passInk(tone, palette)}"/>`
-
-/**
- * Les points des livraisons d'une tâche (#480, option A) : une rangée, un point de 8 px par passe, 3 px d'écart,
- * dans un seul dessin ; le nom de chaque passe se lit dans l'`alt` que pose l'appelant.
- */
-export function deliveryDotsIcon(passes: readonly Pass[], palette: Palette): { source: string; width: number; height: number } {
-  const n = Math.max(1, passes.length)
-  const width = n * 8 + (n - 1) * 3
-  const body = passes.map((p, i) => passDot(p.tone, i * 11 + 4, 4, palette)).join('')
-  return { source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="8" viewBox="0 0 ${width} 8">${body}</svg>`, width, height: 8 }
-}
 
 /**
  * Le fil d'une rangée « Livraison N » de la fiche (#480, maquette V2 « le fil »), 16 × 28 px, la hauteur d'une rangée

@@ -4415,8 +4415,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {children}
       </Box>
     )
-  // #561 : les points des livraisons ne se dessinent plus au bloc (BBR les veut dans la bande seule) ; la case y fait
-  // `MARK_SQUARE_PX`, comme dans la bande, et la jauge est une colonne facultative, qui part après le mot d'état.
+  // #561 : les points des livraisons ne se dessinent pas au bloc (BBR) ; la case y fait
+  // `MARK_SQUARE_PX`, et la jauge est une colonne facultative, qui part après le mot d'état.
   // Ce qui reste toujours : marges du panneau et du cadre, case, lieu, numéro, icône d'état, durée, et leurs écarts.
   const blockFixedCells = 6 + pxCells(MARK_SQUARE_PX) + 2 + treeNumCells + ROW_STEPS.icon + blockEndCells + 5
   const blockFit = sessionRowFit({ columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56, fixed: blockFixedCells, word: blockWordCells, gauge: pxCells(ROW_STEPS.bar) })

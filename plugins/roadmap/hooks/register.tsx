@@ -3,7 +3,6 @@
 
 import type { Register, RenderElement, ToolCallResult } from 'claude-code'
 import type { LiveEntry } from '../types'
-import { axisColor } from './icons'
 import { readWhen } from './frise'
 import { SPACE } from './tokens'
 import {
@@ -35,19 +34,15 @@ import {
 import { awaitedQuestion } from './sommeil'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
-import { gardienBandRow, gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
+import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
 import {
   declaredAccount,
   briefTaskOf,
-  bandInfo,
-  sinceLabel,
-  maestroBand,
   LEGACY_COMMANDS,
   ROADMAP_COMMAND_DESCRIPTION,
   openingBrand,
-  axisOrder,
   proposeTaskText,
   type FormTrail,
   formCheck,
@@ -87,7 +82,6 @@ import {
   remoteHeldText,
   roadmapAxes,
   todayOf,
-  deliveryPasses,
   cloudSessionLinkOf,
   cloudCardKeepsModel,
   zoneFault,
@@ -120,7 +114,6 @@ import {
   prefsChangeText,
   contextShrank,
   contextUseOf,
-  contextView,
   deferredReminder,
   deliveryReminder,
   isAutoModeRefusal,
@@ -130,13 +123,10 @@ import {
   withWake,
   applyPlan,
   boxSteps,
-  bandSquareDone,
-  stepsView,
   boxQuestion,
   reportQuestions,
   reportRefusal,
   reportReminder,
-  axisPalette,
   closedByTasksWrite,
   awaitsPerson,
   person,
@@ -148,7 +138,6 @@ import {
   ASK_TOOL,
   BAR_HIT,
   FRISE_HIT,
-  BRAND_TASKS_SHOWN,
   DONE_SEGMENT,
   DONUT_HIT,
   GET_SESSION_TOOL,
@@ -166,13 +155,11 @@ import {
   VISUALIZE_README,
   VISUALIZE_WIDGET,
   WRAP_UP_TOOL,
-  archiveTaskRow,
   archiveText,
   autoModeRefusal,
   awaitYes,
   backgroundShells,
   bandAsked,
-  behindDraw,
   boxText,
   brandData,
   brandTree,
@@ -195,12 +182,9 @@ import {
   closingTurn,
   cloudCardOf,
   cloudRead,
-  cloudRowSteps,
   compactFromBand,
   compactPastThreshold,
   controlDeps,
-  createdBySession,
-  currentPr,
   delegation,
   delivered,
   deliveredBy,
@@ -245,7 +229,6 @@ import {
   launchRefusal,
   launchTurn,
   launchWithMode,
-  learnCreated,
   listCall,
   listDenied,
   listDeniedTick,
@@ -253,7 +236,10 @@ import {
   liveMemo,
   loadSessionVersion,
   maestroActionText,
-  maestroBandTree,
+  barTree,
+  markBarSeen,
+  readBar,
+  setVerified,
   maestroExec,
   maestroHere,
   maestroIntroText,
@@ -322,27 +308,20 @@ import {
   pressDone,
   pressWhen,
   pressHandlers,
-  projectBandOthers,
-  prsOfDelivered,
   purgeChildNotes,
   questionsPath,
   queuePids,
   queueSeen,
   queueWanted,
-  readBandContextAtom,
-  readBandHidden,
-  setBandHidden,
   readContextSeenAtom,
   readLiveVersionAtom,
   readOr,
   readPendingAsksAtom,
   readPrefsGivenAtom,
-  readQueueAlertAtom,
   readRetryAtom,
   readRulesGivenAtom,
   readSessionPrefs,
   readStampAtom,
-  readSteps,
   readThemeStampAtom,
   readTitlesVersionAtom,
   readVisibility,
@@ -376,11 +355,9 @@ import {
   noteLostMail,
   cloudMailRoute,
   SEND_MESSAGE_TOOL,
-  sessionBrandOf,
   sessionDeadline,
   sessionPrefsBlock,
   sessionPrefsShortBlock,
-  sessionRows,
   setAutoModeRefusal,
   setBackgroundShells,
   setBandAsked,
@@ -453,7 +430,6 @@ import {
   settingsProject,
   settlePersonNotes,
   settleQueued,
-  shownStatus,
   shownTitle,
   skillPaneNote,
   skillPrompted,
@@ -732,7 +708,7 @@ export const register: Register = (on, options) => {
       if (e.trigger !== 'precompute' && e.agentId === undefined) {
         await forgetGiven($)
         await updateContextSeenAtom($, () => 0)
-        // #491 : la conversation compactée, le % de la bande se relit, sans attendre la fin d'un tour.
+        // #491 : la conversation compactée, le contexte que lit la barre se relit, sans attendre la fin d'un tour.
         const result = await next(e)
         await rereadBandContext($)
         return result
@@ -741,7 +717,7 @@ export const register: Register = (on, options) => {
     })
   }
 
-  // Le contexte à la fin de chaque tour (#157) : l'en-tête de la bande de Maestro le lit, et une
+  // Le contexte à la fin de chaque tour (#157) : la barre de Maestro le lit, et une
   // session lancée par Maestro l'écrit dans sa note, à côté de ses étapes, sans en changer l'heure.
   on('session.measure', async ($, e, next) => {
     if (await inCloud($)) return next(e)
@@ -750,7 +726,7 @@ export const register: Register = (on, options) => {
     try {
       await updateBandContextAtom($, () => use ?? null)
     } catch {
-      // état illisible : la bande relit le contexte à son dessin
+      // état illisible : la barre relit le contexte à son dessin
     }
     if (use) {
       void noteChild(
@@ -1528,7 +1504,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // #491 : /compact tapé, le % de la bande se relit à son retour ; le secours de `session.compact` sous sec-default.
+  // #491 : /compact tapé, le contexte que lit la barre se relit à son retour ; le secours de `session.compact` sous sec-default.
   on('command.run', { command: 'compact' }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     const result = await next(e)
@@ -1797,72 +1773,31 @@ export const register: Register = (on, options) => {
     }
   })
 
-  // L'arbre de Maestro au-dessus de la saisie (#147, style C) : visible, masquable d'un clic (#713, il ne se rouvre jamais seul), chez Maestro avec au
-  // moins une session, jamais pendant un sondage ; sinon la bande reste à l'app. La boîte de fin qui
-  // pose une question prend sa place (l'app) : l'arbre revient quand elle est répondue.
+  // La barre de Maestro au-dessus de la saisie (RM-847, lot G) : chez lui seulement, une ligne, la plus pressante, ou rien ;
+  // sinon la place reste à l'app. Jamais pendant un sondage ; la boîte de fin qui pose une question prend sa place (l'app).
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     setBandAsked({ survey: e.props.hasSurvey })
     if (e.props.hasSurvey) return next(e)
     try {
-      const found = await sessionBrandOf($)
-      // #385 : la bande paraît dès que le projet a des sessions en cours, tous Maestro confondus.
-      const others = found?.brand.kind === 'maestro' ? await projectBandOthers($, found.data) : []
-      // #400 : les entrées de la file bloquées, que la relève a posées dans l'atome (aucune lecture du store ici).
-      const stuck = found?.brand.kind === 'maestro' ? ((await readQueueAlertAtom($)) ?? []) : []
-      // #561 : le gardien ouvert, d'après la liste des sessions que le dessin vient de lire ; sa note dit s'il pose une
-      // question. Celui de CE Maestro d'abord, sinon (#577) le premier gardien ouvert du dossier du projet, quel que soit
-      // le Maestro qui l'a lancé (même règle de dossier que le suivi des sessions). Aucune lecture de plus sans gardien.
-      const ownId = found?.brand.kind === 'maestro' ? found.data.own.id : undefined
-      const guardRow = ownId !== undefined ? gardienBandRow(sessionRows, ownId, { match: found?.data.source.match }) : undefined
-      const guardAsking = guardRow !== undefined ? (await readSteps($, guardRow.sessionId))?.question !== undefined : false
-      const gardien = guardRow !== undefined ? { ...guardRow, state: guardAsking ? ('wait' as const) : guardRow.state } : undefined
-      // #713 : la bande masquée ou non, lue au store une fois puis gardée.
-      const hidden = await readBandHidden($)
-      const band = maestroBand({ brand: found?.brand, hasSurvey: e.props.hasSurvey, shown: BRAND_TASKS_SHOWN, others, alerts: stuck.length, guard: gardien !== undefined })
-      if (!found || !band) return next(e)
+      const found = await readBar($)
+      if (!found) return next(e)
+      const { bar, source } = found
       const now = await $.clock.now()
-      // Sa durée : depuis sa création, apprise comme celle des filles, sans retenir le dessin (#539).
-      if (gardien) await behindDraw($, learnCreated($, [gardien.sessionId], now))
-      const statuses = await Promise.all(band.tasks.map(t => readSteps($, t.sessionId)))
-      const views = statuses.map((status, i) => {
-        const t = band.tasks[i]
-        return status ? stepsView(shownStatus(status, t?.sessionId, t?.closed === true).steps, { now, at: status.at, closed: t?.closed === true }) : undefined
-      })
-      // Le contexte de Maestro (#157) : la mesure du dernier tour, ou celle du moment avant la première ;
-      // celui de chaque session, noté à la fin de ses tours, sous sa jauge d'étapes (#157, revenu par #217).
-      const mine = (await readBandContextAtom($)) ?? contextUseOf((await $.session.usage().catch(() => undefined))?.context)
-      const contexts = { mine: contextView(mine ?? undefined), rows: statuses.map(status => contextView(status?.context)) }
-      // La durée live de chaque ligne, puis son compte et son étape (#385, version corrigée 2).
-      // Retour de test de #385 (maquette « version corrigée ») : « 6/7 · étape », la durée à part au bord droit ;
-      // la case de l'axe du panneau, cochée quand la tâche est close.
-      const { tasks: all, source: src } = found.data
-      const pal = tinted(found.data.palette, e.surface)
-      const ranks = axisPalette(axisOrder(all.filter(x => !x.done), all.filter(x => x.done)), src.axes)
-      // #480 : les passes de ses livraisons, les PR de la lecture déjà gardée (60 s) , une ligne de la bande a sa session.
-      const bandPrs = await prsOfDelivered($, src, all.filter(x => band.tasks.some(t => t.id === x.id)))
-      const infos = band.tasks.map((t, i) => {
-        const task = all.find(x => x.id === t.id)
-        const pr = t.mission ? undefined : t.cloud ?? (task ? currentPr(bandPrs, task) : undefined) // #469 : une mission n'a pas de PR
-        const working = t.cloud ? t.cloud.state !== 'delivered' : t.state !== 'done' // #480 : dans la bande, la ligne a sa session
-        return {
-          ...(task ? { passes: deliveryPasses(task, { working, ...(pr ? { pr } : {}) }) } : {}),
-          since: sinceLabel(t.since, now),
-          // #440 (maquette B6) : une ligne cloud a son compte d'étapes, tiré de sa PR ; #468 (bande v2) : et le numéro de sa PR.
-          text: t.cloud ? `${cloudRowSteps({ cloud: t.cloud, ...(t.mission ? { mission: t.mission } : {}) }).count}${t.cloud.number !== undefined ? ` · PR ${t.cloud.number}` : ''}` : bandInfo({ view: views[i], finished: t.finished === true }),
-          ...(task ? { square: { hex: axisColor(pal, ranks.get(task.axis) ?? 0), axis: task.axis, done: bandSquareDone(task.done === true, t) } } : {}),
-        }
-      })
-      return maestroBandTree($, e, band, tinted(found.data.palette, e.surface), views, infos, {
-        // #583 : une ligne cloud ouvre sa conversation quand son lien est connu, sinon sa fiche.
-        open: t => {
+      const press = () => {
+        if (bar.kind === 'compact') void compactFromBand($)
+        else if (bar.kind === 'stuck') void openSession($, { sessionId: bar.entry.open as string, startedAt: now, title: `Maestro ${bar.entry.project}` })
+        else if (bar.kind === 'guard') void openSession($, { sessionId: bar.sessionId, startedAt: now, title: 'Gardien' })
+        else if (bar.kind === 'try') void setVerified($, source, [bar.id], true)
+        else if (bar.kind === 'closed') void markBarSeen($, bar.id).then(() => openTaskFiche($, source, bar.id))
+        else {
+          // #583 : une ligne cloud ouvre sa conversation quand son lien est connu, sinon sa fiche.
+          const t = bar.task
           const link = t.cloud ? cloudSessionLinkOf(t) : undefined
-          void (link ? openHttpsUrl($, link).catch(() => openTaskFiche($, src, t.id)) : t.cloud ? openTaskFiche($, src, t.id) : t.sessionId ? openSession($, { sessionId: t.sessionId, startedAt: now, title: t.label }) : undefined)
-        },
-        archive: t => void archiveTaskRow($, t, now),
-        compact: () => void compactFromBand($),
-        openStuck: s => void (s.open ? openSession($, { sessionId: s.open, startedAt: now, title: `Maestro ${s.project}` }) : undefined),
-      }, now, contexts, await readZoneGenAtom($), stuck, gardien ? { sessionId: gardien.sessionId, title: gardien.title, state: gardien.state, since: sinceLabel(createdBySession.get(gardien.sessionId), now) } : undefined, { hidden, toggle: () => void setBandHidden($, !hidden) })
+          void (link ? openHttpsUrl($, link).catch(() => openTaskFiche($, source, t.id)) : t.sessionId ? openSession($, { sessionId: t.sessionId, startedAt: now, title: t.label }) : openTaskFiche($, source, t.id))
+        }
+      }
+      return barTree($, e, bar, tinted(found.palette, e.surface), { press, ...(bar.kind === 'try' ? { title: () => void openTaskFiche($, source, bar.id) } : {}) }, now, await readZoneGenAtom($))
     } catch {
       return next(e)
     }

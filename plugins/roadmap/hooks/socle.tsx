@@ -17,37 +17,16 @@ import {
   axisPillIcon,
   axisTint,
   pillIcon,
-  checkIcon,
-  clockIcon,
-  MARK_SQUARE_PX,
-  squareCheckRowIcon,
-  squareRowIcon,
   cornerIcon,
   memo,
-  shieldIcon,
-  handIcon,
-  mergeIcon,
-  archiveIcon,
-  chevronIcon,
-  cloudIcon,
-  computerIcon,
-  cloudTints,
-  unplugIcon,
-  discIcon,
   activityFills,
   activityGridIcon,
   resolveTheme,
   appAppearance,
-  ruleIcon,
   fullWidth,
-  spinnerIcon,
   stepIcon,
   stepRailIcon,
   stepsBarIcon,
-  deliveryDotsIcon,
-  contextBarIcon,
-  STROKE,
-  textColumnPx,
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
 import { CLEAR, MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
@@ -139,6 +118,8 @@ import {
 import type { BoxItem, ProjectEntry } from './annuaire'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
+import { closedBar, compactBar, firstBar, guardBar, stuckBar, tryBar, waitBar } from './barre'
+import type { Bar } from './barre'
 import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
@@ -161,9 +142,6 @@ import {
   branchGap,
   branchText,
   brandText,
-  bandState,
-  bandTone,
-  maestroBand,
   maestroBarText,
   roadmapHelpText,
   roadmapSubcommand,
@@ -268,7 +246,6 @@ import {
   editRoute,
   fieldEdit,
   withParentDates,
-  pxCells,
   STATE_WORDS,
   cachedTitle,
   fallbackTitle,
@@ -470,12 +447,7 @@ import {
   cloudBrandTasks,
   cloudAdopted,
   CLOUD_ADOPT_MS,
-  sessionRowFit,
   mergedLocalIds,
-  passesShown,
-  passLabel,
-  BAND_INFO_MAX,
-  blockWord,
   cloudFiche,
   cloudSteps,
   cloudSessionIdOf,
@@ -518,7 +490,6 @@ import {
   missionBrandTasks,
   missionFiche,
   missionSteps,
-  missionWords,
   parseMissions,
   judgedReco,
   maestroReco,
@@ -548,6 +519,7 @@ import {
   personNotesText,
   contextAfterCompact,
   contextUseOf,
+  contextView,
   closingBlockGaps,
   archivedChildrenOf,
   archivedOpenText,
@@ -666,16 +638,12 @@ import {
   cadrageEcho,
   cadrageRefusal,
   cadrageSaid,
-  BAND_HIDDEN_KEY,
-  bandTab,
   resumeLotsText,
   rareOf,
   retirePressedFocus,
 } from './parse'
 import type {
   Account,
-  MaestroBand,
-  StepsView,
   Brand,
   BrandTask,
   StoredTiming,
@@ -711,7 +679,6 @@ import type {
   GlobalQueued,
   MacLoad,
   DoseWhy,
-  Pass,
   MissionEntry,
   JudgedReco,
   RecoCache,
@@ -722,7 +689,6 @@ import type {
   Source,
   Task,
   ContextUse,
-  ContextView,
   FinishedSession,
   ArchivedOpen,
   OwnLineContext,
@@ -1336,7 +1302,7 @@ export function readContextSeenAtom($: EngineInterface) {
 export function updateContextSeenAtom($: EngineInterface, change: (value: Awaited<ReturnType<typeof readContextSeenAtom>>) => Awaited<ReturnType<typeof readContextSeenAtom>>) {
   return update($, contextSeenAtom, change)
 }
-/** Le contexte de cette session à la fin de son dernier tour (#157), pour l'en-tête de la bande de Maestro. */
+/** Le contexte de cette session à la fin de son dernier tour (#157), pour la barre de Maestro. */
 const bandContextAtom = atom({ plugin: 'roadmap', key: 'bandContext' } as const, null as ContextUse | null)
 /** Lit `bandContextAtom` pour un autre module : le moteur ne suit un atome que dans le fichier qui le déclare (#646). */
 export function readBandContextAtom($: EngineInterface) {
@@ -4113,7 +4079,7 @@ export async function markMaestro($: EngineInterface): Promise<void> {
   const kept = Object.entries(await loadMaestros($)).filter(([id, at]) => now - at <= MAESTRO_MARK_MS || named[id] !== undefined)
   await storeSet($, MAESTROS_KEY, { ...Object.fromEntries(kept), [own.id]: now })
   maestrosMemo = undefined
-  // La marque n'est pas un atome : sans ce redessin, la bande attendait qu'une session bouge (#225).
+  // La marque n'est pas un atome : sans ce redessin, la barre attendait qu'une session bouge (#225).
   await update($, liveVersionAtom, v => v + 1)
 }
 
@@ -7176,7 +7142,7 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
         if (head.kind !== 'resume') queue = await writeOwnQueue($, ownId, own => own.map(q => (q.id === head.id && q.kind !== 'resume' ? failedEntry(q, now, reason) : q)), state.rows).catch(() => queue)
       }
     }
-    // #400 : ce qui reste bloqué au-delà du seuil, tous projets compris, paraît dans la bande de ce Maestro.
+    // #400 : ce qui reste bloqué au-delà du seuil, tous projets compris, paraît dans la barre de ce Maestro.
     await showQueueAlert($, await queueAlertOf($, queue, state, ownId, now))
     await showCounts(true)
   } catch {
@@ -7385,7 +7351,7 @@ async function queueAlertOf($: EngineInterface, queue: readonly GlobalQueued[], 
   })
 }
 
-/** #400 : pose l'alerte dans l'atome que lit la bande, seulement quand elle change (la bande se redessine alors). */
+/** #400 : pose l'alerte dans l'atome que lit la barre, seulement quand elle change (elle se redessine alors). */
 async function showQueueAlert($: EngineInterface, list: readonly StuckEntry[]): Promise<void> {
   const key = JSON.stringify(list)
   if (key === queueAlertSeen) return
@@ -7569,6 +7535,7 @@ async function poll($: EngineInterface): Promise<void> {
       await refreshSessions($, knownSource, true)
       const stamped = await restamp($, knownSource)
       await restampQueue($)
+      await restampBar($)
       // Les sessions, l'empreinte et la file : un seul dessin, avant les titres courts, qui attendent le modèle.
       await flushStep($)
       if (stamped) {
@@ -10514,11 +10481,11 @@ async function restoreBranch($: EngineInterface, source: Source, name: string): 
   }
 }
 
-/** Un /compact lancé par la bande et pas encore répondu : un second clic n'en lance pas un autre (#197). */
+/** Un /compact lancé par la barre et pas encore répondu : un second clic n'en lance pas un autre (#197). */
 let compactAsked = false
 
 /**
- * « Compacter » de la bande de Maestro (#197) : /compact comme si la personne le tapait, mis en file
+ * « Compacter » de la barre de Maestro (#197) : /compact comme si la personne le tapait, mis en file
  * jusqu'au repos de la session. Un refus se dit en toast.
  */
 export async function compactFromBand($: EngineInterface): Promise<void> {
@@ -10571,9 +10538,9 @@ export async function compactPastThreshold($: EngineInterface): Promise<void> {
 }
 
 /**
- * Après une compaction (#491) : la bande ne lit que la mesure de fin de tour, et un /compact ne finit aucun tour ; elle
+ * Après une compaction (#491) : la barre ne lit que la mesure de fin de tour, et un /compact ne finit aucun tour ; elle
  * disait 86 % pour 14 % réels jusqu'au message suivant. Le contexte relu remplace la mesure (`contextAfterCompact`),
- * ou la vide : la bande relit alors le contexte à son dessin. Par `session.compact`, sauté sous sec-default, par
+ * ou la vide : la barre relit alors le contexte à son dessin. Par `session.compact`, sauté sous sec-default, par
  * `command.run` sur `compact` (/compact tapé, son secours) et au retour de « Compacter » (`compactFromBand`).
  */
 export async function rereadBandContext($: EngineInterface): Promise<void> {
@@ -10640,24 +10607,6 @@ const CLOUD_PRS_MS = 60_000
 const CLOUD_PR_FIELDS = 'headRefName,title,number,url,state,isDraft,mergeable,statusCheckRollup,createdAt,updatedAt,isCrossRepository,body'
 let cloudPrsMem: { root: string; at: number; value: unknown } | undefined
 let cloudPrsFlight: { root: string; run: Promise<unknown> } | undefined
-// #713 : la bande de Maestro masquée ; lue une fois au store (elle tient au rechargement du plugin), puis gardée ici.
-let bandHidden: boolean | undefined
-
-export async function readBandHidden($: EngineInterface): Promise<boolean> {
-  if (bandHidden === undefined) {
-    const stored = await storeGet($, BAND_HIDDEN_KEY).catch(() => undefined)
-    bandHidden = stored === true
-  }
-  return bandHidden
-}
-
-/** #713 : masque ou rouvre la bande, pour tous les Maestro ; la bande ne se rouvre jamais seule. */
-export async function setBandHidden($: EngineInterface, hidden: boolean): Promise<void> {
-  bandHidden = hidden
-  await storeSet($, BAND_HIDDEN_KEY, hidden as StoreValue).catch(() => undefined)
-  $.ui.invalidate('ui.render')
-}
-
 let cloudHiddenMem: { at: number; keys: Set<string> } | undefined
 
 /** `gh <args>` lancé par l'un de ses chemins connus, sa sortie JSON lue ; `undefined` s'il manque, refuse ou lève. */
@@ -13171,7 +13120,7 @@ export function sinceOf(sessionId: string | undefined, entry?: LiveEntry, inferr
  * Les tâches de la bande de Maestro que d'autres sessions du projet travaillent (#385), comme les lignes
  * « En cours » de #381 (`liveBlockRows`) : une tâche ouverte suivie par une session vivante, lancée par un
  * autre Maestro du même dossier ou à la main, avec son état (la roue, la main, « à fusionner ») et la date
- * de sa session. `maestroBand` écarte celles que ce Maestro a lancées lui-même.
+ * de sa session. La barre les lit après celles que ce Maestro a lancées lui-même (`readBar`).
  */
 export async function projectBandOthers($: EngineInterface, data: NonNullable<Awaited<ReturnType<typeof brandData>>>): Promise<BrandTask[]> {
   const now = await $.clock.now()
@@ -13627,9 +13576,7 @@ export function brandTree(
   )
 }
 
-/** La commande qui force la bande de Maestro (#225). */
-
-/** Le dernier dessin de la bande demandé par l'app depuis le chargement du module, et s'il cédait à une question (#225). */
+/** Le dernier dessin de la barre demandé par l'app depuis le chargement du module, et s'il cédait à une question (#225). */
 export let bandAsked: { survey: boolean } | undefined
 /** Écrit `bandAsked` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setBandAsked(v: typeof bandAsked): typeof bandAsked {
@@ -13637,11 +13584,11 @@ export function setBandAsked(v: typeof bandAsked): typeof bandAsked {
 }
 
 /**
- * `/maestro-bar` (#225) : la bande ne se redessine qu'à un atome lu, et la fiche de la session se garde
+ * `/maestro-bar` (#225) : la barre ne se redessine qu'à un atome lu, et la fiche de la session se garde
  * entre deux relectures. La commande relit la fiche (un titre changé, une fiche refusée par le mode
  * auto), pose la marque Maestro (choix de Bertrand : la commande vaut « Maestro »), sauf dans une
  * session de tâche ou lancée par un Maestro, relit les sessions, redessine, et dit en une ligne ce que
- * la bande montre, ou pourquoi rien.
+ * la barre montre, ou pourquoi rien.
  */
 export async function forceBar($: EngineInterface): Promise<{ text: string }> {
   const own = await readOwnSession($, true)
@@ -13657,16 +13604,13 @@ export async function forceBar($: EngineInterface): Promise<{ text: string }> {
     // store illisible : le titre juge seul
   }
   await refreshSessions($, source, true)
-  const found = await sessionBrandOf($)
+  const found = await readBar($)
+  // Une roadmap en panne ne dit pas « rien ne presse ».
+  if (!found && (await brandData($)) === undefined) return { text: maestroBarText({ kind: 'unread' }) }
   await update($, liveVersionAtom, v => v + 1)
   $.ui.invalidate('ui.render')
-  if (found?.brand.kind !== 'maestro') return { text: maestroBarText({ kind: 'unread' }) }
-  // #385 : ce que la bande montre, les sessions du projet, tous Maestro confondus.
-  const band = maestroBand({ brand: found.brand, hasSurvey: false, shown: Infinity, others: await projectBandOthers($, found.data) })
-  const stuck = ((await read($, queueAlertAtom)) ?? []).length
-  return {
-    text: maestroBarText({ kind: 'maestro', tasks: band?.brand.kind === 'maestro' ? band.brand.tasks.length : 0, marked, survey: bandAsked?.survey === true, drawn: bandAsked !== undefined, stuck }),
-  }
+  const shown = found ? [found.bar.word, found.bar.title].join(' · ') : undefined
+  return { text: maestroBarText({ kind: 'maestro', ...(shown !== undefined ? { shown } : {}), marked, survey: bandAsked?.survey === true, drawn: bandAsked !== undefined }) }
 }
 
 /**
@@ -13688,507 +13632,153 @@ export async function sessionBrandOf($: EngineInterface): Promise<{ brand: Brand
   }
 }
 
-// La bande au-dessus de la saisie garde ses mesures et ses mots d'avant #254 (Bertrand : « je ne veux rien
-// changer pour Above the prompt ») : sa pastille reste à 18 px, sa close dit « Completed ».
-const BAND_PILL = 18
+// --- La barre de Maestro au-dessus de la saisie (RM-847, lot G) -------------------------------------------------------
+// Une ligne, la plus pressante, ou rien. Ce qu'elle dit se calcule dans `barre.ts` ; ici, ce que chaque ligne demande de
+// lire, dans l'ordre, jusqu'à la première trouvée.
+
+/** Les closes que « Voir › » a ouvertes d'ici : la barre ne les redit pas. */
+const barSeenAtom = atom({ plugin: 'roadmap', key: 'barSeen' } as const, [] as readonly string[])
+/** La minute où la barre dit « il y a 12 min » : seule cette ligne la lit, et le panneau n'en est pas redessiné. */
+const barMinuteAtom = atom({ plugin: 'roadmap', key: 'barMinute' } as const, 0)
+/** Vrai quand la barre montre une close, dont l'âge avance. */
+let barAging = false
+const minuteOf = (now: number) => Math.floor(now / 60_000)
+
+/** Un pas de la minuterie : l'âge d'une close montrée avance une fois par minute ; rien sinon. */
+export async function restampBar($: EngineInterface): Promise<void> {
+  if (!barAging) return
+  const minute = minuteOf(await $.clock.now())
+  if (minute !== (await read($, barMinuteAtom))) await update($, barMinuteAtom, () => minute)
+}
+
+/** « Voir › » : la close est vue, la barre passe à la suite. */
+export async function markBarSeen($: EngineInterface, id: string): Promise<void> {
+  await update($, barSeenAtom, seen => [...seen.filter(x => x !== id), id].slice(-20))
+}
+
+/** Si cette session est un Maestro, son titre ou sa marque ; une session de tâche ne l'est jamais. */
+async function ownMaestroId($: EngineInterface): Promise<string | undefined> {
+  const own = await readOwnSession($)
+  if (own.id === undefined || sessionTitleId(own.title) !== undefined) return undefined
+  return isMaestroSession(own.title) || (await loadMaestros($))[own.id] !== undefined ? own.id : undefined
+}
 
 /**
- * L'arbre de Maestro dans la bande au-dessus de la saisie (#147, style C retouché) : sur le fond du
- * panneau, « Maestro » et ses sessions ; puis une ligne par tâche, sans voies : le point de son état, le
- * numéro, le nom (ouvre la session), sa jauge, « 2/6 », l'étape en cours, l'état en icône et en mot (#211,
- * maquette D : l'étape après la jauge, les icônes du bloc « En cours ») ; une seule jauge par ligne (#152).
- * Colonnes de largeur fixe à droite, la ligne s'éclaire au survol. Au terminal, le texte seul.
+ * La ligne de la barre et ce que ses gestes demandent. Hors de Maestro, ou sans roadmap, rien n'est lu. Chez lui : son
+ * contexte et la file, déjà en mémoire ; puis le Gardien, dans la liste des sessions déjà lue, et sa note seulement s'il
+ * est ouvert ; puis seulement la roadmap et les sessions du projet, celles de ce Maestro d'abord.
  */
-export function maestroBandTree(
-  $: EngineInterface,
-  e: RenderInput<'AbovePrompt'>,
-  band: MaestroBand,
-  palette: Palette,
-  views: readonly (StepsView | undefined)[],
-  infos: readonly { since: string; text: string; square?: { hex: string; axis: string; done: boolean }; passes?: readonly Pass[] }[],
-  act: { open: (t: BrandTask) => void; archive: (t: BrandTask) => void; compact: () => void; openStuck?: (s: StuckEntry) => void },
-  now: number,
-  contexts: { mine?: ContextView; rows: readonly (ContextView | undefined)[] } = { rows: [] },
-  zoneGen = 0,
-  stuck: readonly StuckEntry[] = [],
-  // #561 : la ligne du Gardien de Maestro, dessinée après les lignes de tâches, hors du compte de l'en-tête.
-  guard?: { sessionId: string; title: string; state: 'live' | 'wait' | 'idle'; since: string },
-  // #713 : la bande se masque d'un clic sur le chevron de son en-tête ; masquée, une languette la rouvre.
-  hide?: { hidden: boolean; toggle: () => void },
-): RenderElement {
+export async function readBar($: EngineInterface): Promise<{ bar: Bar; palette: Palette; source: Source } | undefined> {
+  barAging = false
+  // Une session marquée Maestro, une liste des sessions relue : la barre se redessine.
+  await read($, liveVersionAtom)
+  const me = await ownMaestroId($)
+  if (me === undefined) return undefined
+  const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
+  if (!source) return undefined
+  let kept: Awaited<ReturnType<typeof brandData>>
+  const roadmap = async () => (kept ??= await brandData($))
+  const questions = new Map<string, string | undefined>()
+  const waiting = async (rows: readonly BrandTask[]) => {
+    const task = rows.find(t => t.state === 'wait' && t.finished !== true)
+    if (task) questions.set(task.id, (await readSteps($, task.sessionId))?.question?.text)
+    return waitBar(rows, t => questions.get(t.id))
+  }
+  const bar = await firstBar([
+    async () => compactBar(contextView((await read($, bandContextAtom)) ?? contextUseOf((await $.session.usage().catch(() => undefined))?.context))),
+    async () => stuckBar((await read($, queueAlertAtom)) ?? []),
+    async () => {
+      const guard = gardienBandRow(sessionRows, me, { match: source.match })
+      return guard ? guardBar(guard, (await readSteps($, guard.sessionId))?.question?.text) : undefined
+    },
+    async () => waiting((await roadmap())?.maestroTasks ?? []),
+    async () => {
+      const data = await roadmap()
+      return data ? waiting(await projectBandOthers($, data)) : undefined
+    },
+    async () => {
+      const data = await roadmap()
+      return data ? tryBar(data.tasks, await $.clock.now(), data.short) : undefined
+    },
+    async () => {
+      const data = await roadmap()
+      if (!data) return undefined
+      const found = closedBar(data.tasks, await $.clock.now(), data.short, (await read($, barSeenAtom)) ?? [])
+      if (found) {
+        barAging = true
+        await read($, barMinuteAtom)
+      }
+      return found
+    },
+  ])
+  if (!bar) return undefined
+  if (kept === undefined) await read($, themeStampAtom)
+  return { bar, palette: kept?.palette ?? (await paletteOf($)), source }
+}
+
+/** La hauteur de la barre, en px, celle de sa maquette. */
+const BAR_HEIGHT = 30
+
+/**
+ * Le dessin de la barre (version 13 de la planche) : son mot en couleur, son titre, un complément en gris qui se coupe
+ * le premier, et son geste à droite. Au terminal, le même texte et un bouton.
+ */
+export function barTree($: EngineInterface, e: RenderInput<'AbovePrompt'>, bar: Bar, palette: Palette, act: { press: () => void; title?: () => void }, now: number, zoneGen = 0): RenderElement {
   const resolved = $.ui.resolve(e)
   const { Box, Text, Button } = resolved
   const Svg = 'Svg' in resolved && e.surface !== 'terminal' ? resolved.Svg : undefined
   const Client = 'Client' in resolved && Svg ? resolved.Client : undefined
-  const words = brandText(band.brand)
-  // #561 : le gardien se dessine comme une tâche (titre, état, mot, durée) : une tâche fabriquée, sans numéro.
-  const guardTask: BrandTask | undefined = guard ? { id: 'gardien', label: guard.title, state: guard.state === 'idle' ? 'live' : guard.state, sessionId: guard.sessionId } : undefined
-  const mine = contexts.mine
-  // Les couleurs de #145 : t'attend en orange, toute finie en violet ; à fusionner en bleu-vert (#191) ;
-  // #425 : une tâche faite en violet, même sa session encore au travail. La couleur pleine pour l'icône, sa
-  // version « On » pour le mot et la durée (4,5:1 dans les deux thèmes).
-  const hue = (t: BrandTask): [string, string] => {
-    const tone = bandTone(t)
-    return [palette[tone], palette[`${tone}On`]]
-  }
-  const strut = Svg && <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${SIZE.strut.row}"/>`} alt="espace" width={1} height={SIZE.strut.row} />
-  // L'icône d'archivage d'une session close (#174) : un dessin et sa zone de clic ; au terminal ou sans
-  // zone, un bouton de texte. Archiver garde le clic de Bertrand : l'icône est ce clic.
-  const archiveButton = (t: BrandTask, hex = palette.text2) => {
-    const id = `band-archive:${keyPart(t.id)}`
-    if (!Svg || !Client) return <Button key={id} plain dimColor label="Archiver" onPress={() => act.archive(t)} />
-    pressHandlers.set(id, () => act.archive(t))
-    zoneDrawn(zones, 'press-hit', now)
-    return (
-      <Box key={id} flexDirection="row" alignItems="center">
-        <Svg source={archiveIcon(hex, 14)} alt="Archiver la session" width={SIZE.icon.sm} height={SIZE.icon.sm} />
-        {/* Une ligne de haut : sous une icône, une zone sans hauteur ne reçoit aucun clic (2026-10-23). */}
-        <Box position="absolute" top={0} left={0} right={0}>
-          <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />
-        </Box>
-      </Box>
-    )
-  }
-  // « Compacter » au-delà de 65 % de contexte (#197, maquette B) : une pastille rouge et sa zone de clic ;
-  // au terminal ou sans zone, un bouton de texte.
-  const compactButton = () => {
-    const id = 'band-compact'
-    if (!Svg || !Client) return <Button key={id} plain label="Compacter" onPress={act.compact} />
-    pressHandlers.set(id, act.compact)
-    zoneDrawn(zones, 'press-hit', now)
-    const pill = pillIcon({ text: 'Compacter', bg: palette.lateTint, fg: palette.lateOn, height: BAND_PILL })
-    return (
-      <Box key={id} flexDirection="row" alignItems="center">
-        <Svg source={pill.source} alt="Compacter" width={pill.width} height={pill.height} />
-        <Box position="absolute" top={0} left={0} right={0}>
-          <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />
-        </Box>
-      </Box>
-    )
-  }
-  // L'état de chaque ligne en icône, sans mot (retour de test de #385, bande A) ; le compte et l'étape en une
-  // case, la durée dans la sienne, au bord droit.
-  const marks = band.tasks.map(bandState)
-  // #425 (maquette A) : le mot d'état en tête de la case de l'info ; une ligne cloud garde ses mots à elle.
-  // #468 (maquette A v2 de la bande, BBR) : la grille du bloc « En session » : l'icône d'état collée à son mot, le même
-  // pour une ligne du Mac et du cloud (`blockWord`), puis la jauge, le détail et la durée, à la couleur du mot.
-  const rowWord = (t: BrandTask) => cloudQuietWord(t, now) ?? blockWord({ state: t.finished ? 'done' : t.state, ...(t.cloud ? { cloud: t.cloud } : {}), ...(t.mission ? { mission: t.mission } : {}), ...(t.merged ? { merged: true } : {}) })
-  const rowInk = (t: BrandTask) => (t.cloud ? (cloudQuietWord(t, now) ? palette.blockOn : cloudTints(palette, t.cloud.state).word) : hue(t)[1])
-  // L'horloge devant la durée, centrée sur le texte (#385) : sa case de 2 cellules sur chaque ligne dès qu'une en a.
-  const clocked = infos.some(x => x.since !== '') || stuck.length > 0 || (guard?.since ?? '') !== ''
-  // #636 (maquette A) : le mot d'état, l'étape et la durée ont la largeur en px de leur plus long texte, la même sur chaque
-  // ligne. Une colonne en cellules du kit comptait une cellule (~11 px) par lettre de ~6,5 px : le titre était écrasé.
-  // Une colonne en px : une Box sans `width` qui tient une cale `Svg` (la seule mesure en px du kit, `alt` non vide) et
-  // porte son contenu par-dessus, en absolu. Au terminal, le texte seul.
-  const pxColumn = (key: string, alt: string, px: number, children: any, justify: 'flex-start' | 'flex-end' = 'flex-start') =>
-    Svg ? (
-      <Box key={key} flexShrink={0} flexDirection="row" alignItems="center" justifyContent={justify}>
-        <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${SIZE.strut.row}"/>`} alt={alt} width={px} height={SIZE.strut.row} />
-        <Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="row" alignItems="center" justifyContent={justify} gap={0}>
-          {children}
-        </Box>
-      </Box>
-    ) : (
-      <Box key={key} flexShrink={0} flexDirection="row" alignItems="center" justifyContent={justify} gap={0}>
-        {children}
-      </Box>
-    )
-  // L'horloge de 12 px, 4 px d'écart, puis le texte de la durée (au terminal : « ◷ » et une espace).
-  const clockParts = (key: string, hex: string, alt: string, text: string) => [
-    <Box key={`${key}-clock`} flexShrink={0} flexDirection="row" alignItems="center">
-      {Svg ? <Svg source={clockIcon(hex, 12)} alt={alt} width={12} height={12} /> : <Text size="caption" color={hex}>◷ </Text>}
-    </Box>,
-    Svg ? <Svg key={`${key}-clock-gap`} source={`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="1"/>`} alt="espace" width={4} height={1} /> : null,
-    <Text key={`${key}-since-text`} size="caption" tabular color={hex} wrap="truncate-end">{text}</Text>,
-  ]
-  const guardIdle = guard?.state === 'idle'
-  // #709 : le gardien au repos dit « au repos » à la place du mot de son état ; la colonne le compte pour ne pas le tronquer.
-  const wordPx = textColumnPx([...band.tasks, ...(guardTask && !guardIdle ? [guardTask] : [])].map(t => rowWord(t)).concat(guardIdle ? ['au repos'] : []))
-  // Le plafond de l'étape : l'ancien `BAND_INFO_MAX` signes, comptés à la largeur d'un signe de 12 px ; au-delà, elle se tronque.
-  const detailPx = textColumnPx(infos.map(x => x.text), textColumnPx(['x'.repeat(BAND_INFO_MAX)]))
-  // La durée : l'horloge de 12 px, 4 px d'écart, le texte ; l'archive de 14 px y tient.
-  const sincePx = 12 + 4 + textColumnPx([...infos.map(x => x.since), ...stuck.map(s => s.since), ...(guard ? [guard.since] : [])])
-  // L'icône de l'état, celles du bloc « En cours » (#211) ; au terminal, son signe.
-  // #440 (maquette B6) : où tourne la session, en gris, devant son numéro : le nuage ou l'ordinateur.
-  const placeMark = (cloud: boolean, key: string) =>
-    Svg ? (
-      <Box key={key} flexShrink={0} flexDirection="row" alignItems="center">
-        <Svg source={cloud ? cloudIcon(palette.text3, 14, 'Dans le cloud') : computerIcon(palette.text3, 14, 'En local')} alt={cloud ? 'Dans le cloud' : 'En local'} width={SIZE.icon.sm} height={SIZE.icon.sm} />
-      </Box>
-    ) : null
-  // #440 (maquette B6) : la jauge d'une ligne cloud, ses six étapes tirées de sa PR, aux couleurs d'une locale.
-  const cloudBar = (row: { cloud: CloudPr; mission?: BrandTask['mission'] }, width: number, key: string) => {
-    if (!Svg) return null
-    const cloud = row.cloud
-    const steps = cloudRowSteps(row)
-    const bar = stepsBarIcon(palette, steps.segments, { width, height: 4, waiting: cloud.state === 'red' || cloud.state === 'closed', merging: cloud.state === 'ready' || cloud.state === 'merged', finished: cloud.state === 'delivered' })
-    return <Svg key={key} source={bar.source} alt={`étapes ${steps.count}`} width={bar.width} height={bar.height} />
-  }
-  const stateIcon = (icon: ReturnType<typeof bandState>['icon'], word: string, hex: string, row?: BrandTask, merged = false) => {
-    const cloud = row?.cloud
-    // #440 (maquette B6) : une session cloud a l'icône d'état d'une locale, tirée de sa PR (prête : la fusion) ;
-    // le nuage, gris, dit seulement où elle tourne, devant son numéro (`placeMark`).
-    // #566 : sans nouvelles depuis 12 h, la prise débranchée à la place de la roue (maquette v4).
-    if (cloud && row && cloudQuietWord(row, now)) {
-      if (!Svg) return <Text size="caption" color={palette.blockOn}>⚠</Text>
-      return <Svg source={unplugIcon(palette.block, 12, 'sans nouvelles')} alt="sans nouvelles" width={17} height={12} />
-    }
-    if (cloud && row) {
-      const m = cloudRowFiche({ cloud, ...(row.mission ? { mission: row.mission } : {}) }).band.mark
-      icon = m === 'person' ? 'hand' : m
-      word = cloudRowFiche({ cloud, ...(row.mission ? { mission: row.mission } : {}) }).band.word
-      hex = m === 'check' ? palette.finished : hex
-    }
-    if (!Svg) return <Text size="caption" color={hex}>{{ spinner: '◌', hand: '✋', merge: '⑂', check: '✓' }[icon]}</Text>
-    const source =
-      icon === 'spinner'
-        ? spinnerIcon(cloud?.state === 'merged' || merged ? palette.wait : palette.live, 14, word)
-        : icon === 'hand'
-          ? handIcon(palette.block, 14, STROKE.pill, word)
-          : icon === 'merge'
-            ? mergeIcon(palette.wait, 14, STROKE.pill, word)
-            : checkIcon(hex, 14, STROKE.pill)
-    return <Svg source={source} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} {...(icon === 'spinner' ? { isInteractive: true } : {})} />
-  }
-  // Le titre ouvre la session : sur le bureau, un texte et sa zone de clic, sans la marge du bouton natif
-  // qui creusait l'écart après le numéro (#211) ; au terminal, le bouton.
-  const titleOf = (t: BrandTask, done = false, doneHex = palette.text3) => {
-    // Une ligne cloud : le titre ouvre sa PR ; sans PR, pas de lien (#408).
-    const opens = Boolean(t.sessionId || t.cloud?.url || cloudSessionLinkOf(t))
-    const graphic = Boolean(opens && Svg && Client)
-    const name = (
-      <Text size="footnote" wrap="truncate-end" {...(done ? { strikethrough: true, color: doneHex } : {})} {...(graphic ? { hover: { underline: true } } : {})}>
-        {t.label}
-      </Text>
-    )
-    if (!opens) return name
-    const id = `band-open:${keyPart(t.id)}`
-    if (!Svg || !Client) {
+  const follows = followsColor(e.surface)
+  const zone = (id: string, press: () => void, body: RenderElement | RenderElement[]) => {
+    if (!Client) {
       return (
-        <Button key={id} plain hover={{ underline: true }} onPress={() => act.open(t)}>
-          {name}
+        <Button key={id} plain onPress={press}>
+          {body}
         </Button>
       )
     }
-    pressHandlers.set(id, () => act.open(t))
-    zoneDrawn(zones, 'press-hit', now)
-    return (
-      <Box key={id} minWidth={0}>
-        {name}
-        <Box position="absolute" top={0} left={0} right={0}>
-          <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />
-        </Box>
-      </Box>
-    )
-  }
-  // #400 (maquette A) : une ligne par entrée de la file bloquée, en tête : la main orange, le numéro et le projet, le
-  // titre (qui cède sa place le premier), la cause en gris et le geste en orange, puis la durée en file au bord droit.
-  // Un clic ouvre le Maestro où se fait le geste ; sans Maestro ouvert du projet, la ligne ne s'ouvre pas.
-  const stuckRow = (s: StuckEntry) => {
-    const id = `band-stuck:${keyPart(s.project)}:${keyPart(s.id)}`
-    const zone = Boolean(s.open && act.openStuck && Svg && Client)
-    if (zone) {
-      pressHandlers.set(id, () => act.openStuck?.(s))
-      zoneDrawn(zones, 'press-hit', now)
-    }
-    const row = (
-      <Box key={id} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
-        {strut}
-        {Svg ? (
-          <Svg source={handIcon(palette.block, 14, STROKE.pill, 'en file bloquée')} alt="en file bloquée" width={SIZE.icon.sm} height={SIZE.icon.sm} />
-        ) : (
-          <Text size="caption" color={palette.block}>✋</Text>
-        )}
-        <Box flexShrink={0}>
-          <Text size="caption" tabular color={palette.text2}>{taskLabel(s.id, s.prefix)}</Text>
-        </Box>
-        <Box flexShrink={0}>
-          <Text size="caption" color={palette.text2}>{s.project}</Text>
-        </Box>
-        <Box flexShrink={1} minWidth={0}>
-          <Text size="footnote" wrap="truncate-end">{s.title}</Text>
-        </Box>
-        <Box flexGrow={1} />
-        {/* La cause et le geste, calés à droite dans leur case : la cause se tronque, jamais le geste. */}
-        {/* L'écart autour du « · » est étroit, comme la maquette (preuve de fidélité de 0.257.0). */}
-        <Box key={`${id}-why`} width={Svg ? BAND_STUCK_WHY : undefined} flexShrink={0} minWidth={0} flexDirection="row" alignItems="center" justifyContent="flex-end" gap={SPACE.tight}>
-          <Box flexShrink={1} minWidth={0}>
-            <Text size="caption" color={palette.text2} wrap="truncate-end">{s.cause}</Text>
-          </Box>
-          <Box flexShrink={0}>
-            <Text size="caption" color={palette.text2}>·</Text>
-          </Box>
-          <Box flexShrink={0}>
-            <Text size="caption" weight="medium" color={palette.blockOn}>{s.act}</Text>
-          </Box>
-        </Box>
-        {pxColumn(`${id}-since`, 'colonne durée', sincePx, clockParts(id, palette.blockOn, 'en file depuis', s.since), 'flex-end')}
-        {zone && Client && (
-          <Box position="absolute" top={0} left={0} right={0}>
-            <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />
-          </Box>
-        )}
-      </Box>
-    )
-    // Au terminal, la ligne entière est le bouton.
-    if (!zone && s.open && act.openStuck && (!Svg || !Client)) {
-      return (
-        <Button key={id} plain onPress={() => act.openStuck?.(s)}>
-          {row}
-        </Button>
-      )
-    }
-    return row
-  }
-  const bodyColumns = (e.props as { bodyColumns?: number }).bodyColumns ?? 48
-  // #468 (compte par lieu) : mélangées, chaque lieu et son nombre ; toutes au même endroit, son icône seule.
-  const bandCloud = band.tasks.filter(t => t.cloud !== undefined).length
-  const bandMac = band.tasks.length - bandCloud
-  const bandPlaces: { where: 'cloud' | 'mac'; n: number }[] =
-    bandCloud > 0 && bandMac > 0 ? [{ where: 'cloud', n: bandCloud }, { where: 'mac', n: bandMac }] : bandCloud > 0 ? [{ where: 'cloud', n: 0 }] : bandMac > 0 ? [{ where: 'mac', n: 0 }] : []
-  // #468 : les colonnes de la grille, à la largeur du plus long texte montré ; ce qui part quand la place manque.
-  const bandNumberCells = Math.max(0, ...band.tasks.map(t => taskLabel(t.id, t.prefix).length))
-  // Pour le calcul de place seulement : les colonnes se dessinent en px (#636).
-  const bandWordCells = pxCells(wordPx)
-  const bandDetailCells = pxCells(detailPx)
-  // #480 (option A) : les points des livraisons avant la jauge, la même colonne sur chaque ligne, aucune sans pastille.
-  const bandPassCells = Svg ? Math.max(0, ...infos.map(x => (x.passes && passesShown(x.passes) ? pxCells(deliveryDotsIcon(x.passes, palette).width) : 0))) : 0
-  // #561 : ce qui reste toujours ; le mot, les points, la jauge et le détail sont des colonnes facultatives que `sessionRowFit` retire.
-  const bandFixedCells = 2 + pxCells(MARK_SQUARE_PX) + 2 + bandNumberCells + 2 + 2 + pxCells(sincePx) + 6
-  // #578 (F43) : sur le bureau, `bodyColumns` est plus court que la place réelle de la bande, et le détail n'y paraissait jamais.
-  // Il ne compte plus dans le retrait : il se dessine tant que rien d'autre n'est retiré. Sa colonne garde sa largeur (#326 :
-  // rétrécie, elle décalerait la jauge d'une ligne à l'autre) ; c'est le titre qui cède. Au terminal, la règle reste celle de #561.
-  const bandStrict = sessionRowFit({ columns: bodyColumns, fixed: bandFixedCells, word: bandWordCells, gauge: pxCells(BAND_GAUGE.row), detail: bandDetailCells, dots: bandPassCells })
-  const bandLoose = sessionRowFit({ columns: bodyColumns, fixed: bandFixedCells, word: bandWordCells, gauge: pxCells(BAND_GAUGE.row), dots: bandPassCells })
-  const bandFit = Svg ? { ...bandLoose, detail: bandDetailCells > 0 && bandLoose.word && bandLoose.gauge && (bandLoose.dots || bandPassCells === 0) } : bandStrict
-  // #561 (G1, BBR) : la ligne du Gardien, même grille que les tâches : le bouclier gris à la place de la case, le lieu, le titre
-  // à la place du numéro (il ouvre sa session), l'icône d'état et son mot, les colonnes vides des points, de la jauge et du
-  // détail pour que la durée reste alignée, puis la durée depuis sa création.
-  const guardRow = (g: { title: string; since: string; state: 'live' | 'wait' | 'idle' }, t: BrandTask) => {
-    const mark = bandState(t)
-    const [dot] = hue(t)
-    // #709 : au repos entre deux livraisons (sa session ne tourne pas), la roue figée grise et « au repos », pas « en session ».
-    const idle = g.state === 'idle'
-    const ink = idle ? palette.text3 : rowInk(t)
-    const word = idle ? 'au repos' : rowWord(t)
-    const shield = Svg ? `<svg xmlns="http://www.w3.org/2000/svg" width="${MARK_SQUARE_PX}" height="${SIZE.strut.row}" viewBox="0 0 ${MARK_SQUARE_PX} ${SIZE.strut.row}">${shieldIcon(palette.text3, 14, 'Gardien de Maestro').replace(/^<svg /, `<svg x="${(MARK_SQUARE_PX - 14) / 2}" y="${(SIZE.strut.row - 14) / 2}" `)}</svg>` : undefined
-    return (
-      <Box key="band-row:gardien" flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
-        {strut}
-        {Svg && shield && <Svg source={shield} alt="Gardien de Maestro" width={MARK_SQUARE_PX} height={SIZE.strut.row} />}
-        {placeMark(false, 'band-place:gardien')}
-        <Box flexGrow={1} flexShrink={1} minWidth={0}>
-          {(bandFit.title || !Svg) && titleOf(t)}
-        </Box>
-        <Box key="band-state:gardien" flexShrink={0} flexDirection="row" alignItems="center" gap={SPACE.row}>
-          <Box key="band-mark:gardien" width={2} flexShrink={0} flexDirection="row" justifyContent="center">
-            {idle ? (Svg ? <Svg source={spinnerIcon(palette.text3, 14, 'au repos', true)} alt="au repos" width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={palette.text3}>◌</Text>) : stateIcon(mark.icon, mark.word, dot, t)}
-          </Box>
-          {!Svg ? <Text key="band-word:gardien" size="caption" color={ink} wrap="truncate-end">{word}</Text> : bandFit.word ? pxColumn('band-word:gardien', 'colonne mot', wordPx, <Text size="caption" color={ink} wrap="truncate-end">{word}</Text>) : null}
-        </Box>
-        {Svg && bandFit.dots && bandPassCells > 0 && <Box key="band-liv:gardien" width={bandPassCells} flexShrink={0} />}
-        {Svg && bandFit.gauge && (
-          <Box key="band-gauge:gardien" flexShrink={0} flexDirection="column" gap={0}>
-            <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="${BAND_GAUGE.row}" height="4"/>`} alt="espace" width={BAND_GAUGE.row} height={4} />
-          </Box>
-        )}
-        {bandFit.detail && (Svg ? pxColumn('band-info:gardien', 'colonne étape', detailPx, null) : <Box key="band-info:gardien" width={bandDetailCells} flexShrink={0} minWidth={0} />)}
-        {clocked && pxColumn('band-since:gardien', 'colonne durée', sincePx, g.since !== '' ? clockParts('band-clock:gardien', ink, 'lancée depuis', g.since) : null, 'flex-end')}
-      </Box>
-    )
-  }
-  // #713 : une zone de clic posée après le dessin, comme celle de `compactButton` ; au terminal, un bouton de texte.
-  const hideZone = (id: string, body: any, press: () => void) => {
     pressHandlers.set(id, press)
     zoneDrawn(zones, 'press-hit', now)
     return (
-      <Box key={id} flexDirection="row" alignItems="center">
+      <Box key={id} flexDirection="row" alignItems="center" flexShrink={id === 'bar-act' ? 0 : 1} minWidth={0}>
         {body}
-        <Box position="absolute" top={0} left={0} right={0}>
-          {Client && <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />}
+        <Box position="absolute" top={0} left={0} right={0} bottom={0}>
+          <Client key={zoneKeyOf(zones, pressKey(id), zoneGen)} module="./press-hit.tsx" props={{ id }} width="100%" height="100%" />
         </Box>
       </Box>
     )
   }
-  const hideChevron = () => {
-    if (!hide) return null
-    if (!Svg || !Client) return <Button key="band-hide" plain dimColor label="Masquer" onPress={hide.toggle} />
-    return hideZone('band-hide', <Svg source={chevronIcon(palette.text2, true, 14)} alt="Masquer la bande de Maestro" width={SIZE.icon.sm} height={SIZE.icon.sm} />, hide.toggle)
-  }
-  // #713 (maquette B) : la bande masquée, une languette à droite : « Maestro · N », ses alertes, un chevron fermé.
-  const hiddenTab = () => {
-    if (!hide) return null
-    const waiting = band.tasks.filter(t => bandState(t).icon === 'hand').length + stuck.length + (guard?.state === 'wait' ? 1 : 0)
-    const tab = bandTab({ sessions: band.brand.tasks.length, waiting, compact: contexts.mine?.compact === true })
-    if (!Svg || !Client) return <Button key="band-show" plain label={`${[tab.label, ...tab.pills.map(p => p.text)].join(' · ')} ▴`} onPress={hide.toggle} />
-    const tone = { block: { bg: palette.blockTint, fg: palette.blockOn }, late: { bg: palette.lateTint, fg: palette.lateOn } }
-    const body = (
-      <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={1} backgroundColor={palette.btn}>
-        {strut}
-        <Text size="caption" color={palette.text2}>{tab.label}</Text>
-        {tab.pills.map(p => {
-          const pill = pillIcon({ text: p.text, bg: tone[p.tone].bg, fg: tone[p.tone].fg, height: BAND_PILL })
-          return (
-            <Box key={`band-tab-pill:${p.tone}`} flexShrink={0} flexDirection="row" alignItems="center">
-              <Svg source={pill.source} alt={p.text} width={pill.width} height={pill.height} />
-            </Box>
-          )
-        })}
-        {/* Le chevron pointe vers le haut, comme le ▴ de la maquette B : la bande s'ouvre au-dessus. */}
-        <Svg source={chevronIcon(palette.text2, false, 14, true)} alt="Rouvrir la bande de Maestro" width={SIZE.icon.sm} height={SIZE.icon.sm} />
-      </Box>
-    )
-    return hideZone('band-show', body, hide.toggle)
-  }
-  if (hide?.hidden) {
-    return (
-      <Box flexDirection="row" justifyContent="flex-end" backgroundColor={palette.clear} padding="sm">
-        {hiddenTab()}
-      </Box>
-    )
-  }
+  const title = (
+    <Box key="bar-title" flexShrink={1} minWidth={0}>
+      <Text size="footnote" wrap="truncate-end">{bar.title}</Text>
+    </Box>
+  )
+  const label = bar.act?.label ?? ''
+  const button = Svg && bar.act?.button ? pillIcon({ text: label, bg: palette.btn, fg: palette.text, height: SIZE.strut.row, size: TEXT.axis, weight: TEXT.weight.soft }) : undefined
   return (
-    <Box flexDirection="column" gap={SPACE.tight} backgroundColor={palette.clear} padding="sm">
-      {/* L'en-tête commence comme une ligne, par le même trait d'espace : « Maestro » au droit des pastilles (#326). */}
-      <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-        {strut}
-        {hideChevron()}
-        <Text size="footnote" weight="semibold">{words.title}</Text>
-        {words.foot !== '' && <Text size="caption" color={palette.text3}>{`· ${words.foot}`}</Text>}
-        {/* #468 (maquette A du compte) : le compte par lieu après le compte des sessions, en gris, avec les icônes des lignes. */}
-        {Svg && bandPlaces.length > 0 &&
-          bandPlaces.map(p => (
-            <Box key={`band-place-count:${p.where}`} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
-              <Text size="caption" color={palette.text3}>·</Text>
-              <Svg source={p.where === 'cloud' ? cloudIcon(palette.text3, 12, 'Dans le cloud') : computerIcon(palette.text3, 12, 'En local')} alt={p.where === 'cloud' ? `${p.n} dans le cloud` : `${p.n} en local`} width={12} height={12} />
-              {p.n > 0 && <Text size="caption" tabular color={palette.text3}>{String(p.n)}</Text>}
-            </Box>
-          ))}
-        {/* Le contexte de Maestro, seul : « Contexte 40 % », sans tokens ni jauge (#174) ; au-delà de 65 %,
-            le % en rouge, suivi de « Compacter » (#197). */}
-        {mine && <Box flexGrow={1} />}
-        {mine && <Text size="caption" color={palette.text3}>Contexte</Text>}
-        {mine && (
-          <Text size="caption" tabular {...(mine.compact ? { weight: 'semibold' as const } : {})} color={mine.compact ? palette.late : palette.text2}>
-            {`${mine.percent} %`}
-          </Text>
-        )}
-        {mine?.compact && compactButton()}
+    <Box {...roundEdge(follows)} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.note}>
+      {Svg && !follows &&
+        CORNERS.map(([corner, at]) => (
+          <Box key={`bar-corner:${corner}`} position="absolute" {...at}>
+            <Svg source={cornerIcon(corner, RADIUS.chip, palette.bg)} alt="coin" width={RADIUS.chip} height={RADIUS.chip} />
+          </Box>
+        ))}
+      {Svg && <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${follows ? BAR_HEIGHT - 2 : BAR_HEIGHT}"/>`} alt="espace" width={1} height={follows ? BAR_HEIGHT - 2 : BAR_HEIGHT} />}
+      <Box flexShrink={0}>
+        <Text size="caption" weight="semibold" color={palette[`${bar.tone}On`]}>{bar.word}</Text>
       </Box>
-      <Box flexDirection="column">
-        {stuck.map(stuckRow)}
-        {/* #400 : un filet sépare la file bloquée des sessions. */}
-        {stuck.length > 0 && band.tasks.length > 0 && Svg && <Svg key="band-stuck-rule" source={ruleIcon(palette.border, fullWidth(bodyColumns))} alt="séparateur" height={1} />}
-        {band.tasks.map((t, i) => {
-          const view = views[i]
-          const [dot] = hue(t)
-          const bar = view && Svg ? stepsBarIcon(palette, view.segments, { width: BAND_GAUGE.row, height: 4, waiting: t.state === 'wait', merging: t.state === 'merge' || t.merged === true, finished: t.finished === true }) : undefined
-          // Le contexte de la session en jauge fine sous sa jauge d'étapes (#157, revenu par #217) ; sans mesure, rien.
-          // L'écart entre les deux est dessiné dans l'image, à BAND_GAUGE.gap px (#241).
-          const ctx = contexts.rows[i]
-          const ctxBar = ctx && Svg ? contextBarIcon(palette, ctx, { width: bar?.width ?? BAND_GAUGE.row, height: 2, top: BAND_GAUGE.gap }) : undefined
-          const mark = marks[i] ?? bandState(t)
-          const info = infos[i]
-          const square = info?.square
-          const done = square?.done === true
-          const ink = rowInk(t)
-          const detail = info?.text ?? ''
-          const archivable = t.archivable === true && Boolean(t.sessionId || t.cloud)
-          const rowEl = (
-            <Box key={`band-row:${keyPart(t.id)}`} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
-              {strut}
-              {/* La case de la liste du panneau (retour de test de #385) : la couleur de l'axe, cochée quand la
-                  tâche est close ; sans tâche dans la roadmap, le point de son état, comme avant. */}
-              {Svg &&
-                (square ? (
-                  <Svg source={done ? squareCheckRowIcon(palette.finished, palette.onAxis) : squareRowIcon(square.hex)} alt={done ? 'faite' : square.axis} width={MARK_SQUARE_PX} height={SIZE.strut.row} />
-                ) : (
-                  <Svg source={discIcon(dot, 12)} alt={t.state === 'done' ? bandState(t).word : (words.states[i] ?? bandState(t).word)} width={12} height={12} />
-                ))}
-              {placeMark(t.cloud !== undefined, `band-place:${keyPart(t.id)}`)}
-              {/* Le numéro à sa largeur, à un écart du titre (#211) ; barré avec le titre quand la tâche est close. */}
-              <Box flexShrink={0} {...(Svg ? { width: bandNumberCells } : {})} flexDirection="row" justifyContent="flex-end">
-                <Text size="caption" tabular color={done ? palette.finishedOn : palette.text3} {...(done ? { strikethrough: true } : {})}>{taskLabel(t.id, t.prefix)}</Text>
-              </Box>
-              {/* #468 : le titre seul grandit ; en très étroit, il part avant la durée, sa place reste. */}
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                {(bandFit.title || !Svg) && titleOf(t, done, palette.finishedOn)}
-              </Box>
-              {/* L'icône d'état collée au début de son mot (#468), dans une colonne à la largeur du plus long mot. */}
-              <Box key={`band-state:${keyPart(t.id)}`} flexShrink={0} flexDirection="row" alignItems="center" gap={SPACE.row}>
-                <Box key={`band-mark:${keyPart(t.id)}`} width={2} flexShrink={0} flexDirection="row" justifyContent="center">
-                  {stateIcon(mark.icon, mark.word, dot, t, t.merged === true)}
-                </Box>
-                {!Svg ? <Text key={`band-word:${keyPart(t.id)}`} size="caption" color={ink} wrap="truncate-end">{rowWord(t)}</Text> : bandFit.word ? pxColumn(`band-word:${keyPart(t.id)}`, 'colonne mot', wordPx, <Text size="caption" color={ink} wrap="truncate-end">{rowWord(t)}</Text>) : null}
-              </Box>
-              {/* #480 : les points de ses livraisons, juste avant la jauge, une colonne de même largeur sur chaque ligne. */}
-              {Svg && bandFit.dots && bandPassCells > 0 && (
-                <Box key={`band-liv:${keyPart(t.id)}`} width={bandPassCells} flexShrink={0} flexDirection="row" alignItems="center" justifyContent="flex-start">
-                  {info?.passes && passesShown(info.passes) && (() => {
-                    const dots = deliveryDotsIcon(info.passes, palette)
-                    return <Svg key={`band-liv-dots:${keyPart(t.id)}`} source={dots.source} alt={`Livraisons : ${info.passes.map(passLabel).join(', ')}`} width={dots.width} height={dots.height} />
-                  })()}
-                </Box>
-              )}
-              {/* La jauge, d'étapes ou de PR, et sous elle la jauge de contexte (#157, #217), à la même place sur chaque ligne. */}
-              {Svg && bandFit.gauge && (
-                <Box key={`band-gauge:${keyPart(t.id)}`} flexShrink={0} flexDirection="column" gap={0}>
-                  {t.cloud ? cloudBar({ cloud: t.cloud, ...(t.mission ? { mission: t.mission } : {}) }, BAND_GAUGE.row, `band-cloud-bar:${keyPart(t.id)}`) : bar ? <Svg source={bar.source} alt={`étapes ${view?.count ?? ''}`} width={bar.width} height={bar.height} /> : <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="${BAND_GAUGE.row}" height="4"/>`} alt="espace" width={BAND_GAUGE.row} height={4} />}
-                  {!t.cloud && ctxBar && ctx && <Svg source={ctxBar.source} alt={`contexte ${ctx.text}`} width={ctxBar.width} height={ctxBar.height} />}
-                </Box>
-              )}
-              {/* Le détail, ce que la bande a la place de dire en plus du bloc : « 4/8 · Coder le réglage », « 2/6 · PR 72 ». */}
-              {bandFit.detail && (Svg
-                ? pxColumn(`band-info:${keyPart(t.id)}`, 'colonne étape', detailPx, detail !== '' ? <Text size="caption" tabular color={palette.text3} wrap="truncate-end">{detail}</Text> : null)
-                : (
-                  <Box key={`band-info:${keyPart(t.id)}`} width={bandDetailCells} flexShrink={0} minWidth={0} flexDirection="row" alignItems="center">
-                    {detail !== '' && <Text size="caption" tabular color={palette.text3} wrap="truncate-end">{detail}</Text>}
-                  </Box>
-                ))}
-              {/* La durée au bord droit, à la couleur du mot de sa ligne (#468, BBR) ; une livrée y met son archive. */}
-              {(clocked || archivable) &&
-                pxColumn(
-                  `band-since:${keyPart(t.id)}`,
-                  'colonne durée',
-                  sincePx,
-                  archivable ? archiveButton(t, done ? palette.finished : palette.text2) : info?.since ? clockParts(`band-clock:${keyPart(t.id)}`, ink, 'lancée depuis', info.since) : null,
-                  'flex-end',
-                )}
-            </Box>
-          )
-          // #469 (maquette A) : la phrase de fin d'une mission, sur la ligne d'info sous sa ligne ; « lancée » et « au travail » n'ont rien à dire de plus.
-          const phrase = t.mission && t.mission.state !== 'launched' && t.mission.state !== 'working' && (t.mission.phrase || t.mission.state === 'silent') ? missionWords(t.mission.state, t.mission.phrase).long : undefined
-          if (phrase === undefined) return rowEl
-          return (
-            <Box key={`band-line:${keyPart(t.id)}`} flexDirection="column" gap={0}>
-              {rowEl}
-              <Box key={`band-phrase:${keyPart(t.id)}`} flexDirection="row" alignItems="center" gap={SPACE.row}>
-                {strut}
-                <Text size="caption" color={ink} wrap="truncate-end">{phrase}</Text>
-              </Box>
-            </Box>
-          )
-        })}
-        {guard && guardTask && guardRow(guard, guardTask)}
-        {band.more > 0 && <Text size="caption" color={palette.text3}>{`et ${band.more} de plus`}</Text>}
-      </Box>
+      {act.title ? zone('bar-title-hit', act.title, title) : title}
+      {bar.detail && (
+        // Il cède sa place avant le titre.
+        <Box key="bar-detail" flexShrink={3} minWidth={0}>
+          <Text size="caption" color={palette.text2} wrap="truncate-end">{bar.detail}</Text>
+        </Box>
+      )}
+      <Box flexGrow={1} />
+      {bar.act && zone('bar-act', act.press, button && Svg ? <Svg source={button.source} alt={label} width={button.width} height={button.height} /> : <Text size="caption" color={bar.act.button ? palette.text : palette.liveOn}>{label}</Text>)}
     </Box>
   )
 }
-
-/**
- * La largeur des jauges d'une ligne de la bande de Maestro, étapes et contexte, en px (#147, #217) ; celle de
- * Maestro est partie (#174). Leur case suit ce dessin, jusqu'au compte (#326) ; celles du compte, de l'état et
- * de l'archivage suivent le texte réel (`bandColumns`, #174). `gap` : l'écart en px entre les deux jauges,
- * dessiné dans la jauge de contexte (#241).
- */
-const BAND_GAUGE = { row: 80, gap: 2 }
-
-/**
- * #400 (maquette A) : la case de la cause et du geste d'une entrée bloquée, en cellules : « retenue par Tri HomeExchange ·
- * ▶ dans Maestro AAFES » entier. 38 la coupait d'une lettre dans l'app (preuve de fidélité de 0.257.0).
- */
-const BAND_STUCK_WHY = 40
 
 /**
  * L'en-tête du panneau, au-dessus de la roadmap : Maestro et ses voies ; chez une tâche dont on a demandé

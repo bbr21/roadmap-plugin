@@ -38,11 +38,19 @@ This page is the template they validated on 2026-11-10.
 8. Never explain how to take or paste a capture (no shortcut, no dragging, no paste key): the
    person knows.
 
-At the end of the turn, the plugin reads a message whose first line names « captures de
-fidélité » (or that asks to paste a capture through a numbered list, a quoted « À toi » block
-included) and reminds the session of what makes it unclear (`captureConsigneGaps`,
-`hooks/parse.ts`): no version or build, no numbered list, nothing said of what to see, nowhere
+At the end of the turn, the plugin reads a message whose first line asks for the « captures de
+fidélité » in one of the two forms of rule 1 (or that asks to paste a capture of a render through a
+numbered list, a quoted « À toi » block included, or under a first line that names them) and reminds the session of what makes it unclear (`captureConsigneGaps`,
+`hooks/lecture.ts`): no version or build, no numbered list, nothing said of what to see, nowhere
 to paste, or the how-to of a capture. Both examples below pass it as they are.
+
+A capture that has nothing to do with a render is not read (#785): asked for only in case of doubt
+(« en cas de doute », « si un écran diffère, envoie une capture »), merely mentioned, or asked in a
+message that names no version, build, mockup or panel (the settings page of a service). Nor is a
+progress report that names the fidelity captures and asks for nothing
+(« En cours : les captures de fidélité sont posées, je liste les écarts »). Such a message needs
+neither this template nor a version. An instruction for a render that names none of them goes unread
+too, unless its first line follows rule 1, which is what makes it read for sure.
 
 ## The skeleton
 

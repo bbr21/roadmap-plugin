@@ -1410,7 +1410,7 @@ export type RoadmapSubcommand =
 export const ROADMAP_SUBCOMMANDS: readonly { name: string; kind: Exclude<RoadmapSubcommand['kind'], 'pane' | 'unknown'>; also: readonly string[]; does: string }[] = [
   { name: 'settings', kind: 'settings', also: ['reglages', 'réglages'], does: 'le volet des réglages' },
   { name: 'control', kind: 'control', also: ['controle', 'contrôle'], does: 'le centre de contrôle des sessions' },
-  { name: 'bar', kind: 'bar', also: ['maestro-bar'], does: 'la bande de Maestro au-dessus de la saisie' },
+  { name: 'bar', kind: 'bar', also: ['maestro-bar'], does: 'la barre de Maestro au-dessus de la saisie, et la ligne qu’elle montre' },
   { name: 'help', kind: 'help', also: ['aide', '?'], does: 'cette liste' },
 ]
 
@@ -1436,7 +1436,7 @@ export const ROADMAP_COMMAND_DESCRIPTION = `Ouvrir le panneau de la roadmap du p
 export const LEGACY_COMMANDS: readonly { name: string; to: string; description: string }[] = [
   { name: 'reglages', to: 'settings', description: "Ancien nom de /roadmap settings : ouvrir le volet des réglages, chacun changé d'un clic" },
   { name: 'controle', to: 'control', description: 'Ancien nom de /roadmap control : ouvrir le centre de contrôle des sessions de task du Mac' },
-  { name: 'maestro-bar', to: 'bar', description: 'Ancien nom de /roadmap bar : faire paraître la bande de Maestro, ou dire pourquoi elle ne paraît pas' },
+  { name: 'maestro-bar', to: 'bar', description: 'Ancien nom de /roadmap bar : redessiner la barre de Maestro, et dire ce qu’elle montre ou pourquoi rien' },
 ]
 
 /** L'id du volet du panneau, que `register.tsx` ouvre et dessine. */
@@ -1639,11 +1639,28 @@ export const captureRule = (): string =>
 const NUMBERED_STEP = /^\s*(?:>\s*)*\d+[.)]\s/
 const CAPTURE_HOWTO = /⌘⌃⇧4|⌃⌘⇧4|⌘⇧4|⌘V\b|glisse (?:un rectangle|autour|la croix)/i
 
+// #785 (F235) : des étapes de réglage avec un texte à coller, et une capture « en cas de doute », passaient pour une
+// consigne de fidélité. Un rendu se reconnaît à ce qu'on y vérifie : une version, un build, une maquette, le panneau.
+const CAPTURE_RENDER = /\b\d+\.\d+\.\d+\b|\bbuild\b|\btestflight\b|\bmaquettes?\b|\bpanneau\b|fidélité/i
+/** Une capture demandée : « capture la bande », ou « prends (envoie, colle…) trois captures » ; pas une capture citée. */
+const CAPTURE_ASK = /\bcapture[rz]?\s+(?:l[ae]s?\b|l['’]|cet|tout|chaque|\d|«)|\b(?:besoin de toi|prends|refais|fais|envoie|colle|donne)\b[^.?!]*\bcaptures?\b/i
+/** Demandée sous condition : « en cas de doute », « si un écran diffère, envoie … », « pas pareil ? envoie … ». */
+const CAPTURE_IF = /\bdoute|\bau besoin\b|\bau cas où|\ben cas d|(?:\b(?:si|s['’]il)\s[^,.!?;]*,|\?)\s*(?:[^\s,]+\s+){0,5}captur|\bcaptur[^.,!;]*\b(?:si|s['’]il)\b/i
+
+/** Une première ligne qui demande les captures de fidélité, au gabarit (« attend une réponse : … », « J'ai besoin de toi : … ») ; les citer ne suffit pas (F280). */
+const FIDELITY_ASK = /(?:\battend une réponse|\bbesoin de toi)[^:]*:[\s*]*(?:[^\s,.;:]+\s+){0,3}captures? de fidélité/i
+
+/** Le message demande pour de bon une capture d'un rendu (#785) : ni en cas de doute, ni d'une page de réglages. */
+function asksRenderCapture(lines: readonly string[]): boolean {
+  return CAPTURE_RENDER.test(lines.join('\n')) && lines.some(l => CAPTURE_ASK.test(l) && !CAPTURE_IF.test(l))
+}
+
 /**
  * Ce qui manque à une consigne de capture (#406), dans l'ordre du gabarit ; vide quand elle y est ;
- * `undefined` quand le message n'en est pas une : sa première ligne dit « captures de fidélité », ou il
- * demande de coller une capture par une liste numérotée. Un compte rendu « prête à fusionner (… ; capture
- * après publication) » n'en est pas une.
+ * `undefined` quand le message n'en est pas une : sa première ligne demande les captures de fidélité
+ * (`FIDELITY_ASK`), ou il demande de coller une capture d'un rendu (`asksRenderCapture`) par une liste numérotée
+ * ou sous une première ligne qui les cite. Un compte rendu « prête à fusionner (… ; capture après publication) »
+ * n'en est pas une, ni un point d'étape qui ne fait que les citer.
  */
 export function captureConsigneGaps(text: string | undefined): string[] | undefined {
   if (text === undefined) return undefined
@@ -1652,7 +1669,7 @@ export function captureConsigneGaps(text: string | undefined): string[] | undefi
   const named = /captures? de fidélité/i.test(head)
   const steps = lines.filter(l => NUMBERED_STEP.test(l)).length
   if (/^\W*prête à fusionner/i.test(head)) return undefined
-  if (!named && !(steps >= 2 && /captur/i.test(text) && /\bcoll/i.test(text))) return undefined
+  if (!FIDELITY_ASK.test(head) && !((named || steps >= 2) && asksRenderCapture(lines) && /\bcoll/i.test(text))) return undefined
   const out: string[] = []
   if (!/\b\d+\.\d+\.\d+\b|\bbuild\s+`?\d/i.test(text)) out.push("la version (ou le build) à vérifier d'abord, et où la lire (le pied du panneau d'une nouvelle session, le build installé)")
   if (steps < 2) out.push('une seule liste numérotée')

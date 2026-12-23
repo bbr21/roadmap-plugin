@@ -2815,7 +2815,7 @@ export type ChildStatus = {
 export type ContextUse = { tokens: number; window: number }
 
 /**
- * Ce que la bande montre d'un contexte (#157) : le %, « 13 % · 132,5k / 1M », la couleur du seuil ;
+ * Ce qu'on dit d'un contexte (#157) : le %, « 13 % · 132,5k / 1M », la couleur du seuil ;
  * `compact` : au-delà de 65 %, le % de Maestro passe en rouge et « Compacter » lance /compact (#197).
  */
 export type ContextView = { percent: number; text: string; tone: 'ok' | 'high' | 'full'; compact: boolean }
@@ -2828,10 +2828,10 @@ export function contextUseOf(value: unknown): ContextUse | undefined {
 }
 
 /**
- * Le contexte que la bande de Maestro garde après une compaction (#491) : la bande lit la mesure de fin de tour, et un
+ * Le contexte que la barre de Maestro garde après une compaction (#491) : elle lit la mesure de fin de tour, et un
  * /compact ne finit aucun tour (86 % affichés pour 14 % réels, jusqu'au message suivant). `measured` : le contexte de
  * `$.session.usage()` relu après la compaction. Fondu sous `before`, il remplace la mesure ; pas encore fondu (la
- * compaction pas finie) ou plus mesuré (le moteur ne compte rien jusqu'à la réponse suivante) : `null`, et la bande
+ * compaction pas finie) ou plus mesuré (le moteur ne compte rien jusqu'à la réponse suivante) : `null`, et la barre
  * relit le contexte à son dessin, jamais l'ancienne mesure.
  */
 export function contextAfterCompact(before: ContextUse | null, measured: unknown): ContextUse | null {
@@ -2851,10 +2851,10 @@ export function formatTokens(n: number): string {
 /** Les seuils du contexte (#157) : orange à 70 %, rouge à 85 %, près de la compaction. */
 const CONTEXT_HIGH = 70
 const CONTEXT_FULL = 85
-/** Au-delà de ce %, la bande de Maestro propose de compacter (#197). */
+/** Au-delà de ce %, la barre de Maestro propose de compacter (#197). */
 const CONTEXT_COMPACT = 65
 
-/** Le contexte d'une session tel que la bande le montre (#157) ; rien de mesuré, ou une fenêtre inconnue : rien. */
+/** Le contexte d'une session, en % et en mots (#157) ; rien de mesuré, ou une fenêtre inconnue : rien. */
 export function contextView(c: ContextUse | undefined): ContextView | undefined {
   if (!c || !(c.window > 0) || !(c.tokens >= 0)) return undefined
   const percent = Math.round((c.tokens * 100) / c.window)
@@ -3099,7 +3099,7 @@ export function resumedAfterClose(steps: readonly ChildStep[], fait: string | un
 }
 
 /** L'heure d'un `fait:` (#395) : « AAAA-MM-JJ HH:MM » à la minute, un jour seul à sa fin, à l'heure locale. */
-function closedAtOf(fait: string | undefined): number | undefined {
+export function closedAtOf(fait: string | undefined): number | undefined {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/.exec(fait ?? '')
   if (!m) return undefined
   const [y, mo, d] = [Number(m[1]), Number(m[2]) - 1, Number(m[3])]
@@ -3548,7 +3548,7 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
   ]
   if (archive.length > 0) {
     lines.push(
-      `- Les finies : ${person()} les archive d'un clic sur leur icône d'archive, dans la bande au-dessus de la saisie (#267). Dis-le en une ligne, « ${childShortList(archive.map(a => a.child))} ${archive.length > 1 ? "finies : leur icône d'archive est" : "finie : son icône d'archive est"} dans la bande », et ne pose aucune question d'archivage dans ta boîte de fin : elle cacherait la bande. Si ${person()} te demande d'archiver, archive_session pour chacune (son identifiant entre parenthèses), puis dis en une ligne ce qui est archivé ou refusé. Sans sa demande, n'archive rien.`,
+      `- Les finies : ${person()} les archive d'un clic sur leur icône d'archive, dans « En session » du panneau (#267). Dis-le en une ligne, « ${childShortList(archive.map(a => a.child))} ${archive.length > 1 ? "finies : leur icône d'archive est" : "finie : son icône d'archive est"} dans « En session » du panneau », et ne pose aucune question d'archivage dans ta boîte de fin : elle cacherait la barre de Maestro. Si ${person()} te demande d'archiver, archive_session pour chacune (son identifiant entre parenthèses), puis dis en une ligne ce qui est archivé ou refusé. Sans sa demande, n'archive rien.`,
     )
   }
   // #678 : son cache est froid ; l'archiver au lieu de lui laisser relire toute sa conversation à la réponse.
@@ -3576,9 +3576,9 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
 }
 
 /**
- * La bande au-dessus de la saisie reste visible (#267, Bertrand, 2026-11-03) : l'app la remplace tant
+ * La barre au-dessus de la saisie reste visible (#267, Bertrand, 2026-11-03) : l'app la remplace tant
  * que la boîte de fin pose une question (#147). Une boîte qui demande d'archiver d'autres sessions
- * (« Archiver #76 ? », « Archive-les ») n'a plus lieu d'être : l'icône d'archive de la bande les archive
+ * (« Archiver #76 ? », « Archive-les ») n'a plus lieu d'être : l'icône d'archive du panneau les archive
  * d'un clic. Seule « Archiver cette session ? », qui porte sur la session elle-même, reste.
  */
 export function othersArchiveAsk(ask: unknown): boolean {
@@ -3588,7 +3588,7 @@ export function othersArchiveAsk(ask: unknown): boolean {
 
 /** Le refus de cette boîte de fin (#267). */
 export function othersArchiveRefusal(): string {
-  return `Plugin roadmap : pas de question d'archivage d'autres sessions dans ta boîte de fin : elle cacherait la bande au-dessus de la saisie, où ${person()} les archive d'un clic sur leur icône d'archive. Dis en une ligne « #<id> finie : son icône d'archive est dans la bande », puis repose ta boîte sans cette question (ou ne la pose pas). Si ${person()} te demande d'archiver, archive_session pour chacune.`
+  return `Plugin roadmap : pas de question d'archivage d'autres sessions dans ta boîte de fin : elle cacherait la barre de Maestro, au-dessus de la saisie, et ${person()} les archive d'un clic sur leur icône d'archive. Dis en une ligne « #<id> finie : son icône d'archive est dans « En session » du panneau », puis repose ta boîte sans cette question (ou ne la pose pas). Si ${person()} te demande d'archiver, archive_session pour chacune.`
 }
 
 /** Le verbe d'une question de lancement : lancer, démarrer, start ; « relance » n'en est pas une (#122). */
@@ -8421,7 +8421,7 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
           const version = [...(task.livre ?? [])].reverse().find(p => p.version)?.version
           why = `close${day ? ` le ${day}` : ''}${version ? `, publiée en ${version}` : pr.state === 'merged' ? ', sans version' : ''}`
         }
-        row = make('oui', why, s.cloud ? 'sur claude.ai/code : ⋯ puis Archive' : 'bouton Archiver de la bande')
+        row = make('oui', why, s.cloud ? 'sur claude.ai/code : ⋯ puis Archive' : 'icône Archiver, dans « En session » du panneau')
       }
     }
     rows.push({ row, n: task?.id && /^\d+$/.test(task.id) ? Number(task.id) : Number.POSITIVE_INFINITY })
@@ -10049,14 +10049,6 @@ export function liveBlockRows<T extends { id?: string; done?: boolean }>(
   return rows.sort((a, b) => (key(a) === key(b) ? 0 : key(a) < key(b) ? -1 : 1))
 }
 
-/**
- * La case d'une ligne de la bande de Maestro (#385, #582) : cochée pour une tâche close, jamais pour une close que sa
- * session a reprise (elle se montre au travail, « en session », maquette C choisie par BBR le 2026-11-13).
- */
-export function bandSquareDone(taskDone: boolean, row: { closed?: true; resumed?: true }): boolean {
-  return row.closed === true || (taskDone && row.resumed !== true)
-}
-
 export type Brand =
   | { kind: 'maestro'; project: string; tasks: BrandTask[]; welcome?: Welcome }
   | {
@@ -10120,154 +10112,44 @@ export function maestroTaskSessions(o: {
   })
 }
 
-/** L'arbre de Maestro dans la bande au-dessus de la saisie (#147) : ses tâches montrées et le reste compté. */
-export type MaestroBand = { brand: Extract<Brand, { kind: 'maestro' }>; tasks: BrandTask[]; more: number }
-
-/** #713 : la clé du store où la bande de Maestro garde d'être masquée (un booléen, le même pour tous les Maestro). */
-export const BAND_HIDDEN_KEY = 'band-hidden'
-
 /**
- * #713 (maquette B) : la languette de la bande masquée : « Maestro · N » (N sessions comptées), puis ses alertes, qui
- * restent visibles : les sessions qui attendent Bertrand (orange) et « Compacter » (rouge) quand le contexte passe 65 %.
- */
-export function bandTab(o: { sessions: number; waiting: number; compact: boolean }): { label: string; pills: { text: string; tone: 'block' | 'late' }[] } {
-  const pills: { text: string; tone: 'block' | 'late' }[] = []
-  if (o.waiting > 0) pills.push({ text: `${o.waiting} ${o.waiting === 1 ? 't’attend' : 't’attendent'}`, tone: 'block' })
-  if (o.compact) pills.push({ text: 'Compacter', tone: 'late' })
-  return { label: `Maestro · ${o.sessions}`, pills }
-}
-
-/**
- * Si la bande au-dessus de la saisie porte l'arbre de Maestro (#147) : chez Maestro seulement, avec au
- * moins une session, et jamais quand un sondage de l'app la tient. Sinon rien : la bande reste à l'app.
- * Depuis #385, comme la ligne « En cours » de #381 : ses tâches lancées et celles qu'une autre session du
- * projet travaille (`others`, un autre Maestro du même dossier), chacune une fois (la sienne l'emporte),
- * rangées par premier lancement, les sans-date à la fin. Son en-tête compte ce qu'elle montre.
- */
-export function maestroBand(o: { brand: Brand | undefined; hasSurvey: boolean; shown: number; others?: readonly BrandTask[]; alerts?: number; guard?: boolean }): MaestroBand | undefined {
-  if (o.hasSurvey || o.brand?.kind !== 'maestro') return undefined
-  // #400 : sans session mais avec une entrée de la file bloquée, la bande paraît pour la dire ; #561 : et pour la ligne du Gardien.
-  if (o.brand.tasks.length === 0 && (o.others ?? []).length === 0 && ((o.alerts ?? 0) > 0 || o.guard === true)) return { brand: o.brand, tasks: [], more: 0 }
-  const own = new Set(o.brand.tasks.map(t => t.id))
-  const at = (t: BrandTask) => (typeof t.launchedAt === 'number' && Number.isFinite(t.launchedAt) ? t.launchedAt : Number.POSITIVE_INFINITY)
-  const others = (o.others ?? []).filter((t, i, all) => !own.has(t.id) && all.findIndex(x => x.id === t.id) === i)
-  // Le tri est stable : à date égale, ou sans date, les siennes d'abord, dans leur ordre.
-  const all = others.length === 0 ? o.brand.tasks : [...o.brand.tasks, ...others].sort((a, b) => (at(a) === at(b) ? 0 : at(a) < at(b) ? -1 : 1))
-  if (all.length === 0) return undefined
-  const tasks = all.slice(0, o.shown)
-  return { brand: { ...o.brand, tasks: all }, tasks, more: all.length - tasks.length }
-}
-
-/**
- * Ce que `/maestro-bar` a trouvé (#225) : une session de tâche (`task`) ou lancée par un Maestro
- * (`child`), dont le Maestro porte la bande ; pas de roadmap ; une lecture en panne ; ou Maestro, avec
- * ses sessions, la marque posée par la commande, une question de la boîte de fin à l'écran, et si l'app
- * a déjà demandé la bande à ce plugin depuis son chargement. `tasks` : les sessions que la bande montre,
- * celles du projet depuis #385.
+ * Ce que `/maestro-bar` a trouvé (#225) : une session de tâche (`task`) ou lancée par un Maestro (`child`), dont le
+ * Maestro porte la barre ; pas de roadmap, ou une qui ne se lit pas ; ou Maestro, avec la ligne que la barre montre (`shown`, absente quand rien ne
+ * presse, RM-847), la marque posée par la commande, une question de la boîte de fin à l'écran, et si l'app a déjà demandé
+ * la barre à ce plugin depuis son chargement.
  */
 export type MaestroBarCase =
   | { kind: 'task'; id: string }
   | { kind: 'child' }
   | { kind: 'no-roadmap' }
   | { kind: 'unread' }
-  | { kind: 'maestro'; tasks: number; marked: boolean; survey: boolean; drawn: boolean; /** #400 : les entrées de la file bloquées que la bande montre. */ stuck?: number }
+  | { kind: 'maestro'; shown?: string; marked: boolean; survey: boolean; drawn: boolean }
 
-/** La ligne que `/maestro-bar` rend (#225) : ce que la bande montre, ou pourquoi elle ne montre rien. */
+/** La ligne que `/maestro-bar` rend (#225) : ce que la barre montre, ou pourquoi elle ne montre rien. */
 export function maestroBarText(c: MaestroBarCase): string {
-  const lead = 'Bande de Maestro : '
-  if (c.kind === 'task') return `${lead}cette session tient la tâche #${c.id}, c'est son Maestro qui porte la bande.`
-  if (c.kind === 'child') return `${lead}cette session a été lancée par un Maestro, c'est lui qui porte la bande.`
+  const lead = 'Barre de Maestro : '
+  if (c.kind === 'task') return `${lead}cette session tient la task #${c.id}, c'est son Maestro qui porte la barre.`
+  if (c.kind === 'child') return `${lead}cette session a été lancée par un Maestro, c'est lui qui porte la barre.`
   if (c.kind === 'no-roadmap') return `${lead}aucune roadmap pour ce projet, elle n'a rien à montrer.`
-  if (c.kind === 'unread') return `${lead}la roadmap ou la liste des sessions n'a pas pu se lire, réessaie dans un instant.`
+  if (c.kind === 'unread') return `${lead}la roadmap n'a pas pu se lire, réessaie dans un instant.`
   const marked = c.marked ? 'Session marquée Maestro. ' : ''
-  // #385 : la bande montre les sessions du projet, tous Maestro du même dossier confondus.
-  const stuck = c.stuck ?? 0
-  if (c.tasks === 0 && stuck === 0) return `${marked}${lead}aucune session en cours dans le projet, elle paraîtra à la première.`
-  // #400 : et les entrées de la file bloquées, tous projets compris.
-  const shown = [
-    ...(c.tasks > 0 ? [`${c.tasks} session${c.tasks > 1 ? 's' : ''} du projet`] : []),
-    ...(stuck > 0 ? [`${stuck} entrée${stuck > 1 ? 's' : ''} de la file bloquée${stuck > 1 ? 's' : ''}`] : []),
-  ]
-  const said = [`Bande de Maestro redessinée : ${shown.join(', ')}.`]
+  if (c.shown === undefined) return `${marked}${lead}rien ne presse. Elle paraît pour une alerte, une session qui t'attend, une task à essayer ou une close depuis peu.`
+  const said = [`Barre de Maestro redessinée : ${c.shown}.`]
   if (c.survey) said.push('La question de la boîte de fin tient sa place : elle revient à la réponse.')
-  if (!c.drawn) said.push("L'app n'a encore jamais demandé la bande à ce plugin : sa version n'a peut-être pas de bande au-dessus de la saisie (AbovePrompt).")
+  if (!c.drawn) said.push("L'app n'a encore jamais demandé la barre à ce plugin : sa version n'a peut-être pas de place au-dessus de la saisie (AbovePrompt).")
   return marked + said.join(' ')
 }
 
 /**
- * La case d'info de la bande de Maestro, au plus, en cellules (#211, #385) : le compte et une étape d'une
- * vingtaine de signes, comme la maquette validée (`maquettes-retour.html#version-corrigee`) ; au-delà, l'étape
- * se tronque et le titre garde sa place (capture de 0.249.0, BBR : « Plus d'espace pour le titre »).
- */
-export const BAND_INFO_MAX = 24
-
-/**
- * L'info d'une ligne de la bande de Maestro (#385, retour de test du 2026-11-10, maquette « version
- * corrigée ») : « 6/7 · Écrire les tests rouges ». Le compte de ses étapes (« 4/4 » quand toutes sont
- * faites, sans « Done » : la case cochée le dit), puis l'étape en cours, sauf pour une tâche finie. La
- * durée depuis le lancement n'y est plus : elle a sa case au bord droit, sous « Contexte 48 % ».
+ * L'info d'une session dans la carte de Maestro du design system (#385, maquette « version corrigée ») :
+ * « 6/7 · Écrire les tests rouges ». Le compte de ses étapes (« 4/4 » quand toutes sont
+ * faites, sans « Done » : la case cochée le dit), puis l'étape en cours, sauf pour une tâche finie.
  */
 export function bandInfo(o: { view?: StepsView; finished?: boolean }): string {
   const v = o.view
   const count = v ? (v.current === undefined ? `${v.done}/${v.total}` : v.count) : ''
   const step = o.finished ? '' : (v?.current ?? '')
   return [count, step].filter(x => x !== '').join(' · ')
-}
-
-/**
- * Les cases de l'info, de la durée et de l'archivage de la bande de Maestro, en cellules (#174, #385) :
- * l'info (compte et étape) et la durée chacune à la largeur du plus long texte réel de la bande (un signe
- * par cellule, le corps `caption` est plus étroit), l'info plafonnée à `BAND_INFO_MAX`, la durée sans
- * l'horloge qui la précède ; l'archivage, entre la case et le numéro (retour de test de #385), en 3, et
- * pas de case quand aucune ligne n'en a. Le mot d'état revient (#425), dans la case de l'info, sa colonne
- * à la largeur du plus long mot. La même largeur sur chaque ligne garde les colonnes (#172).
- */
-export function bandColumns(o: { infos: readonly string[]; sinces: readonly string[]; archive: boolean; labels?: readonly string[] }): {
-  info: number
-  since: number
-  archive: number
-  label: number
-} {
-  const widest = (xs: readonly number[]) => xs.reduce((a, b) => Math.max(a, b), 0)
-  // #425 : le libellé d'état a sa colonne, au début de la case de l'info, à la largeur du plus long mot
-  // affiché ; la case l'englobe (mot, écart d'une cellule, compte et étape) sans passer son plafond : c'est
-  // l'étape qui cède la place du mot, jamais le titre.
-  const label = widest((o.labels ?? []).map(c => [...c].length))
-  const text = widest(o.infos.map(c => [...c].length))
-  return {
-    info: Math.min(BAND_INFO_MAX, (label > 0 ? label + 1 : 0) + text),
-    since: widest(o.sinces.map(c => [...c].length)),
-    archive: o.archive ? 3 : 0,
-    label,
-  }
-}
-
-/**
- * Le jeton de couleur de l'état d'une ligne de la bande (#425, maquette A) : violet `finished` pour une tâche
- * faite, orange `block` pour t'attend, bleu `live` en session, bleu-vert `wait` à fusionner (#191). Le libellé
- * et la durée prennent sa version « On », l'icône sa couleur pleine ; une ligne faite passe toute en violet.
- */
-export function bandTone(t: Pick<BrandTask, 'state' | 'finished'> & { merged?: boolean }): 'finished' | 'block' | 'live' | 'wait' {
-  if (t.finished || t.state === 'done') return 'finished'
-  // #468 : fusionnée, sa ligne ouverte, le turquoise de la fusion.
-  if (t.merged) return 'wait'
-  if (t.state === 'wait') return 'block'
-  if (t.state === 'merge') return 'wait'
-  return 'live'
-}
-
-/**
- * L'état d'une ligne de la bande de Maestro, une icône et son mot, comme le bloc « En cours » du panneau
- * (#211) : la roue « en session », la main « t'attend », la branche « prête », la coche « livrée » (#425, #509).
- */
-export function bandState(t: Pick<BrandTask, 'state' | 'finished'> & { merged?: boolean }): { icon: 'spinner' | 'hand' | 'merge' | 'check'; word: string } {
-  if (t.merged && t.state !== 'done') return { icon: 'spinner', word: cloudWords('merged').short }
-  // #425 : les mots de `BRAND_STATE_WORD`, ceux de l'en-tête de la bande et du centre de contrôle (« le même
-  // langage partout ») ; « en cours » et « Completed » (#254) s'alignent sur « en session » et « livrée » (#509).
-  if (t.state === 'live') return { icon: 'spinner', word: BRAND_STATE_WORD.live }
-  if (t.state === 'wait') return { icon: 'hand', word: BRAND_STATE_WORD.wait }
-  if (t.state === 'merge') return { icon: 'merge', word: BRAND_STATE_WORD.merge }
-  return { icon: 'check', word: BRAND_STATE_WORD.done }
 }
 
 /** Les tâches des sessions lancées par Maestro, par création de leur session, par numéro en secours (#143). */
@@ -13748,7 +13630,7 @@ export function queuedLine(c: { launching?: boolean; held?: { at: number; reason
   return 'pas encore lancée · démarrera seule à son tour'
 }
 
-/** #400 : une entrée de la file pas partie depuis ce délai paraît dans la bande de chaque Maestro ; l'option « File bloquée après » le règle. */
+/** #400 : une entrée de la file pas partie depuis ce délai paraît dans la barre de chaque Maestro ; l'option « File bloquée après » le règle. */
 export const QUEUE_ALERT_MS = 30 * 60_000
 
 /** Le seuil réglé (#400) : des minutes entières positives, sinon `QUEUE_ALERT_MS`. */
