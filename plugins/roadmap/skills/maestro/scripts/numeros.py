@@ -45,9 +45,14 @@ def numero_du_projet(texte, prefixe):
     return numero(texte)
 
 
-def normaliser_champs(cles):
+def normaliser_champs(cles, prefixe=None):
     """Les champs `id`, `parent` et `après` d'une ligne lue, ramenés à des numéros (`RM-12,13` → `12,13`)."""
+    def local(x):  # RM-840 : une référence d'un autre projet que `prefixe` reste telle quelle (« AB-12 »)
+        try:
+            return numero_du_projet(x, prefixe)
+        except NumeroEtranger:
+            return x
     for k in ("id", "parent", "après"):
         if cles.get(k):
-            cles[k] = ",".join(numero(x.strip()) for x in cles[k].split(","))
+            cles[k] = ",".join(local(x.strip()) for x in cles[k].split(","))
     return cles

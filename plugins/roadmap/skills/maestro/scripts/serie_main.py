@@ -95,7 +95,7 @@ DUREE_SUITE_DEFAUT = 540  # s : une suite de main au Mac, journal du 2026-12-19 
 JOURNAL = os.path.expanduser("~/.claude/locks/heavy-tests/mac/history.tsv")
 
 
-def lignes_roadmap(texte):
+def lignes_roadmap(texte, prefixe=None):
     """{id: {"close", "nom", "axe", "cles"}} des lignes de la roadmap (dernier bloc `[…]` entre accents graves)."""
     out = {}
     for brut in texte.splitlines():
@@ -114,29 +114,43 @@ def lignes_roadmap(texte):
                 cles[k.strip()] = v.strip()
             elif n == 0:
                 axe = champ
-        numeros.normaliser_champs(cles)
+        numeros.normaliser_champs(cles, prefixe)
         if "id" in cles:
             out[cles["id"]] = {"close": m.group(1) != " ", "nom": cles.get("nom") or reste[:i].strip(),
                                "axe": axe, "cles": cles}
     return out
 
 
-def _apres(cles):
-    return [numeros.numero(a.strip()) for a in re.split(r"[,\s]+", cles.get("après", "")) if a.strip() not in ("", "-")]
+def _apres(cles, prefixe=None):
+    out = []
+    for a in re.split(r"[,\s]+", cles.get("après", "")):
+        if a.strip() in ("", "-"):
+            continue
+        try:
+            out.append(numeros.numero_du_projet(a.strip(), prefixe))
+        except numeros.NumeroEtranger:  # RM-840 : le numéro d'un autre projet n'est pas un prérequis d'ici
+            pass
+    return out
 
 
 def plan_serie(texte_roadmap, ids, prefixe=None):
     """Le plan d'une série : ordre, une suite, une publication (son message), une clôture par ligne."""
-    lignes = lignes_roadmap(texte_roadmap)
+    lignes = lignes_roadmap(texte_roadmap, prefixe)
     vus, retenues, refusees = set(), [], []
     for i in ids:
-        ref = numeros.ref_tache(str(i))  # #813 : « RM-795 » vaut « 795 » ; un préfixe d'un autre projet est refusé
-        i = (ref and numeros.numero_local(str(i), prefixe or ref[0])) or str(i).lstrip("#")
+        etranger = False
+        try:  # #813 : « RM-795 » vaut « 795 » ; RM-840 : un préfixe d'un autre projet est refusé en le disant
+            i = numeros.numero_du_projet(str(i), prefixe).lstrip("#")
+        except numeros.NumeroEtranger:
+            ref = numeros.ref_tache(str(i))
+            i, etranger = numeros.etiquette(ref[1], ref[0]), True
         if i in vus:
             continue
         vus.add(i)
         l = lignes.get(i)
-        if l is None:
+        if etranger:
+            refusees.append({"id": i, "raison": "task d'un autre projet, celui-ci numérote en %s" % prefixe})
+        elif l is None:
             refusees.append({"id": i, "raison": "pas ouverte dans la roadmap"})
         elif l["close"]:
             refusees.append({"id": i, "raison": "déjà close"})
@@ -148,7 +162,7 @@ def plan_serie(texte_roadmap, ids, prefixe=None):
     while place:
         place = False
         for n, i in enumerate(ordre):
-            for a in _apres(lignes[i]["cles"]):
+            for a in _apres(lignes[i]["cles"], prefixe):
                 if a in ordre and ordre.index(a) > n:
                     ordre.remove(a)
                     ordre.insert(n, a)

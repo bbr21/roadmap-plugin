@@ -73,7 +73,7 @@ export function dueWatches(list: readonly CloudWatch[], now: number): { due: Clo
   return { kept, due: kept.filter(w => now - w.checkedAt >= CLOUD_WATCH_EVERY_MS) }
 }
 
-/** L'app a pris une demande cloud sans clic : elle ouvrira la session plus tard, conversation à l'écran, ou jamais (RM-857). */
+/** L'app a pris une demande cloud : en Bypass elle attend le clic Start, sinon elle l'ouvre conversation à l'écran, ou jamais (RM-857). */
 export function cloudRequested(text: string | undefined): boolean {
   return /\bRequested a cloud session\b/i.test(text ?? '')
 }
@@ -88,7 +88,7 @@ export function silentStartText(watches: readonly Pick<CloudWatch, 'id'>[], pref
   const many = watches.length > 1
   return [
     `Départ cloud muet (message du plugin roadmap, pas de ${person()}) : ${watches.map(w => taskLabel(w.id, prefix)).join(', ')}, départ demandé il y a plus de trois minutes, et rien n’a démarré : aucune branche sur origin.`,
-    `L'app n'ouvre une session cloud que pendant que cette conversation est à l'écran, et laisse sinon la demande en carte, sans le dire. Dis à ${person()}, en une ligne : revenir ici, puis cliquer Start sur ${many ? 'leurs cartes' : 'sa carte'}, et te dire ce qu'elle affiche si elle refuse.`,
+    `L'app attend le plus souvent un clic : une session en Bypass n'ouvre jamais seule une session cloud, et la demande reste en carte. Dis à ${person()}, en une ligne : revenir ici, puis cliquer Start sur ${many ? 'leurs cartes' : 'sa carte'}, et te dire ce qu'elle affiche si elle refuse.`,
     `Ne ${many ? 'les' : 'la'} redemande pas en plus de ${many ? 'leurs cartes' : 'sa carte'} : deux sessions partiraient sur la même ligne. ${many ? 'Des cartes disparues' : 'Une carte disparue'} : retire d'abord la demande (dismiss_task), puis redemande ; si l'app répond « Not withdrawn », la session est peut-être partie : ne redemande rien, lis la liste des sessions.`,
   ].join('\n')
 }

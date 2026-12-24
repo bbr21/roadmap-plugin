@@ -3964,10 +3964,10 @@ export async function withTaskCloudLaunch($: EngineInterface, e: unknown): Promi
 
 /**
  * La reco d'une carte que pose Claude, telle que la juge `reco_cloud.py` : celle que contrôle `recoCardRefusal`. `docs` :
- * les documents lus, tout le dossier d'une spec et le résumé de la task compris ; `sure` : le modèle a jugé la ligne et
- * sa spec telles quelles, et chaque document que la ligne déclare a été lu (RM-857).
+ * les documents lus, tout le dossier d'une spec et le résumé de la task compris ; `read` : chaque document que la ligne
+ * déclare a été lu ; `sure` : en plus, le modèle a jugé la ligne et sa spec telles quelles (RM-857).
  */
-async function cardReco($: EngineInterface, source: Source, task: Task, repo: string | undefined): Promise<{ reco: JudgedReco; docs: string[]; sure: boolean }> {
+async function cardReco($: EngineInterface, source: Source, task: Task, repo: string | undefined): Promise<{ reco: JudgedReco; docs: string[]; read: boolean; sure: boolean }> {
   // #614 : le verdict qu'un autre panneau vient d'écrire compte : le fichier relu, sans toucher au cache en mémoire.
   await loadRecoCache($, source)
   const disk = recoCache.path ? await readOr($, recoCache.path) : undefined
@@ -3979,11 +3979,11 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   const reco = reachableReco(maestroReco(task, cache, docs), repo)
   // Tout ce que le brief donne à lire, et le résumé de la task (#790) : un document absent, illisible, d'un autre format
   // que du texte, ou un dossier qui en contient un, laisse le doute.
-  let sure = judgedReco(task, cache, docs).by === 'model'
+  let whole = true
   const seen: string[] = []
   const scan = async (path: string): Promise<void> => {
     const text = /\.(?:md|txt|csv|json|ya?ml|html)$/i.test(path) ? await readOr($, path) : undefined
-    if (text === undefined) sure = false
+    if (text === undefined) whole = false
     else seen.push(text)
   }
   // Une provenance en phrase n'est pas un document manquant : seul compte ce qu'elle nomme (RM-857).
@@ -3994,25 +3994,25 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
     const kind = (await $.fs.stat(path).catch(() => undefined))?.kind
     if (kind !== undefined) found[path] = kind === 'file' ? 'file' : 'dir'
     // Il existe sans se lire : ce n'est pas une absence.
-    else if (await $.fs.exists(path).catch(() => true)) sure = false
+    else if (await $.fs.exists(path).catch(() => true)) whole = false
   }
   // Un mot introuvable dont le début est un dossier du projet (`docs/plans/…`) est un chemin, pas de la phrase.
   for (const { path } of named) {
     if (path.startsWith('/') || pathCandidates(source, path).some(c => found[c] !== undefined)) continue
-    for (const top of pathCandidates(source, path.split('/')[0]!)) if ((await $.fs.stat(top).catch(() => undefined))?.kind === 'dir') sure = false
+    for (const top of pathCandidates(source, path.split('/')[0]!)) if ((await $.fs.stat(top).catch(() => undefined))?.kind === 'dir') whole = false
   }
   // Peut manquer sans laisser de doute : un livrable pas encore produit, un mot de la provenance qui n'est pas un chemin.
   // Jugé par champ, jamais par chemin : une spec introuvable que la provenance cite aussi laisse le doute.
   const must = [task.spec, task.fiche, ...(task.pj ?? [])].flatMap(path => (path ? [{ path, needed: true }] : []))
   for (const { path: declared, needed } of [...must, ...named, ...produced]) {
     const at = pathCandidates(source, declared).filter(c => found[c] !== undefined)
-    if (at.length === 0 && needed) sure = false
+    if (at.length === 0 && needed) whole = false
     for (const c of at) {
       if (found[c] === 'file') await scan(c)
       else {
         const dir = c.replace(/\/+$/, '')
         const inside = await $.fs.list(dir).catch(() => undefined)
-        if (inside === undefined || inside.some(f => f.kind !== 'file')) sure = false
+        if (inside === undefined || inside.some(f => f.kind !== 'file')) whole = false
         for (const f of inside ?? []) if (f.kind === 'file') await scan(`${dir}/${f.name}`)
       }
     }
@@ -4021,7 +4021,7 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
     const summary = files(source).open.replace(/[^/]*$/, `fiches/${task.id}.md`)
     if (await $.fs.exists(summary).catch(() => true)) await scan(summary)
   }
-  return { reco, docs: seen, sure }
+  return { reco, docs: seen, read: whole, sure: whole && judgedReco(task, cache, docs).by === 'model' }
 }
 
 /**
@@ -7551,8 +7551,11 @@ export function closeSelfLaunch(): void {
 
 /** Les tasks que la personne a dit de lancer dans ce tour (`launchAsked`) : son mot vaut le clic. `last` : dans son dernier message. */
 let askedLaunch: { turn: ReadonlySet<string>; last: readonly string[] } = { turn: new Set(), last: [] }
-/** Elle a dit de lancer une task sans numéro (`launchNewAsked`) : `turn`, une carte de ce tour y a droit ; `last`, dit dans son dernier message. */
-let newLaunch = { turn: false, last: false }
+/**
+ * Elle a dit de lancer une task sans numéro (`launchNewAsked`) : `turn`, une carte de ce tour y a droit ; `last`, dit dans son
+ * dernier message ; `lines`, le texte des lignes ouvertes à ce message (`lineTexts`) ; `id`, la seule task qui a pris l'accord.
+ */
+let newLaunch: { turn: boolean; last: boolean; lines?: ReadonlyMap<string, string>; id?: string } = { turn: false, last: false }
 /** Combien de fois un mot tapé a repris l'ordre : un accord encore en lecture à ce moment ne s'écrit plus, une carte en route ne part plus. */
 let askedLaunchStops = 0
 /** Les tasks que la personne a dit de ne pas lancer (`launchRefused`) : hors du départ seul de cette conversation, jusqu'à son ordre. */
@@ -7571,10 +7574,10 @@ export function closeAskedLaunch(takenBack: boolean, refused: { ids: readonly st
   if (takenBack) {
     askedLaunchStops++
     launchPaused = refused.all ? new Set() : undefined
-    for (const id of [...refused.ids, ...(refused.all ? askedLaunch.turn : [])]) refusedLaunch.add(id)
+    for (const id of [...refused.ids, ...(refused.all ? [...askedLaunch.turn, ...(newLaunch.id !== undefined ? [newLaunch.id] : [])] : [])]) refusedLaunch.add(id)
   }
   askedLaunch = { turn: takenBack ? new Set() : askedLaunch.turn, last: [] }
-  newLaunch = { turn: !takenBack && newLaunch.turn, last: false }
+  newLaunch = takenBack ? { turn: false, last: false } : { ...newLaunch, last: false }
   return askedLaunchStops
 }
 
@@ -7622,44 +7625,109 @@ export function noteAskedLaunch(ids: readonly string[], at: number): boolean {
 /** Un tour commence : seul vaut l'ordre du message qui l'ouvre, une seule fois (un tour peut s'ouvrir sans message). */
 export function openAskedLaunch(): void {
   askedLaunch = { turn: new Set(askedLaunch.last), last: [] }
-  newLaunch = { turn: newLaunch.last, last: false }
+  newLaunch = newLaunch.last ? { ...newLaunch, last: false } : { turn: false, last: false }
+}
+
+/** Ce que dit une ligne de son travail : une date, une priorité ou une prise changées ne la complètent pas. */
+const lineText = (t: Task): string => JSON.stringify([t.label, t.note, t.src, t.spec, t.fiche])
+
+/** Le texte de chaque ligne ouverte, lu au message qui lance sans numéro ; `undefined` : illisible, donc aucun accord. */
+export async function lineTexts($: EngineInterface, source: Source): Promise<ReadonlyMap<string, string> | undefined> {
+  const open = await load($, files(source).open, 'ROADMAP.md')
+  return typeof open === 'string' ? undefined : new Map(open.flatMap(t => (t.id !== undefined ? [[t.id, lineText(t)] as const] : [])))
 }
 
 /** L'ordre sans numéro de ce message, sauf repris depuis (`at` : ce que `closeAskedLaunch` a rendu). */
-export function noteNewLaunch(at: number): boolean {
-  if (at !== askedLaunchStops) return false
+export function noteNewLaunch(at: number, lines: ReadonlyMap<string, string> | undefined): boolean {
+  if (at !== askedLaunchStops || lines === undefined) return false
   launchPaused = undefined
-  newLaunch = { turn: true, last: true }
+  newLaunch = { turn: true, last: true, lines }
   return true
 }
 
 /**
- * L'ordre sans numéro va à la première carte sans clic que Maestro en tire, une seule. Une task prise, qui attend quelqu'un,
- * ou qui porte un geste réservé garde son clic : la personne n'a pas nommé celle-là.
+ * L'ordre sans numéro vaut-il pour cette carte ? La personne n'a pas nommé la task : il ne va qu'à une seule, dont la ligne a
+ * été créée ou complétée depuis son message, sous les conditions du départ seul (`selfLaunchReady`), et dont la carte demande
+ * le brief du plugin. Rejugé à chaque carte ; toute autre garde son clic. Ses documents et la note de Maestro se jugent dans
+ * `selfBriefCard`, sur la lecture qui fait le brief.
  */
-export async function grantNewLaunch($: EngineInterface, e: unknown): Promise<void> {
+export async function grantNewLaunch($: EngineInterface, e: unknown): Promise<boolean> {
   const card = e as Record<string, unknown>
-  if (!newLaunch.turn || card.initiation !== 'user_asked' || card.proposal_id !== undefined || typeof card.title !== 'string') return
-  const id = sessionTitleId(card.title)
-  if (id === undefined || askedLaunch.turn.has(id) || selfLaunchIds.has(id) || refusedLaunch.has(id)) return
+  const { turn, lines } = newLaunch
+  if (!turn || lines === undefined || card.initiation !== 'user_asked' || card.proposal_id !== undefined) return false
+  const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
+  if (id === undefined || selfBriefAsk(card.prompt)?.id !== id || (newLaunch.id ?? id) !== id || askedLaunch.turn.has(id) || selfLaunchIds.has(id)) return false
   const at = askedLaunchStops
   try {
     const source = await sourceNow($)
-    const open = source ? await load($, files(source).open, 'ROADMAP.md') : undefined
-    if (!source || open === undefined || typeof open === 'string') return
-    const task = open.find(t => t.id === id && !t.done)
-    if (!task || task.attend !== undefined || task.branche !== undefined) return
-    const { reco, docs } = await cardReco($, source, task, await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot))
-    if (reservedFor(task, reco.besoins, docs) !== undefined || at !== askedLaunchStops || !newLaunch.turn) return
-    askedLaunch = { ...askedLaunch, turn: new Set([...askedLaunch.turn, id]) }
-    newLaunch = { turn: false, last: false }
+    const ready = source ? await selfLaunchReady($, source) : undefined
+    const task = ready?.free.find(t => t.id === id)
+    if (!source || !task || lines.get(id) === lineText(task)) return false
+    // Un mot tapé, un autre ordre ou une autre carte pendant la lecture l'emporte.
+    if (at !== askedLaunchStops || newLaunch.lines !== lines || (newLaunch.id ?? id) !== id) return false
+    newLaunch = { ...newLaunch, id }
+    return true
   } catch {
-    // ligne ou documents illisibles : la carte garde son clic
+    return false
   }
 }
 
 /** Au plus tant de tasks dont les documents sont lus pour un départ seul : le reste attend le message suivant. */
 const SELF_LAUNCH_SCAN = 20
+
+/**
+ * Les tasks que le départ seul peut lancer, `prio:oui` d'abord, avant la lecture de leurs documents et des places : projet de
+ * code, prérequis livrés, ligne libre (`selfLaunchable`), ni partie, ni promise, ni refusée, ni tenue par une autre personne.
+ * `undefined` : cette session ne lance rien (un gardien, un dossier sans code), ou la roadmap ne se lit pas.
+ */
+async function selfLaunchReady($: EngineInterface, source: Source) {
+  if (!runsCode(source) || (await gardienHere($)) !== undefined) return undefined
+  const own = await readOwnSession($)
+  if (!own.id || isGardienSession(own.title)) return undefined
+  const [open, done, titles, live, ignored, view, now] = await Promise.all([
+    load($, files(source).open, 'ROADMAP.md'),
+    load($, files(source).done, 'ROADMAP-fait.md'),
+    loadTitles($),
+    loadLive($),
+    loadIgnored($),
+    read($, viewAtom),
+    $.clock.now(),
+  ])
+  if (typeof open === 'string') return undefined
+  const { project, match } = doseProject()
+  const queue = await readGlobalQueue($)
+  const state = await doseState($, now)
+  const all = [...open, ...(typeof done === 'string' ? [] : done)]
+  const root = source.root ?? source.dir
+  const watched = (await fileWatches($, root).catch(() => undefined))?.cards ?? (await storedWatches($))
+  // Déjà partie ou promise : une session ouverte du projet, une carte en attente, un départ cloud guetté, une entrée retenue.
+  const taken = new Set<string>([
+    ...state.rows.flatMap(raw => {
+      const r = raw as { title?: unknown; cwd?: unknown; isArchived?: unknown }
+      const id = typeof r.title === 'string' && r.isArchived !== true ? sessionTitleId(r.title) : undefined
+      return id !== undefined && (typeof r.cwd !== 'string' || projectTaken([r.cwd], [project, ...match]) > 0) ? [id] : []
+    }),
+    ...state.cards.flatMap(c => (c.project === project ? [sessionTitleId(c.title) ?? ''] : [])),
+    ...watched.flatMap(w => (w.root === root ? [w.id] : [])),
+    ...queue.flatMap(e => (e.project === project ? [e.id] : [])),
+  ])
+  const axis = await sessionAxis($)
+  const ready = launchable(open, {
+    prereqOf: t => prereqsOf(t, all, x => cachedTitle(x, titles)),
+    isLive: t => trackedSession(source, t, live, ignored, now) !== undefined,
+    me: source.me,
+  })
+  await loadRecoCache($, source).catch(() => undefined)
+  const free = selfLaunchable(ready, {
+    today: todayOf(now),
+    besoinsOf: t => recoOf(source, t).besoins,
+    busy: t =>
+      taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || pendingCards.has(pendingKey(source, t.id ?? '')) || isMother(t, all) ||
+      heldByOther(t, source.me) || taskWork(source, t) === 'projet' || !isCodeTask(t, all, source) || (axis !== undefined && axis !== '' && t.axis !== axis),
+  })
+  const queued = queue.some(e => e.project === project && e.kind !== 'resume' && !queueRetained(e))
+  return { own: own.id, open, titles, now, project, match, state, root, free, queued }
+}
 
 /**
  * Le départ seul (RM-857) : les tasks prêtes, sans choix réservé à la personne, au plus autant que de places libres,
@@ -7671,50 +7739,9 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
   if (launchPaused !== undefined) return undefined
   try {
     const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
-    if (!source || !runsCode(source) || (await gardienHere($)) !== undefined) return undefined
-    const own = await readOwnSession($)
-    if (!own.id || isGardienSession(own.title)) return undefined
-    const [open, done, titles, live, ignored, view, now] = await Promise.all([
-      load($, files(source).open, 'ROADMAP.md'),
-      load($, files(source).done, 'ROADMAP-fait.md'),
-      loadTitles($),
-      loadLive($),
-      loadIgnored($),
-      read($, viewAtom),
-      $.clock.now(),
-    ])
-    if (typeof open === 'string') return undefined
-    const { project, match } = doseProject()
-    const queue = await readGlobalQueue($)
-    if (queue.some(e => e.project === project && e.kind !== 'resume' && !queueRetained(e))) return undefined
-    const state = await doseState($, now)
-    const all = [...open, ...(typeof done === 'string' ? [] : done)]
-    const root = source.root ?? source.dir
-    const watched = (await fileWatches($, root).catch(() => undefined))?.cards ?? (await storedWatches($))
-    // Déjà partie ou promise : une session ouverte du projet, une carte en attente, un départ cloud guetté, une entrée retenue.
-    const taken = new Set<string>([
-      ...state.rows.flatMap(raw => {
-        const r = raw as { title?: unknown; cwd?: unknown; isArchived?: unknown }
-        const id = typeof r.title === 'string' && r.isArchived !== true ? sessionTitleId(r.title) : undefined
-        return id !== undefined && (typeof r.cwd !== 'string' || projectTaken([r.cwd], [project, ...match]) > 0) ? [id] : []
-      }),
-      ...state.cards.flatMap(c => (c.project === project ? [sessionTitleId(c.title) ?? ''] : [])),
-      ...watched.flatMap(w => (w.root === root ? [w.id] : [])),
-      ...queue.flatMap(e => (e.project === project ? [e.id] : [])),
-    ])
-    const axis = await sessionAxis($)
-    const ready = launchable(open, {
-      prereqOf: t => prereqsOf(t, all, x => cachedTitle(x, titles)),
-      isLive: t => trackedSession(source, t, live, ignored, now) !== undefined,
-      me: source.me,
-    })
-    await loadRecoCache($, source).catch(() => undefined)
-    const free = selfLaunchable(ready, {
-      besoinsOf: t => recoOf(source, t).besoins,
-      busy: t =>
-        taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || pendingCards.has(pendingKey(source, t.id ?? '')) || isMother(t, all) ||
-        heldByOther(t, source.me) || taskWork(source, t) === 'projet' || !isCodeTask(t, all, source) || (axis !== undefined && axis !== '' && t.axis !== axis),
-    })
+    const ready = source ? await selfLaunchReady($, source) : undefined
+    if (!source || ready === undefined || ready.queued) return undefined
+    const { own, open, titles, now, project, match, state, root, free } = ready
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
     const picked: { task: Task; cloud: boolean; point?: string }[] = []
     let mac = 0
@@ -7748,7 +7775,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
       const name = { id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) }
       if (seen[i] === '') given.push(name)
       else {
-        const brief = await selfBrief($, source, open, p.task, { shortTitle: taskTitle(p.task, titles), cloud: p.cloud, own: own.id, now, ...(p.point !== undefined ? { point: p.point } : {}) })
+        const brief = await selfBrief($, source, open, p.task, { shortTitle: taskTitle(p.task, titles), cloud: p.cloud, own, now, ...(p.point !== undefined ? { point: p.point } : {}) })
         if (!brief) continue
         const fields = [
           ...(brief.target === 'cloud' ? ['target cloud'] : []),
@@ -7781,10 +7808,11 @@ async function selfBrief($: EngineInterface, source: Source, open: readonly Task
  * La carte dont le brief est la ligne « Brief du plugin roadmap : #N » (`selfBriefAsk`) : le brief entier et son contexte y
  * prennent sa place, refaits à l'appel depuis la ligne et ses documents. Un numéro autre que celui du titre, ou un brief qui
  * ne se fait pas, refuse la carte : une session ne part jamais sans son brief. Un départ sans clic repasse les gardes de la
- * consigne sur ce qui part vraiment : task de la consigne de ce tour, documents relus ; une task que la personne vient de dire
- * de lancer part sur son mot. Toute autre carte : `undefined`.
+ * consigne sur ce qui part vraiment : task de la consigne de ce tour, documents relus ; celle que son ordre sans numéro a prise
+ * (`fresh` : `grantNewLaunch`) aussi, sauf le verdict du modèle, qu'une ligne neuve n'a pas encore. Une task que la personne
+ * vient de nommer part sur son mot. Toute autre carte : `undefined`.
  */
-export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ card: Record<string, unknown> } | { deny: string } | undefined> {
+export async function selfBriefCard($: EngineInterface, e: unknown, fresh = false): Promise<{ card: Record<string, unknown> } | { deny: string } | undefined> {
   const card = e as Record<string, unknown>
   const ask = selfBriefAsk(card.prompt)
   if (ask === undefined || card.proposal_id !== undefined) return undefined
@@ -7799,12 +7827,17 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
     const task = open.find(t => t.id === id && !t.done)
     if (!task) return missing
     const repo = await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot)
-    const { reco, docs, sure } = await cardReco($, source, task, repo)
+    const { reco, docs, read: whole, sure } = await cardReco($, source, task, repo)
     if (card.initiation !== 'own_initiative' && !askedLaunch.turn.has(id!)) {
       const click = `pose sa carte (initiation own_initiative, la même ligne de brief), que ${person()} lance d'un clic.`
-      if (!selfLaunchIds.has(id!)) return { deny: `Rien n'est parti : #${id} n'est pas dans la consigne « Départ seul » de ce tour. Si ${person()} vient de demander ce départ, écris son brief toi-même ; sinon ${click}` }
-      const held = reservedFor(task, reco.besoins, docs)
-      if (held !== undefined || !sure || task.attend !== undefined || task.branche !== undefined)
+      if (!fresh && !selfLaunchIds.has(id!) && newLaunch.turn)
+        return { deny: `Rien n'est parti : l'ordre sans numéro de ${person()} ne vaut que pour une seule task, dont la ligne a été créée ou complétée dans ce tour, prête, à la date non dépassée et sans geste réservé (note de la carte comprise). Pour #${id}, ${click}` }
+      if (!fresh && !selfLaunchIds.has(id!)) return { deny: `Rien n'est parti : #${id} n'est pas dans la consigne « Départ seul » de ce tour. Si ${person()} vient de demander ce départ, écris son brief toi-même ; sinon ${click}` }
+      const held = reservedFor(task, reco.besoins, [...docs, ask.note])
+      if (isOverdue(task, todayOf(await $.clock.now()))) return { deny: `Rien n'est parti : #${id} garde son clic (sa date est dépassée) : ${click}` }
+      if (fresh && (held !== undefined || !whole || task.attend !== undefined || task.branche !== undefined))
+        return { deny: `Rien n'est parti : #${id} garde son clic (${held ?? (whole ? 'task prise ou en attente' : 'un de ses documents ne se lit pas')}) : ${click}` }
+      if (!fresh && (held !== undefined || !sure || task.attend !== undefined || task.branche !== undefined))
         return { deny: `Rien n'est parti : la ligne ou les documents de #${id} ont changé depuis la consigne (${held ?? 'task prise, en attente, ou pas encore rejugée'}) : ${click}` }
     }
     const point = docs.map(openPointOf).find(p => p !== undefined)
@@ -7821,12 +7854,12 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
 
 /**
  * Le modèle de cette session pour la carte cloud d'une task que la consigne de ce tour laisse partir (RM-857), ou que la
- * personne vient de dire de lancer : du même modèle, elle garde son départ direct. Toute autre carte, ou un accord repris
+ * personne vient de dire de lancer (`fresh` : sans numéro, `grantNewLaunch`) : du même modèle, elle garde son départ direct. Toute autre carte, ou un accord repris
  * pendant la lecture : rien, elle garde son clic.
  */
-export async function selfLaunchModel($: EngineInterface, card: Record<string, unknown>): Promise<string | undefined> {
+export async function selfLaunchModel($: EngineInterface, card: Record<string, unknown>, fresh = false): Promise<string | undefined> {
   const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
-  const granted = () => id !== undefined && (selfLaunchIds.has(id) || askedLaunch.turn.has(id))
+  const granted = () => id !== undefined && (selfLaunchIds.has(id) || askedLaunch.turn.has(id) || (fresh && newLaunch.id === id))
   if (card.target !== 'cloud' || !granted()) return undefined
   try {
     if (!(await maestroHere($))) return undefined

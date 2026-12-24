@@ -257,16 +257,17 @@ to it.
   « Brief du plugin roadmap : #N », which the plugin replaces with the whole brief when the card is posted; a word of yours
   for the session goes in `prompt`, under that line. The line starts a session without a click only for a task of this
   turn's block, its documents read again, or for a task the person just told you to launch (« Lance 856 », alone or several;
-  the panel then says « Lancement demandé »; anything they type next, other than another order, takes it back; « ne lance pas 8 » keeps #8 out of the block and refuses its `user_asked` card until they launch it; « stop » does the same for every task until they type again; an order without a number, « on lance une task pour … », covers one card: open or complete its line first, then post it `user_asked` in the same turn); anywhere else it is refused, or serves an `own_initiative` card. A task already
+  the panel then says « Lancement demandé »; anything they type next, other than another order, takes it back; « ne lance pas 8 » keeps #8 out of the block and refuses its `user_asked` card until they launch it; « stop » does the same for every task until they type again; an order without a number, « on lance une task pour … », covers one card: open its line or complete its text first, then post it `user_asked` in the same turn with the plugin's brief line; a line left as it was, not ready, with a document that cannot be read, or with a reserved gesture, keeps its click); anywhere else it is refused, or serves an `own_initiative` card. A task already
   given comes back by its number only. A task stays out, and keeps its click, when it sits in « Plus tard »
-  or « Attend BBR », waits for someone or for a prerequisite, is held, or when its line, its spec folder or its summary
+  or « Attend BBR », waits for someone or for a prerequisite, is held, is past its `due:` date (the person's choice, 2026-12-24), or when its line, its spec folder or its summary
   names a gesture that costs too much when wrong (a spend or a campaign, a message in their name, a secret, a deletion with no way back,
   Claude's permissions), or when the model has not judged its current text. When the roadmap lives outside the code
   repository (adBricks), what counts is where you run: in the repository its code tasks start on their own, and a task whose
   axis never delivered a branch keeps its click (`travail:code` or `travail:projet` on the line settles it). A visual choice or a point to settle does not hold it: its
   session starts and asks. A session that waits for an answer keeps its place. If the app
-  refuses, post the card: never retry, never work around it. The app opens a cloud session only while this conversation is on
-  screen: say in one line to stay here until it opens. When the plugin says « Départ cloud muet », nothing started: give the
+  refuses, post the card: never retry, never work around it. A cloud card waits for a click on Start (always when this
+  session is in Bypass; the person's choice, 2026-12-24): say so in one line when you post it, and never say the task has
+  started before you see its session. A Mac card starts without a click. When the plugin says « Départ cloud muet », nothing started: give the
   person the gesture it names, and never ask for a second session while the first card stands.
 - **By hand** (`start_session`, `user_asked` when the person asked for it, otherwise an
   `own_initiative` card): a launch the person typed from the phone over Remote Control (« lance
@@ -830,8 +831,8 @@ otherwise they see an empty worktree.
     --texte` (`--json` to read it as data): status of each branch against `main`, files touched by
     two branches, real conflicts through `git merge-tree`, proposed order. Maestro orders its list
     from it and does not paste its output into the chat; a conflict or a shared file is said in one
-    line. The script returns 2 on a `maestro.json` with a duplicate (same id or same branch), or a
-    repository or base not found: fix the input.
+    line. The script returns 2 on a `maestro.json` with a duplicate (same id or same branch), an `id` of
+    another project (`AB-12` in an RM project, RM-840), or a repository or base not found: fix the input.
 - **Unblock first**: whatever keeps a sub-session from moving forward comes before everything else.
   Maestro answers itself, by message to the sub-session, what the code, the roadmap or the rules
   settle. What only the person can lift (a secret, an access) is told to them in one line, with the

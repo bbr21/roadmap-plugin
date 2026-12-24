@@ -42,8 +42,11 @@ def main(argv=None):
     p.add_argument("id")
     a = p.parse_args(argv)
     prefixe = numeros.prefixe_du_projet(a.depot)  # #813 : « RM-416 » vaut « 416 »
-    ref = numeros.ref_tache(a.id)
-    ident = numeros.numero_local(a.id, prefixe or (ref and ref[0])) or a.id.lstrip("#")
+    try:
+        ident = numeros.numero_du_projet(a.id, prefixe).lstrip("#")
+    except numeros.NumeroEtranger as e:  # RM-840
+        print("repli_mac : %s" % e, file=sys.stderr)
+        return 2
     nom = numeros.etiquette(ident, prefixe) if ident.isdigit() else ident
     for rel in (os.path.join("roadmap", "ROADMAP.md"), "ROADMAP.md"):
         chemin = os.path.join(a.depot, rel)

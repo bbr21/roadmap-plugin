@@ -268,9 +268,11 @@ def sort(dossier, id_, quoi, valeur=None, home=None):
     if quoi not in QUOI:
         raise Erreur("sort inconnu : %r" % (quoi,))
     if quoi in ("ligne", "rattache"):
-        ref = numeros.ref_tache(valeur) if isinstance(valeur, str) else None
-        if ref:  # #813 : « RM-820 » vaut « 820 » ; un préfixe d'un autre projet reste refusé ci-dessous
-            valeur = numeros.numero_local(valeur, numeros.prefixe_du_projet(dossier) or ref[0]) or valeur
+        if isinstance(valeur, str):
+            try:  # #813 : « RM-820 » vaut « 820 » ; RM-840 : un préfixe d'un autre projet est refusé en le disant
+                valeur = numeros.numero_du_projet(valeur, numeros.prefixe_du_projet(dossier))
+            except numeros.NumeroEtranger as e:
+                raise Erreur(str(e))
         if not isinstance(valeur, str) or not NUM.match(valeur):
             raise Erreur("numéro de tâche attendu (chiffres) : %r" % (valeur,))
     elif quoi == "ecarte":

@@ -184,9 +184,14 @@ def ecrire_etat(racine, id_tache, etat, maintenant=None, session=None):
     return chemin
 
 
-def trouver(liste, id_tache):
+def _tete(id_tache, prefixe=None):
+    """La regex de « #ID » ou « XX-ID » en tête d'un nom ; avec `prefixe` (RM-840), « #ID » ou le sien seulement."""
+    return r"(?:#|%s-)%s" % (re.escape(prefixe) if prefixe else "[A-Z]{2,4}", re.escape(str(id_tache)))
+
+
+def trouver(liste, id_tache, prefixe=None):
     """Les routines de mission de la tâche : nom « #ID · … », id exact."""
-    tete = re.compile(r"^(?:#|[A-Z]{2,4}-)%s(?!\d)" % re.escape(str(id_tache)))
+    tete = re.compile(r"^%s(?!\d)" % _tete(id_tache, prefixe))
     rendu = []
     for r in _json_tete(liste).get("data") or []:
         if not tete.match(r.get("name") or "") or (r.get("name") or "").endswith(" · retour"):
@@ -197,13 +202,13 @@ def trouver(liste, id_tache):
     return rendu
 
 
-def retour_mission(liste, id_tache):
+def retour_mission(liste, id_tache, prefixe=None):
     """Le rappel « #ID · retour » d'une mission lancée par carte (#473) et la session qui l'a posé."""
     rendu = []
     for r in _json_tete(liste).get("data") or []:
         nom = (r.get("name") or "").strip()
         # #813 : « #7 · retour » ou « RM-7 · retour » (projet à préfixe).
-        if not re.fullmatch(r"(?:#|[A-Z]{2,4}-)%s · retour" % re.escape(str(id_tache)), nom) \
+        if not re.fullmatch(_tete(id_tache, prefixe) + " · retour", nom) \
                 or not r.get("persistent_session_id"):
             continue
         rendu.append({"routine": r.get("id"), "session": r["persistent_session_id"], "actif": bool(r.get("enabled"))})
@@ -236,15 +241,19 @@ def main(argv=None):
     if a.cmd == "fin" and bool(a.ecrire) != bool(a.racine):
         print("mission_cloud : --ecrire et --racine vont ensemble", file=sys.stderr)
         return 2
-    # #813 : « RM-694 » vaut « 694 » ; quand le dossier du projet est connu, le préfixe d'un autre projet est refusé.
+    # #813 : « RM-694 » vaut « 694 » ; le préfixe d'un autre projet que celui du dossier, sinon de --prefixe, est refusé (RM-840).
+    porte = None  # le préfixe que porte l'id donné : `trouver` et `retour` s'en tiennent à lui
     ident = a.ecrire if a.cmd == "fin" else a.id
     if ident:
         dossier = a.racine if a.cmd == "fin" else getattr(a, "depot", None)
-        prefixe = numeros.prefixe_du_projet(dossier) if dossier else None
+        prefixe = (numeros.prefixe_du_projet(dossier) if dossier else None) or getattr(a, "prefixe", None)
         ref = numeros.ref_tache(ident)
         if ref:
-            if prefixe and ref[0] and ref[0] != prefixe:
-                print("mission_cloud : « %s » porte le préfixe d'un autre projet que %s" % (ident, prefixe), file=sys.stderr)
+            porte = ref[0]
+            try:
+                numeros.numero_du_projet(ident, prefixe)
+            except numeros.NumeroEtranger as e:
+                print("mission_cloud : %s" % e, file=sys.stderr)
                 return 2
             if a.cmd == "fin":
                 a.ecrire = ref[1]
@@ -284,9 +293,9 @@ def main(argv=None):
             print("mission_cloud : %s" % e, file=sys.stderr)
             return 2
     elif a.cmd == "retour":
-        print(json.dumps(retour_mission(entree, a.id), ensure_ascii=False))
+        print(json.dumps(retour_mission(entree, a.id, porte), ensure_ascii=False))
     else:
-        print(json.dumps(trouver(entree, a.id), ensure_ascii=False))
+        print(json.dumps(trouver(entree, a.id, porte), ensure_ascii=False))
     return 0
 
 

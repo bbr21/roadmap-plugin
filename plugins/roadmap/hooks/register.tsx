@@ -473,6 +473,7 @@ import {
   launchBarred,
   launchStopped,
   launchStops,
+  lineTexts,
   noteAskedLaunch,
   noteNewLaunch,
   openAskedLaunch,
@@ -942,7 +943,7 @@ export const register: Register = (on, options) => {
       const roadmap = typed && (maestroSeen || (call && (await maestroHere($)))) ? await sourceNow($) : undefined
       const asked = roadmap ? launchAsked(e.text, roadmap.prefix) : []
       if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix))
-      else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt)) texts.push(launchNewText())
+      else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt, await lineTexts($, roadmap))) texts.push(launchNewText())
       if (roadmap && refused.ids.length > 0) texts.push(launchRefusedText(refused.ids, roadmap.prefix))
     } catch {
       // roadmap illisible : la carte garde son clic
@@ -1026,8 +1027,8 @@ export const register: Register = (on, options) => {
     const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
     const stopsAt = launchStops()
     // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.
-    if (byModel) await grantNewLaunch($, sent)
-    const briefed = byModel ? await selfBriefCard($, sent) : undefined
+    const fresh = byModel && (await grantNewLaunch($, sent))
+    const briefed = byModel ? await selfBriefCard($, sent, fresh) : undefined
     if (briefed !== undefined && 'deny' in briefed) return { deny: briefed.deny }
     const raw = briefed === undefined ? sent : (briefed.card as typeof sent)
     // #512 : la carte de mission part avec sa consigne seule : ni arbre, ni dossier, ni bypass, ni file du Mac.
@@ -1039,7 +1040,7 @@ export const register: Register = (on, options) => {
     // #575 : une carte cloud du modèle porte le modèle et l'effort de sa tâche, sans quoi elle prend ceux de cette session.
     // #575 (cas #579) : en `user_asked`, l'app perd le modèle et l'effort d'une carte cloud ; elle part en proposition.
     // Une mission garde sa voie directe (#510, cas AAFES #644) : ni modèle ajouté ni proposition.
-    const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>, await selfLaunchModel($, treed as Record<string, unknown>)) as typeof raw) : treed
+    const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>, await selfLaunchModel($, treed as Record<string, unknown>, fresh)) as typeof raw) : treed
     // #809 : une carte neuve sans contexte de 80 caractères est refusée par l'app : elle reçoit celui de sa tâche.
     const e = (mission ? modelled : await withTaskFreshBackground($, modelled as Record<string, unknown>)) as typeof raw
     // #263 : la carte qui se pose ici (pas remontée à Maestro) part seulement si son titre vient de la ligne écrite.

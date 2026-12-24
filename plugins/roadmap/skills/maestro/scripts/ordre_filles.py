@@ -19,7 +19,8 @@ A theme is an empty shell: launching it means launching its open tasks. This rea
 
 With --json: {"mere": {"id", "nom"}, "vagues": [[{"id", "nom", "apres", "fichiers", "attend"}]], "apres_a_poser":
 [{"id", "apres", "fichiers"}], "en_session": [{"id", "nom", "branche"}], "boucle": [ids]}. Without: a short text.
-Exit code 0, 1 for a theme not found or without any open task, 2 for an unreadable roadmap. Read-only.
+Exit code 0, 1 for a theme not found or without any open task, 2 for an unreadable roadmap or a THEME_ID that
+carries another project's prefix. Read-only.
 
 Python 3.9 and later, standard library only.
 """
@@ -70,7 +71,7 @@ def ordre(dossier, mere):
     """Le résultat décrit plus haut, ou None quand la mère est introuvable ; ValueError sans fille ouverte."""
     ctx = tasks.contexte(dossier)
     par_id = {t["id"]: t for t in ctx["taches"]}
-    m = par_id.get(numeros.numero(str(mere).lstrip("#")))
+    m = par_id.get(numeros.numero_du_projet(str(mere).lstrip("#"), ctx.get("prefixe")))  # RM-840 : AB-1 refusé
     if m is None:
         return None
     filles = [par_id[i] for i in m["enfants"] if i in par_id]
@@ -177,6 +178,9 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         r = ordre(a.dossier, a.mere)
+    except numeros.NumeroEtranger as e:
+        print(str(e), file=sys.stderr)
+        return 2
     except ValueError as e:
         print(str(e), file=sys.stderr)
         return 1

@@ -3,7 +3,7 @@
 // qui porte un geste où une erreur coûte trop cher. Fonctions pures, sans moteur : `socle.tsx` les appelle.
 
 import { personWords } from './epingle'
-import { typedOrigin, wakeTurn } from './lecture'
+import { isOverdue, typedOrigin, wakeTurn } from './lecture'
 import { isPriority, natureOf, person, taskLabel, type Source, type Task } from './parse'
 
 const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'").toLowerCase()
@@ -61,9 +61,10 @@ const OPEN_SECTION = /^(?:en cours|prochain)/
 /**
  * Parmi les tasks lançables (`launchable`, déjà rangées), celles qui partent seules : `prio:oui` d'abord. Restent au clic
  * une task tenue (`branche:`), qui attend quelqu'un (`attend:`), récurrente, hors « En cours » et « Prochain », dont la
- * ligne ne dit que son nom (un thème vide), occupée (`busy` : session, carte, file) ou qui porte un geste réservé.
+ * ligne ne dit que son nom (un thème vide), occupée (`busy` : session, carte, file), dont la date est dépassée (`today` : le
+ * jour au Mac ; BBR, 2026-12-24) ou qui porte un geste réservé.
  */
-export function selfLaunchable(ready: readonly Task[], o: { besoinsOf: (t: Task) => readonly string[] | undefined; busy: (t: Task) => boolean }): Task[] {
+export function selfLaunchable(ready: readonly Task[], o: { besoinsOf: (t: Task) => readonly string[] | undefined; busy: (t: Task) => boolean; today: string }): Task[] {
   const free = ready.filter(
     t =>
       t.id !== undefined &&
@@ -71,6 +72,7 @@ export function selfLaunchable(ready: readonly Task[], o: { besoinsOf: (t: Task)
       t.branche === undefined &&
       t.attend === undefined &&
       t.tous === undefined &&
+      !isOverdue(t, o.today) &&
       OPEN_SECTION.test(plain(t.section)) &&
       plain(t.label).trim() !== plain(t.nom ?? '').trim() &&
       !o.busy(t) &&
@@ -84,8 +86,8 @@ const LAUNCH_LEAD = /^\s*(?:(?:maestro|ok(?:ay)?|oui|go|vas[- ]y|allez|bon|alors
 const LAUNCH_REF = "(?:n°\\s?|#)?(?:([a-z]{2,4})-)?([1-9]\\d{0,4})(?![\\d\\p{L}-])"
 const LAUNCH_REFS = new RegExp(`^${LAUNCH_REF}(?:\\s*(?:,\\s*(?:(?:et|puis|and)\\s+)?|&|\\+|(?:et|puis|and)\\s)\\s*(?:(?:la|le|les)\\s+)?${LAUNCH_REF})*`, 'u')
 const LAUNCH_TAIL = /^(?:\s*(?:(?:en|au|dans le|sur le) (?:cloud|local|mac)|stp|svp|s'il te plait|please|maintenant|tout de suite|now|aussi|direct(?:ement)?|sans clic)(?![\p{L}\d]))*\s*/u
-/** Ce qui met une condition ou un contraire à l'ordre, où que ce soit dans le message : dans le doute, la carte. */
-const LAUNCH_HELD = /(?<![\p{L}\d])(?:si|quand|apres|des (?:que|qu')|une fois|mais|sauf|seulement|ne|pas|non|jamais|rien|aucune?|attend(?:s|ez|re)?|arrete[rz]?|annule[rz]?|stop|laisse[rz]?|finalement|plutot|au lieu|a la place|avant|demain|plus tard|if|when|after|before|until|unless|only|but|no|not|never|don'?t|wait|hold|cancel)(?![\p{L}\d])/u
+/** Ce qui met une condition ou un contraire à l'ordre, où que ce soit dans le message : dans le doute, la carte. Un mot élidé (« dès qu'elle ») compte. */
+const LAUNCH_HELD = /(?<![\p{L}\d])(?:si|quand|apres|des (?:que|qu')|une fois|mais|sauf|seulement|ne|pas|non|jamais|rien|aucune?|attend(?:s|ez|re)?|arrete[rz]?|annule[rz]?|stop|laisse[rz]?|finalement|plutot|au lieu|a la place|avant|demain|plus tard|if|when|after|before|until|unless|only|but|no|not|never|don'?t|wait|hold|cancel)(?:(?<=')|(?![\p{L}\d]))/u
 
 /**
  * Les tasks que la personne dit de lancer dans ce message, de ses propres mots (« Lance 856 », BBR, 2026-12-23) : son mot vaut
@@ -117,13 +119,28 @@ const LAUNCH_NEW = new RegExp(
     `|(?:ouvre|cree|ajoute)[rsz]?(?:[- ]moi)? (?:une|la|cette) (?:nouvelle )?(?:task|tache)(?!\\p{L}).*(?:et|puis|,) (?:lance|demarre)[rz]?[- ]la(?!\\p{L}))`,
   'u',
 )
-/** Ce qui remet le départ à plus tard dans une autre phrase du message. */
-const LAUNCH_LATER = /(?<!\p{L})(?:attend(?:s|ez|re)|stop|plus tard|demain|finalement|laisse[rz]? tomber|annule[rz]?|d'abord|pas (?:tout de suite|maintenant|encore)|(?:avant|apres|quand|si|sans|une fois|des (?:que|qu'))(?!\p{L}).*(?:lance|demarre)\p{L}*)(?!\p{L})/u
+/** Le départ lui-même, conjugué. */
+const LEAVE = "(?:(?:re)?(?:lance|demarre|commence)\\p{L}*|part(?:e|es|ent|ir|ira|irait)?(?!\\p{L}))"
+/** Ce qui remet le départ à plus tard ou le conditionne, dans quelque phrase que ce soit : dans le doute, la carte. */
+const LAUNCH_LATER = new RegExp(
+  "(?<![\\p{L}\\d])(?:attend(?:s|ez|re)?|stop|finalement|laisse[rz]? tomber|annule[rz]?|seulement|uniquement|sauf|(?<!d')apres|avant|une fois|des (?:que|qu')|tant que|jusqu'|d'abord|a condition|sous reserve|depend\\p{L}*|pas (?:tout de suite|maintenant|encore|aujourd'hui)" +
+    '|sans (?:moi|mon|ma|mes)|plus tard|demain|ce soir|cette nuit|(?:semaine|mois) prochaine?|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|only|after|before|until|unless|wait|later|tomorrow)(?:(?<=\')|(?!\\p{L}))' +
+    // Une phrase qui s'ouvre sur sa condition ou son refus : « Quand RM-599 est livrée », « Mais pas cette semaine », « Non ».
+    "|^\\s*(?:(?:mais|et|enfin|bon|ok|par contre|attention)[\\s,:]+)*(?:si|quand|lorsqu(?:e|')|pas|non|sans|when|if|no|not)(?:(?<=')|(?!\\p{L}))" +
+    // Un départ refusé au milieu d'une phrase : « elle ne doit pas partir », « que rien ne parte », « ne commence pas ».
+    `|(?<!\\p{L})(?:ne|n'|pas|plus|jamais|rien)(?: [^.!?;]*?)?(?<!\\p{L})${LEAVE}|(?<!\\p{L})${LEAVE} (?:\\S+ )?(?:pas|plus|jamais|rien)(?!\\p{L})`,
+  'u',
+)
+/** « si », « quand » au milieu d'une phrase décrivent le plus souvent le besoin (« ça fonctionne quand on est dans le détail ») … */
+const LAUNCH_WHEN = /(?<!\p{L})(?:si|quand|lorsqu(?:e|')|sans|il faut (?:que|qu'))(?:(?<=')|(?!\p{L}))(.*)$/u
+/** … sauf quand la suite nomme une task, un départ, une fin ou un accord. */
+const LAUNCH_AWAITED = /(?:#|(?<!\p{L})[a-z]{2,4}-)[1-9]\d*|(?<!\p{L})(?:(?:re)?lance|demarr|parti(?:r|e)|commenc|livr|fusionn|publi|fini|termin|valid|approuv|repond|relu|accord|pret(?!\p{L})|prete|vert|libre|dis(?!\p{L})|dit(?!\p{L})|dirai|donne|ok(?!\p{L}))/u
+const launchHeldBy = (sentence: string): boolean => LAUNCH_LATER.test(sentence) || LAUNCH_AWAITED.test(LAUNCH_WHEN.exec(sentence)?.[1] ?? '')
 
 /**
  * La personne dit de lancer une task qui n'a pas encore de numéro (BBR, 2026-12-23 : « On lance une task pour retravailler les
- * zones de clic ») : la première carte que Maestro en tire vaut son clic. Plus long qu'un numéro, ce message décrit aussi le
- * besoin : la condition et le contraire se lisent dans la phrase de l'ordre, et un report ou un refus, partout.
+ * zones de clic ») : la carte de la ligne que Maestro en tire vaut son clic (`grantNewLaunch`). Plus long qu'un numéro, ce message décrit aussi le
+ * besoin : un « ne » ou un « mais » ne compte que dans la phrase de l'ordre ; un report, un refus ou une condition, partout.
  */
 export function launchNewAsked(text: string | undefined): boolean {
   const words = personWords(text).replace(/«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`/g, ' ¤ ')
@@ -133,7 +150,7 @@ export function launchNewAsked(text: string | undefined): boolean {
   const at = sentences.findIndex(s => LAUNCH_NEW.test(s))
   if (at < 0 || sentences[at]!.includes('?') || LAUNCH_HELD.test(sentences[at]!)) return false
   if (/:(?=\s|$)/.test(sentences.slice(0, at).join('').replace(/^\s*maestro\s*:/, ''))) return false
-  return !sentences.some((s, i) => i !== at && LAUNCH_LATER.test(s))
+  return !sentences.some(launchHeldBy)
 }
 
 /**
@@ -194,15 +211,15 @@ export function launchRefusedText(ids: readonly string[], prefix?: string): stri
 /** Ce que Maestro reçoit avec cet ordre : la carte part directement, sans recopier de brief. */
 export function launchAskedText(ids: readonly string[], prefix?: string): string {
   const refs = ids.map(id => taskLabel(id, prefix))
-  return `Lancement demandé par ${person()} dans ce message (RM-857) : ${refs.join(', ')}. Pose ${refs.length > 1 ? 'chaque carte' : 'sa carte'} en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : ${refs[0]} »${refs.length > 1 ? ' (le numéro de chacune)' : ''} : le plugin y met le brief entier au départ. ${STAY_HERE()}`
+  return `Lancement demandé par ${person()} dans ce message (RM-857) : ${refs.join(', ')}. Pose ${refs.length > 1 ? 'chaque carte' : 'sa carte'} en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : ${refs[0]} »${refs.length > 1 ? ' (le numéro de chacune)' : ''} : le plugin y met le brief entier au départ. ${CLOUD_CLICK()}`
 }
 
-/** Une session cloud ne s'ouvre que conversation à l'écran (relevé du 2026-12-23 : six départs sur six) : Maestro le dit en la demandant. */
-const STAY_HERE = (): string => `Un départ en cloud ne s'ouvre que pendant que cette conversation est à l'écran : dis à ${person()}, en une ligne, de rester ici jusqu'à son ouverture.`
+/** En Bypass, l'app n'ouvre jamais seule une session cloud, et rarement ailleurs : son clic se dit d'avance (choix de BBR, 2026-12-24). */
+const CLOUD_CLICK = (): string => `En cloud, l'app attend un clic : dis à ${person()}, en une ligne, de cliquer Start sur la carte, et ne dis pas la task partie avant d'avoir vu sa session.`
 
 /** Ce que Maestro reçoit quand l'ordre ne nomme pas de numéro : sa ligne d'abord, puis une seule carte sans clic. */
 export function launchNewText(): string {
-  return `Lancement demandé par ${person()} dans ce message, sans numéro (RM-857) : ouvre sa ligne, ou complète celle du même sujet, puis pose sa carte en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : » suivie de son numéro. Cet accord vaut pour une seule task, dans ce tour. Un refus du plugin : pose sa carte en own_initiative. ${STAY_HERE()}`
+  return `Lancement demandé par ${person()} dans ce message, sans numéro (RM-857) : ouvre sa ligne, ou complète celle du même sujet, puis pose sa carte en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : » suivie de son numéro. Cet accord vaut pour une seule task, créée ou complétée dans ce tour, prête, à la date non dépassée et sans geste réservé. Un refus du plugin : pose sa carte en own_initiative. ${CLOUD_CLICK()}`
 }
 
 /** Une task prête à partir : son titre et les champs de `start_session` que veut sa charge. Son brief n'y est pas (`selfBriefAsk`). */
@@ -232,8 +249,8 @@ function selfLaunchRules(): string {
     `- Dans prompt et dans background, écris la seule ligne « ${SELF_BRIEF} : » suivie du numéro : le plugin y met le brief entier et le contexte au départ. Un mot à ajouter pour la session va dans prompt, sous cette ligne.`,
     "- Un refus de l'app : ne réessaie pas en user_asked, pose sa carte (initiation own_initiative, la même ligne de brief) et dis en une ligne qu'un clic sur Start la lance. Sous Remote Control, ou un refus du plugin (place, file, lieu), suis ce que dit le refus.",
     `- Un vrai choix structurel se pose dans la session de la task, où ${person()} répond : ne le tranche pas et ne le demande pas ici.`,
-    `- ${STAY_HERE()}`,
-    '- Puis une ligne qui dit les tasks parties.',
+    `- ${CLOUD_CLICK()}`,
+    '- Puis une ligne qui dit les tasks parties, et celles qui attendent leur clic.',
   ].join('\n')
 }
 

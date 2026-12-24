@@ -22,7 +22,8 @@ qui ne retient aucune autre tâche (#396, #455).
 
 Lecture seule sur le dépôt : git log, merge-base, diff et merge-tree (conflits réels, git 2.38 et
 plus ; plus ancien, ils sont dits inconnus). Rien n'est fusionné, aucun test n'est lancé. Code de
-retour 2 sur un MAESTRO.json illisible, vide ou en double, ou sur un dépôt ou une base introuvables.
+retour 2 sur un MAESTRO.json illisible, vide ou en double, sur un `id` d'un autre projet (RM-840 ; un tel
+`apres` est laissé de côté), ou sur un dépôt ou une base introuvables.
 
 Les branches, puis les paires de branches, se lisent en parallèle (fils) : même sortie qu'avant, bien plus vite.
 
@@ -59,18 +60,28 @@ def paire(a, b):
     return tuple(sorted((a, b)))
 
 
-def ids_de(apres):
-    """`apres` tel que Maestro l'écrit (liste, nombre seul, texte « 12,15 ») : des ids entiers."""
+def ids_de(apres, prefixe=None):
+    """`apres` tel que Maestro l'écrit (liste, nombre seul, texte « 12,15 ») : des ids entiers, sans ceux d'un autre projet."""
     if apres is None or apres == "":
         return []
     brut = apres if isinstance(apres, list) else re.split(r"[,\s]+", str(apres))
     ids = []
     for x in brut:
         try:
-            ids.append(int(numeros.numero(str(x).strip())))  # « 2 », « #2 » ou « RM-2 » (#813)
+            ids.append(int(numeros.numero_du_projet(str(x).strip(), prefixe)))  # « 2 », « #2 » ou « RM-2 » (#813)
         except (TypeError, ValueError):
             continue
     return ids
+
+
+def id_de(valeur, prefixe=None):
+    """L'`id` d'une tâche : son entier, la valeur telle quelle si ce n'est pas un numéro ; NumeroEtranger s'il est d'ailleurs."""
+    try:
+        return int(numeros.numero_du_projet(str(valeur).strip(), prefixe))
+    except numeros.NumeroEtranger:  # un ValueError : à laisser passer (RM-840)
+        raise
+    except ValueError:
+        return valeur
 
 
 def vide():
@@ -86,7 +97,7 @@ def analyser(entree, faits, conflits):
     base = entree.get("base") or "main"
     prefixe = entree.get("prefixe") or None
     # #813 : `id` comme `apres`, « RM-2 » vaut 2 ; un `id` qui n'est pas un numéro reste tel quel
-    taches = [dict(t, id=(ids_de(t["id"]) or [t["id"]])[0], apres=ids_de(t.get("apres"))) for t in entree["taches"]]
+    taches = [dict(t, id=id_de(t["id"], prefixe), apres=ids_de(t.get("apres"), prefixe)) for t in entree["taches"]]
     for t in taches:
         t["faits"] = dict(vide(), **(faits.get(t["branche"]) or {}))
     ids_entree = {t["id"] for t in taches}
@@ -434,6 +445,11 @@ def main(argv=None):
         return 2
     # #813 : le préfixe de numéro du projet, que l'entrée peut aussi donner (`prefixe`) ; il vient du dépôt sinon
     entree.setdefault("prefixe", numeros.prefixe_du_projet(a.depot)) if isinstance(entree, dict) else None
+    try:  # les `id` normalisés avant le doublon : « RM-1 » et 1 sont la même tâche (RM-840)
+        taches = [dict(t, id=id_de(t["id"], entree.get("prefixe"))) for t in taches]
+    except numeros.NumeroEtranger as err:
+        print("%s : %s" % (a.entree, err), file=sys.stderr)
+        return 2
     double = doublon(taches, entree.get("prefixe"))
     if double:
         print("%s : %s" % (a.entree, double), file=sys.stderr)
