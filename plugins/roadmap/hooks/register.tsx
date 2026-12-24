@@ -22,7 +22,7 @@ import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSes
 import { cardTargetOf, cloudOffRefusal } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
-import { cloudRequested, startedAtCall } from './prise-cloud'
+import { startedAtCall } from './prise-cloud'
 import {
   PREFS_START_KEY,
   prefsHash,
@@ -469,6 +469,7 @@ import {
   takeMissionOnCard,
   takeStartedLines,
   taskSourceMemo,
+  noteRefusal,
   tellMaestro,
   testAfterRelease,
   testSessionText,
@@ -1158,7 +1159,7 @@ export const register: Register = (on, options) => {
     if (cloudAsked && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) pendingClouds.delete(cloudAsked.key)
     // #474 : la carte cloud de Maestro posée, le panneau guette sa branche sur origin pour prendre la ligne au départ.
     if (id !== undefined && next.origin.plugin === 'engine' && ran.deny === undefined && cardTargetOf(e as Record<string, unknown>) === 'cloud') {
-      await watchCloudCard($, id, (e as { prompt?: unknown }).prompt, cloudRequested(ran.text))
+      await watchCloudCard($, id, (e as { prompt?: unknown }).prompt, ran.text)
     }
     // #512 : la carte de mission posée prend sa ligne, et sa réponse dit à Claude si elle est prise.
     if (mission && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) {
@@ -1362,6 +1363,8 @@ export const register: Register = (on, options) => {
     if (byEngine) forgetGit()
     try {
       const result = await next(e)
+      // RM-857 : la même commande refusée trois fois se dit à Maestro.
+      if (byEngine) await noteRefusal($, e, result.deny !== undefined)
       // Une source lue dans le tour (#680) : celle d'un sous-agent compte, un appel refusé ou en échec non.
       if (byEngine && typeof tool === 'string' && result.deny === undefined && result.isError !== true) {
         if (readsSource(tool, !(capture && taskWork(capture.source) === 'projet'))) setSourceTurn({ reads: sourceTurn.reads + 1 })

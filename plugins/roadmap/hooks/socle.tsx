@@ -54,6 +54,7 @@ import type { Place } from './depart'
 import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchRemoteText, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
 import type { SelfLaunch } from './depart-seul'
 import {
+  cloudRequested,
   CLOUD_WATCH_EVERY_MS,
   CLOUD_WATCH_KEY,
   MISSION_START_KEY,
@@ -69,6 +70,7 @@ import {
   watchList,
   silentStarts,
   silentStartText,
+  unclickedCards,
 } from './prise-cloud'
 import type { CloudWatch } from './prise-cloud'
 import {
@@ -97,6 +99,7 @@ import {
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, type Stall, type StallNote } from './arret'
+import { RefusalCount, refusalText } from './refus'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
@@ -4152,6 +4155,12 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   return { reco, docs: seen, read: whole, sure: whole && judgedReco(task, cache, docs).by === 'model' }
 }
 
+/** La file de cette session porte-t-elle #N pour sa carte cloud restée sans clic (`moveUnclicked`) ? Elle part au Mac contre la reco. */
+async function unclickedInQueue($: EngineInterface, id: string): Promise<boolean> {
+  const own = (await readOwnSession($)).id
+  return own !== undefined && (await readGlobalQueue($)).some(q => q.id === id && q.maestro === own && q.launch?.unclicked === true)
+}
+
 /**
  * #465 : la carte que pose le modèle (Maestro) pour la ligne #N part au lieu de sa reco, la même que `reco_cloud.py
  * --carte` : dans un projet ouvert au cloud, une carte dont le lieu la contredit se refuse, avec l'appel juste. Sans
@@ -4184,7 +4193,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
     if (repo !== undefined && reco.by === 'rule') return undefined
     const title = withoutPlace(card.title)
     // #479 : le lieu choisi dans le panneau, que dit le brief du ▶ passé par Claude, l'emporte sur la reco.
-    const chosen = repo === undefined ? undefined : panelChoiceIn(card.prompt)
+    const chosen = repo === undefined ? undefined : (panelChoiceIn(card.prompt) ?? ((await unclickedInQueue($, id)) ? ('mac' as const) : undefined))
     const refusal = recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
     if (refusal === undefined) return undefined
     const key = `${source.root ?? source.dir}|${id}`
@@ -5096,6 +5105,28 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     if (sent.deny === undefined && !sent.isError) toldMaestro = wake.key
   } catch {
     // fiche illisible ou outil absent : Maestro l'apprendra par l'app ou au message suivant
+  }
+}
+
+const refusals = new RefusalCount()
+
+/**
+ * Le sort d'un appel du modèle (RM-857) : le troisième refus de la même commande se dit à Maestro, une fois ; un message
+ * raté se retente au refus suivant. Rien sans Maestro pour parent ; aucune panne ne touche la réponse de l'outil.
+ */
+export async function noteRefusal($: EngineInterface, call: object, denied: boolean): Promise<void> {
+  if (!denied) return refusals.passed(call)
+  if (!refusals.refused(call)) return
+  try {
+    if (!(await parentIsMaestro($))) return
+    const me = await ownParent($)
+    if (!me) return
+    const ran = await sessionRead($, { tool: GET_SESSION_TOOL, session_id: 'self' })
+    const title = ran.deny === undefined && !ran.isError ? sessionTitleIn(ran.text ?? '') : ''
+    const sent = await sendTracked($, me.parent, refusalText({ id: me.id, title }, call))
+    if (sent.deny !== undefined || sent.isError) refusals.missed(call)
+  } catch {
+    refusals.missed(call)
   }
 }
 
@@ -7025,7 +7056,7 @@ async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Sour
   if ((!head.launch && !head.card) || !source || !task) return undefined
   await cloudAllowedNow($)
   const shortTitle = head.launch?.shortTitle ?? bareTitle(head.title)
-  const brief = await briefOf($, source, task, shortTitle, head.launch?.extra ?? '', head.launch?.kind ?? '', false, by)
+  const brief = await briefOf($, source, task, shortTitle, head.launch?.extra ?? '', head.launch?.kind ?? '', false, by ?? (head.launch?.unclicked ? 'faute de clic en cloud' : undefined))
   // #510 : un ▶ Cloud mis en file repart en cloud : sa carte (brief cloud ou mission) se refait par sa couche, et le
   // crochet de `start_session` la donne telle quelle à la carte que pose Maestro (#512, #515).
   if (entryIsCloud(head) && task.id) {
@@ -7736,7 +7767,7 @@ async function startEntry($: EngineInterface, ownId: string, head: GlobalQueued,
   const brief = found && at.away ? { ...found, cwd: head.project } : found
   // Relecture de sécurité (#374) : seule une tâche ouverte de la roadmap part seule, carte comprise.
   if (!brief) throw new Error('task introuvable dans la roadmap')
-  const text = releasePrompt({ ...brief, ...(mineCard ? { card: true } : {}) })
+  const text = releasePrompt({ ...brief, ...(mineCard ? { card: true } : {}), ...(head.launch?.unclicked ? { unclicked: true } : {}) })
   doseAllowed.set(head.id, now + PLACE_IDLE_MS)
   await reserveCard($, brief.title)
   await writeOwnQueue(
@@ -7974,9 +8005,10 @@ const SELF_LAUNCH_SCAN = 20
 /**
  * Les tasks que le départ seul peut lancer, `prio:oui` d'abord, avant la lecture de leurs documents et des places : projet de
  * code, prérequis livrés, ligne libre (`selfLaunchable`), ni partie, ni promise, ni refusée, ni tenue par une autre personne.
+ * `waiting` : les tasks dont la carte cloud attend, que cette carte ne rend pas occupées (`moveUnclicked`).
  * `undefined` : cette session ne lance rien (un gardien, un dossier sans code), ou la roadmap ne se lit pas.
  */
-async function selfLaunchReady($: EngineInterface, source: Source) {
+async function selfLaunchReady($: EngineInterface, source: Source, waiting: ReadonlySet<string> = new Set()) {
   if (!runsCode(source)) return undefined
   const own = await readOwnSession($)
   if (!own.id || isGardienSession(own.title)) return undefined
@@ -8003,8 +8035,7 @@ async function selfLaunchReady($: EngineInterface, source: Source) {
       const id = typeof r.title === 'string' && r.isArchived !== true ? sessionTitleId(r.title) : undefined
       return id !== undefined && (typeof r.cwd !== 'string' || projectTaken([r.cwd], [project, ...match]) > 0) ? [id] : []
     }),
-    ...state.cards.flatMap(c => (c.project === project ? [sessionTitleId(c.title) ?? ''] : [])),
-    ...watched.flatMap(w => (w.root === root ? [w.id] : [])),
+    ...[...state.cards.flatMap(c => (c.project === project ? [sessionTitleId(c.title) ?? ''] : [])), ...watched.flatMap(w => (w.root === root ? [w.id] : []))].filter(id => !waiting.has(id)),
     ...queue.flatMap(e => (e.project === project ? [e.id] : [])),
   ])
   const axis = await sessionAxis($)
@@ -8018,7 +8049,7 @@ async function selfLaunchReady($: EngineInterface, source: Source) {
     today: todayOf(now),
     besoinsOf: t => recoOf(source, t).besoins,
     busy: t =>
-      taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || pendingCards.has(pendingKey(source, t.id ?? '')) || isMother(t, all) ||
+      taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || (pendingCards.has(pendingKey(source, t.id ?? '')) && !waiting.has(t.id ?? '')) || isMother(t, all) ||
       heldByOther(t, source.me) || taskWork(source, t) === 'projet' || !isCodeTask(t, all, source) || (axis !== undefined && axis !== '' && t.axis !== axis),
   })
   const queued = queue.some(e => e.project === project && e.kind !== 'resume' && !queueRetained(e))
@@ -8028,7 +8059,7 @@ async function selfLaunchReady($: EngineInterface, source: Source) {
 /**
  * Le départ seul (RM-857) : les tasks prêtes, sans choix réservé à la personne, au plus autant que de places libres,
  * à joindre au contexte d'un tour où l'app laisse Maestro lancer : un message que la personne tape (`woken` faux), ou la
- * fin de ses sessions (`woken`, tasks du Mac seulement ; Remote Control allumé, une ligne sans départ). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
+ * fin de ses sessions (`woken`, où une task du cloud se pose en carte ; Remote Control allumé, une ligne sans départ). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
  * La file commune passe devant ; une panne de lecture ne lance rien, ni un mot tapé pendant la lecture (`at` : `closeAskedLaunch`).
  */
 export async function selfLaunch($: EngineInterface, woken: boolean, at: number): Promise<string | undefined> {
@@ -8039,6 +8070,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     if (!source || ready === undefined || ready.queued) return undefined
     const { own, open, titles, now, project, match, state, root, free } = ready
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
+    const remote = woken && (await readRemoteFacts($, now)).remote
     const picked: { task: Task; cloud: boolean; point?: string }[] = []
     let mac = 0
     // Ce qui retient les autres, par cause : la consigne le dit tel quel.
@@ -8056,7 +8088,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
       // Sans verdict du modèle sur ce texte exact, documents compris, la task garde son clic : le doute ne lance rien.
       const { reco, docs, read: whole, sure } = await cardReco($, source, t, repo)
       const cloud = reco.lieu === 'cloud'
-      if (woken && cloud) continue
+      if (woken && cloud && remote) continue
       const reserved = reservedFor(t, reco.besoins, docs) !== undefined
       if (!sure || reserved) {
         hold(reserved ? 'click' : whole ? 'verdict' : 'doc')
@@ -8076,7 +8108,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     }
     if (picked.length === 0) return undefined
     // Remote Control allumé : l'app refuse ce tour (RM-612, 2026-12-24). Rien n'est marqué donné, la consigne vient au message tapé.
-    if (woken && (await readRemoteFacts($, now)).remote) {
+    if (remote) {
       if (at !== askedLaunchStops) return undefined
       const blocks = picked.map((p): OnceBlock => ({ key: `depart-seul-remote:${p.task.id}`, full: p.task.id!, short: '' }))
       const { texts, next } = onceBlocks(await read($, blocksGivenAtom), blocks)
@@ -8109,7 +8141,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     }
     if (told.length === 0 || at !== askedLaunchStops) return undefined
     selfLaunchIds = new Set(told.map(p => p.task.id!))
-    const text = selfLaunchText(fresh, { woken, waiting: woken ? {} : waiting, given, rules: ruleSeen !== '', cloud: cloudAllowed() })
+    const text = selfLaunchText(fresh, { waiting: woken ? {} : waiting, cards: woken ? told.filter(p => p.cloud).map(p => ({ id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) })) : [], given, rules: ruleSeen !== '', cloud: cloudAllowed() })
     return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
   } catch {
     return undefined
@@ -8826,8 +8858,8 @@ async function remoteHeadsOf($: EngineInterface, repo: string, branches: readonl
   return run && run.exitCode === 0 ? remoteHeads(run.stdout) : undefined
 }
 
-/** `asked` : l'app a pris une demande sans clic (`cloudRequested`), dont le silence se dit (`tellSilentStarts`). */
-export async function watchCloudCard($: EngineInterface, id: string, prompt: unknown, asked = false): Promise<void> {
+/** `posted` : la réponse de l'app, d'où l'identifiant de la carte (`moveUnclicked`) et la demande prise sans clic (`cloudRequested`), dont le silence se dit (`tellSilentStarts`). */
+export async function watchCloudCard($: EngineInterface, id: string, prompt: unknown, posted?: string): Promise<void> {
   const branch = briefBranchOf(prompt)
   if (branch === undefined) return
   try {
@@ -8838,8 +8870,11 @@ export async function watchCloudCard($: EngineInterface, id: string, prompt: unk
     const repo = projectSettings(source).depot !== undefined ? await $.session.cwd() : root
     const heads = await remoteHeadsOf($, repo, [branch])
     const now = await $.clock.now()
-    const by = asked ? (await readOwnSession($)).id : undefined
-    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(by !== undefined ? { by } : {}) }
+    const from = (await readOwnSession($)).id
+    const proposal = proposalIdIn(posted)
+    // Le cloud choisi au panneau par la personne reste son choix : sa carte l'attend (RM-857).
+    const kept = panelChoiceIn(prompt) === 'cloud'
+    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(from !== undefined ? { from, ...(cloudRequested(posted) ? { by: from } : {}) } : {}), ...(proposal !== undefined ? { proposal } : {}), ...(kept ? { stays: true as const } : {}) }
     const own = await fileWatches($, root)
     if (!own) await storeSet($, CLOUD_WATCH_KEY, addWatch(await storedWatches($), entry) as unknown as StoreValue)
     // Un fichier abîmé récent n'est pas écrasé : la prise de Maestro au message de l'app reste le filet.
@@ -8883,6 +8918,7 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
       await update($, liveVersionAtom, v => v + 1)
     }
     await tellSilentStarts($, source, root, now)
+    await moveUnclicked($, source, root, now)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
@@ -8905,14 +8941,57 @@ async function tellSilentStarts($: EngineInterface, source: Source, root: string
     const heads = await remoteHeadsOf($, repo, group.map(w => w.branch))
     if (heads) silent.push(...group.filter(w => !pushedSince(w, heads)))
   }
-  if (silent.length === 0 || !(await markTold($, root, new Set(silent.map(w => w.key))))) return
+  if (silent.length === 0 || !(await markWatches($, root, new Set(silent.map(w => w.key)), { told: true }))) return
   queueWake($, silentStartText(silent, source.prefix))
   await update($, liveVersionAtom, v => v + 1)
 }
 
-/** Note que le silence de ces cartes est dit, l'état relu juste avant ; faux si l'écriture n'a pas pris : rien ne se dit alors. */
-async function markTold($: EngineInterface, root: string, keys: ReadonlySet<string>): Promise<boolean> {
-  const mark = (list: readonly CloudWatch[]) => list.map(w => (keys.has(w.key) ? { ...w, told: true } : w))
+/**
+ * RM-857 : une carte cloud sans clic au bout de dix minutes, sa task part au Mac (BBR, 2026-12-24), de jour comme de nuit. Seule la
+ * session qui l'a posée la retire, si la task partirait seule (`selfLaunchReady`, documents relus, aucun geste réservé), si une
+ * place est libre au Mac et si sa branche n'a pas paru ; sinon la carte reste, et la minute suivante regarde encore. L'app répond
+ * « Not withdrawn » d'une carte déjà partie : rien ne repart. Retirée, la task entre dans la file, qui la lance.
+ */
+async function moveUnclicked($: EngineInterface, source: Source, root: string, now: number): Promise<void> {
+  if (launchPaused !== undefined || !(await isMaestroHere($))) return
+  const cards = (await fileWatches($, root))?.cards ?? (await storedWatches($)).filter(w => w.root === root)
+  const [card] = unclickedCards(cards, ownSession?.id, now)
+  if (!card?.proposal) return
+  const ready = await selfLaunchReady($, source, new Set(unclickedCards(cards, ownSession?.id, now).map(w => w.id)))
+  if (!ready || ready.queued) return
+  const { state, project, match } = ready
+  // La place de la carte cloud se rend avec elle.
+  const back = (id: string) => (state.reserved.includes(id) ? 1 : 0)
+  const repo = await cloudRepoOf($, root, projectSettings(source).depot)
+  for (const w of unclickedCards(cards, ownSession?.id, now)) {
+    const task = ready.free.find(t => t.id === w.id)
+    if (!task) continue
+    const gate = launchGate({ projectTaken: placesOf(state, project, match) - back(w.id), projectMax: state.projectMax, macTaken: state.macTaken - back(w.id), macMax: state.macMax, ...(state.load ? { load: state.load } : {}) })
+    if (!gate.go) return
+    const { reco, docs, sure } = await cardReco($, source, task, repo)
+    if (!sure || reservedFor(task, reco.besoins, docs) !== undefined) continue
+    const heads = await remoteHeadsOf($, w.repo, [w.branch])
+    if (!heads || pushedSince(w, heads)) continue
+    // Notée avant l'appel : un retrait sans réponse ne se rejoue pas, une session est peut-être partie.
+    if (!(await markWatches($, root, new Set([w.key]), { stays: true }))) return
+    const ran = await withinMs($, $.tool.call(dismissCall(w.proposal!, 'mac') as Parameters<EngineInterface['tool']['call']>[0]), CARD_DEADLINE_MS).catch(() => 'late' as const)
+    if (ran === 'late' || ran.deny !== undefined || ran.isError || /not withdrawn/i.test(ran.text ?? '')) continue
+    const key = pendingKey(source, w.id)
+    pendingCards.delete(key)
+    pendingClouds.delete(key)
+    const shortTitle = taskTitle(task, ready.titles)
+    await unreserveCard($, `#${w.id} · ${shortTitle}`)
+    await writeOwnQueue($, ready.own, own => [...own.filter(q => q.id !== w.id || q.kind === 'resume'), { id: w.id, title: shortTitle, launch: { shortTitle, unclicked: true }, at: now, maestro: ready.own, project, match, after: [], ...(isPriority(task) ? { prio: true as const } : {}) }])
+    await dropWatches($, root, new Set([w.key]))
+    await update($, liveVersionAtom, v => v + 1)
+    // Une par minute : la suivante se juge sur les places que celle-ci a prises.
+    return
+  }
+}
+
+/** Note ces cartes (leur silence dit, leur retrait tenté), l'état relu juste avant ; faux si l'écriture n'a pas pris. */
+async function markWatches($: EngineInterface, root: string, keys: ReadonlySet<string>, note: Pick<CloudWatch, 'told' | 'stays'>): Promise<boolean> {
+  const mark = (list: readonly CloudWatch[]) => list.map(w => (keys.has(w.key) ? { ...w, ...note } : w))
   const own = await fileWatches($, root)
   if (own) return !own.held && (await stateWrite($, 'cloud-watch', root, { at: own.at, cartes: mark(own.cards) }))
   await storeSet($, CLOUD_WATCH_KEY, mark(await storedWatches($)) as unknown as StoreValue)

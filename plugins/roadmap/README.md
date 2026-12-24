@@ -898,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.18 (2026-12-24)** : maestro : une carte cloud sans clic depuis dix minutes part au Mac, et trois refus d'une même commande réveillent Maestro (RM-857)
 - **0.394.17 (2026-12-24)** : maestro : Remote Control s'éteint sur Maestro et reste allumé sur ses sessions, et un gardien arrêté quinze minutes laisse ses PR à Maestro (RM-857)
 - **0.394.16 (2026-12-24)** : maestro : une session cloud dit son attente avant un Artifact, un projet sans code ne parle plus de branche, aucune session ne part chez l'autre sans sa task, et une coche en lot attend l'envoi (RM-857, RM-873, RM-551)
 - **0.394.15 (2026-12-24)** : maestro : une publication a sa place dans la file, « Marquer faite » attend le relevé des findings, et les findings d'une session sans Maestro remontent chez lui (RM-857, RM-551)

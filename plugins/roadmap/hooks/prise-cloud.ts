@@ -25,6 +25,11 @@ export type CloudWatch = {
   by?: string
   /** Son silence est dit : une fois, jamais deux. */
   told?: boolean
+  /** La session qui a posé la carte, et l'identifiant que l'app lui a rendu : elle seule peut la retirer. */
+  from?: string
+  proposal?: string
+  /** La carte reste : la personne a choisi le cloud au panneau, ou son retrait a été refusé (déjà partie). */
+  stays?: boolean
 }
 
 /** La clé du store des cartes surveillées d'une version d'avant ou d'une session sans HOME (RM-817 : sinon un fichier par projet). */
@@ -38,6 +43,9 @@ export const CLOUD_WATCH_TTL_MS = 12 * 3_600_000
 
 /** Une demande acceptée part en 6 s à 2 min quand sa conversation est ouverte (relevé du 2026-12-23) : au-delà, son silence se dit. */
 export const CLOUD_START_SILENT_MS = 3 * 60_000
+
+/** Une carte cloud sans clic part au Mac au bout de ce délai (BBR, 2026-12-24, RM-857). */
+export const CLOUD_UNCLICKED_MS = 10 * 60_000
 
 /** Au plus tant de cartes gardées : les plus récentes. */
 const CLOUD_WATCH_MAX = 20
@@ -83,6 +91,11 @@ export function silentStarts(list: readonly CloudWatch[], own: string | undefine
   return own === undefined ? [] : list.filter(w => w.by === own && w.told !== true && now - w.at >= CLOUD_START_SILENT_MS)
 }
 
+/** Les cartes de la session `own` restées sans clic assez longtemps pour partir au Mac. */
+export function unclickedCards(list: readonly CloudWatch[], own: string | undefined, now: number): CloudWatch[] {
+  return own === undefined ? [] : list.filter(w => w.from === own && w.proposal !== undefined && w.stays !== true && now - w.at >= CLOUD_UNCLICKED_MS)
+}
+
 /** Ce que Maestro reçoit d'un départ resté muet : le geste à dire, et de ne pas demander deux fois la même session. */
 export function silentStartText(watches: readonly Pick<CloudWatch, 'id'>[], prefix?: string): string {
   const many = watches.length > 1
@@ -90,6 +103,7 @@ export function silentStartText(watches: readonly Pick<CloudWatch, 'id'>[], pref
     `Départ cloud muet (message du plugin roadmap, pas de ${person()}) : ${watches.map(w => taskLabel(w.id, prefix)).join(', ')}, départ demandé il y a plus de trois minutes, et rien n’a démarré : aucune branche sur origin.`,
     `L'app attend le plus souvent un clic : une session en Bypass n'ouvre jamais seule une session cloud, et la demande reste en carte. Dis à ${person()}, en une ligne : revenir ici, puis cliquer Start sur ${many ? 'leurs cartes' : 'sa carte'}, et te dire ce qu'elle affiche si elle refuse.`,
     `Ne ${many ? 'les' : 'la'} redemande pas en plus de ${many ? 'leurs cartes' : 'sa carte'} : deux sessions partiraient sur la même ligne. ${many ? 'Des cartes disparues' : 'Une carte disparue'} : retire d'abord la demande (dismiss_task), puis redemande ; si l'app répond « Not withdrawn », la session est peut-être partie : ne redemande rien, lis la liste des sessions.`,
+    `Sans clic au bout de dix minutes, le plugin retire lui-même ${many ? 'ces cartes' : 'cette carte'} et fait partir ${many ? 'les tasks' : 'la task'} au Mac, si une place est libre et si aucun geste réservé ne l'en empêche (RM-857).`,
   ].join('\n')
 }
 

@@ -9264,8 +9264,8 @@ export function recosToJudge(tasks: readonly Task[], cache: RecoCache, docsOf: (
   return out
 }
 
-/** Qui a choisi le lieu d'un départ : la personne, dans le panneau, ou Maestro, qui pose la carte (RM-857). */
-export type PlaceBy = 'dans le panneau' | 'par Maestro'
+/** Qui a choisi le lieu d'un départ : la personne, dans le panneau, Maestro, qui pose la carte, ou dix minutes sans clic sur la carte cloud (RM-857). */
+export type PlaceBy = 'dans le panneau' | 'par Maestro' | 'faute de clic en cloud'
 
 /**
  * La fin d'un brief de carte : la cible, qui l'a choisie, et la reco, en une ligne (#416). Seul « choisi dans le panneau »
@@ -13398,8 +13398,8 @@ export function placeIdleMs(option: unknown): number {
   return typeof option === 'string' && option.trim() !== '' && Number.isInteger(n) && n > 0 ? n * 60_000 : PLACE_IDLE_MS
 }
 
-/** Une tâche qui attend sa place : son numéro, le titre de sa carte, la carte à poser (ou le ▶ à rejouer), son arrivée. */
-export type QueuedLaunch = { id: string; title: string; card?: Record<string, unknown>; launch?: { shortTitle: string; extra?: string; kind?: string; target?: 'cloud' }; at: number }
+/** Une tâche qui attend sa place : son numéro, le titre de sa carte, la carte à poser (ou le ▶ à rejouer), son arrivée. `unclicked` : sa carte cloud, sans clic, est retirée et elle part au Mac (RM-857). */
+export type QueuedLaunch = { id: string; title: string; card?: Record<string, unknown>; launch?: { shortTitle: string; extra?: string; kind?: string; target?: 'cloud'; unclicked?: true }; at: number }
 /**
  * La santé du Mac (#249, #403) : sa charge sur une minute et ses cœurs ; quand le relevé les donne, la mémoire libre
  * (%, `memory_pressure -Q`), le swap occupé (%, `vm.swapusage`) et les sessions vivantes (processus `claude`).
@@ -14362,7 +14362,7 @@ export function queueReleaseText(id: string): string {
  * la consigne de lancer la session en `user_asked` (sinon la carte), et le brief. La conversation n'en
  * montre que la première ligne (`splitLaunch`).
  */
-export function releasePrompt(o: { id: string; title: string; prompt: string; background: string; effort?: string; model?: string; travail: Travail; bypass: boolean; card?: boolean; cwd?: string; target?: 'cloud' }): string {
+export function releasePrompt(o: { id: string; title: string; prompt: string; background: string; effort?: string; model?: string; travail: Travail; bypass: boolean; card?: boolean; cwd?: string; target?: 'cloud'; unclicked?: boolean }): string {
   // #510 : une entrée cloud repart en cloud, sans worktree ni bypass : la VM part du dépôt, le crochet pose son brief.
   const fields = o.target === 'cloud' ? ['target cloud'] : [
     ...(o.cwd ? [`cwd ${o.cwd}`] : []),
@@ -14374,6 +14374,7 @@ export function releasePrompt(o: { id: string; title: string; prompt: string; ba
   return [
     queueReleaseText(o.id),
     '',
+    ...(o.unclicked ? [`Sa carte cloud, sans clic depuis plus de dix minutes, est retirée : elle part au Mac, contre la reco (RM-857).`] : []),
     ...(o.card
       ? [
           // #374 : la carte que ce Maestro a posée et qui est entrée en file ; son brief est dans sa conversation, jamais rejoué du store.

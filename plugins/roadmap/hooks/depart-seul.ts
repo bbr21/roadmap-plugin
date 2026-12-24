@@ -299,11 +299,11 @@ function waitingText(w: SelfLaunchWaiting): string {
 /**
  * La consigne jointe au contexte de Maestro. L'accord est la règle du plugin, pas un mot que la
  * personne viendrait d'écrire : la consigne le dit, laisse son message l'emporter, et rend toute task refusée à sa carte.
- * `woken` : le tour que l'app ouvre à la fin des sessions de Maestro, où elle n'accepte que le Mac. `given` : les tasks
+ * `cards` : celles du cloud, au tour que l'app ouvre à la fin des sessions de Maestro, où elle n'accepte que leur carte. `given` : les tasks
  * déjà données dans cette conversation, redites en une ligne ; `rules` faux : la règle l'est aussi.
  * `cloud` faux : la personne a coupé le cloud (RM-625), la consigne n'en parle plus.
  */
-export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean; waiting: SelfLaunchWaiting; given?: readonly Named[]; rules?: boolean; cloud?: boolean }): string {
+export function selfLaunchText(fresh: readonly SelfLaunch[], o: { waiting: SelfLaunchWaiting; cards?: readonly Named[]; given?: readonly Named[]; rules?: boolean; cloud?: boolean }): string {
   const given = o.given ?? []
   const all = [...fresh, ...given]
   const many = all.length > 1
@@ -311,9 +311,10 @@ export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean
     return `Départ seul (RM-857) : ${named(all)} ${many ? 'restent prêtes' : 'reste prête'} ; la consigne, ${many ? 'leurs titres et leurs champs' : 'son titre et ses champs'} donnés plus haut valent, inchangés, sauf si ${person()} a dit de ne pas lancer.`
   const rest = waitingText(o.waiting)
   const cloud = o.cloud !== false
-  const mac = o.woken && cloud ? " Au Mac seulement : ce tour vient de la fin d'une de tes sessions, l'app n'y accepte pas le cloud." : ''
+  const cards = o.cards ?? []
+  const card = cards.length > 0 ? ` En carte (initiation own_initiative) : ${named(cards)}, à qui ce tour refuse un départ en cloud ; sans clic au bout de dix minutes, le plugin ${cards.length > 1 ? 'les' : 'la'} fait partir au Mac.` : ''
   return [
-    `Départ seul (RM-857), écrit par le plugin roadmap, dont c'est la règle dans un projet de code : ${many ? 'ces tasks sont prêtes et leurs places sont libres' : 'cette task est prête et sa place est libre'} : ${named(all)}.${mac}${rest}`,
+    `Départ seul (RM-857), écrit par le plugin roadmap, dont c'est la règle dans un projet de code : ${many ? 'ces tasks sont prêtes et leurs places sont libres' : 'cette task est prête et sa place est libre'} : ${named(all)}.${card}${rest}`,
     o.rules === false ? `La consigne donnée plus haut vaut, inchangée, sauf si ${person()} a dit de ne pas lancer.` : selfLaunchRules(cloud),
     ...(given.length > 0 ? [`Déjà données, inchangées : ${named(given)}.`] : []),
     ...fresh.map(t => ['', `### ${t.title}`, ...(t.fields.length > 0 ? [`Champs : ${t.fields.join(', ')}`] : []), `${SELF_BRIEF} : ${taskLabel(t.id, t.prefix)}`].join('\n')),

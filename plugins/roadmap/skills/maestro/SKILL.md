@@ -250,7 +250,7 @@ to it.
   report, the prerequisites not delivered and a line « Lu : … » with what it read. Do not copy them
   by hand either.
 - **On its own** (RM-857, the person, 2026-12-23: « si les tests sont good, ça enchaîne tout seul »): in
-  a code project, on a message the person typed, or on the turn the app opens when your sessions end (Mac tasks only; with Remote Control on, the app refuses that turn: the
+  a code project, on a message the person typed, or on the turn the app opens when your sessions end (where the app opens no cloud session: a cloud task of the block goes out as an `own_initiative` card; with Remote Control on, the app refuses that turn: the
   panel only names the ready tasks, once, and they start on the person's next typed message), the
   panel adds a « Départ seul » block: the ready tasks, as many as there are free
   places, each with its title and fields. Launch each one in that turn, `user_asked`, without menu or question, unless the
@@ -268,7 +268,10 @@ to it.
   session starts and asks. A session that waits for an answer keeps its place. If the app
   refuses, post the card: never retry, never work around it. A cloud card waits for a click on Start (always when this
   session is in Bypass; the person's choice, 2026-12-24): say so in one line when you post it, and never say the task has
-  started before you see its session. A Mac card starts without a click. When the plugin says « Départ cloud muet », nothing started: give the
+  started before you see its session. Without that click after ten minutes, day or night, the plugin withdraws your card and starts the
+  task on the Mac, once a place is free there and no reserved gesture holds it (the person's choice, 2026-12-24): « La file est débloquée »
+  then comes with « Sa carte cloud, sans clic… », and you launch it as the message says, against the recommended place. A cloud the
+  person chose in the panel stays a card. A Mac card starts without a click. When the plugin says « Départ cloud muet », nothing started: give the
   person the gesture it names, and never ask for a second session while the first card stands.
 - **By hand** (`start_session`, `user_asked` when the person asked for it, otherwise an
   `own_initiative` card): a launch the person typed from the phone over Remote Control (« lance
@@ -1496,11 +1499,16 @@ failed, or paused by the app, for more than 15 minutes. Maestro then takes its r
 --reprendre`), tests, merges and publishes them without asking again; the panel's guard gives that command instead of
 refusing. A long test, or a wait in the test queue (« working »), is not a stop. Two things stay the person's: a PR that
 touches the sessions' permissions (#807), and the command left on the gardien's card, never replayed elsewhere.
-**The wake**: once a minute, one awake session of the project (Maestro, gardien or task) reads the session list; a
+**The wake**: every three minutes, one awake session of the project (Maestro, gardien or task) reads the session list; a
 session that has waited for the person for more than 15 minutes, a stopped gardien, or the session of a taken task at
 rest without having asked anything (F328) wakes Maestro, once per stop, with a notification when the person is awaited.
 Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
 guarded.
+
+**A command refused again and again** (RM-857): the third refusal of the same command in one of your sessions wakes you once,
+by a message that names the session and the command, not its values. Read the session, then write it another way that respects
+the refusal. Never get around the refusal, nor replay the command elsewhere; if only the person can lift it, tell them in one
+line with the session's link.
 
 **A PR that touches the sessions' permissions is the person's (#807).** A ready PR that changes `.claude/settings.json`,
 `.claude/settings.local.json` (at the root or below) or `managed-settings.json` widens or narrows what Claude sessions
