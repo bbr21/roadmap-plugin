@@ -747,13 +747,19 @@ function engineWait($: EngineInterface, ms: number): Promise<void> {
 
 export type StoreValue = Parameters<EngineInterface['store']['set']>[1]
 
+/**
+ * L'heure des valeurs qui font foi une seconde : la vraie dans l'app ; au banc (`perfBench`), celle des pas de l'horloge
+ * simulée. Sans cela, un gel du Mac au milieu d'un test de budget périmait des valeurs et comptait des lectures de trop.
+ */
+const seenNow = () => (perfBench ? pollTick * TICK_MS : Date.now())
+
 /** Ce que ce module a lu ou écrit de chaque clé du store, et quand (#526). */
 const storeSeen: StoreSeen = new Map()
 
 /** Toute lecture du store passe par ici (#526) : la valeur lue fait foi une seconde pour l'écriture qui suit. */
 export async function storeGet($: EngineInterface, key: string): Promise<unknown> {
   const value: unknown = await $.store.get(key)
-  noteSeen(storeSeen, key, value, Date.now())
+  noteSeen(storeSeen, key, value, seenNow())
   return value
 }
 
@@ -764,7 +770,7 @@ export async function storeGet($: EngineInterface, key: string): Promise<unknown
  * de ce module se lit telle quelle ; celle d'une autre session se voit au plus une seconde plus tard.
  */
 export async function storeGetKept($: EngineInterface, key: string): Promise<unknown> {
-  const fresh = keptTick.get(key) === pollTick ? freshSeen(storeSeen, key, Date.now()) : undefined
+  const fresh = keptTick.get(key) === pollTick ? freshSeen(storeSeen, key, seenNow()) : undefined
   if (fresh) return fresh.json === undefined ? undefined : JSON.parse(fresh.json)
   const value = await storeGet($, key)
   keptTick.set(key, pollTick)
@@ -784,7 +790,7 @@ const keptTick = new Map<string, number>()
  */
 async function storeHolds($: EngineInterface, key: string, json: string | undefined): Promise<boolean> {
   try {
-    const fresh = freshSeen(storeSeen, key, Date.now())
+    const fresh = freshSeen(storeSeen, key, seenNow())
     return (fresh ? fresh.json : storeJson(await storeGet($, key))) === json
   } catch {
     return false
@@ -801,7 +807,7 @@ export function storeSet($: EngineInterface, key: string, value: StoreValue): Pr
   return retryOnLock(async () => {
     if (await storeHolds($, key, json)) return
     await $.store.set(key, value)
-    noteSeen(storeSeen, key, value, Date.now())
+    noteSeen(storeSeen, key, value, seenNow())
   }, ms => engineWait($, ms))
 }
 
@@ -810,7 +816,7 @@ function storeDelete($: EngineInterface, key: string): Promise<void> {
   return retryOnLock(async () => {
     if (await storeHolds($, key, undefined)) return
     await $.store.delete(key)
-    noteSeen(storeSeen, key, undefined, Date.now())
+    noteSeen(storeSeen, key, undefined, seenNow())
   }, ms => engineWait($, ms))
 }
 
@@ -877,7 +883,7 @@ const noteSeenByFile: StoreSeen = new Map()
  */
 export async function readChildNote($: EngineInterface, id: string): Promise<unknown> {
   const key = `${CHILD_STATUS_PREFIX}${id}`
-  const fresh = keptTick.get(`file:${key}`) === pollTick ? freshSeen(noteSeenByFile, key, Date.now()) : undefined
+  const fresh = keptTick.get(`file:${key}`) === pollTick ? freshSeen(noteSeenByFile, key, seenNow()) : undefined
   if (fresh) return fresh.json === undefined ? undefined : JSON.parse(fresh.json)
   const { home, stamps } = await noteFiles($)
   if (!home) return storeGetKept($, key)
@@ -907,7 +913,7 @@ type NoteFiles = { home?: string; stamps?: Map<string, string> }
 let noteListing: { tick: number; at: number; files: Promise<NoteFiles> } | undefined
 
 async function noteFiles($: EngineInterface): Promise<NoteFiles> {
-  const now = Date.now()
+  const now = seenNow()
   if (noteListing && noteListing.tick === pollTick && now >= noteListing.at && now - noteListing.at < STORE_SEEN_MS) return noteListing.files
   const listing = {
     tick: pollTick,
@@ -951,7 +957,7 @@ async function storedNote($: EngineInterface, key: string): Promise<unknown> {
 }
 
 function keepChildNote(key: string, value: unknown): void {
-  noteSeen(noteSeenByFile, key, value, Date.now())
+  noteSeen(noteSeenByFile, key, value, seenNow())
   keptTick.set(`file:${key}`, pollTick)
 }
 

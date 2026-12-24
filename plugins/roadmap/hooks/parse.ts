@@ -12130,6 +12130,7 @@ export function waitNote(kind: 'titles' | 'launched'): WaitNote {
 const BUILD_STEPS: readonly RegExp[] = [
   /^npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*build(?=\s|$|[<>)}])/,
   /^(?:node\s+(?:-\S+\s+)*)?(?:\S*\/)?replay-ci-locally\.mjs(?=\s|$|[<>)}])/,
+  /^(?:node\s+(?:-\S+\s+)*)?(?:[^\s=]*\/)?next\s+build(?=\s|$|[<>)}])/,
 ]
 
 /**
@@ -12143,6 +12144,8 @@ const BUILD_STEPS: readonly RegExp[] = [
  * `tsc` puis toute la suite ; `build:x` n'en est pas un, c'est souvent un petit script. Les contrôles de types se
  * reconnaissent à part (`typecheckArgs`), leurs arguments décidant s'ils sont lourds : un `tsc` borné à quelques
  * fichiers ne l'est pas. Voir docs/plans/feat-controles-de-types-en-file/.
+ * `npx`, `--prefix`, pnpm et yarn sont d'abord réécrits (`canonicalStep`, RM-865) ; vitest et `next build` en sont,
+ * sauf un vitest borné à des fichiers nommés (`boundedTests`). Voir docs/plans/fix-suites-npx-en-file/.
  */
 const HEAVY_TESTS: readonly RegExp[] = [
   /^claude\s+plugin\s+test(?=\s|$)/,
@@ -12159,9 +12162,9 @@ const HEAVY_TESTS: readonly RegExp[] = [
   ...BUILD_STEPS,
 ]
 
-/** Un contrôle de types (RM-839) : `npm run typecheck`, ou `tsc` seul, par un chemin, par `npx` ou par `node`. */
+/** Un contrôle de types (RM-839) : `npm run typecheck`, ou `tsc` seul, par un chemin ou par `node` (`npx` est ôté avant). */
 const TYPECHECK_NPM = /^npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*typecheck(?=\s|$|[<>)}])/
-const TYPECHECK_TSC = /^(?:npx\s+(?:(?:-p|--package)\s+\S+\s+|-\S+\s+)*|node\s+(?:-\S+\s+)*)?(?:[^\s=]*\/)?tsc(?=\s|$|[<>)}])/
+const TYPECHECK_TSC = /^(?:node\s+(?:-\S+\s+)*)?(?:[^\s=]*\/)?tsc(?=\s|$|[<>)}])/
 /** Les options avec lesquelles `tsc` ne contrôle pas, ou ne rend pas la main (casse ignorée, comme lui). */
 const TSC_LIGHT_FLAGS = new Set(['-w', '--watch', '-v', '--version', '--init', '--showconfig', '--listfilesonly'])
 const TSC_PROJECT_FLAGS = new Set(['-p', '--project'])
@@ -12169,6 +12172,104 @@ const TSC_PROJECT_FLAGS = new Set(['-p', '--project'])
 /** Le texte d'un mot d'une étape : les guillemets que `commandSteps` a mis de côté rendus, puis ôtés. */
 function unquote(token: string, quotes: readonly string[]): string {
   return token.replace(/"§(\d+)§"/g, (_, i) => quotes[Number(i)]!).replace(/^(['"])([\s\S]*)\1$/, '$2')
+}
+
+/** Les mots d'une étape, guillemets encore de côté, redirections et parenthèses fermantes collées ôtées. */
+function stepWords(text: string): string[] {
+  const bare = text.replace(/(?:\d+|&)?(?:>>?|<)&?[ \t]*(?:[^\s<>]+)?/g, ' ')
+  return bare.split(/\s+/).map(word => word.replace(/^([^({]*?)[)}]+$/, '$1')).filter(Boolean)
+}
+
+/** Les options qui prennent une valeur, et parmi elles celles qui changent le dossier testé (RM-865). */
+const NPX_VALUED = ['-p', '--package', '--prefix', '-C', '-w', '--workspace']
+const NPM_VALUED = ['--prefix', '-C', '-w', '--workspace', '--loglevel']
+const NPM_DIRS = ['--prefix', '-C']
+const PNPM_VALUED = ['-C', '--dir', '--filter', '-F', '--reporter', '--loglevel']
+const PNPM_DIRS = ['-C', '--dir']
+const YARN_DIRS = ['--cwd']
+
+/**
+ * `words` sans les options de `valued` ni leur valeur, jusqu'à `--`, et le dossier que donne une option de `dirs`.
+ * `leading` : seules les options en tête sont lues, toutes ôtées, et le reste passe tel quel.
+ */
+function takeOptions(
+  words: readonly string[],
+  quotes: readonly string[],
+  valued: readonly string[] = [],
+  dirs: readonly string[] = [],
+  leading = true,
+): { rest: string[]; dir?: string } {
+  const rest: string[] = []
+  let dir: string | undefined
+  let i = 0
+  for (; i < words.length && words[i] !== '--'; i++) {
+    const word = words[i]!
+    if (!word.startsWith('-')) {
+      if (leading) break
+      rest.push(word)
+      continue
+    }
+    const [, name, inline] = /^([^=]*)(?:=(.*))?$/.exec(word)!
+    if (valued.includes(name!)) {
+      const value = inline ?? words[++i]
+      if (dirs.includes(name!) && value !== undefined) dir = unquote(value, quotes)
+    } else if (!leading) rest.push(word)
+  }
+  return { rest: [...rest, ...words.slice(i)], dir }
+}
+
+/** Le programme que lance `npx` ou `exec`, sans ses options, son `@version` ni le `--` qui l'entoure. */
+function execProgram(words: readonly string[], quotes: readonly string[]): string {
+  let { rest } = takeOptions(words, quotes, NPX_VALUED)
+  if (rest[0] === '--') rest = takeOptions(rest.slice(1), quotes, NPX_VALUED).rest
+  const [name = '', ...args] = rest
+  if (args[0] === '--') args.shift()
+  return [name.replace(/(?<=[^/])@[^/]*$/, ''), ...args].join(' ')
+}
+
+/** Vrai quand des arguments de test ne lancent pas une suite : veille, version, ou un fichier nommé (RM-865). */
+function boundedTests(args: readonly string[]): boolean {
+  const related = args.indexOf('related')
+  return args.some((arg, i) => {
+    if (arg === '-w' || arg === '--watch') return args[i + 1] !== 'false'
+    if (arg === '-v' || arg === '--version') return true
+    if (arg.startsWith('-') || arg.includes('*') || (related >= 0 && i > related)) return false
+    if (/^(?:-c|--config|--reporter|--exclude|--outputFile|--environment|--globalSetup|--coverage\..*)$/.test(args[i - 1] ?? '')) return false
+    return /(?:\.(?:[mc]?[jt]s|[jt]sx)(?::\d+)?|\.(?:test|spec))$/i.test(arg)
+  })
+}
+
+/**
+ * Une étape lancée par `npx`, npm, pnpm ou yarn, réécrite sous la forme que les règles lisent (RM-865) :
+ * `npm test …`, `npm run <script> …`, ou le programme seul (`vitest run`), avec le dossier que `--prefix`, `-C`,
+ * `--dir` ou `--cwd` lui donne. Toute autre étape reste telle quelle.
+ */
+function canonicalStep(start: string, quotes: readonly string[]): { text: string; dir?: string } {
+  const [head, ...words] = stepWords(start)
+  if (head === 'npx') return { text: execProgram(words, quotes) }
+  if (head === 'npm') {
+    const lead = takeOptions(words, quotes, NPM_VALUED, NPM_DIRS)
+    const [sub = '', ...after] = lead.rest
+    if (sub === 'exec' || sub === 'x') return { text: execProgram(after, quotes) }
+    // npm lit aussi ses options après la sous-commande, avant un `--`.
+    const late = takeOptions(after, quotes, NPM_VALUED, NPM_DIRS, false)
+    const dir = late.dir ?? lead.dir
+    if (sub === 'test' || sub === 't') return { text: ['npm test', ...late.rest].join(' '), dir }
+    if (sub === 'run' || sub === 'run-script') return { text: ['npm run', ...takeOptions(late.rest, quotes).rest].join(' '), dir }
+    return { text: ['npm', sub, ...late.rest].join(' '), dir }
+  }
+  if (head !== 'pnpm' && head !== 'yarn') return { text: start }
+  const lead = head === 'pnpm' ? takeOptions(words, quotes, PNPM_VALUED, PNPM_DIRS) : takeOptions(words, quotes, YARN_DIRS, YARN_DIRS)
+  const dir = lead.dir
+  let rest = head === 'yarn' && lead.rest[0] === 'workspace' ? lead.rest.slice(2) : lead.rest
+  if (rest[0] === 'exec' || rest[0] === 'dlx') return { text: execProgram(rest.slice(1), quotes), dir }
+  if (rest[0] === 'run') rest = takeOptions(rest.slice(1), quotes).rest
+  const [name = '', ...args] = rest
+  const script = head === 'pnpm' && name === 't' ? 'test' : name
+  if (!/^(?:(?:test|build)(?::.*)?|typecheck)$/.test(script)) return { text: execProgram(rest, quotes), dir }
+  // Sans `--`, pnpm et yarn passent leurs arguments au script : on l'écrit là où la règle de npm le lit.
+  const passes = !args.includes('--') && (script === 'typecheck' || (script === 'test' && boundedTests(args.map(a => unquote(a, quotes)))))
+  return { text: ['npm run', script, ...(passes ? ['--'] : []), ...args].join(' '), dir }
 }
 
 /**
@@ -12179,8 +12280,7 @@ function typecheckArgs(start: string, quotes: readonly string[]): string[] | und
   const npm = TYPECHECK_NPM.exec(start)
   const head = npm ?? TYPECHECK_TSC.exec(start)
   if (!head) return undefined
-  const rest = start.slice(head[0].length).replace(/(?:\d+|&)?(?:>>?|<)&?[ \t]*(?:[^\s<>]+)?/g, ' ')
-  const args = rest.split(/\s+/).map(t => unquote(t.replace(/[)}]+$/, ''), quotes)).filter(Boolean)
+  const args = stepWords(start.slice(head[0].length)).map(t => unquote(t, quotes)).filter(Boolean)
   if (!npm) return args
   const dash = args.indexOf('--')
   return dash < 0 ? [] : args.slice(dash + 1)
@@ -12202,9 +12302,20 @@ function lightTypecheck(args: readonly string[]): boolean {
   return args.some(arg => TSC_LIGHT_FLAGS.has(arg.toLowerCase()) || /\.(?:[mc]?ts|tsx)$/i.test(arg))
 }
 
+/** `vitest`, par son nom, son chemin ou `node …/vitest.mjs` (RM-865). */
+const VITEST = /^(?:node\s+(?:-\S+\s+)*(?:\S*\/)?vitest\.mjs|(?:[^\s=]*\/)?vitest)(?=\s|$|[<>)}])/
+
+/** Une suite vitest entière : ni veille ni liste, et pas bornée à des fichiers nommés (RM-865). */
+function heavyVitest(start: string, quotes: readonly string[]): boolean {
+  const head = VITEST.exec(start)
+  if (!head) return false
+  const args = stepWords(start.slice(head[0].length)).map(t => unquote(t, quotes))
+  return !['watch', 'dev', 'list', 'init'].includes(args[0] ?? '') && !boundedTests(args)
+}
+
 /**
- * Le dossier que vise `-p` (RM-839), joint au `cd` d'avant quand il est relatif : deux paquets d'un même dépôt
- * gardent ainsi chacun leur mémoire. `.` et `tsconfig.json` ne changent rien.
+ * Le dossier que vise `-p` (RM-839), ou `--prefix` et ses pareils (RM-865), joint au `cd` d'avant quand il est
+ * relatif : deux paquets d'un même dépôt gardent ainsi chacun leur mémoire. `.` et `tsconfig.json` ne changent rien.
  */
 function typecheckDir(project: string | undefined, cd: string | undefined): string | undefined {
   if (project === undefined) return cd
@@ -12230,18 +12341,20 @@ const ENV_PREFIX = /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|time|exec|command)\s+)+/
 const HELP_FLAG = /(?:^|\s)(?:-h|--help)(?=\s|$)/
 
 /**
- * Les étapes lourdes de `command` : leur début de commande, l'aide (`-h`, `--help`) n'en est pas une.
+ * Les étapes lourdes de `command` : leur début de commande sous sa forme canonique (`canonicalStep`), et le
+ * dossier `dir` qu'une option lui donne ; l'aide (`-h`, `--help`) n'en est pas une.
  * `types`, les arguments de `tsc`, n'est posé que sur un contrôle de types.
  */
-function heavySteps(steps: readonly string[], quotes: readonly string[]): { index: number; start: string; types?: string[] }[] {
-  const out: { index: number; start: string; types?: string[] }[] = []
+function heavySteps(steps: readonly string[], quotes: readonly string[]): { index: number; start: string; dir?: string; types?: string[] }[] {
+  const out: { index: number; start: string; dir?: string; types?: string[] }[] = []
   steps.forEach((step, index) => {
-    const start = step.replace(ENV_PREFIX, '')
-    if (HELP_FLAG.test(start)) return
+    const written = step.replace(ENV_PREFIX, '')
+    if (HELP_FLAG.test(written)) return
+    const { text: start, dir } = canonicalStep(written, quotes)
     const types = typecheckArgs(start, quotes)
     if (types !== undefined) {
-      if (!lightTypecheck(types)) out.push({ index, start, types })
-    } else if (HEAVY_TESTS.some(re => re.test(start))) out.push({ index, start })
+      if (!lightTypecheck(types)) out.push({ index, start, dir, types })
+    } else if (HEAVY_TESTS.some(re => re.test(start)) || heavyVitest(start, quotes)) out.push({ index, start, dir })
   })
   return out
 }
@@ -12281,8 +12394,8 @@ export function queueLane(command: string): 0 | 1 | undefined {
 /**
  * Le contexte d'une suite (#323) : `dir`, la cible du dernier `cd` avant la première étape lourde (le dossier
  * testé), et `for`, la branche d'un `git … merge [--ff-only|--no-ff] <branche>` de la commande (la fusion
- * que la suite garde). Quand la première étape lourde est un contrôle de types avec `-p`, `dir` est le dossier
- * visé (RM-839, `typecheckDir`).
+ * que la suite garde). Le `--prefix`, `-C`, `--dir` ou `--cwd` de la première étape lourde s'y joint (RM-865),
+ * puis, pour un contrôle de types avec `-p`, le dossier visé (RM-839, `typecheckDir`).
  */
 export function queueContext(command: string): { dir?: string; for?: string } {
   const { steps, quotes } = commandSteps(command)
@@ -12293,7 +12406,7 @@ export function queueContext(command: string): { dir?: string; for?: string } {
     const cd = /^cd\s+(\S+)/.exec(step)
     if (cd && cd[1] !== '-') out.dir = unquote(cd[1]!, quotes)
   }
-  const dir = typecheckDir(heavy?.types && tscProject(heavy.types), out.dir)
+  const dir = typecheckDir(heavy?.types && tscProject(heavy.types), typecheckDir(heavy?.dir, out.dir))
   if (dir !== undefined) out.dir = dir
   for (const step of steps) {
     const merge = /^git\s.*?\bmerge\s+(?:--(?:ff-only|no-ff)\s+)?([A-Za-z0-9][\w./-]*)/.exec(step)
@@ -12423,6 +12536,14 @@ export function readHeavyQueue(
   return owners.length > 0 || waiting.length > 0 ? { owners, waiting } : undefined
 }
 
+/** Les options qu'un gestionnaire de paquets glisse avant son script, avec leur valeur (RM-865). */
+const PM_OPTIONS = String.raw`(?:(?:--prefix|-C|-w|--workspace|--loglevel|--dir|--filter|-F|--cwd)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"']+)\s+|-\S+\s+)*`
+
+/** Le libellé court d'un script lancé par `pm` ; `(?<![\w.-])` : `pnpm test` n'est pas `npm test`. */
+function pmCommand(pm: string, script: string, end = String.raw`(?![\w:.-])`): RegExp {
+  return new RegExp(String.raw`(?<![\w.-])${pm}\s+${PM_OPTIONS}(?:workspace\s+\S+\s+)?${script}${end}`)
+}
+
 const QUEUE_COMMANDS: readonly [RegExp, string][] = [
   [/un_test\.sh/, 'un test'],
   [/claude\s+plugin\s+test/, 'plugin test'],
@@ -12431,12 +12552,19 @@ const QUEUE_COMMANDS: readonly [RegExp, string][] = [
   [/release\.py\s+release/, 'release.py release'],
   [/rejouer_delais\.py/, 'rejouer_delais.py'],
   [/banc_panneau\.py/, 'banc_panneau.py'],
-  [/npm\s+(?:test|t|run\s+test)\b/, 'npm test'],
+  [pmCommand('npm', String.raw`(?:test|t|run\s+${PM_OPTIONS}test)`, String.raw`\b`), 'npm test'],
   [/xcodebuild\s/, 'xcodebuild test'],
   [/swift\s+test/, 'swift test'],
   [/test\.sh\b/, 'test.sh'],
-  [/npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*typecheck(?![\w:.-])/, 'npm run typecheck'],
-  [/npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*build(?![\w:.-])/, 'npm run build'],
+  [pmCommand('npm', String.raw`run\s+${PM_OPTIONS}typecheck`), 'npm run typecheck'],
+  [pmCommand('npm', String.raw`run\s+${PM_OPTIONS}build`), 'npm run build'],
+  ...['pnpm', 'yarn'].flatMap((pm): [RegExp, string][] => [
+    [pmCommand(pm, String.raw`(?:run\s+)?(?:test(?::\S+)?|t)`), `${pm} test`],
+    [pmCommand(pm, String.raw`(?:run\s+)?typecheck`), `${pm} typecheck`],
+    [pmCommand(pm, String.raw`(?:run\s+)?build`), `${pm} build`],
+  ]),
+  [/(?:^|[\s/(])vitest(?:\.mjs)?(?=\s|$|[<>;&|)}@])/, 'vitest'],
+  [/(?:^|[\s/(])next\s+build(?=\s|$|[<>;&|)}])/, 'next build'],
   [/replay-ci-locally\.mjs/, 'replay-ci-locally.mjs'],
   [/(?:^|[\s/])tsc(?=\s|$|[<>;&|)}])/, 'tsc'],
 ]
