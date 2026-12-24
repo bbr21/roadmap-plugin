@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.394.12
+Version décrite : roadmap 0.394.13
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -190,8 +190,8 @@ Les mêmes interdits valent pour eux : le test les vérifie aussi.
   une commande bâtie sur un nom de fichier. Le panneau ne garde pas le jeton (la trace d'un clic, au store,
   le masque).
 - **La file des tests lourds modifie certaines commandes Bash.** Quand Claude lance une suite de tests
-  lourde (`claude plugin test`, `npm test`, `vitest`, `xcodebuild test`…), un contrôle de types (`npm run typecheck`,
-  `tsc`) ou un build complet (`npm run build`, `next build`, RM-839), même par `npx`, `pnpm` ou `yarn` (RM-865), le hook place `scripts/one-at-a-time.sh`
+  lourde (`claude plugin test`, `npm test`, `vitest`, `jest`, `playwright test`, `xcodebuild test`…), un contrôle de types (`npm run typecheck`,
+  `tsc`) ou un build complet (`npm run build`, `next build`, RM-839), même par `npx`, `pnpm` ou `yarn` (RM-865), dans une boucle ou un `bash -c` (RM-872), le hook place `scripts/one-at-a-time.sh`
   devant et derrière, dans la même commande, pour qu'une seule suite tourne à la fois par projet.
   `ROADMAP_QUEUE=off` le court-circuite.
 

@@ -23,13 +23,16 @@
 # de suite en le disant. Charge sur 5 min illisible : attente jusqu'au plafond, comme avant.
 #
 # Une file pour le Mac (#323) : dossier heavy-tests/<ROADMAP_QUEUE_KEY>, `mac` par défaut. Places `lock`,
-# `lock-2`… `lock-N` (ROADMAP_QUEUE_SLOTS, 1 par défaut). Voies : 0 prioritaire (branche `main` du dossier du
-# shell), 1, 2 ordinaire ; ROADMAP_QUEUE_LANE force la voie. Un ticket s'appelle <voie>-<horodatage>-<pid> : la
+# `lock-2`… `lock-N` (ROADMAP_QUEUE_SLOTS, 1 par défaut). Voies : 0 prioritaire (branche `main` du dossier testé,
+# ROADMAP_QUEUE_DIR ; du dossier du shell s'il manque ou ne se lit pas, RM-872), 1, 2 ordinaire ;
+# ROADMAP_QUEUE_LANE force la voie. Un ticket s'appelle <voie>-<horodatage>-<pid> : la
 # tête de la liste triée prend la première place libre, sans jamais en chasser un qui tourne. Place rapide
 # `lock-0` (#521) : réservée à la voie 1 (tests ciblés), que prend le premier ticket de voie 1 même s'il n'est
-# pas en tête, pour qu'il parte pendant une suite entière ; ROADMAP_QUEUE_FAST=0 la coupe. La suite prend
+# pas en tête, pour qu'il parte pendant une suite entière ; ROADMAP_QUEUE_FAST=0 la coupe, et son ticket porte
+# `fast=0` : ni premier de voie 1, ni réservataire de `lock-0` (RM-872). La suite prend
 # un nice (ROADMAP_QUEUE_NICE, 10 par défaut, 0 le saute) dès que sa place est prise.
-# Branche testée : ROADMAP_QUEUE_FOR, sinon la branche de ROADMAP_QUEUE_DIR, sinon celle du dossier du shell ;
+# Branche affichée : ROADMAP_QUEUE_FOR (sans effet sur la voie), sinon celle de ROADMAP_QUEUE_DIR, sinon celle du
+# dossier du shell ; dans ROADMAP_QUEUE_DIR, un `~`, `$HOME/` ou `${HOME}/` en tête se développe.
 # ROADMAP_QUEUE_BY=maestro marque la suite lancée par Maestro.
 # Réglages (tests) : ROADMAP_QUEUE=off, ROADMAP_QUEUE_KEY, ROADMAP_LOCKS_DIR, ROADMAP_QUEUE_POLL (s),
 # ROADMAP_QUEUE_SAY (s), ROADMAP_QUEUE_MAX_AGE (s), ROADMAP_QUEUE_MAX_LOAD (défaut 2 × cœurs),
@@ -38,9 +41,9 @@
 # dans un fichier, pour les tests), ROADMAP_QUEUE_MIN_FREE (%, défaut 5), ROADMAP_QUEUE_MEM_FILE (`free=` et `swap=`,
 # en %, lus dans un fichier, pour les tests).
 # Voie prio (#536) : ROADMAP_QUEUE_PRIO=1 met le ticket en voie 0 avec une ligne `prio=1`, et la tête de file
-# prend une place ordinaire ou, à défaut, `lock-0` ; tant qu'un autre ticket vivant porte `prio=1`, aucun ticket
-# non prio ne prend `lock-0`. Plafond dur de charge (#536) : ROADMAP_QUEUE_HARD_LOAD (défaut 2 × le seuil
-# ROADMAP_QUEUE_MAX_LOAD) ; au-dessus, le raccourci « la charge ne baisse plus » ne joue pas et l'attente va
+# prend une place ordinaire ou, à défaut, `lock-0` ; tant qu'un autre ticket vivant qui peut la prendre porte
+# `prio=1`, aucun ticket non prio ne prend `lock-0`. Plafond dur de charge (#536) : ROADMAP_QUEUE_HARD_LOAD (défaut
+# 2 × le seuil ROADMAP_QUEUE_MAX_LOAD) ; au-dessus, le raccourci « la charge ne baisse plus » ne joue pas et l'attente va
 # jusqu'à ROADMAP_QUEUE_HARD_WAIT (s, défaut 360) au lieu de ROADMAP_QUEUE_LOAD_WAIT, puis la suite part en le disant.
 # Ce que le panneau lit (#321, #323) : <place>/owner (pid, since, branch, label, project, lane, by, run une fois
 # la suite partie), <place>/load pendant l'attente de charge (avec `cap=`, le plafond), queue/<voie>-<horodatage>-<pid>. Détail : docs/plans/feat-file-tests-visible/.
@@ -103,6 +106,26 @@ place_path() { if (( $1 == 1 )); then echo "$dir/lock"; else echo "$dir/lock-$1"
 alive() { ps -p "$1" >/dev/null 2>&1; }
 field() { [[ -f "$1" ]] && sed -n "s/^$2=//p" "$1" | head -1; }
 now() { date +%s; }
+
+# Le crochet passe le dossier tel que la commande l'écrit, quoté : `~`, `$HOME/` et `${HOME}/` se développent ici.
+expand_home() {
+  local d="$1"
+  case "$d" in
+    '$HOME/'* | '${HOME}/'*) d="$HOME/${d#*/}" ;;
+    *) d="${d/#\~/$HOME}" ;;
+  esac
+  printf '%s' "$d"
+}
+
+# Ce ticket peut-il prendre lock-0 ? Pas avec `kind=` (RM-839) ni `fast=0` (RM-872) ; lu sans lancer de processus.
+takes_fast() {
+  local line
+  [[ -f "$1" ]] || return 1
+  while IFS= read -r line; do
+    case "$line" in kind=* | fast=0) return 1 ;; esac
+  done 2>/dev/null < "$1"
+  return 0
+}
 
 # « 45 s », « 3 min », « 1 min 30 »
 span() {
@@ -212,15 +235,15 @@ if holder="$(held_by_parent)"; then
   exit 0
 fi
 
-# La branche testée : celle qu'on dit, sinon celle du dossier à tester, sinon celle du dossier du shell.
+# La branche testée, qui donne la voie : celle du dossier à tester, sinon du dossier du shell. ROADMAP_QUEUE_FOR ne
+# change que le nom affiché (RM-872).
 shell_branch="$(git branch --show-current 2>/dev/null)"
-branch="${ROADMAP_QUEUE_FOR:-}"
-if [[ -z "$branch" && -n "${ROADMAP_QUEUE_DIR:-}" ]]; then
-  # Le crochet passe le dossier tel que la commande l'écrit, quoté : un ~ en tête se développe ici.
-  tested="${ROADMAP_QUEUE_DIR/#\~/$HOME}"
-  branch="$(cd "$tested" 2>/dev/null && git branch --show-current 2>/dev/null)"
+tested_branch=""
+if [[ -n "${ROADMAP_QUEUE_DIR:-}" ]]; then
+  tested_branch="$(cd "$(expand_home "$ROADMAP_QUEUE_DIR")" 2>/dev/null && git branch --show-current 2>/dev/null)"
 fi
-[[ -n "$branch" ]] || branch="$shell_branch"
+[[ -n "$tested_branch" ]] || tested_branch="$shell_branch"
+branch="${ROADMAP_QUEUE_FOR:-$tested_branch}"
 [[ -n "$branch" ]] || branch="$(basename "$PWD")"
 
 # Le projet : le dossier principal du dépôt, partagé par toutes ses copies de travail.
@@ -229,10 +252,10 @@ common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
 [[ -n "$common" ]] && project="$(basename "$(dirname "$common")")"
 [[ -n "$project" ]] || project="$(basename "$PWD")"
 
-# La voie : 0 prioritaire pour main, 2 ordinaire ; ROADMAP_QUEUE_LANE la force.
+# La voie : 0 prioritaire si le dossier testé est sur main (RM-872), 2 ordinaire ; ROADMAP_QUEUE_LANE la force.
 lane="${ROADMAP_QUEUE_LANE:-}"
 if [[ ! "$lane" =~ ^[012]$ ]]; then
-  [[ "$shell_branch" == main ]] && lane=0 || lane=2
+  [[ "$tested_branch" == main ]] && lane=0 || lane=2
 fi
 # Voie prio (#536) : toujours la voie 0, quoi qu'on force.
 (( prio )) && lane=0
@@ -270,8 +293,8 @@ done
 # La clé d'un contrôle de types (RM-839) : « <dossier principal du dépôt>/<dossier dans le dépôt> », hors git
 # « <dossier>/ » ; vide si le dossier testé est inaccessible (une variable dans le `cd`).
 size_key() {
-  local d="${ROADMAP_QUEUE_DIR:-.}" common_dir prefix
-  d="${d/#\~/$HOME}"
+  local d common_dir prefix
+  d="$(expand_home "${ROADMAP_QUEUE_DIR:-.}")"
   (
     cd "$d" 2>/dev/null || exit 0
     common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
@@ -288,15 +311,24 @@ size_key=""
 
 ticket_name="$lane-$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$pid"
 ticket="$queue/$ticket_name"
-{
-  printf 'pid=%s\nsince=%s\nbranch=%s\nlabel=%s\nproject=%s\nlane=%s\n' "$pid" "$(now)" "$branch" "$label" "$project" "$lane"
-  [[ "${ROADMAP_QUEUE_BY:-}" == maestro ]] && printf 'by=maestro\n'
-  (( prio )) && printf 'prio=1\n'
-  [[ -n "$cmd_kind" ]] && printf 'kind=%s\n' "$cmd_kind"
-  [[ -n "$size_key" ]] && printf 'key=%s\n' "$size_key"
-} > "$ticket"
-trap 'rm -f "$ticket"' EXIT
+ticket_tmp="$dir/ticket-$pid.tmp"
+ticket_since="$(now)"
+# Écrit à côté, puis renommé (RM-872) : une autre commande qui le lisait encore vide le croyait mort et l'effaçait,
+# et celle-ci attendait sans fin un tour qui ne venait plus.
+write_ticket() {
+  {
+    printf 'pid=%s\nsince=%s\nbranch=%s\nlabel=%s\nproject=%s\nlane=%s\n' "$pid" "$ticket_since" "$branch" "$label" "$project" "$lane"
+    [[ "${ROADMAP_QUEUE_BY:-}" == maestro ]] && printf 'by=maestro\n'
+    (( prio )) && printf 'prio=1\n'
+    [[ "${ROADMAP_QUEUE_FAST:-}" == 0 ]] && printf 'fast=0\n'
+    [[ -n "$cmd_kind" ]] && printf 'kind=%s\n' "$cmd_kind"
+    [[ -n "$size_key" ]] && printf 'key=%s\n' "$size_key"
+  } > "$ticket_tmp"
+  mv -f "$ticket_tmp" "$ticket"
+}
+trap 'rm -f "$ticket" "$ticket_tmp"' EXIT
 trap 'exit 143' TERM INT HUP
+write_ticket
 
 # Un verrou mort se lève : son PID n'existe plus, ou il est tenu depuis trop longtemps. Un verrou sans
 # owner est en train d'être pris ; vieux de plus de 10 s, il est abandonné.
@@ -640,10 +672,13 @@ while :; do
     kill -TERM "$pid" 2>/dev/null
     exit 0
   fi
-  # Les tickets des sessions mortes s'effacent ; la tête de file seule lève un verrou mort et prend la place.
+  # Un ticket perdu se réécrit, à la même place dans la file (RM-872).
+  [[ -f "$ticket" ]] || write_ticket
+  # Les tickets des sessions mortes s'effacent, sur le PID de leur nom : leur texte peut n'être pas encore écrit
+  # (RM-872). La tête de file seule lève un verrou mort et prend la place.
   for t in "$queue"/*; do
     [[ -f "$t" && "$t" != "$ticket" ]] || continue
-    alive "$(field "$t" pid)" || rm -f "$t"
+    alive "${t##*-}" || rm -f "$t"
   done
   # En un passage : la tête de la liste triée, et (voie 1, place rapide) son premier ticket de voie 1.
   want_fast=0
@@ -652,15 +687,15 @@ while :; do
   if (( want_fast && ! prio )); then
     for t in "$queue"/*; do
       [[ -f "$t" && "$t" != "$ticket" ]] || continue
-      # Un ticket à sorte ne prend jamais lock-0 (RM-839) : il ne la réserve pas.
-      [[ "$(field "$t" prio)" == 1 && -z "$(field "$t" kind)" ]] && { want_fast=0; break; }
+      # Un ticket qui ne peut pas prendre lock-0 ne la réserve pas.
+      [[ "$(field "$t" prio)" == 1 ]] && takes_fast "$t" && { want_fast=0; break; }
     done
   fi
   head_name="$(ls "$queue" 2>/dev/null | sort | head -1)"
   first_fast=""
   if (( want_fast )); then
     for t in $(ls "$queue" 2>/dev/null | sort); do
-      [[ "$t" == 1-* && -z "$(field "$queue/$t" kind)" ]] && { first_fast="$t"; break; }
+      [[ "$t" == 1-* ]] && takes_fast "$queue/$t" && { first_fast="$t"; break; }
     done
   fi
   candidate=0

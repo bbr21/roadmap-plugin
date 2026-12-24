@@ -1,6 +1,6 @@
 ---
 name: maestro
-description: "Runs a Maestro session: the parent session that launches and follows roadmap tasks run in parallel, one sub-session per task, even a single one. Maestro executes no task, code or not: it frames a new request by a form, opens their lines, splits the work so that two sessions never touch the same files, launches one session per task, reads their reports, unblocks the one that waits, receives their cards, hands the iOS simulator and the other unique resources to only one at a time, chooses the merge order, follows each task in its step list, merges one branch at a time (or has its gardien session do it, #528), ticks the lines and stays open. Triggers on « Maestro », « /maestro », « où en sont mes sessions », « qui fusionne en premier », in a session named « Maestro … » (or « Lot … », old title kept as an alias), or one that has launched several sessions still open. Not for a session launched by Maestro, which follows the Maestro clause of its brief, nor for a session that does a single task."
+description: "Runs a Maestro session: the parent session that launches and follows roadmap tasks in parallel, one sub-session per task, even a single one. Maestro executes no task, code or not: it frames a new request by a form, opens their lines, splits the work so that two sessions never touch the same files, launches one session per task, reads their reports, unblocks the one that waits, receives their cards, hands each unique resource (iOS simulator…) to one at a time, chooses the merge order, follows each task's steps, merges one branch at a time (or has its gardien session do it, #528), ticks the lines and stays open. Triggers on « Maestro », « /maestro », « où en sont mes sessions », « qui fusionne en premier », in a session named « Maestro … » (or « Lot … », old title kept as an alias), or one that has launched several sessions still open. Not for a session launched by Maestro, which follows the Maestro clause of its brief, nor for a session that does a single task."
 ---
 
 # Maestro — the parent session
@@ -250,7 +250,8 @@ to it.
   report, the prerequisites not delivered and a line « Lu : … » with what it read. Do not copy them
   by hand either.
 - **On its own** (RM-857, the person, 2026-12-23: « si les tests sont good, ça enchaîne tout seul »): in
-  a code project, on a message the person typed, or on the turn the app opens when your sessions end (Mac tasks only), the
+  a code project, on a message the person typed, or on the turn the app opens when your sessions end (Mac tasks only; with Remote Control on, the app refuses that turn: the
+  panel only names the ready tasks, once, and they start on the person's next typed message), the
   panel adds a « Départ seul » block: the ready tasks, as many as there are free
   places, each with its title and fields. Launch each one in that turn, `user_asked`, without menu or question, unless the
   person's message says to wait or to do something else first. Write no brief: `prompt` and `background` hold the one line
@@ -1128,7 +1129,8 @@ The merge itself:
   the last merge of a series, push `main`, then post a cloud card (`start_session`, `target: "cloud"`, title
   `Suite de main · <sha7>`, the card of the repository, no line to take) whose prompt is the output of
   `python3 "<skill folder>/scripts/suite_cloud.py" brief <main folder>`, unchanged: the VM checks out that commit of
-  `main`, runs `rejouer_delais.py` then `release.py check` (`suite_cloud.py lancer`) and posts the result as a
+  `main`, runs `rejouer_delais.py` then `release.py check` (`suite_cloud.py lancer`) on the Mac's Claude Code
+  (`tools/moteur-mac.txt`, RM-872; not found: blocked) and posts the result as a
   comment on the repository's open issue « Suite de main » (created by the VM if missing), with a machine marker.
   It takes 15 to 25 min: do not wait
   in a loop; read it when the session ends or the person asks, with

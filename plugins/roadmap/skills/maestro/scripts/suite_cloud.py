@@ -8,7 +8,8 @@ les fichiers en échec. Le Mac ne garde que la publication : `lire --marquer` in
 de `release.py` (`roadmap-check-vert`), qui ne relance pas ses tests pour lui.
 
   python3 suite_cloud.py brief DEPOT [--sha SHA] [--issue N]     (Mac) le brief de la carte cloud
-  python3 suite_cloud.py lancer [--depot D] [--sortie FICHIER]   (VM) la suite, puis le corps du commentaire
+  python3 suite_cloud.py lancer [--depot D] [--sortie FICHIER]   (VM) la suite, puis le corps du commentaire ;
+                                 sur le Claude Code du Mac (`tools/moteur-mac.txt`), pas celui de la VM (RM-872)
   python3 suite_cloud.py lire DEPOT [--sha SHA] [--issue N] [--json] [--marquer]   (Mac) le dernier résultat
 
 Le commentaire porte un marqueur lisible par machine, `<!-- suite-main {json} -->` : sha, arbre, état (verte,
@@ -94,9 +95,9 @@ def _queue(sortie):
     return "\n".join(lignes[-QUEUE:]).replace("```", "'''")
 
 
-def corps(sha, arbre, code_suite, sortie_suite, code_check, sortie_check, duree_s=None, raison=None):
+def corps(sha, arbre, code_suite, sortie_suite, code_check, sortie_check, duree_s=None, raison=None, moteur=None):
     """Le corps du commentaire : la phrase d'état, le marqueur, puis le détail. `raison` : la VM n'a pas pu lancer
-    la suite (bloquee)."""
+    la suite (bloquee). `moteur` : la version de Claude Code du Mac sur laquelle elle a tourné."""
     if raison:
         etat, echecs = "bloquee", []
     else:
@@ -114,12 +115,16 @@ def corps(sha, arbre, code_suite, sortie_suite, code_check, sortie_check, duree_
               "suite": code_suite, "check": code_check}
     if duree_s is not None:
         marque["duree_s"] = int(duree_s)
+    if moteur:
+        marque["moteur"] = moteur
     out = [tete, "", "<!-- suite-main %s -->" % json.dumps(marque, ensure_ascii=False), ""]
     if etat != "bloquee":
         out.append("- `python3 tools/rejouer_delais.py plugins/roadmap` : %s (code %s)"
                    % ("vert" if code_suite == 0 else "rouge", code_suite))
         out.append("- `python3 tools/release.py check` : %s (code %s)"
                    % ("vert" if code_check == 0 else "rouge", code_check))
+        if moteur:
+            out.append("- moteur : Claude Code %s, celui du Mac (`tools/moteur-mac.txt`)" % moteur)
         if duree_s is not None:
             out.append("- durée : %d min" % round(duree_s / 60))
         for titre, sortie in (("rejouer_delais.py", sortie_suite), ("release.py check", sortie_check)):
@@ -169,7 +174,8 @@ def brief(repo, sha, issue=None, projet="Roadmap"):
         "---",
         "Tu n'as ni ligne de roadmap, ni branche, ni PR : tu ne commites rien, tu ne corriges rien. Tes règles : "
         "`docs/session-cloud.md`, section « Une session de suite de main (#450) ». Les étapes :",
-        "1. `git fetch origin main && git switch --detach %s` ; `git status --porcelain` vide." % sha,
+        "1. `git fetch origin main && git switch -C main %s` (sur `main`, comme le Mac qui publie) ; `git status "
+        "--porcelain` vide." % sha,
         "2. `cd design && npm ci && cd ..` (les tests du design system).",
         "3. `python3 plugins/roadmap/skills/maestro/scripts/suite_cloud.py lancer --sortie /tmp/suite-main.md`, en "
         "arrière-plan (15 à 25 min) : il lance `tools/rejouer_delais.py plugins/roadmap` puis `tools/release.py "
@@ -185,13 +191,13 @@ def brief(repo, sha, issue=None, projet="Roadmap"):
 # ---------------------------------------------------------------- faits git et gh
 
 
-def run_cmd(cmd, cwd=None, timeout=None, echo=False):
+def run_cmd(cmd, cwd=None, timeout=None, echo=False, env=None):
     """(code, sortie) d'une commande, sortie et erreurs mêlées ; recopiée au fil de l'eau si `echo`."""
     try:
         if not echo:
-            r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+            r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
             return r.returncode, (r.stdout or "") + (r.stderr or "")
-        p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
         lignes = []
         for ligne in p.stdout:
             sys.stdout.write(ligne)
@@ -337,7 +343,18 @@ def _marquer_arbre(depot, d, run=None):
     return "arbre %s inscrit vert : release.py ne relancera pas ses tests pour lui" % arbre[:7]
 
 
-def lancer(depot, run=None, horloge=time.time, which=shutil.which):
+def moteur_mac(depot, run):
+    """(chemin du Claude Code du Mac, None), ou (None, la raison de son absence) : un_test.sh le télécharge et écrit
+    son chemin seul sur une ligne, ses messages à côté."""
+    code, out = run(["bash", "tools/un_test.sh", "--moteur-mac", "--chemin"], cwd=depot)
+    lignes = [l.strip() for l in out.splitlines() if l.strip()]
+    chemin = next((l for l in lignes if l.startswith("/") and l.endswith("/claude")), None)
+    if code == 0 and chemin:
+        return chemin, None
+    return None, "moteur du Mac pas trouvé (%s)" % (lignes[-1].rstrip(".") if lignes else "code %s" % code)
+
+
+def lancer(depot, run=None, horloge=time.time, which=shutil.which, mac=sys.platform == "darwin"):
     """Lance la suite dans la VM ; rend (corps, code de sortie)."""
     run = run or run_cmd
     try:
@@ -348,12 +365,23 @@ def lancer(depot, run=None, horloge=time.time, which=shutil.which):
         return corps(None, None, None, "", None, "", raison=str(err)), 4
     if sale:
         return corps(sha, arbre, None, "", None, "", raison="le worktree n'est pas propre"), 4
-    if not which(os.environ.get("ROADMAP_CLAUDE") or "claude"):
+    # RM-872 (F326) : le Claude Code qui publie, jamais un repli muet sur celui de la VM, plus récent. En tête du
+    # PATH : rejouer_delais.py, release.py check et leurs tests y prennent tous leur `claude`.
+    moteur, raison = (None, None) if mac else moteur_mac(depot, run)
+    if raison:
+        return corps(sha, arbre, None, "", None, "", raison=raison), 4
+    env = None
+    if moteur:
+        env = dict(os.environ, PATH=os.path.dirname(moteur) + os.pathsep + os.environ.get("PATH", ""))
+        env.pop("ROADMAP_CLAUDE", None)
+    elif not which(os.environ.get("ROADMAP_CLAUDE") or "claude"):
         return corps(sha, arbre, None, "", None, "", raison="la commande claude est absente de la VM"), 4
     debut = horloge()
-    code_suite, sortie_suite = run([sys.executable, "tools/rejouer_delais.py", "plugins/roadmap"], cwd=depot, echo=True)
-    code_check, sortie_check = run([sys.executable, "tools/release.py", "check"], cwd=depot, echo=True)
-    texte = corps(sha, arbre, code_suite, sortie_suite, code_check, sortie_check, horloge() - debut)
+    code_suite, sortie_suite = run([sys.executable, "tools/rejouer_delais.py", "plugins/roadmap"], cwd=depot, echo=True,
+                                   env=env)
+    code_check, sortie_check = run([sys.executable, "tools/release.py", "check"], cwd=depot, echo=True, env=env)
+    texte = corps(sha, arbre, code_suite, sortie_suite, code_check, sortie_check, horloge() - debut,
+                  moteur=os.path.basename(os.path.dirname(moteur)) if moteur else None)
     return texte, (0 if code_suite == 0 and code_check == 0 else 1)
 
 

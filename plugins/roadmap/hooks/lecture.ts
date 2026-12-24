@@ -1089,6 +1089,7 @@ export function lintRoadmap(text: string, done: boolean, rules: Partial<LintRule
       else if (k === 'feedback' && !FEEDBACK_RE.test(v)) say(`feedback: des numéros de retours séparés par des virgules (« ${v} »)`)
       else if ((k === 'pj' || k === 'livrable') && (v === '' || v.split(',').some(x => x.trim() === ''))) say(`${k}: des chemins de fichiers séparés par des virgules (« ${v} »)`)
       else if (k === 'livré' && parseDelivered(v) === null) say(`livré: <version>@<AAAA-MM-JJ>[#<PR>] ou <AAAA-MM-JJ>, séparés par des virgules (« ${v} »)`) // #480
+      else if (k === 'attend' && !done && !checked && attendPhrase(v)) say(`attend: un nom, ou plusieurs séparés par des virgules, sa précision entre parenthèses ; la consigne va dans la fiche (« ${clip(v, 50)} »)`) // RM-872
       else if (k === 'nom' && (v === '' || v.length > NAME_MAX)) say(`nom: 40 caractères au plus, et pas vide (« ${clip(v, 50)} »)`)
       keys.set(k, v)
     }
@@ -3259,6 +3260,12 @@ export function isOverdue(task: Task, today: string): boolean {
  */
 export function attendWho(attend: string): string {
   return attend.replace(/\s*\([^)]*\)?/g, '').trim() || attend.trim()
+}
+
+/** Une attente écrite en phrase (RM-872) : « : » hors parenthèses et hors d'un `id:12`, ou un nom de plus de 40 caractères ; la règle de check.mjs et d'audit.py. */
+export function attendPhrase(attend: string): boolean {
+  const who = attend.replace(/\s*\([^)]*\)?/g, '')
+  return who.replace(/\bid:(?=(?:[A-Z]{2,4}-)?\d)/g, '').includes(':') || who.split(',').some(name => [...name.trim()].length > 40)
 }
 
 /** La pastille d'attente d'une ligne : le nom seul, `id:133` en « #133 », 16 caractères au plus. */

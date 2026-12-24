@@ -298,3 +298,12 @@ export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean
     ...fresh.map(t => ['', `### ${t.title}`, ...(t.fields.length > 0 ? [`Champs : ${t.fields.join(', ')}`] : []), `${SELF_BRIEF} : ${taskLabel(t.id, t.prefix)}`].join('\n')),
   ].join('\n')
 }
+
+/**
+ * Un tour réveillé par la fin d'une session, Remote Control allumé sur Maestro : l'app y refuse tout départ (« this turn didn't
+ * begin with a message from them »). Les tasks prêtes se disent une fois, sans rien demander ; la consigne vient au message tapé.
+ */
+export function selfLaunchRemoteText(tasks: readonly Named[]): string {
+  const many = tasks.length > 1
+  return `Départ seul (RM-857) : ${named(tasks)} ${many ? 'sont prêtes' : 'est prête'}, mais Remote Control est allumé sur ce Maestro : l'app refuse tout départ sur un tour que ${person()} n'a pas ouvert. N'appelle pas start_session et ne pose pas de carte ; dis-le en une ligne : ${many ? 'elles partiront' : 'elle partira'} au prochain message que ${person()} tape, ici ou au téléphone, si une place est libre.`
+}

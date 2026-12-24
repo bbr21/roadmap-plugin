@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, taille des modules de hooks, marques de conflit git, fichiers secrets suivis.
+// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, journal des décisions figé, taille des modules de hooks et leurs doublons, descriptions de skill, marques de conflit git, fichiers secrets suivis.
 // Sans réseau, sans dépendance. Code de retour 1 s'il trouve une erreur.
 //   node scripts/check.mjs
 import { execFileSync } from 'node:child_process';
@@ -32,8 +32,9 @@ const read = (file) => readFileSync(join(root, file), 'utf8');
 const results = [];
 function check(title, run) {
   const errors = [];
-  run((where, msg) => errors.push(`${where}: ${msg}`));
-  results.push({ title, errors });
+  const warnings = []; // une alerte se dit, sans rien refuser
+  run((where, msg) => errors.push(`${where}: ${msg}`), (where, msg) => warnings.push(`${where}: ${msg}`));
+  results.push({ title, errors, warnings });
 }
 
 // Lignes hors blocs de code, avec leur numéro.
@@ -170,6 +171,13 @@ function declaredPrefix() {
     return { prefix: null };
   }
 }
+// Une attente écrite en phrase (RM-872) : « : » hors parenthèses et hors d'un `id:12`, ou un nom de plus de 40 caractères.
+// La même règle que `attendPhrase` de hooks/lecture.ts et `attente_en_phrase` de audit.py.
+const attendPhrase = (value) => {
+  const who = value.replace(/\s*\([^)]*\)?/g, '');
+  return /:/.test(who.replace(/\bid:(?=(?:[A-Z]{2,4}-)?\d)/g, '')) || who.split(',').some((name) => [...name.trim()].length > 40);
+};
+
 // Le numéro d'une référence nue ou préfixée (815, #815, RM-815, #RM-815) ; foreign : le préfixe d'un autre projet.
 function taskRef(text) {
   const m = /^#?(?:([A-Z]{2,4})-)?([1-9]\d*)$/.exec(text.trim());
@@ -288,6 +296,8 @@ check('Grammaire de ROADMAP.md et ROADMAP-fait.md', (err) => {
           }
         }
         if (key === 'feedback' && !/^\d+(,\d+)*$/.test(value.trim())) err(at, `feedback:${value} : numéros séparés par des virgules attendus`);
+        // attend: des noms, chacun avec sa précision entre parenthèses, pas une consigne : le panneau en fait des personnes (RM-872).
+        if (key === 'attend' && !inDone && attendPhrase(value)) err(at, `attend: un nom, ou plusieurs séparés par des virgules, sa précision entre parenthèses ; la consigne va dans la fiche (« ${value.trim().slice(0, 50)} »)`);
         // nom: le nom court choisi à la main (#235), 40 caractères au plus, ou - (aucun).
         if (key === 'nom' && value.trim().length > 40) err(at, `nom:${value.trim()} : 40 caractères au plus attendus`);
         // pj: les pièces jointes, des chemins de fichiers du projet séparés par des virgules (#204).
@@ -452,6 +462,17 @@ check('CLAUDE.md sous 150 lignes', (err) => {
   if (lines > 150) err('CLAUDE.md', `${lines} lignes, plafond 150`);
 });
 
+// F291, RM-872 : dès que `docs/decisions/` existe, une décision y a son fichier ; `docs/decisions.md` garde ses
+// anciennes entrées. Une entrée datée après le plus vieux fichier du dossier est donc neuve.
+check('docs/decisions.md ne reçoit plus d\'entrée', (err) => {
+  const oldest = tracked.map((f) => /^docs\/decisions\/(\d{4}-\d{2}-\d{2})-[^/]+\.md$/.exec(f)?.[1]).filter(Boolean).sort()[0];
+  if (!oldest || !existsSync(join(root, 'docs/decisions.md'))) return;
+  for (const { line, n } of proseLines(read('docs/decisions.md'))) {
+    const date = /^## (\d{4}-\d{2}-\d{2})\b/.exec(line)?.[1];
+    if (date && date > oldest) err(`docs/decisions.md:${n}`, `entrée neuve : écrire docs/decisions/${date}-<numéro>.md, un fichier par décision`);
+  }
+});
+
 // #646 : le moteur refuse un module de hooks de plus de 1 048 576 octets ; on s'arrête 50 Ko avant.
 const MODULE_LIMIT = 1048576;
 const MODULE_MARGIN = 50000;
@@ -472,9 +493,28 @@ if (existsSync(join(root, 'plugins'))) {
   });
 }
 
+// F302, RM-872 : deux branches qui ajoutent le même nom se fusionnent sans conflit, et les tests du module restent
+// verts. Le premier niveau d'un fichier seulement (colonne 0) ; la signature d'une surcharge, finie par « ; », ne compte pas.
+if (existsSync(join(root, 'plugins'))) {
+  check('Aucun nom déclaré deux fois dans un module de hooks', (err) => {
+    const decl = /^(?:export\s+)?(?:default\s+)?(?:(?:async\s+)?function\s*\*?|const|let|class)\s+([\w$]+)/;
+    for (const file of tracked.filter((f) => /^plugins\/[^/]+\/hooks\/.*\.tsx?$/.test(f)).sort()) {
+      const seen = new Map();
+      read(file).split('\n').forEach((line, i) => {
+        const m = decl.exec(line);
+        if (!m || (/\bfunction\b/.test(m[0]) && /;\s*$/.test(line) && !line.includes('{'))) return;
+        if (seen.has(m[1])) err(`${file}:${i + 1}`, `« ${m[1]} » déjà déclaré ligne ${seen.get(m[1])} : en renommer ou en retirer un`);
+        else seen.set(m[1], i + 1);
+      });
+    }
+  });
+}
+
 // #794 : une skill dont la description dépasse 1024 caractères ne se charge pas ; release.py check la refusait seule,
 // au moment de publier. Même lecture que release.py : la valeur d'une ligne, sans ses guillemets, caractères comptés un à un.
 const DESCRIPTION_MAX = 1024;
+// RM-872 : une alerte 40 caractères avant, comme release.py : le prochain ajout la ferait refuser.
+const DESCRIPTION_MARGIN = 40;
 function skillDescription(text) {
   if (!text.startsWith('---\n')) return null;
   const end = text.indexOf('\n---', 3);
@@ -488,7 +528,7 @@ function skillDescription(text) {
 }
 
 if (existsSync(join(root, 'plugins'))) {
-  check('Descriptions de skill sous la limite', (err) => {
+  check('Descriptions de skill sous la limite', (err, warn) => {
     for (const file of tracked.filter((f) => /^plugins\/[^/]+\/skills\/[^/]+\/SKILL\.md$/.test(f)).sort()) {
       if (ignored(file) || !existsSync(join(root, file))) continue;
       const desc = skillDescription(read(file));
@@ -496,6 +536,8 @@ if (existsSync(join(root, 'plugins'))) {
       const size = [...desc].length;
       if (size > DESCRIPTION_MAX) {
         err(file, `skill ${file.split('/')[3]} : description de ${size} caractères, la limite est ${DESCRIPTION_MAX} (la skill ne se chargerait pas) ; la raccourcir`);
+      } else if (size > DESCRIPTION_MAX - DESCRIPTION_MARGIN) {
+        warn(file, `skill ${file.split('/')[3]} : description de ${size} caractères sur ${DESCRIPTION_MAX} : la raccourcir avant le prochain ajout`);
       }
     }
   });
@@ -526,10 +568,11 @@ check('Aucun fichier secret suivi', (err) => {
 });
 
 let total = 0;
-for (const { title, errors } of results) {
+for (const { title, errors, warnings } of results) {
   total += errors.length;
   console.log(`${errors.length ? '✗' : '✓'} ${title}${errors.length ? ` : ${errors.length} erreur${errors.length > 1 ? 's' : ''}` : ''}`);
   for (const e of errors) console.log(`    ${e}`);
+  for (const w of warnings) console.log(`    alerte : ${w}`);
 }
 console.log(total ? `\n${total} erreur${total > 1 ? 's' : ''}.` : '\nTout est en ordre.');
 process.exit(total ? 1 : 0);

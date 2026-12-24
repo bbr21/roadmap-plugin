@@ -12371,6 +12371,7 @@ const BUILD_STEPS: readonly RegExp[] = [
  * fichiers ne l'est pas. Voir docs/plans/feat-controles-de-types-en-file/.
  * `npx`, `--prefix`, pnpm et yarn sont d'abord réécrits (`canonicalStep`, RM-865) ; vitest et `next build` en sont,
  * sauf un vitest borné à des fichiers nommés (`boundedTests`). Voir docs/plans/fix-suites-npx-en-file/.
+ * jest, `playwright test` (`RUNNERS`) et `npm test -- <options>` en sont aussi, sauf bornés à des fichiers (RM-872).
  */
 const HEAVY_TESTS: readonly RegExp[] = [
   /^claude\s+plugin\s+test(?=\s|$)/,
@@ -12379,8 +12380,7 @@ const HEAVY_TESTS: readonly RegExp[] = [
   /^(?:\S*python3?\s+(?:-\S+\s+)*)?(?:\S*\/)?release\.py\s+(?:check|release)(?=\s|$)/,
   // #463 : status --check lance le contrôle complet de check ; status seul reste léger.
   /^(?:\S*python3?\s+(?:-\S+\s+)*)?(?:\S*\/)?release\.py\s+status(?:\s+[^\s|;&]+)*\s+--check(?=\s|$)/,
-  /^npm\s+(?:test|t|run\s+test(?::\S+)?)(?=\s|$)(?!.*\s--(?:\s|$))/,
-  /^(?:\S*\/)?test\.sh(?=\s|$)/,
+  /^(?:(?:ba|z)?sh\s+)?(?:\S*\/)?test\.sh(?=\s|$)/,
   /^(?:(?:bash|sh)\s+)?(?:\S*\/)?un_test\.sh(?=\s|$)/,
   /^xcodebuild\s(?:.*\s)?test(?=\s|$)/,
   /^swift\s+test(?=\s|$)/,
@@ -12452,14 +12452,14 @@ function execProgram(words: readonly string[], quotes: readonly string[]): strin
   return [name.replace(/(?<=[^/])@[^/]*$/, ''), ...args].join(' ')
 }
 
-/** Vrai quand des arguments de test ne lancent pas une suite : veille, version, ou un fichier nommé (RM-865). */
-function boundedTests(args: readonly string[]): boolean {
-  const related = args.indexOf('related')
+/** Vrai quand des arguments de test ne lancent pas une suite : veille (`watch`, `-w` voulant dire autre chose à jest, RM-872), version, ou un fichier nommé (RM-865). */
+function boundedTests(args: readonly string[], watch = /^(?:-w|--watch|--watchAll)$/): boolean {
+  const related = args.findIndex(arg => arg === 'related' || arg === '--findRelatedTests')
   return args.some((arg, i) => {
-    if (arg === '-w' || arg === '--watch') return args[i + 1] !== 'false'
+    if (watch.test(arg)) return args[i + 1] !== 'false'
     if (arg === '-v' || arg === '--version') return true
     if (arg.startsWith('-') || arg.includes('*') || (related >= 0 && i > related)) return false
-    if (/^(?:-c|--config|--reporter|--exclude|--outputFile|--environment|--globalSetup|--coverage\..*)$/.test(args[i - 1] ?? '')) return false
+    if (/^(?:-c|--config|--reporter|--exclude|--outputFile|--environment|--globalSetup|--setupFiles(?:AfterEnv)?|--coverage\..*)$/.test(args[i - 1] ?? '')) return false
     return /(?:\.(?:[mc]?[jt]s|[jt]sx)(?::\d+)?|\.(?:test|spec))$/i.test(arg)
   })
 }
@@ -12527,15 +12527,33 @@ function lightTypecheck(args: readonly string[]): boolean {
   return args.some(arg => TSC_LIGHT_FLAGS.has(arg.toLowerCase()) || /\.(?:[mc]?ts|tsx)$/i.test(arg))
 }
 
-/** `vitest`, par son nom, son chemin ou `node …/vitest.mjs` (RM-865). */
-const VITEST = /^(?:node\s+(?:-\S+\s+)*(?:\S*\/)?vitest\.mjs|(?:[^\s=]*\/)?vitest)(?=\s|$|[<>)}])/
+/** Les lanceurs de tests lus par leur nom ou `node …` (RM-865, RM-872) : leur début, et ce qui, dans leurs arguments, les rend légers. */
+const RUNNERS: readonly [RegExp, (args: string[]) => boolean][] = [
+  [
+    /^(?:node\s+(?:-\S+\s+)*(?:\S*\/)?vitest\.mjs|(?:[^\s=]*\/)?vitest)(?=\s|$|[<>)}])/,
+    args => ['watch', 'dev', 'list', 'init'].includes(args[0] ?? '') || boundedTests(args),
+  ],
+  [
+    /^(?:node\s+(?:-\S+\s+)*(?:\S*\/)?jest\.js|(?:[^\s=]*\/)?jest)(?=\s|$|[<>)}])/,
+    args => args.some(a => /^--(?:listTests|showConfig|clearCache|init)$/.test(a)) || boundedTests(args, /^--watch(?:All)?$/),
+  ],
+  // Seul `playwright test` lance la suite : install, show-report ou codegen ne sont pas reconnus, donc légers.
+  [/^(?:[^\s=]*\/)?playwright\s+test(?=\s|$|[<>)}])/, args => args.some(a => a === '--list' || a === '--ui') || boundedTests(args)],
+]
 
-/** Une suite vitest entière : ni veille ni liste, et pas bornée à des fichiers nommés (RM-865). */
-function heavyVitest(start: string, quotes: readonly string[]): boolean {
-  const head = VITEST.exec(start)
-  if (!head) return false
-  const args = stepWords(start.slice(head[0].length)).map(t => unquote(t, quotes))
-  return !['watch', 'dev', 'list', 'init'].includes(args[0] ?? '') && !boundedTests(args)
+/** Une suite entière d'un lanceur, ou un `npm test` sans `--`, ou dont ce qui suit `--` ne la borne pas (RM-865, RM-872). */
+function heavyRunner(start: string, quotes: readonly string[]): boolean {
+  const words = (text: string) => stepWords(text).map(t => unquote(t, quotes))
+  const npm = /^npm\s+(?:test|t|run\s+test(?::\S+)?)(?=\s|$)/.exec(start)
+  if (npm) {
+    const args = words(start.slice(npm[0].length))
+    const dash = args.indexOf('--')
+    return dash < 0 || !boundedTests(args.slice(dash + 1))
+  }
+  return RUNNERS.some(([re, light]) => {
+    const head = re.exec(start)
+    return head !== null && !light(words(start.slice(head[0].length)))
+  })
 }
 
 /**
@@ -12549,18 +12567,35 @@ function typecheckDir(project: string | undefined, cd: string | undefined): stri
   return cd === undefined || /^[/~$]/.test(path) ? path : `${cd.replace(/\/+$/, '')}/${path}`
 }
 
+/** En tête d'étape : blancs, parenthèses, accolades et mots de construction du shell (RM-872). */
+const STEP_LEAD = /^(?:[\s({]|(?:do|then|else|elif|if|while|until|!)(?=[\s({]))*/
+/** `bash|sh|zsh … -c "§i§"` (RM-872) : ce qui précède (les affectations) et le numéro du texte qui est une commande. */
+const SHELL_C = /^((?:(?:[A-Za-z_]\w*=\S*|time|exec|command)\s+)*)(?:\S*\/)?(?:ba|z)?sh\s+(?:(?:[-+][A-Za-z]*o\s+\w+|--?[A-Za-z][\w-]*)\s+)*?-[A-Za-z]*c\s+"§(\d+)§"/
+
 /**
  * Les étapes de `command` (#323) : le corps des heredocs ôté (`<<EOF` jusqu'à la ligne `EOF`, `<<-` et
  * guillemets compris, la fin de la ligne d'ouverture gardée), les textes entre guillemets remplacés par
  * `"§i§"` (`quotes[i]` les redonne), puis le découpage aux séparateurs. Le corps d'un heredoc est un texte,
- * jamais une commande.
+ * jamais une commande. Le texte d'un `bash -c` en est une : ses étapes prennent sa place, après ses
+ * affectations, sur 4 niveaux au plus (RM-872).
  */
-function commandSteps(command: string): { steps: string[]; quotes: string[] } {
+function commandSteps(command: string, quotes: string[] = [], depth = 0): { steps: string[]; quotes: string[] } {
   const noDoc = command.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?=\n|$)/g, '$3')
-  const quotes: string[] = []
   const bare = noDoc.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, q => `"§${quotes.push(q) - 1}§"`)
-  return { steps: bare.split(/&&|\|\||[;|&\n]/).map(step => step.replace(/^[\s({]+/, '')), quotes }
+  const steps = bare.split(/&&|\|\||[;|&\n]/).flatMap(raw => {
+    const step = raw.replace(STEP_LEAD, '')
+    const shell = depth < 4 ? SHELL_C.exec(step) : null
+    if (!shell) return [step]
+    const quoted = quotes[Number(shell[2])]!
+    const body = quoted.slice(1, -1)
+    const inner = quoted.startsWith('"') ? body.replace(/\\([\\"$`])/g, '$1') : body
+    return [shell[1]!, ...commandSteps(inner, quotes, depth + 1).steps]
+  })
+  return { steps, quotes }
 }
+
+/** Le chemin d'un script écrit entre guillemets (`"$HOME/…/release.py"`, RM-872) : le nom d'un outil, pas un texte. */
+const QUOTED_SCRIPT = /^(["'])[^\s"']*\/[\w-]+\.(?:py|sh)\1$/
 
 const ENV_PREFIX = /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|time|exec|command)\s+)+/
 const HELP_FLAG = /(?:^|\s)(?:-h|--help)(?=\s|$)/
@@ -12574,12 +12609,13 @@ function heavySteps(steps: readonly string[], quotes: readonly string[]): { inde
   const out: { index: number; start: string; dir?: string; types?: string[] }[] = []
   steps.forEach((step, index) => {
     const written = step.replace(ENV_PREFIX, '')
+      .replace(/"§(\d+)§"/g, (mark, i) => (QUOTED_SCRIPT.test(quotes[Number(i)]!) ? quotes[Number(i)]!.slice(1, -1) : mark))
     if (HELP_FLAG.test(written)) return
     const { text: start, dir } = canonicalStep(written, quotes)
     const types = typecheckArgs(start, quotes)
     if (types !== undefined) {
       if (!lightTypecheck(types)) out.push({ index, start, dir, types })
-    } else if (HEAVY_TESTS.some(re => re.test(start)) || heavyVitest(start, quotes)) out.push({ index, start, dir })
+    } else if (HEAVY_TESTS.some(re => re.test(start)) || heavyRunner(start, quotes)) out.push({ index, start, dir })
   })
   return out
 }
@@ -12617,10 +12653,27 @@ export function queueLane(command: string): 0 | 1 | undefined {
 }
 
 /**
+ * Le dossier testé qu'une commande lourde nomme hors du dossier du shell (`/`, `~/`, `$HOME/`, `../`, RM-872) :
+ * l'argument de `claude plugin test` et de `rejouer_delais.py`, le dossier du script pour les autres outils du plugin.
+ */
+function testedDir(start: string, quotes: readonly string[]): string | undefined {
+  const words = stepWords(start).map(t => unquote(t, quotes))
+  const far = (path: string | undefined) => (path !== undefined && /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/|\.\.\/)/.test(path) ? path : undefined)
+  const at = words.findIndex(w => /(?:^|\/)rejouer_delais\.py$/.test(w))
+  if (at >= 0 || /^claude\s+plugin\s+test(?=\s|$)/.test(start)) {
+    const args = words.slice(at >= 0 ? at + 1 : 3)
+    return far(args.find((w, i) => !w.startsWith('-') && !/^--(?:file|par|sortie)$/.test(args[i - 1] ?? '')))
+  }
+  const script = far(words.find(w => /(?:^|\/)(?:release\.py|un_test\.sh|test\.sh|banc_panneau\.py)$/.test(w)))
+  return script?.slice(0, script.lastIndexOf('/'))
+}
+
+/**
  * Le contexte d'une suite (#323) : `dir`, la cible du dernier `cd` avant la première étape lourde (le dossier
  * testé), et `for`, la branche d'un `git … merge [--ff-only|--no-ff] <branche>` de la commande (la fusion
  * que la suite garde). Le `--prefix`, `-C`, `--dir` ou `--cwd` de la première étape lourde s'y joint (RM-865),
  * puis, pour un contrôle de types avec `-p`, le dossier visé (RM-839, `typecheckDir`).
+ * Un dossier testé nommé par son chemin (`testedDir`) l'emporte sur le `cd` (RM-872).
  */
 export function queueContext(command: string): { dir?: string; for?: string } {
   const { steps, quotes } = commandSteps(command)
@@ -12631,7 +12684,8 @@ export function queueContext(command: string): { dir?: string; for?: string } {
     const cd = /^cd\s+(\S+)/.exec(step)
     if (cd && cd[1] !== '-') out.dir = unquote(cd[1]!, quotes)
   }
-  const dir = typecheckDir(heavy?.types && tscProject(heavy.types), typecheckDir(heavy?.dir, out.dir))
+  const named = heavy && (heavy.types ? tscProject(heavy.types) : testedDir(heavy.start, quotes))
+  const dir = typecheckDir(named, typecheckDir(heavy?.dir, out.dir))
   if (dir !== undefined) out.dir = dir
   for (const step of steps) {
     const merge = /^git\s.*?\bmerge\s+(?:--(?:ff-only|no-ff)\s+)?([A-Za-z0-9][\w./-]*)/.exec(step)
@@ -12654,7 +12708,8 @@ function shellQuote(text: string): string {
  * le shell de l'outil (`$$`), la commande tourne intacte dans ce même shell, `give` rend la place et le
  * code de sortie de la commande reste le sien. `undefined` : rien à mettre en file (commande légère, déjà
  * passée par la file, ou `ROADMAP_QUEUE=off`). La prise ne conditionne pas la commande : un script introuvable
- * ne l'empêche pas. Depuis #323 `take` reçoit, en affectations de son seul appel, les places réglées
+ * ne l'empêche pas. Une boucle, un `if` ou un `bash -c` s'enveloppe entier, en un seul tour de file (RM-872).
+ * Depuis #323 `take` reçoit, en affectations de son seul appel, les places réglées
  * (`slots`), la voie, `maestro` (la session qui fusionne), le dossier testé et la branche fusionnée ;
  * le libellé est la commande courte de la file. Sous Maestro une suite sans voie propre prend la voie 0.
  * Un contrôle de types, un build ou un rejeu dit sa sorte par `ROADMAP_QUEUE_KIND` (RM-839, `queueKind`).
@@ -12772,9 +12827,9 @@ function pmCommand(pm: string, script: string, end = String.raw`(?![\w:.-])`): R
 const QUEUE_COMMANDS: readonly [RegExp, string][] = [
   [/un_test\.sh/, 'un test'],
   [/claude\s+plugin\s+test/, 'plugin test'],
-  [/release\.py\s+check/, 'release.py check'],
-  [/release\.py\s+status\b.*--check/, 'release.py status --check'],
-  [/release\.py\s+release/, 'release.py release'],
+  [/release\.py["']?\s+check/, 'release.py check'],
+  [/release\.py["']?\s+status\b.*--check/, 'release.py status --check'],
+  [/release\.py["']?\s+release/, 'release.py release'],
   [/rejouer_delais\.py/, 'rejouer_delais.py'],
   [/banc_panneau\.py/, 'banc_panneau.py'],
   [pmCommand('npm', String.raw`(?:test|t|run\s+${PM_OPTIONS}test)`, String.raw`\b`), 'npm test'],
@@ -12789,6 +12844,8 @@ const QUEUE_COMMANDS: readonly [RegExp, string][] = [
     [pmCommand(pm, String.raw`(?:run\s+)?build`), `${pm} build`],
   ]),
   [/(?:^|[\s/(])vitest(?:\.mjs)?(?=\s|$|[<>;&|)}@])/, 'vitest'],
+  [/(?:^|[\s/('"])jest(?:\.js)?(?=\s|$|[<>;&|)}@'"])/, 'jest'],
+  [/(?:^|[\s/('"])playwright\s+test(?=\s|$|[<>;&|)}'"])/, 'playwright test'],
   [/(?:^|[\s/(])next\s+build(?=\s|$|[<>;&|)}])/, 'next build'],
   [/replay-ci-locally\.mjs/, 'replay-ci-locally.mjs'],
   [/(?:^|[\s/])tsc(?=\s|$|[<>;&|)}])/, 'tsc'],
@@ -12798,7 +12855,7 @@ const QUEUE_COMMAND_MAX = 24
 /** La commande d'une suite dite courte (#321) : « plugin test », « release.py check », « suite + release » (#789)… ; sinon son libellé, coupé. */
 export function queueCommand(label: string): string {
   // #789 : la suite et la publication enchaînées gardent une place pour les deux ; le journal les nomme ensemble.
-  if (/rejouer_delais\.py/.test(label) && /release\.py\s+release/.test(label)) return 'suite + release'
+  if (/rejouer_delais\.py/.test(label) && /release\.py["']?\s+release/.test(label)) return 'suite + release'
   for (const [re, name] of QUEUE_COMMANDS) if (re.test(label)) return name
   const flat = label.trim().replace(/\s+/g, ' ')
   return flat.length > QUEUE_COMMAND_MAX ? `${flat.slice(0, QUEUE_COMMAND_MAX - 1)}…` : flat

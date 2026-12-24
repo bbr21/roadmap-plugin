@@ -1491,6 +1491,13 @@ SCHEMA = {
 VALEURS_PERMISES = ("due", "resp", "relance", "attend", "prio", "ouvert", "parent")
 
 
+def attente_en_phrase(valeur):
+    """RM-872 : une attente écrite en phrase, « : » hors parenthèses et hors d'un `id:12`, ou un nom de plus de 40
+    caractères ; la même règle que check.mjs et `attendPhrase` de hooks/lecture.ts."""
+    qui = re.sub(r"\s*\([^)]*\)?", "", valeur)
+    return ":" in re.sub(r"\bid:(?=(?:[A-Z]{2,4}-)?\d)", "", qui) or any(len(n.strip()) > 40 for n in qui.split(","))
+
+
 class _Tache:
     """Une tâche de ROADMAP.md en cours de préparation : ses champs dans l'ordre, et si elle change."""
 
@@ -1803,6 +1810,9 @@ class _Preparation:
                 raise Erreur("%s : date invalide %s:%r (AAAA-MM-JJ)" % (quoi, k, val))
         if k == "nom" and len(val) > NOM_MAX:
             raise Erreur("%s : nom:%s dépasse %d caractères (un nom court, clair)" % (quoi, val, NOM_MAX))
+        if k == "attend" and attente_en_phrase(val):
+            raise Erreur("%s : attend: un nom, ou plusieurs séparés par des virgules, sa précision entre parenthèses ; "
+                         "la consigne va dans la fiche (« %s »)" % (quoi, val[:50]))
         if k == "prio" and val != "oui":
             raise Erreur("%s : prio vaut oui, pas %r (une tâche prioritaire, #300)" % (quoi, val))
         if k == "optim" and val != "oui":

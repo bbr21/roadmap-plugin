@@ -51,7 +51,7 @@ import {
   withFreshBackground,
 } from './depart'
 import type { Place } from './depart'
-import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
+import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchRemoteText, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
 import type { SelfLaunch } from './depart-seul'
 import {
   CLOUD_WATCH_EVERY_MS,
@@ -3048,7 +3048,9 @@ export async function inQueue<E extends BashCall>($: EngineInterface, e: E): Pro
   try {
     if (!heavyTest(e.command)) return e
     const slots = Number(settings.testSlots)
-    const command = queuedCommand(e.command, $.plugin.root, { maestro: await maestroHere($), slots: Number.isInteger(slots) && slots > 0 ? slots : 1, prio: await prioHere($) })
+    // Le gardien a la voie et la marque de Maestro (RM-872).
+    const maestro = (await maestroHere($)) || (await isGardienHere($))
+    const command = queuedCommand(e.command, $.plugin.root, { maestro, slots: Number.isInteger(slots) && slots > 0 ? slots : 1, prio: await prioHere($) })
     if (command === undefined) return e
     return e.run_in_background === true ? { ...e, command } : { ...e, command, timeout: Math.max(e.timeout ?? 0, QUEUE_TIMEOUT_MS) }
   } catch {
@@ -7871,7 +7873,7 @@ async function selfLaunchReady($: EngineInterface, source: Source) {
 /**
  * Le départ seul (RM-857) : les tasks prêtes, sans choix réservé à la personne, au plus autant que de places libres,
  * à joindre au contexte d'un tour où l'app laisse Maestro lancer : un message que la personne tape (`woken` faux), ou la
- * fin de ses sessions (`woken`, tasks du Mac seulement). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
+ * fin de ses sessions (`woken`, tasks du Mac seulement ; Remote Control allumé, une ligne sans départ). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
  * La file commune passe devant ; une panne de lecture ne lance rien, ni un mot tapé pendant la lecture (`at` : `closeAskedLaunch`).
  */
 export async function selfLaunch($: EngineInterface, woken: boolean, at: number): Promise<string | undefined> {
@@ -7918,6 +7920,14 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
       if (!cloud) mac++
     }
     if (picked.length === 0) return undefined
+    // Remote Control allumé : l'app refuse ce tour (RM-612, 2026-12-24). Rien n'est marqué donné, la consigne vient au message tapé.
+    if (woken && (await readRemoteFacts($, now)).remote) {
+      if (at !== askedLaunchStops) return undefined
+      const blocks = picked.map((p): OnceBlock => ({ key: `depart-seul-remote:${p.task.id}`, full: p.task.id!, short: '' }))
+      const { texts, next } = onceBlocks(await read($, blocksGivenAtom), blocks)
+      const news = picked.filter((_, i) => texts[i] !== '').map(p => ({ id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) }))
+      return news.length > 0 ? await onceGiven($, () => ({ text: selfLaunchRemoteText(news), next })) : undefined
+    }
     // Une task se donne une fois par conversation, la règle aussi (`blocksGivenAtom`, vidé à la compaction) : ensuite, une ligne.
     const bypass = wantsBypass(settings.launchBypass, await ownMode($))
     const rule: OnceBlock = { key: 'depart-seul', full: 'à dire', short: '', same: cloudAllowed() ? 'règle' : 'règle, cloud coupé' }
