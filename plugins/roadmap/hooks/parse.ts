@@ -8989,10 +8989,16 @@ export function recosToJudge(tasks: readonly Task[], cache: RecoCache, docsOf: (
   return out
 }
 
-/** La fin d'un brief de carte lancée en local : la cible choisie par BBR et la reco, en une ligne (#416). */
-export function withTargetNote(prompt: string, chosen: Sessions, reco: CloudReco): string {
+/** Qui a choisi le lieu d'un départ : la personne, dans le panneau, ou Maestro, qui pose la carte (RM-857). */
+export type PlaceBy = 'dans le panneau' | 'par Maestro'
+
+/**
+ * La fin d'un brief de carte : la cible, qui l'a choisie, et la reco, en une ligne (#416). Seul « choisi dans le panneau »
+ * l'emporte sur la reco (`panelChoiceIn`, #479) : un choix de Maestro ne s'écrit jamais ainsi (F300, 2026-12-23).
+ */
+export function withTargetNote(prompt: string, chosen: Sessions, reco: CloudReco, by: PlaceBy = 'dans le panneau'): string {
   const where = chosen === 'cloud' ? 'le cloud' : 'en local'
-  const said = reco.lieu === chosen ? `comme recommandé (${reco.why})` : `choisi dans le panneau (recommandé : ${reco.lieu === 'cloud' ? 'cloud' : 'local'}, ${reco.why})`
+  const said = reco.lieu === chosen ? `comme recommandé (${reco.why})` : `choisi ${by} (recommandé : ${reco.lieu === 'cloud' ? 'cloud' : 'local'}, ${reco.why})`
   return `${prompt}\n\nCible : ${where}, ${said}.`
 }
 

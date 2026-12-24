@@ -277,6 +277,7 @@ import {
   isMother,
   onceBlocks,
   type OnceBlock,
+  type PlaceBy,
   archiveContext,
   archiveVerdicts,
   cloudArchiveSessions,
@@ -6593,13 +6594,14 @@ export async function doseLaunch($: EngineInterface, id: string | undefined, ent
 /**
  * Le brief que la relève donne à Maestro pour lancer l'entrée de tête : la carte stockée, ou celui du ▶ rejoué. `note`
  * s'ajoute au brief rendu et à celui que le crochet de `start_session` remet à la carte cloud (RM-857) : les mêmes mots.
+ * `by` : qui a choisi le lieu, la personne au panneau si rien n'est dit.
  */
-async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Source | null | undefined, open: readonly Task[] | undefined, note = ''): Promise<Parameters<typeof releasePrompt>[0] | undefined> {
+async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Source | null | undefined, open: readonly Task[] | undefined, note = '', by?: PlaceBy): Promise<Parameters<typeof releasePrompt>[0] | undefined> {
   // Un ▶, et depuis #374 une carte en file, partent seuls : le brief se refait de la roadmap, jamais d'un texte gardé dans le store.
   const task = open?.find(t => t.id === head.id && !t.done)
   if ((!head.launch && !head.card) || !source || !task) return undefined
   const shortTitle = head.launch?.shortTitle ?? bareTitle(head.title)
-  const brief = await briefOf($, source, task, shortTitle, head.launch?.extra ?? '', head.launch?.kind ?? '')
+  const brief = await briefOf($, source, task, shortTitle, head.launch?.extra ?? '', head.launch?.kind ?? '', false, by)
   // #510 : un ▶ Cloud mis en file repart en cloud : sa carte (brief cloud ou mission) se refait par sa couche, et le
   // crochet de `start_session` la donne telle quelle à la carte que pose Maestro (#512, #515).
   if (entryIsCloud(head) && task.id) {
@@ -6609,7 +6611,7 @@ async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Sour
     if (!prepared || 'why' in prepared) return undefined
     const prompt = `${String(prepared.card.prompt ?? '')}${note}`
     if (mission) pendingMissions.set(pendingKey(source, task.id), prompt)
-    else pendingClouds.set(pendingKey(source, task.id), withTargetNote(prompt, 'cloud', recoOf(source, task)))
+    else pendingClouds.set(pendingKey(source, task.id), withTargetNote(prompt, 'cloud', recoOf(source, task), by))
     return { id: head.id, title: targetTitle(brief.title, 'cloud'), prompt, background: String(prepared.card.background ?? ''), travail: taskWork(source, task), bypass: false, target: 'cloud' }
   }
   const bypass = wantsBypass(settings.launchBypass, await ownMode($))
@@ -7587,7 +7589,7 @@ async function selfBrief($: EngineInterface, source: Source, open: readonly Task
   const { project, match } = doseProject()
   const point = o.point === undefined ? '' : `\n\n> Point ouvert de ses documents, à trancher avec ${person()} dans cette session : « ${o.point} »`
   const added = o.added ? `\n\nAjouté par Maestro :\n${o.added}` : ''
-  return releaseBrief($, { id: task.id!, title: o.shortTitle, launch: { shortTitle: o.shortTitle, ...(o.cloud ? { target: 'cloud' as const } : {}) }, at: o.now, maestro: o.own, project, match, after: [] }, source, open, `${point}${added}`)
+  return releaseBrief($, { id: task.id!, title: o.shortTitle, launch: { shortTitle: o.shortTitle, ...(o.cloud ? { target: 'cloud' as const } : {}) }, at: o.now, maestro: o.own, project, match, after: [] }, source, open, `${point}${added}`, 'par Maestro')
 }
 
 /**
@@ -7919,7 +7921,7 @@ async function poll($: EngineInterface): Promise<void> {
  * dans la conversation en cours, qui la lance lui-même.
  */
 /** Le brief d'un lancement : la vérification, la routine ou le travail, avec le « Message additionnel » (#324 : la relève le rejoue). */
-async function briefOf($: EngineInterface, source: Source, task: Task, shortTitle: string, extra = '', kind = '', routineClosed = false): Promise<{ title: string; prompt: string; background: string }> {
+async function briefOf($: EngineInterface, source: Source, task: Task, shortTitle: string, extra = '', kind = '', routineClosed = false, by?: PlaceBy): Promise<{ title: string; prompt: string; background: string }> {
   const projet = taskWork(source, task) === 'projet'
   const base =
     kind === 'check'
@@ -7928,7 +7930,7 @@ async function briefOf($: EngineInterface, source: Source, task: Task, shortTitl
         ? routineBrief(source, task, shortTitle, { today: todayOf(await $.clock.now()), closed: routineClosed, found: await briefFound($, source, task) })
         : await workBrief($, source, task, shortTitle)
   // #416 : la carte d'une session du Mac dit la cible et la reco.
-  const noted = kind === '' ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task)) } : base
+  const noted = kind === '' ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task), by) } : base
   return extra.trim() === '' ? noted : { ...noted, prompt: `${noted.prompt}\n\nMessage additionnel :\n${extra.trim()}` }
 }
 
