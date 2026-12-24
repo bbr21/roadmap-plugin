@@ -424,7 +424,8 @@ put_load() {
 }
 
 # Le shell de l'outil n'a plus de session (#403) : son parent est mort, launchd (1) l'a recueilli.
-orphaned() { [[ "$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" == 1 ]]; }
+# ROADMAP_QUEUE_DETACHED=1 (`tools/file_mac.py`, RM-857) : détachée exprès dès son départ, elle garde son attente.
+orphaned() { [[ "${ROADMAP_QUEUE_DETACHED:-}" != 1 && "$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')" == 1 ]]; }
 
 # La suite part (#321) : `run=` s'ajoute au propriétaire, que le panneau lit pour dire depuis quand elle tourne.
 mark_run() {

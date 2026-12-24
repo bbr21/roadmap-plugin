@@ -3,6 +3,7 @@
 
 import type { Register, RenderElement, ToolCallResult } from 'claude-code'
 import type { LiveEntry } from '../types'
+import { isCatchUp } from './envoi'
 import { readWhen } from './frise'
 import { SPACE } from './tokens'
 import {
@@ -288,6 +289,8 @@ import {
   openCommand,
   openHttpsUrl,
   openLineAsk,
+  proposalAsk,
+  resetProposalTurn,
   openPane,
   openSession,
   openTaskFiche,
@@ -454,6 +457,7 @@ import {
   settleQueued,
   shownTitle,
   skillPaneNote,
+  catchUpContext,
   skillPrompted,
   sourceNow,
   sourceTitle,
@@ -531,6 +535,8 @@ const BIND_PR_TOOL = 'mcp__ccd_pr__bind_pr'
 
 // #756, RM-838 : ce que le garde du formulaire retient, depuis le dernier formulaire et dans le tour.
 let formTrail: FormTrail = freshFormTrail()
+/** RM-873 : la liste du catch-up déjà donnée depuis le dernier message tapé (le message ou l'outil Skill, jamais les deux). */
+let catchUpGiven = false
 
 export const register: Register = (on, options) => {
   setCloudRead(undefined)
@@ -829,6 +835,15 @@ export const register: Register = (on, options) => {
     try {
       const origin = (e.origin as { kind?: string } | undefined)?.kind
       typed = typeof e.text === 'string' && typedOrigin(origin) && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
+      // RM-873 : le filet du catch-up, une fois par message, par lui ou par la skill qu'il lance.
+      if (typed) {
+        catchUpGiven = false
+        if (isCatchUp({ text: e.text })) {
+          const net = await catchUpContext($).catch(() => undefined)
+          if (net !== undefined) texts.push(net)
+          catchUpGiven = net !== undefined
+        }
+      }
       // Pas de `maestroHere` (un get_session à chaque message) : seule une entrée retenue de ce Maestro, lue au store, fait partir.
       if (typed) {
         const released = await typedRelease($, refused.all)
@@ -1302,7 +1317,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: WRAP_UP_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     const ask = (e as { ask?: unknown }).ask
-    const refusal = fromAgent(e) ? undefined : ((othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await stayAsk($, ask)) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
+    const refusal = fromAgent(e) ? undefined : ((othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await stayAsk($, ask)) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await proposalAsk($, e)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
     if (refusal !== undefined) return { deny: refusal }
     // #244 : le compte rendu du tour ; des questions sans formulaire refusent la boîte, une fois par tour.
     const report = fromAgent(e) ? undefined : await turnReport($).catch(() => undefined)
@@ -1490,6 +1505,7 @@ export const register: Register = (on, options) => {
       const maestro = await maestroHere($)
       const wake = maestro && wakeTurn(e.text)
       setClosingTurn({ work: false, box: '', asked: '', wake, maestro })
+      resetProposalTurn()
       setMaestroExec([])
       setHandWarned(false)
       setWakeRefused(false)
@@ -1618,9 +1634,16 @@ export const register: Register = (on, options) => {
     noteSkill(e.skill)
     setSkillPrompted(false)
     const result = await next(e)
-    if (result.deny !== undefined || result.isError === true || skillPrompted) return result
-    const note = await skillPaneNote($, e.skill)
-    return note === undefined ? result : { ...result, context: [...(result.context ?? []), note] }
+    if (result.deny !== undefined || result.isError === true) return result
+    const notes: string[] = []
+    if (!catchUpGiven && isCatchUp({ skill: e.skill })) {
+      const net = await catchUpContext($).catch(() => undefined)
+      if (net !== undefined) notes.push(net)
+      catchUpGiven = net !== undefined
+    }
+    const pane = skillPrompted ? undefined : await skillPaneNote($, e.skill)
+    if (pane !== undefined) notes.push(pane)
+    return notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes] }
   })
   on('command.run', async ($, e, next) => {
     if (await inCloud($)) return cloudSkill($, e, next)

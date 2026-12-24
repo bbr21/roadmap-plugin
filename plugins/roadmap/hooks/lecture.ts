@@ -454,6 +454,14 @@ export function isPreviewable(path: string): boolean {
   return PREVIEWABLE_RE.test(path)
 }
 
+/**
+ * RM-873 : un nom d'email qu'on peut recopier dans un texte pour Claude : relatif, resté dans son dossier, un
+ * document de texte, 200 caractères au plus, sans retour à la ligne, caractère de contrôle ni accent grave.
+ */
+export function isSafeMailName(name: string): boolean {
+  return name.length <= 200 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029`]/.test(name) && isPreviewable(name) && !/^[/~]/.test(name) && !name.includes('\\') && !name.split('/').includes('..')
+}
+
 export type DraftField = 'to' | 'cc' | 'bcc' | 'from' | 'subject'
 export type DraftPreview = {
   kind: 'email' | 'text'

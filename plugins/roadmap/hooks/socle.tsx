@@ -6,6 +6,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput, ToolCallResult } from 'claude-code'
 import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
+import { closeProposal, proposalNote, proposalRefusal } from './cloture'
+import type { Proposal } from './cloture'
+import { catchUpText, clickedSentStatus, reopenAskText, sentByClickNote, sentNext, withSentStatus } from './envoi'
 import {
   PALETTES,
   veiled,
@@ -370,6 +373,8 @@ import {
   prefixOf,
   parseRoadmap,
   partialCloseNote,
+  saysFinished,
+  attendWho,
   parsePerso,
   person,
   personNamed,
@@ -690,6 +695,7 @@ import type {
   LintRules,
   BatchChange,
   BatchAsk,
+  SentByClick,
   BatchStep,
   DoneUndo,
   EditSpec,
@@ -2184,7 +2190,8 @@ async function closingNote($: EngineInterface, last: string | undefined, rangeme
 
 /**
  * Le rappel de clôture partielle d'une session (#245) : elle se dit finie, et sa ligne `#N`, encore
- * ouverte, attend un tiers. Sous Maestro elle la propose, seule elle l'écrit.
+ * ouverte, attend un tiers. Sous Maestro elle la propose, seule elle l'écrit. Sans `attend:`, le tiers que son texte
+ * nomme (RM-873) la fait proposer (`proposalEndNote`).
  */
 async function partialNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
   const c = capture
@@ -2196,6 +2203,20 @@ async function partialNote($: EngineInterface, last: string | undefined): Promis
   const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
   if (!task) return undefined
   return partialCloseNote({ id, ...(task.prefix ? { prefix: task.prefix } : {}), attend: task.attend, me: c.source.me, maestro: await parentIsMaestro($), ...(wakeBox.recap !== undefined ? { recap: wakeBox.recap } : {}), ...(last !== undefined ? { answer: last } : {}) })
+}
+
+/**
+ * La clôture proposée en fin de tour (RM-873, lot C), sans boîte : rien quand la question a été posée, que la boîte a
+ * été refusée dans ce tour, ou que la phrase de #245 est déjà dite.
+ */
+async function proposalEndNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  if (proposalState.refused) return undefined
+  const said = { ...(wakeBox.recap !== undefined ? { recap: wakeBox.recap } : {}), ...(last !== undefined ? { answer: last } : {}) }
+  if (/cl[ôo]ture partielle propos[ée]e/iu.test(`${said.recap ?? ''}\n${said.answer ?? ''}`)) return undefined
+  const own = await proposalTask($)
+  if (!own) return undefined
+  const p = await proposalFor($, own, said)
+  return p ? proposalNote(p, taskLabel(own.id, own.task.prefix), await parentIsMaestro($)) : undefined
 }
 
 /**
@@ -2404,6 +2425,73 @@ export async function openLineAsk($: EngineInterface, ask: unknown): Promise<str
   try {
     const line = await ownLine($)
     return line?.state === 'open' ? lineOpenRefusal(line.id, line.file, line.maestro, line.prefix, sessionWork(capture?.source)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * La clôture proposée (RM-873, lot C). `asked` : les tasks dont la question a été posée à la personne, elle ne revient
+ * plus de la session ; `told` : les tiers déjà dits à la session, par la boîte ou la note, une seule fois chacun ;
+ * `refused` : la boîte déjà refusée dans ce tour.
+ */
+const proposalState = { asked: new Set<string>(), told: new Set<string>(), refused: false }
+export function resetProposalTurn(): void {
+  proposalState.refused = false
+}
+
+/** La task ouverte de cette session dans un projet sans code, et son numéro ; rien ailleurs. */
+async function proposalTask($: EngineInterface): Promise<{ c: Capture; id: string; task: Task; known: string[] } | undefined> {
+  const c = capture
+  if (!c || !settings.capture || closingTurn.wake || sessionWork(c.source) !== 'projet') return undefined
+  const title = (await readOwnSession($)).title
+  const id = sessionTitleId(title)
+  if (id === undefined || sessionTitleKind(title) === 'check' || proposalState.asked.has(id)) return undefined
+  const [open, done] = await Promise.all([load($, files(c.source).open, 'ROADMAP.md'), load($, files(c.source).done, 'ROADMAP-fait.md')])
+  const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done)
+  if (typeof open === 'string' || !task) return undefined
+  const known = [...open, ...(typeof done === 'string' ? [] : done)].flatMap(t => (t.attend ? attendWho(t.attend).split(',').map(n => n.trim()) : []))
+  return { c, id, task, known }
+}
+
+async function proposalFor($: EngineInterface, own: { c: Capture; id: string; task: Task; known: string[] }, said: { recap?: string; answer?: string }): Promise<Proposal | undefined> {
+  const { c, id, task, known } = own
+  if (!saysFinished(said)) return undefined
+  const p = closeProposal({
+    id,
+    ...(task.prefix ? { prefix: task.prefix } : {}),
+    said: `${said.recap ?? ''}\n${said.answer ?? ''}`,
+    finished: true,
+    ...(task.attend !== undefined ? { attend: task.attend } : {}),
+    unsent: (await unsentDeliverables($, c.source, task)).length,
+    known,
+    me: c.source.me,
+  })
+  // Reposée telle quelle, ou « personne n'est attendu » : la même personne ne se redit pas.
+  const key = `${id}|${p?.third ?? ''}`
+  if (p === undefined || proposalState.told.has(key)) return undefined
+  proposalState.told.add(key)
+  return p
+}
+
+/**
+ * La boîte de fin d'une session seule qui se dit finie alors qu'un tiers est encore attendu : refusée une fois par
+ * personne attendue, avec la question à reposer. Celle qui la porte passe. Lecture en échec : passe.
+ */
+export async function proposalAsk($: EngineInterface, box: unknown): Promise<string | undefined> {
+  try {
+    const own = await proposalTask($)
+    if (!own) return undefined
+    const { ask, recap } = box as { ask?: unknown; recap?: unknown }
+    if (typeof ask === 'string' && /\bclore\b[^?]*\bouvrir la suite\b/i.test(ask)) {
+      proposalState.asked.add(own.id)
+      return undefined
+    }
+    if (proposalState.refused || typeof recap !== 'string' || (await parentIsMaestro($))) return undefined
+    const p = await proposalFor($, own, { recap })
+    if (!p) return undefined
+    proposalState.refused = true
+    return proposalRefusal(p, taskLabel(own.id, own.task.prefix))
   } catch {
     return undefined
   }
@@ -2803,7 +2891,7 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   // La clôture partielle (#245) : finie, sa ligne attend encore un tiers.
   if (settings.capture && c) {
     try {
-      notes.push(await partialNote($, last))
+      notes.push((await partialNote($, last)) ?? (await proposalEndNote($, last)))
     } catch {
       // roadmap illisible : pas de rappel de clôture partielle
     }
@@ -2941,7 +3029,7 @@ async function liveSource($: EngineInterface, source: Source): Promise<Source> {
  * seules les tâches que lui a ajoutées sont à la session, pas celles qu'une autre session a écrites
  * depuis sa dernière écriture (#70).
  */
-async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: string }): Promise<string[]> {
+async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: string; done?: string }): Promise<string[]> {
   const now = await roadmapNow($, c.source)
   // Rien n'a bougé depuis la dernière vue : aucun contrôle à refaire (#523).
   if (now.open === c.seen.open && now.done === c.seen.done) return []
@@ -2978,8 +3066,44 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
       if (unsent.length > 0) notes.push(unsentRefusal(t.id, unsent, 'close', t.prefix))
     }
   }
+  // RM-873 : seules les clôtures de cet outil-ci (`before`, relu juste avant lui).
+  await noteSentClose($, c.source, before ?? c.seen, now).catch(() => undefined)
   c.seen = now
   return notes
+}
+
+/** Les tasks cochées au clic de la personne et confiées à Claude : leur clôture ne pose pas l'encart (RM-873). */
+const askedByClick = new Set<string>()
+
+/** Un livrable de la task est-il un email parti ? */
+async function hasSentMail($: EngineInterface, source: Source, task: Task): Promise<boolean> {
+  for (const written of task.livrable ?? []) {
+    const path = await realMail($, source, written)
+    if (path === undefined || !isPreviewable(path)) continue
+    try {
+      if ((await $.fs.stat(path)).size <= PREVIEW.bytes && commState(written, await $.fs.read(path), true) === 'sent') return true
+    } catch {
+      // disparu entre-temps
+    }
+  }
+  return false
+}
+
+/** RM-873 : une task que la session vient de fermer, email parti : l'encart « Annuler » ; toute autre clôture le retire. */
+async function noteSentClose($: EngineInterface, source: Source, before: { open?: string; done?: string }, now: { open?: string; done?: string }): Promise<void> {
+  if (now.done === undefined || before.done === undefined || now.done === before.done) return
+  const old = doneIds(before.done)
+  const closed = parseRoadmap(now.done, 'ROADMAP-fait.md').filter(t => t.done && t.id !== undefined && !old.has(t.id) && !askedByClick.has(t.id))
+  if (closed.length === 0) return
+  const added = addedOpenTasks(before.open, now.open ?? '')
+  let said: { id: string; next?: string; at: number } | undefined
+  for (const task of closed) {
+    // Une communication encore en brouillon : ce n'est pas l'envoi qui l'a fermée.
+    if ((await unsentDeliverables($, source, task)).length > 0 || !(await hasSentMail($, source, task))) continue
+    const next = sentNext(added, task.id as string)
+    said = { id: task.id as string, ...(next !== undefined ? { next } : {}), at: await $.clock.now() }
+  }
+  await setView($, () => ({ sentClosed: said }))
 }
 
 /** Ce qu'une écriture réussie ajoute pour le modèle : les erreurs de grammaire de la roadmap. */
@@ -2987,7 +3111,7 @@ async function afterWrite(
   $: EngineInterface,
   ran: ToolCallResult,
   path: string | undefined,
-  before?: { open?: string },
+  before?: { open?: string; done?: string },
 ): Promise<ToolCallResult> {
   if (!settings.capture || !capture || ran.deny !== undefined || ran.isError === true) return ran
   try {
@@ -12402,21 +12526,68 @@ async function closeTask(
   task: Task,
   kind: CloseKind,
   reason: string,
-): Promise<{ id?: string; note?: string; unread?: string } | { error: string }> {
+): Promise<{ id?: string; note?: string; unwritten?: string; unread?: string } | { error: string }> {
   await afterBackgroundWrites()
-  const abandon = kind === 'abandon'
-  // #242 : pas de clôture tant qu'une communication de la tâche n'est pas partie.
-  const unsent = abandon ? undefined : await unsentClose($, source, task)
-  if (unsent !== undefined) return { error: unsent }
-  // RM-551 : ni tant que la PR cloud de la tâche n'est pas relevée au registre des findings.
-  const held = abandon ? {} : await unreadPrClose($, source, task)
+  // RM-873 : le clic de la personne vaut envoi ; les statuts ne s'écrivent qu'après une clôture réussie.
+  const unsent = kind === 'done' ? await unsentDeliverables($, source, task).catch(() => []) : []
+  // RM-551 : pas de clôture tant que la PR cloud de la tâche n'est pas relevée au registre des findings.
+  const held = kind === 'done' ? await unreadPrClose($, source, task) : {}
   if (held.refusal) return { error: held.refusal }
   const out = await writeClose($, source, task, kind, reason)
-  if ('error' in out || !held.note) return out
-  return { ...out, note: [out.note, held.note].filter(Boolean).join(' ; '), unread: held.note }
+  if ('error' in out) return out
+  const unwritten = unsent.length > 0 ? await writeSentStatuses($, source, unsent) : undefined
+  if (!held.note && unwritten === undefined) return out
+  return {
+    ...out,
+    note: [out.note, held.note, unwritten].filter(Boolean).join(' ; '),
+    ...(held.note ? { unread: held.note } : {}),
+    ...(unwritten !== undefined ? { unwritten } : {}),
+  }
 }
 
-/** L'écriture de `closeTask`, ses gardes passées. */
+/** Le nom que porte « dit par … » : la première personne de la source. */
+const clickPerson = (source: Source) => source.me[0] ?? 'la personne'
+
+/**
+ * Le statut d'un email, écrit dans son chemin réel et nulle part ailleurs, sur un texte relu à l'instant.
+ * `true` aussi quand il est déjà envoyé : rien à réécrire.
+ */
+async function writeSentStatus($: EngineInterface, source: Source, written: string, status: string): Promise<boolean> {
+  const real = await realMail($, source, written)
+  if (real === undefined || !isPreviewable(real)) return false
+  try {
+    if ((await $.fs.stat(real)).size > PREVIEW.bytes) return false
+    const text = await $.fs.read(real)
+    const state = commState(written, text, true)
+    if (state === 'unsent') await $.fs.write(real, withSentStatus(text, status))
+    return state !== 'none'
+  } catch {
+    return false
+  }
+}
+
+/** RM-873 : « Envoyé le … » en tête de chaque email ; rend ce qui n'a pas pu s'écrire, ou rien. */
+async function writeSentStatuses($: EngineInterface, source: Source, mails: readonly string[]): Promise<string | undefined> {
+  const status = clickedSentStatus(todayOf(await $.clock.now()), clickPerson(source))
+  const failed: string[] = []
+  for (const written of mails) {
+    if (!(await writeSentStatus($, source, written, status))) failed.push(written)
+  }
+  return failed.length > 0 ? `statut pas écrit dans ${failed.join(', ')} (hors du projet, absent ou illisible)` : undefined
+}
+
+/** RM-873 : ce qu'une demande de coche à Claude dit des emails encore en brouillon de ces tasks. */
+async function sentByClick($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<SentByClick | undefined> {
+  const unsent = new Set<string>()
+  for (const task of tasks) for (const m of await unsentDeliverables($, source, task).catch(() => [])) unsent.add(m)
+  if (unsent.size === 0) return undefined
+  // Seuls les emails du projet se nomment.
+  const mails: string[] = []
+  for (const written of unsent) if ((await realMail($, source, written).catch(() => undefined)) !== undefined) mails.push(written)
+  return { mails, others: mails.length < unsent.size, person: clickPerson(source), day: todayOf(await $.clock.now()) }
+}
+
+/** L'écriture de `closeTask`, ses gardes passées, sans rien des emails. */
 async function writeClose(
   $: EngineInterface,
   source: Source,
@@ -12508,6 +12679,12 @@ async function writeClose(
 export async function launchRoutine($: EngineInterface, source: Source, task: Task, shortTitle: string): Promise<void> {
   const today = todayOf(await $.clock.now())
   if (!routineDue(task, today) || source.ecriture !== undefined) return launchSession($, source, task, shortTitle, '', 'routine')
+  // #242 : le ▶ lance, il ne dit pas qu'un email est parti.
+  const unsent = await unsentDeliverables($, source, task).catch(() => [])
+  if (unsent.length > 0) {
+    await setView($, () => ({ launchNote: unsentNote(unsent) }))
+    return
+  }
   if (cancelling) return
   cancelling = true
   let out: { id?: string; note?: string } | { error: string }
@@ -12537,18 +12714,17 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
   try {
     // Un projet qui écrit sa roadmap par son propre outil (`ecriture`, #164) : le panneau n'écrit pas,
     // il demande à Claude, par la boîte d'envoi (#140), pour passer par les hooks du plugin.
-    // #242 : la route par Claude aussi attend l'envoi.
-    const unsent = kind === 'done' ? await unsentClose($, source, task) : undefined
-    if (unsent !== undefined) return void (await setView($, () => ({ cancelNote: unsent })))
-    // RM-551 : de même pour les findings de sa PR, avant le sursis.
+    // RM-551 : les findings de sa PR cloud se relèvent, avant le sursis.
     const held = kind === 'done' ? await unreadPrClose($, source, task) : {}
     if (held.refusal) return void (await setView($, () => ({ cancelNote: held.refusal as string })))
     // #556 : « Marquer faite » ne s'écrit qu'à la fin du sursis de 10 s ; l'abandon reste immédiat.
     // `settled` : l'écriture du sursis (`flushUndo`, via `fiche`) ; elle ne rouvre pas la fiche.
     if (kind === 'done' && !settled) return void (await startUndo($, source, [taskKey(task)], 'fiche'))
     const cowork = await coworkPyFor($, source)
-    const route = closeRoute({ ecriture: source.ecriture, cowork, task, kind, reason: kind === 'abandon' ? cancelReason : '' })
+    const sent = source.ecriture !== undefined && kind === 'done' ? await sentByClick($, source, [task]) : undefined
+    const route = closeRoute({ ecriture: source.ecriture, cowork, task, kind, reason: kind === 'abandon' ? cancelReason : '', sent })
     if (route.via === 'claude') {
+      if (kind === 'done' && task.id !== undefined) askedByClick.add(task.id)
       cancelReason = ''
       queueSubmit($, route.text)
       await setView($, () => ({ cancelAsk: '', cancelNote: `Demandé à Claude : ${route.text}${held.note ? ` (${held.note})` : ''}` }))
@@ -12646,12 +12822,14 @@ let checking = false
  * Dans un lot (`asks`, #555), la demande ne part pas : elle rejoint celles du lot, envoyées ensemble
  * par `applyBatch` (la boîte d'envoi n'a qu'une place).
  */
-async function checkByClaude($: EngineInterface, source: Source, task: Task, action: 'done' | 'reopen' | 'family', open = 0, asks?: BatchAsk[]): Promise<boolean> {
+async function checkByClaude($: EngineInterface, source: Source, task: Task, action: 'done' | 'reopen' | 'family', open = 0, asks?: BatchAsk[], kids: readonly Task[] = []): Promise<boolean> {
   const cowork = await coworkPyFor($, source)
-  const route = checkRoute({ ecriture: source.ecriture, cowork, task, action, open })
+  const sent = source.ecriture !== undefined && action !== 'reopen' ? await sentByClick($, source, [...kids, task]) : undefined
+  const route = checkRoute({ ecriture: source.ecriture, cowork, task, action, open, sent })
   if (route.via !== 'claude') return false
+  if (action !== 'reopen') for (const t of [...kids, task]) if (t.id !== undefined) askedByClick.add(t.id)
   if (asks !== undefined && action !== 'family') {
-    asks.push({ kind: action, task })
+    asks.push({ kind: action, task, sent })
     return true
   }
   queueSubmit($, route.text)
@@ -12782,7 +12960,7 @@ export async function startUndo($: EngineInterface, source: Source, keys: readon
     const picked = (await read($, viewAtom)).picked ?? []
     for (const key of keys) checkMoves.set(key, { done: true, at: now })
     const undo: DoneUndo = { keys: [...keys], via, ...(mother !== undefined ? { mother } : {}), until: now + UNDO_MS, picked: [...picked] }
-    await setView($, () => ({ undo, confirmDone: [], picked: [], cancelAsk: '', cancelNote: '', batchNote: '', batchMenu: '', selected: '' }))
+    await setView($, () => ({ undo, sentClosed: undefined, confirmDone: [], picked: [], cancelAsk: '', cancelNote: '', batchNote: '', batchMenu: '', selected: '' }))
     armUndo($, source, UNDO_MS)
     return true
   } finally {
@@ -12861,6 +13039,30 @@ export async function cancelUndo($: EngineInterface): Promise<void> {
   if (undo === undefined) return
   for (const key of undo.keys) checkMoves.delete(key)
   await setView($, () => ({ undo: undefined, picked: [...undo.picked], batchNote: '' }))
+}
+
+/**
+ * « Annuler » de l'encart « email parti » (RM-873) : la task rouverte par le panneau quand il écrit lui-même et
+ * qu'aucune suite n'est née ; sinon demandé à Claude. Le statut de l'email reste : il est parti.
+ */
+export async function cancelSentClose($: EngineInterface, source: Source): Promise<void> {
+  const closed = (await read($, viewAtom)).sentClosed
+  if (closed === undefined || batching || checking) return
+  checking = true
+  try {
+    await setView($, () => ({ sentClosed: undefined }))
+    if (closed.next !== undefined || source.ecriture !== undefined || (await coworkPyFor($, source))) {
+      const text = reopenAskText({ ...closed, prefix: source.prefix })
+      queueSubmit($, text)
+      sayToast($, `Demandé à Claude : ${text}`)
+      return
+    }
+    const task = (await batchTasks($, source)).find(t => t.done && t.id === closed.id)
+    const out = task === undefined ? { error: 'a quitté les faites' } : await reopenTask($, source, task).catch((err: unknown) => ({ error: `Réouverture impossible : ${err instanceof Error ? err.message : String(err)}` }))
+    await afterCheck($, 'error' in out ? { error: `${taskLabel(closed.id, source.prefix)} ${out.error}` } : out, 'rouverte', source.prefix)
+  } finally {
+    checking = false
+  }
 }
 
 /**
@@ -13094,12 +13296,15 @@ async function runBatchStep($: EngineInterface, source: Source, step: BatchStep,
       if ('error' in out) {
         checkMoves.delete(key)
         whys.push(out.error)
-      } else if ('unread' in out && out.unread) notes?.add(out.unread)
+      } else {
+        if ('unwritten' in out && out.unwritten !== undefined) sayToast($, `${task.id ? `${taskLabel(task.id, source.prefix)} : ` : ''}${out.unwritten}`)
+        if ('unread' in out && out.unread) notes?.add(out.unread)
+      }
     }
   }
   // Une mère qui attend sa dernière étape : fermée avec elle, ou encore ouverte si une étape a refusé.
   // Avec `ecriture` (#555), rien ne la ferme ici : elle part dans la demande à Claude, après ses étapes, sauf si
-  // l'une d'elles est retenue (F329).
+  // l'une d'elles est retenue (RM-551).
   if (step.motherWaits) {
     const task = await fresh()
     const openKids = task?.id === undefined ? [] : (await batchTasks($, source)).filter(t => !t.done && t.parent === task.id && t.id !== task.id)
@@ -13184,7 +13389,7 @@ async function closeFamily($: EngineInterface, source: Source, mother: Task): Pr
     for (const kid of openKids) if (!undoWriting.has(taskKey(kid))) checkMoves.set(taskKey(kid), { done: true, at })
     const held = await claudeHeld($, source, [...openKids, mother])
     if (held.refusal) return void (await afterCheck($, { error: held.refusal }, ''))
-    if (await checkByClaude($, source, mother, 'family', open)) return
+    if (await checkByClaude($, source, mother, 'family', open, undefined, openKids)) return
     const fresh = async (id: string | undefined) => {
       const tasks = await load($, files(source).open, 'ROADMAP.md')
       return typeof tasks === 'string' ? undefined : withParentDates(tasks).find(t => !t.done && t.id === id)
@@ -13197,6 +13402,7 @@ async function closeFamily($: EngineInterface, source: Source, mother: Task): Pr
       if (kid === undefined) continue
       out = await closeTask($, source, kid, 'done', '').catch((err: unknown) => ({ error: `Clôture impossible : ${err instanceof Error ? err.message : String(err)}` }))
       if ('error' in out) return void (await afterCheck($, out, ''))
+      if ('unwritten' in out && typeof out.unwritten === 'string') sayToast($, out.unwritten)
     }
     const head = await fresh(mother.id)
     if (head !== undefined) out = await closeTask($, source, head, 'done', '').catch((err: unknown) => ({ error: `Clôture impossible : ${err instanceof Error ? err.message : String(err)}` }))
@@ -13763,16 +13969,9 @@ export async function togglePriority($: EngineInterface, source: Source, task: T
   }
 }
 
-/**
- * Ouvre un fichier dans le panneau Fichiers de Claude Code, à la ligne voulue. Ce panneau n'ouvre
- * que les dossiers de la session : hors de ceux-là, le fichier part dans l'app par défaut du Mac.
- */
-export async function openFile($: EngineInterface, source: Source, path: string, opts: { line?: number; at?: string } = {}): Promise<void> {
-  await setView($, () => ({ openNote: '', openAt: '' }))
-  // #349 : `open` lance un programme comme il ouvre un document. Rien ne part avant que le chemin réel (liens
-  // résolus) soit un fichier ordinaire, d'une extension de document, sous le dossier du projet.
-  const realOf = async (p: string | undefined): Promise<string | undefined> => {
-    if (p === undefined) return undefined
+/** Le chemin réel (liens résolus) et ce que `openVerdict` en dit sous le dossier du projet (#349). */
+async function resolveInside($: EngineInterface, source: Source, path: string): Promise<{ verdict: ReturnType<typeof openVerdict>; real?: string }> {
+  const realOf = async (p: string): Promise<string | undefined> => {
     try {
       return (await $.fs.stat(p, { resolve: true })).realPath
     } catch {
@@ -13790,6 +13989,33 @@ export async function openFile($: EngineInterface, source: Source, path: string,
   }
   const bases = [...new Set([await realOf(source.root ?? source.dir), await realOf(source.dir)])]
   const verdict = openVerdict(real !== undefined && kind !== undefined ? { path: real, kind } : undefined, bases)
+  return { verdict, ...(real !== undefined ? { real } : {}) }
+}
+
+/** RM-873 : le chemin réel d'un fichier que le plugin peut lire ou écrire : un document du projet, sinon `undefined`. */
+export async function realInside($: EngineInterface, source: Source, path: string): Promise<string | undefined> {
+  const { verdict, real } = await resolveInside($, source, path)
+  return verdict === 'ok' ? real : undefined
+}
+
+/** Le chemin réel d'un email tel qu'écrit sur la ligne, parmi ses candidats ; `undefined` : hors du projet ou absent. */
+export async function realMail($: EngineInterface, source: Source, written: string): Promise<string | undefined> {
+  for (const path of pathCandidates(source, written)) {
+    const real = await realInside($, source, path)
+    if (real !== undefined) return real
+  }
+  return undefined
+}
+
+/**
+ * Ouvre un fichier dans le panneau Fichiers de Claude Code, à la ligne voulue. Ce panneau n'ouvre
+ * que les dossiers de la session : hors de ceux-là, le fichier part dans l'app par défaut du Mac.
+ */
+export async function openFile($: EngineInterface, source: Source, path: string, opts: { line?: number; at?: string } = {}): Promise<void> {
+  await setView($, () => ({ openNote: '', openAt: '' }))
+  // #349 : `open` lance un programme comme il ouvre un document. Rien ne part avant que le chemin réel (liens
+  // résolus) soit un fichier ordinaire, d'une extension de document, sous le dossier du projet.
+  const { verdict, real } = await resolveInside($, source, path)
   if (verdict !== 'ok') {
     const note = openRefusal(verdict, path)
     await setView($, () => ({ openNote: note, openAt: opts.at ?? '' }))
@@ -15627,19 +15853,18 @@ export async function readDraft($: EngineInterface, list: readonly Attachment[])
 }
 
 /** Les livrables de la tâche qui sont des communications pas encore parties (#242), tels qu'écrits sur la ligne. */
-async function unsentDeliverables($: EngineInterface, source: Source, task: Task): Promise<string[]> {
+export async function unsentDeliverables($: EngineInterface, source: Source, task: Task): Promise<string[]> {
   const unsent: string[] = []
   for (const written of task.livrable ?? []) {
     let state: ReturnType<typeof commState> | undefined
-    for (const path of pathCandidates(source, written)) {
+    const path = await realMail($, source, written)
+    if (path !== undefined) {
       try {
         const st = await $.fs.stat(path)
-        if (st.kind !== 'file') continue
         const text = isPreviewable(path) && st.size <= PREVIEW.bytes ? await readText($, path, st.mtimeMs) : undefined
         state = commState(written, text, true)
-        break
       } catch {
-        // absent ici : le candidat suivant
+        // disparu entre-temps : pas de preuve d'envoi
       }
     }
     if ((state ?? commState(written, undefined, false)) === 'unsent') unsent.push(written)
@@ -15647,10 +15872,24 @@ async function unsentDeliverables($: EngineInterface, source: Source, task: Task
   return unsent
 }
 
-/** La garde de l'envoi au panneau (#242) : la clôture d'une tâche dont une communication n'est pas partie. */
+/** Le filet du catch-up (RM-873) : la demande de chercher les emails pas partis, ou rien. Seuls ceux du projet. */
+export async function catchUpContext($: EngineInterface): Promise<string | undefined> {
+  const source = await sourceNow($)
+  if (!source) return undefined
+  const mails: { task: string; path: string }[] = []
+  for (const task of await batchTasks($, source)) {
+    if (task.done) continue
+    for (const written of await unsentDeliverables($, source, task)) {
+      if ((await realMail($, source, written)) !== undefined) mails.push({ task: task.id ? taskLabel(task.id, source.prefix) : 'une task sans numéro', path: written })
+    }
+  }
+  return catchUpText({ mails, boite: source.boite })
+}
+
+/** Ce que la fiche dit d'une task dont une communication n'est pas partie (RM-873) : « Marquer faite » vaudra envoi. */
 export async function unsentClose($: EngineInterface, source: Source, task: Task): Promise<string | undefined> {
   const unsent = await unsentDeliverables($, source, task).catch(() => [])
-  return unsent.length > 0 ? unsentNote(unsent) : undefined
+  return unsent.length > 0 ? sentByClickNote(unsent) : undefined
 }
 
 /** La note d'une clôture passée sans pouvoir vérifier sa PR (RM-551) : le projet a un dépôt, GitHub ne se lit pas. */
@@ -15685,16 +15924,15 @@ export async function unreadPrClose($: EngineInterface, source: Source, task: Ta
 }
 
 /**
- * Les gardes de `closeTask` pour une coche confiée à Claude (`ecriture`, #164), qu'il ne voit pas : l'envoi pas parti
- * (`unsentClose`, F329), puis les findings (`unreadPrClose`) ; la première tâche retenue de `tasks` refuse. Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
+ * La garde de `closeTask` pour une coche confiée à Claude (`ecriture`, #164), qu'il ne voit pas : les findings
+ * (`unreadPrClose`) ; la première tâche retenue de `tasks` refuse. Un email pas parti ne retient plus rien : le clic vaut
+ * envoi, et la demande à Claude le dit (`sentByClick`, RM-873, qui remplace F329). Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
  */
 async function claudeHeld($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<{ refusal?: string; note?: string }> {
   const cowork = await coworkPyFor($, source)
   let note: string | undefined
   for (const task of tasks) {
     if (checkRoute({ ecriture: source.ecriture, cowork, task, action: 'done' }).via !== 'claude') continue
-    const unsent = await unsentClose($, source, task)
-    if (unsent) return { refusal: unsent }
     const held = await unreadPrClose($, source, task)
     if (held.refusal) return held
     note ??= held.note

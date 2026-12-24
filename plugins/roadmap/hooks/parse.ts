@@ -98,6 +98,7 @@ import {
   unlocksOf,
   waitDays,
   waitingCount,
+  isSafeMailName,
 } from './lecture'
 import { SLEEP_AFTER_MS } from './sommeil'
 import type {
@@ -2173,6 +2174,13 @@ export function partialCloseRule(who: 'maestro' | 'child' | 'solo', travail: Tra
 const PARTIAL_CLOSE_CHILD =
   "Clôture partielle (#245) : ta part est faite mais ta ligne attend encore un tiers (un vendor, un client : une validation, une activation, une réponse) ? Ne coche pas : la première phrase de ton compte rendu dit « clôture partielle proposée : #A, suite chez <tiers> », avec la preuve (le message parti au tiers, et où) et ce qui a été livré ; Maestro écrit les deux lignes (skill roadmap:tasks, opération handoff)."
 
+/** La session se dit finie ou prête à clore (#245, RM-873), sans déjà proposer la clôture partielle. */
+export function saysFinished(o: { recap?: string; answer?: string }): boolean {
+  const w = childWake({ ...(o.recap !== undefined ? { recap: o.recap } : {}), ...(o.answer !== undefined ? { answer: o.answer } : {}) })
+  if (w.kind === 'partial') return false
+  return w.kind === 'done' || w.kind === 'ready' || /(?:t[âa]che|task) finie|pr[êe]te? (?:à|a) clore/iu.test(`${o.recap ?? ''}\n${o.answer ?? ''}`)
+}
+
 /**
  * Le rappel de fin de tour d'une session (#245) : elle se dit finie (ou prête) alors que sa ligne #N
  * attend encore un tiers. Rien quand elle propose déjà la clôture partielle, n'est pas finie, ou
@@ -2180,10 +2188,7 @@ const PARTIAL_CLOSE_CHILD =
  */
 export function partialCloseNote(o: { id: string; prefix?: string; attend: string | undefined; me: readonly string[]; maestro: boolean; recap?: string; answer?: string }): string | undefined {
   if (!isThirdParty(o.attend, o.me)) return undefined
-  const w = childWake({ ...(o.recap !== undefined ? { recap: o.recap } : {}), ...(o.answer !== undefined ? { answer: o.answer } : {}) })
-  const said = `${o.recap ?? ''}\n${o.answer ?? ''}`
-  if (w.kind === 'partial') return undefined
-  if (w.kind !== 'done' && w.kind !== 'ready' && !/t[âa]che finie|pr[êe]te? (?:à|a) clore/iu.test(said)) return undefined
+  if (!saysFinished(o)) return undefined
   const tiers = attendWho(o.attend ?? '')
   const n = taskLabel(o.id, o.prefix)
   const lead = `Roadmap — tu dis ta tâche finie, mais ta ligne ${n} attend encore ${tiers} (attend:${o.attend}).`
@@ -5642,10 +5647,27 @@ function writeRoute(o: { ecriture?: Ecriture; cowork: boolean }, text: () => str
   return { via: 'claude', text: text(), note: entrustedNote(o.ecriture) }
 }
 
+/**
+ * RM-873 : les emails en brouillon d'une task que la personne coche, à marquer envoyés avant la coche.
+ * `others` : il y en a d'autres, qu'on ne nomme pas (hors du projet).
+ */
+export type SentByClick = { mails: readonly string[]; others?: boolean | undefined; person: string; day: string }
+
+/** La suite d'une demande de coche : le clic vaut envoi. Un nom qui n'est pas sûr (`isSafeMailName`) ne se recopie jamais. */
+function sentSay(sent: SentByClick | undefined): string {
+  if (sent === undefined || (sent.mails.length === 0 && !sent.others)) return ''
+  const safe = sent.mails.filter(isSafeMailName).map(m => `\`${m}\``)
+  const others = sent.others === true || safe.length < sent.mails.length
+  const named = safe.length > 1 ? `${safe.slice(0, -1).join(', ')}${others ? ', ' : ' et '}${safe[safe.length - 1]}` : safe[0]
+  const where = named === undefined ? 'de ses emails en brouillon' : `de ${named}${others ? ' et de ses autres emails en brouillon' : ''}`
+  const said = sent.mails.length + (sent.others ? 1 : 0) > 1 ? 'les emails sont partis' : "l'email est parti"
+  return ` : ${sent.person} dit que ${said}, écris d'abord « Statut : envoyé le ${sent.day}, dit par ${sent.person} » en tête ${where}`
+}
+
 /** « Marquer faite » et « Annuler la tâche » (#164) : « Coche #N par la skill tasks », ou « Abandonne #N : <raison> ». */
-export function closeRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; kind: CloseKind; reason: string }): WriteRoute {
+export function closeRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; kind: CloseKind; reason: string; sent?: SentByClick | undefined }): WriteRoute {
   return writeRoute(o, () => {
-    if (o.kind === 'done') return `Coche ${taskRef(o.task)} par la skill tasks`
+    if (o.kind === 'done') return `Coche ${taskRef(o.task)} par la skill tasks${sentSay(o.sent)}`
     const reason = clip(o.reason.replace(/\s+/g, ' ').trim(), 300)
     return `Abandonne ${taskRef(o.task)}${reason !== '' ? ` : ${reason}` : ''}`
   })
@@ -5656,12 +5678,12 @@ export function closeRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id
  * `cowork.py` écrit, ou, avec `ecriture`, Claude par la skill tasks : cocher, rouvrir (décocher), ou
  * « Tout clore » une mère et ses `open` étapes ouvertes.
  */
-export function checkRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; action: 'done' | 'reopen' | 'family'; open?: number }): WriteRoute {
+export function checkRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; action: 'done' | 'reopen' | 'family'; open?: number; sent?: SentByClick | undefined }): WriteRoute {
   return writeRoute(o, () => {
     const ref = taskRef(o.task)
     if (o.action === 'reopen') return `Rouvre ${ref} par la skill tasks`
-    if (o.action === 'family') return `Coche ${ref} et ses ${o.open ?? 0} étape${(o.open ?? 0) > 1 ? 's' : ''} ouverte${(o.open ?? 0) > 1 ? 's' : ''} par la skill tasks`
-    return `Coche ${ref} par la skill tasks`
+    if (o.action === 'family') return `Coche ${ref} et ses ${o.open ?? 0} étape${(o.open ?? 0) > 1 ? 's' : ''} ouverte${(o.open ?? 0) > 1 ? 's' : ''} par la skill tasks${sentSay(o.sent)}`
+    return `Coche ${ref} par la skill tasks${sentSay(o.sent)}`
   })
 }
 
@@ -5891,8 +5913,8 @@ export type BatchStep = { task: Task; edit: TaskEdit; close: boolean; reopen: bo
  * session (`qui:` et `branche:`) ne change que de date ; une faite ne prend ni date ni récurrence,
  * « Ouverte » la rouvre ; une mère dont toutes les étapes ouvertes ferment avec le lot attend la
  * dernière, une mère dont une étape ouverte n'est pas choisie reste ouverte. Les étapes passent avant
- * leur mère. La communication pas partie (#242) se garde à l'écriture, par `closeTask`, ou avant la demande à
- * Claude (`ecriture`), par `claudeHeld` (F329).
+ * leur mère. Une communication pas partie ne retient rien : le clic vaut envoi, `closeTask` ou la demande à
+ * Claude (`ecriture`) écrit son statut (RM-873).
  */
 export function batchPlan(tasks: readonly Task[], picked: readonly string[], change: BatchChange): BatchStep[] {
   const chosen = new Set(picked)
@@ -6012,7 +6034,7 @@ function editChanges(edit: TaskEdit): string {
 }
 
 /** Ce qu'un pas d'un lot demande à Claude (#555) : cocher sa tâche, la rouvrir, l'abandonner (le tri du retard, RM-847), ou réécrire ses champs. */
-export type BatchAsk = { kind: 'done' | 'reopen' | 'abandon'; task: { id?: string; label: string } } | { kind: 'edit'; task: { id?: string; label: string }; edit: TaskEdit }
+export type BatchAsk = { kind: 'done' | 'reopen' | 'abandon'; task: { id?: string; label: string }; sent?: SentByClick | undefined } | { kind: 'edit'; task: { id?: string; label: string }; edit: TaskEdit }
 
 /**
  * La demande d'un lot à Claude (#555), en un seul message : la boîte d'envoi n'a qu'une place, et une
@@ -6029,11 +6051,13 @@ export function batchAskText(asks: readonly BatchAsk[]): string | undefined {
   const edits = new Map<string, { id?: string; label: string }[]>()
   for (const a of asks) if (a.kind === 'edit') edits.set(editChanges(a.edit), [...(edits.get(editChanges(a.edit)) ?? []), a.task])
   const done = asks.filter(a => a.kind === 'done').map(a => a.task)
+  const sents = asks.flatMap(a => (a.kind === 'done' && a.sent !== undefined ? [a.sent] : []))
+  const sent = sents[0] === undefined ? undefined : { ...sents[0], mails: [...new Set(sents.flatMap(s => s.mails))], others: sents.some(s => s.others) }
   const reopen = asks.filter(a => a.kind === 'reopen').map(a => a.task)
   const dropped = asks.filter(a => a.kind === 'abandon').map(a => a.task)
   const parts = [
     ...[...edits].map(([changes, tasks]) => `Modifie ${names(tasks)} par la skill tasks : ${changes}`),
-    ...(done.length > 0 ? [`Coche ${names(done)} par la skill tasks${order(done.length)}`] : []),
+    ...(done.length > 0 ? [`Coche ${names(done)} par la skill tasks${order(done.length)}${sentSay(sent)}`] : []),
     ...(reopen.length > 0 ? [`Rouvre ${names(reopen)} par la skill tasks${order(reopen.length)}`] : []),
     ...(dropped.length > 0 ? [`Abandonne ${names(dropped)} par la skill tasks`] : []),
   ]

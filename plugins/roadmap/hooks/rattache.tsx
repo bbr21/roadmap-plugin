@@ -12,19 +12,26 @@ import {
   parentIsMaestro,
   readOr,
   readOwnSession,
+  realInside,
   saveOutputs,
   sayToast,
   settings,
+  unsentDeliverables,
 } from './socle'
 import { bashWrite } from './bash-ecrit'
+import { sentDoubt, sentReminder } from './envoi'
 import { isGardienSession } from './gardien'
 import { MAX_OUTPUTS, commandPaths, isListed, isOutput, isWritable, outputPlace, outputsReminder, renameReminder, unsavedReminder, writtenPath } from './livrables'
-import { PREVIEW, baseName, isPreviewable, sessionTitleId, sessionTitleKind, taskLabel, taskWork } from './parse'
+import { PREVIEW, baseName, commState, isPreviewable, sessionTitleId, sessionTitleKind, taskLabel, taskWork } from './parse'
 
 /** Les fichiers écrits, pas encore réglés ; `fresh` : créé par la session. */
 const pending = new Map<string, { fresh: boolean }>()
 /** Ceux qui le sont (rattachés, connus ou rappelés) : plus jamais dans cette session. */
 const settled = new Set<string>()
+/** RM-873 : les emails qu'un outil vient de passer à « envoyé », à régler en fin de tour. */
+const justSent = new Set<string>()
+/** Ceux dont la demande est faite : une par email et par session. */
+const asked = new Set<string>()
 /** Des rappels nés à un arrêt qui n'en prenait plus : pour le suivant. */
 let waiting: string[] = []
 
@@ -54,7 +61,6 @@ async function candidates($: EngineInterface, e: Call): Promise<string[]> {
   const roots = [base, ...c.roots.map(r => projectFolder(r, base))]
   let writes: boolean | undefined
   return named.filter(abs => {
-    if (settled.has(abs)) return false
     const root = roots.filter(r => abs.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0]
     if (root === undefined) return false
     const place = outputPlace(abs.slice(root.length + 1))
@@ -78,13 +84,30 @@ async function stampsOf($: EngineInterface, paths: readonly string[]): Promise<(
   )
 }
 
+/** Le fichier est-il un email parti ? Un fichier absent, hors du projet ou trop gros : non. */
+async function isSentMail($: EngineInterface, path: string): Promise<boolean> {
+  const c = capture
+  if (!c || !isPreviewable(path)) return false
+  try {
+    const real = await realInside($, c.source, path)
+    if (real === undefined || (await $.fs.stat(real)).size > PREVIEW.bytes) return false
+    return commState(path, await $.fs.read(real), true) === 'sent'
+  } catch {
+    return false
+  }
+}
+
 /** Autour d'un outil qui écrit : note les candidats que l'appel a créés ou changés (stat avant, stat après). */
 export async function trackWrites($: EngineInterface, e: Call, run: () => Promise<ToolCallResult>): Promise<ToolCallResult> {
   let paths: string[] = []
   let before: (Stamp | undefined)[] = []
+  let wasSent: boolean[] = []
   try {
     paths = await candidates($, e)
-    if (paths.length > 0) before = await stampsOf($, paths)
+    if (paths.length > 0) {
+      before = await stampsOf($, paths)
+      wasSent = await Promise.all(paths.map((p, i) => (before[i] === undefined ? false : isSentMail($, p))))
+    }
   } catch {
     paths = []
   }
@@ -96,11 +119,12 @@ export async function trackWrites($: EngineInterface, e: Call, run: () => Promis
     // Un fichier parti par `mv` : l'autre est lui, déplacé, pas un document neuf, sauf s'il l'était déjà.
     const gone = paths.filter((_, i) => before[i] !== undefined && after[i] === undefined)
     const moved = typeof e.command === 'string' && /\bmv\b/.test(e.command) && gone.length > 0 && !gone.some(p => pending.get(p)?.fresh)
-    paths.forEach((path, i) => {
+    for (const [i, path] of paths.entries()) {
       const [was, now] = [before[i], after[i]]
-      if (now === undefined || (was !== undefined && was.mtimeMs === now.mtimeMs && was.size === now.size)) return
-      pending.set(path, { fresh: (was === undefined && !moved) || pending.get(path)?.fresh === true })
-    })
+      if (now === undefined || (was !== undefined && was.mtimeMs === now.mtimeMs && was.size === now.size)) continue
+      if (!settled.has(path)) pending.set(path, { fresh: (was === undefined && !moved) || pending.get(path)?.fresh === true })
+      if (!wasSent[i] && !asked.has(path) && (await isSentMail($, path))) justSent.add(path)
+    }
   } catch {
     // l'outil a tourné : son résultat passe tel quel
   }
@@ -175,6 +199,31 @@ async function attach($: EngineInterface, later: boolean): Promise<void> {
   waiting.push(outputsReminder({ task: label, paths: ready.map(o => o.rel), child: await parentIsMaestro($), why }))
 }
 
+/** RM-873 : pour chaque email parti que porte une task ouverte, la demande de fin de tour, dans `waiting`. */
+async function askSent($: EngineInterface): Promise<void> {
+  const c = capture
+  if (justSent.size === 0 || !c) return
+  const tasks = await loadParsed($, files(c.source).open, 'ROADMAP.md')
+  if (typeof tasks === 'string') return
+  const open = tasks.filter(t => !t.done)
+  const base = (c.source.root ?? c.source.dir).replace(/\/+$/, '')
+  const root = projectFolder((await $.session.root()).replace(/\/+$/, ''), base)
+  const own = sessionTitleId((await readOwnSession($)).title)
+  for (const abs of [...justSent]) {
+    justSent.delete(abs)
+    const rel = writtenPath(abs, { root, base, dir: c.source.dir })
+    const holders = open.filter(t => isListed([t], rel, abs, c.source.dir))
+    const task = holders.find(t => t.id === own) ?? holders[0]
+    if (task === undefined) continue
+    asked.add(abs)
+    // Jamais le libellé dans un texte pour Claude : le chemin de l'email dit laquelle.
+    const label = (t: typeof task) => (t.id ? taskLabel(t.id, c.source.prefix) : 'une task sans numéro')
+    const unsent = await unsentDeliverables($, c.source, task).catch(() => [])
+    const doubt = sentDoubt({ task, open, sharedWith: holders.filter(t => t !== task).map(label), unsent })
+    waiting.push(sentReminder({ task: label(task), path: rel, doubt, child: await parentIsMaestro($) }))
+  }
+}
+
 /** `endOfTurnBlock`, puis le rattachement ; son rappel rejoint le bloc. `active` ou `blocked` : il rattache, et garde son rappel pour le tour suivant. */
 export async function endOfTurnWithOutputs($: EngineInterface, last: string | undefined, active: boolean, blocked: boolean): Promise<string | undefined> {
   const block = await endOfTurnBlock($, last, active, blocked)
@@ -183,6 +232,11 @@ export async function endOfTurnWithOutputs($: EngineInterface, last: string | un
     await attach($, later)
   } catch {
     // une panne ne casse pas la fin de tour
+  }
+  try {
+    await askSent($)
+  } catch {
+    // idem : la demande manque, le tour finit
   }
   const reminders = later ? [] : waiting
   if (!later) waiting = []

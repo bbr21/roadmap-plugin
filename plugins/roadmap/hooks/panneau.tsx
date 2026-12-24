@@ -3,6 +3,7 @@
 
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import type { ShortTitle, View } from '../types'
+import { SENT_CLOSED_MS, sentClosedSay } from './envoi'
 import {
   AXIS_THEME,
   axisColor,
@@ -396,6 +397,7 @@ import {
   behindDraw,
   brandTree,
   cancelReason,
+  cancelSentClose,
   cancelUndo,
   caseClick,
   checkMoveOf,
@@ -823,6 +825,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Le sursis du dernier « Marquer faite » (#556) : ses lignes restent à leur place, cochées et barrées ; échu, le
   // dessin l'écrit (filet de sécurité d'une minuterie perdue : un module rechargé, une surface sans horloge).
   const undoNow = view.undo
+  // La task que la session vient de fermer, email parti (RM-873) : dix minutes.
+  const sentNow = view.sentClosed !== undefined && now - view.sentClosed.at < SENT_CLOSED_MS ? view.sentClosed : undefined
   // Une coche confiée à Claude tient jusqu'à son écriture ; jamais venue dans le délai, elle se retire et le dit.
   const lapsed: string[] = []
   for (const [key, until] of undoAwaiting) {
@@ -5083,6 +5087,21 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
   }
 
+  // L'encart du sursis, sans compteur : la session a fermé la task, email parti (RM-873).
+  const sentBar = () => {
+    const closed = sentNow as NonNullable<typeof sentNow>
+    return (
+      <Box key="sent-bar" flexDirection="column" backgroundColor={palette.doneTint}>
+        <Box key="sent-line" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+          <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text weight="semibold" color={palette.text} wrap="truncate-end">{sentClosedSay({ ...closed, prefix: source.prefix })}</Text>
+          </Box>
+          <Button key="sent-cancel" label="Annuler" onPress={() => void cancelSentClose($, source)} />
+        </Box>
+      </Box>
+    )
+  }
+
   // L'encart de Date ▾ (#316, maquette C1) : les raccourcis, le mois (aujourd'hui cerclé, un point sous
   // les jours où une choisie est due, les jours passés en texte), puis « Répéter ». Une case est un
   // dessin couvert d'un bouton sans encre : pas de zone de clic.
@@ -6385,7 +6404,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             choisie ; « Faites » coche les choisies, Éditer ouvre Date ▾ et Statut ▾ ; l'encart du calendrier et le bilan dessous. */}
         {/* Sinon, rien (RM-847) : le compte est sur la section et sur le dernier jeton. Restent la recherche et son
             « Effacer », le choix Faites | Annulées | À vérifier, et, sans liste (mobile), les replis en boutons. */}
-        {asking.length > 0 ? confirmBar() : undoNow !== undefined ? undoBar() : picked.length > 0 ? batchBar() : searching ? (
+        {asking.length > 0 ? confirmBar() : undoNow !== undefined ? undoBar() : sentNow !== undefined ? sentBar() : picked.length > 0 ? batchBar() : searching ? (
           <Box flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={SPACE.indent}>
             <Text size="caption" color={palette.text2} wrap="truncate-end">
               {searchSummary(foundOpen.length, foundDone.length - foundCancelled, search, SEARCH_MAX, foundCancelled)}

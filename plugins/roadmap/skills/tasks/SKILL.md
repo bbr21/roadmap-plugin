@@ -349,6 +349,9 @@ sending that the panel, the end-of-turn hooks and `write` read. Sending is alway
 first; once it is sent, write the `Statut :` line, then mark the task done. `write` refuses `done` and
 `handoff` on such a task (« pas encore parti »), the panel's « Marquer faite » says so, and the session
 does not offer « Archiver cette session ? ». `drop` is never held back.
+The exception is the person's own click: « Marquer faite » in the panel counts as sent (RM-873),
+the panel writes `Statut : envoyé le D, dit par P au panneau` itself, or its request asks you to write it
+first. A session never takes that for itself: without that request, the rule above holds.
 
 ## 4. Write
 
