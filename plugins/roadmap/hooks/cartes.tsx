@@ -357,7 +357,8 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
     // l'annulée garde le filet neutre et un bandeau rouge pâle ; la faite ne change pas.
     const blue = c.mother !== undefined || c.kind === 'new'
     const edge = done ? palette.finished : blue ? palette.live : palette.border
-    const bandBg = done ? mixOver(palette.finished, palette.finishedTint, 0.22) : blue ? palette.liveTint : cancelled ? palette.lateTint : palette.hover
+    // En voile, la carte porte déjà `finishedTint` : le bandeau n'y ajoute que sa part, sans la recompter (RM-863).
+    const bandBg = done ? mixOver(palette.finished, palette.clear === palette.bg ? palette.finishedTint : palette.clear, 0.22) : blue ? palette.liveTint : cancelled ? palette.lateTint : palette.hover
     // #436 : l'icône et le mot du lieu à droite du bandeau ; sur une Nouvelle aussi, le lieu où part son Start (#479).
     const place = c.lieu !== undefined && (() => {
       const cloud = c.lieu === 'cloud'

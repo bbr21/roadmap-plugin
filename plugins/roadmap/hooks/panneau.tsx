@@ -285,7 +285,7 @@ import {
   isPriority,
   matchesWho,
   peopleOf,
-  STATE_WORDS,
+  waitingCount,
   groupings,
   PLUGINS_LINK,
   PLUGINS_URL,
@@ -650,6 +650,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const palette = tinted(data.palette, e.surface)
   // La case choisie d'un sélecteur : creusée jusqu'au fond, ou relevée d'un voile quand le fond n'est pas connu.
   const segmentOn = follows ? palette.sel : palette.bg
+  // Les autres ne peignent rien : un voile de plus sur celui de la piste les ferait ressortir (RM-863). Leur survol reste
+  // sous le relief de la case choisie.
+  const segmentHover = follows ? palette.hover : palette.btnHover
   const [versionKept, ownVersion] = await Promise.all([readVersionNoteAtom($), loadSessionVersion($)])
   // La note du dernier « Rafraîchir » vit dans l'état de la session, qui survit au rechargement du module :
   // seule celle que ce module a écrite se montre, sinon le pied dit la version du module chargé (#505).
@@ -2234,8 +2237,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         // inerte ; la ligne sous « Lancer » dit pourquoi.
         if (t === 'cloud' && !cloudReachable(source)) {
           return Svg ? (
-            <Box key="launch-target:cloud" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={palette.btn}>
-              {corners(RADIUS.chip, palette.btn)}
+            <Box key="launch-target:cloud" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent}>
               {strut(SIZE.strut.field, true)}
               <Svg source={cloudIcon(palette.text3, SIZE.icon.sm)} alt="Cloud indisponible : aucun dépôt joignable" width={SIZE.icon.sm} height={SIZE.icon.sm} />
               <Text size="footnote" color={palette.text3}>Cloud</Text>
@@ -2250,7 +2252,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         return pressable(
           `launch-target:${t}`,
           () => void setLaunchTarget($, current, t),
-          <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} backgroundColor={on ? segmentOn : palette.btn} hover={{ backgroundColor: on ? segmentOn : palette.btnHover }}>
+          <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX={SPACE.indent} {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: segmentHover } })}>
             {corners(RADIUS.chip, palette.btn)}
             {strut(SIZE.strut.field, true)}
             {Svg && <Svg source={t === 'cloud' ? cloudIcon(ink, SIZE.icon.sm) : playIcon(ink, SIZE.icon.sm)} alt={word} width={SIZE.icon.sm} height={SIZE.icon.sm} />}
@@ -6152,7 +6154,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {waitingHere > 0 && !liveOpen && (
           <Box key="live-waiting" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
             {Svg && <Svg source={handIcon(palette.block, 13, STROKE.pill)} alt="Attend ta réponse" width={SIZE.icon.chip} height={SIZE.icon.chip} />}
-            <Text size="caption" tabular color={palette.blockOn}>{narrow ? `${waitingHere}` : `${waitingHere} ${STATE_WORDS.wait}`}</Text>
+            <Text size="caption" tabular color={palette.blockOn}>{narrow ? `${waitingHere}` : waitingCount(waitingHere)}</Text>
           </Box>
         )}
         <Box flexGrow={1} />
@@ -6295,9 +6297,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             rangée de BBR). Seule la recherche change de taille ; trop étroit, « Ranger… » passe dessous. */}
         <Box key="search-row" flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
           {viewIcons.length > 0 && <Box flexDirection="row" alignItems="center" flexShrink={0}>{viewIcons}</Box>}
-          {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. */}
+          {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. En colonne : dans une rangée, l'app
+              dessine un champ à sa taille à elle, 180 px, sans remplir sa case (RM-863). */}
           {Input && (
-            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
               <Input
                 key="search"
                 placeholder={narrow || tokens.length > 0 ? 'Chercher' : 'Rechercher : mots ou numéro'}

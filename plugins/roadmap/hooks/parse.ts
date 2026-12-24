@@ -94,6 +94,7 @@ import {
   todaySections,
   unlocksOf,
   waitDays,
+  waitingCount,
 } from './lecture'
 import { SLEEP_AFTER_MS } from './sommeil'
 import type {
@@ -10205,7 +10206,7 @@ export function brandText(
     const waiting = brand.tasks.filter(t => t.state === 'wait').length
     const sessions = `${n} session${n > 1 ? 's' : ''}`
     const merging = brand.tasks.filter(t => t.state === 'merge').length
-    const wait = (waiting > 0 ? `, ${waiting} t'attend${waiting > 1 ? 'ent' : ''}` : '') + (merging > 0 ? `, ${merging} ${merging > 1 ? 'prêtes' : STATE_WORDS.ready}` : '')
+    const wait = (waiting > 0 ? `, ${waitingCount(waiting)}` : '') + (merging > 0 ? `, ${merging} ${merging > 1 ? 'prêtes' : STATE_WORDS.ready}` : '')
     // L'accueil (#141) remplace le titre et la phrase de la carte ; sans session, rien d'administratif.
     const sub = brand.welcome
       ? brand.welcome.sub

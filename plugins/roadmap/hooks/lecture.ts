@@ -829,6 +829,11 @@ export function deliveredCount(n: number): string {
   return `${n} ${n > 1 ? 'livrées' : STATE_WORDS.done}`
 }
 
+/** Combien t'attendent, au singulier ou au pluriel : « 1 t'attend », « 6 t'attendent » (RM-863). */
+export function waitingCount(n: number): string {
+  return `${n} ${n > 1 ? "t'attendent" : STATE_WORDS.wait}`
+}
+
 /** Une passe de livraison (#480) : `pub` publiée (violette), `merge` fusionnée non publiée, `live` au travail, `next` à venir. */
 export type Pass = { tone: 'pub' | 'merge' | 'live' | 'next'; name: string; date?: string; dated?: true }
 
