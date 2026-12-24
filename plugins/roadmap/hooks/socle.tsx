@@ -7333,8 +7333,10 @@ async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, 
 /**
  * Le départ que joint le message tapé par la personne (#382) : la première entrée de ce Maestro retenue par Remote Control
  * (ordre de la file) dont le projet a une place part, son texte est rendu. Rien à lancer ou tout échec : `undefined`, l'entrée reste retenue.
+ * RM-857 : un mot qui arrête tout (`stopped`) ne lance rien, et une task refusée attend un ordre ou un ▶.
  */
-export async function typedRelease($: EngineInterface): Promise<string | undefined> {
+export async function typedRelease($: EngineInterface, stopped: boolean): Promise<string | undefined> {
+  if (stopped) return undefined
   try {
     const ownId = ownSession?.id
     if (!ownId) return undefined
@@ -7354,7 +7356,7 @@ export async function typedRelease($: EngineInterface): Promise<string | undefin
     const texts: string[] = []
     for (const e of globalQueueOrder(queue)) {
       // #393 : une carte déjà posée par le panneau attend le Start : le mot tapé ne la relance pas.
-      if (e.maestro !== ownId || e.kind === 'resume' || queueHeld(e) || e.carded !== undefined || launchInFlight(e, now)) continue
+      if (e.maestro !== ownId || e.kind === 'resume' || queueHeld(e) || e.carded !== undefined || launchInFlight(e, now) || refusedLaunch.has(e.id)) continue
       const gate = launchGate({ projectTaken: placesOf(state, e.project, e.match) + (added.get(e.project) ?? 0), projectMax: state.projectMax, macTaken: state.macTaken + macAdded, macMax: state.macMax, ...(state.load ? { load: state.load } : {}) })
       if (!gate.go) continue
       try {
@@ -7381,6 +7383,78 @@ export function closeSelfLaunch(): void {
   selfLaunchIds = new Set()
 }
 
+/** Les tasks que la personne a dit de lancer dans ce tour (`launchAsked`) : son mot vaut le clic. `last` : dans son dernier message. */
+let askedLaunch: { turn: ReadonlySet<string>; last: readonly string[] } = { turn: new Set(), last: [] }
+/** Combien de fois un mot tapé a repris l'ordre : un accord encore en lecture à ce moment ne s'écrit plus, une carte en route ne part plus. */
+let askedLaunchStops = 0
+/** Les tasks que la personne a dit de ne pas lancer (`launchRefused`) : hors du départ seul de cette conversation, jusqu'à son ordre. */
+const refusedLaunch = new Set<string>()
+/**
+ * La personne a tout arrêté (« stop », « attends ») : aucun départ sans clic jusqu'à son prochain mot tapé, fins de session
+ * comprises. Rien : pas d'arrêt ; sinon, les tasks dont elle a cliqué le ▶ depuis.
+ */
+let launchPaused: Set<string> | undefined
+
+/**
+ * Un message arrive, avant toute lecture : une note garde l'ordre du tour, un mot tapé qui le reprend (`launchTakenBack`)
+ * l'efface. `refused` : ce qu'il ne veut pas voir partir ; un arrêt sans nom retient ce qu'il venait de demander.
+ */
+export function closeAskedLaunch(takenBack: boolean, refused: { ids: readonly string[]; all: boolean } = { ids: [], all: false }): number {
+  if (takenBack) {
+    askedLaunchStops++
+    launchPaused = refused.all ? new Set() : undefined
+    for (const id of [...refused.ids, ...(refused.all ? askedLaunch.turn : [])]) refusedLaunch.add(id)
+  }
+  askedLaunch = { turn: takenBack ? new Set() : askedLaunch.turn, last: [] }
+  return askedLaunchStops
+}
+
+/** Un ▶ cliqué dans le panneau est un ordre de la personne : il lève son refus et son arrêt pour cette task. */
+export function clickedLaunch(id: string): void {
+  refusedLaunch.delete(id)
+  launchPaused?.add(id)
+}
+
+/**
+ * La carte sans clic d'une task que la personne a dit de ne pas lancer, ou posée quand elle a tout arrêté : le refus à rendre ;
+ * sinon rien. Son dernier geste l'emporte, mot ou ▶. L'arrêt ne vaut pas pour la relève de la file, qu'elle a déjà cliquée.
+ */
+export function launchBarred(card: Record<string, unknown>): string | undefined {
+  const id = card.initiation === 'user_asked' && typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
+  if (id === undefined) return undefined
+  if (!refusedLaunch.has(id))
+    return launchPaused === undefined || launchPaused.has(id) || releaseTurn?.id === id
+      ? undefined
+      : `Rien n'est parti : ${person()} vient de tout arrêter (« stop » ou « attends »). Ne lance rien avant son prochain message.`
+  return `Rien n'est parti : ${person()} a dit de ne pas lancer #${id}. Laisse la task ; si ${person()} la redemande depuis, pose sa carte en initiation own_initiative, à lancer d'un clic.`
+}
+
+/** Où en sont les reprises, à relire (`launchStopped`) juste avant de poser une carte sans clic. */
+export function launchStops(): number {
+  return askedLaunchStops
+}
+
+/** Un mot tapé depuis a repris l'accord : le refus à rendre ; sinon rien. */
+export function launchStopped(at: number, title: unknown): string | undefined {
+  if (at === askedLaunchStops) return undefined
+  const id = typeof title === 'string' ? sessionTitleId(title) : undefined
+  return `Rien n'est parti : ${person()} a écrit pendant ce lancement${id !== undefined ? ` de #${id}` : ''}. Lis son message ; s'il ne s'y oppose pas, repose la carte, sinon laisse la task.`
+}
+
+/** L'ordre de ce message s'ajoute à ceux du tour, sauf repris depuis (`at` : ce que `closeAskedLaunch` a rendu). */
+export function noteAskedLaunch(ids: readonly string[], at: number): boolean {
+  if (at !== askedLaunchStops) return false
+  launchPaused = undefined
+  for (const id of ids) refusedLaunch.delete(id)
+  askedLaunch = { turn: new Set([...askedLaunch.turn, ...ids]), last: ids }
+  return true
+}
+
+/** Un tour commence : seul vaut l'ordre du message qui l'ouvre, une seule fois (un tour peut s'ouvrir sans message). */
+export function openAskedLaunch(): void {
+  askedLaunch = { turn: new Set(askedLaunch.last), last: [] }
+}
+
 /** Au plus tant de tasks dont les documents sont lus pour un départ seul : le reste attend le message suivant. */
 const SELF_LAUNCH_SCAN = 20
 
@@ -7388,9 +7462,10 @@ const SELF_LAUNCH_SCAN = 20
  * Le départ seul (RM-857) : les tasks prêtes, sans choix réservé à la personne, au plus autant que de places libres,
  * à joindre au contexte d'un tour où l'app laisse Maestro lancer : un message que la personne tape (`woken` faux), ou la
  * fin de ses sessions (`woken`, tasks du Mac seulement). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
- * La file commune passe devant ; une panne de lecture ne lance rien.
+ * La file commune passe devant ; une panne de lecture ne lance rien, ni un mot tapé pendant la lecture (`at` : `closeAskedLaunch`).
  */
-export async function selfLaunch($: EngineInterface, woken: boolean): Promise<string | undefined> {
+export async function selfLaunch($: EngineInterface, woken: boolean, at: number): Promise<string | undefined> {
+  if (launchPaused !== undefined) return undefined
   try {
     const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
     if (!source || !runsCode(source) || (await gardienHere($)) !== undefined) return undefined
@@ -7434,7 +7509,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean): Promise<st
     const free = selfLaunchable(ready, {
       besoinsOf: t => recoOf(source, t).besoins,
       busy: t =>
-        taken.has(t.id ?? '') || view.launched.includes(taskKey(t)) || pendingCards.has(pendingKey(source, t.id ?? '')) || isMother(t, all) ||
+        taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || pendingCards.has(pendingKey(source, t.id ?? '')) || isMother(t, all) ||
         heldByOther(t, source.me) || taskWork(source, t) === 'projet' || !isCodeTask(t, all, source) || (axis !== undefined && axis !== '' && t.axis !== axis),
     })
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
@@ -7482,7 +7557,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean): Promise<st
       }
       told.push(p)
     }
-    if (told.length === 0) return undefined
+    if (told.length === 0 || at !== askedLaunchStops) return undefined
     selfLaunchIds = new Set(told.map(p => p.task.id!))
     const text = selfLaunchText(fresh, { woken, waiting: woken ? 0 : free.length - told.length, given, rules: ruleSeen !== '' })
     return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
@@ -7503,7 +7578,8 @@ async function selfBrief($: EngineInterface, source: Source, open: readonly Task
  * La carte dont le brief est la ligne « Brief du plugin roadmap : #N » (`selfBriefAsk`) : le brief entier et son contexte y
  * prennent sa place, refaits à l'appel depuis la ligne et ses documents. Un numéro autre que celui du titre, ou un brief qui
  * ne se fait pas, refuse la carte : une session ne part jamais sans son brief. Un départ sans clic repasse les gardes de la
- * consigne sur ce qui part vraiment : task de la consigne de ce tour, documents relus. Toute autre carte : `undefined`.
+ * consigne sur ce qui part vraiment : task de la consigne de ce tour, documents relus ; une task que la personne vient de dire
+ * de lancer part sur son mot. Toute autre carte : `undefined`.
  */
 export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ card: Record<string, unknown> } | { deny: string } | undefined> {
   const card = e as Record<string, unknown>
@@ -7511,6 +7587,7 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
   if (ask === undefined || card.proposal_id !== undefined) return undefined
   const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
   if (id !== ask.id) return { deny: `Rien n'est parti : le titre et le brief ne disent pas la même task (brief demandé : #${ask.id}). Reprends la carte avec le même numéro dans les deux.` }
+  const at = askedLaunchStops
   const missing = { deny: `Rien n'est parti : le plugin n'a pas pu écrire le brief de #${id} (ligne introuvable, close ou illisible). Relis sa ligne dans la roadmap ; si elle est bien à lancer, écris son brief toi-même.` }
   try {
     const source = await sourceNow($)
@@ -7520,7 +7597,7 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
     if (!task) return missing
     const repo = await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot)
     const { reco, docs, sure } = await cardReco($, source, task, repo)
-    if (card.initiation !== 'own_initiative') {
+    if (card.initiation !== 'own_initiative' && !askedLaunch.turn.has(id!)) {
       const click = `pose sa carte (initiation own_initiative, la même ligne de brief), que ${person()} lance d'un clic.`
       if (!selfLaunchIds.has(id!)) return { deny: `Rien n'est parti : #${id} n'est pas dans la consigne « Départ seul » de ce tour. Si ${person()} vient de demander ce départ, écris son brief toi-même ; sinon ${click}` }
       const held = reservedFor(task, reco.besoins, docs)
@@ -7530,6 +7607,9 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
     const point = docs.map(openPointOf).find(p => p !== undefined)
     const [own, titles, now] = await Promise.all([readOwnSession($), loadTitles($), $.clock.now()])
     const brief = await selfBrief($, source, open, task, { shortTitle: taskTitle(task, titles), cloud: cardTargetOf(card) === 'cloud', added: ask.note, own: own.id ?? '', now, ...(point !== undefined ? { point } : {}) })
+    // Le brief se fait en plusieurs lectures : un « non » tapé entre-temps l'emporte, quel que soit l'accord.
+    const stopped = card.initiation !== 'own_initiative' ? launchStopped(at, card.title) : undefined
+    if (stopped !== undefined) return { deny: stopped }
     return brief ? { card: { ...card, prompt: brief.prompt, background: brief.background } } : missing
   } catch {
     return missing
@@ -7537,18 +7617,20 @@ export async function selfBriefCard($: EngineInterface, e: unknown): Promise<{ c
 }
 
 /**
- * Le modèle de cette session pour la carte cloud d'une task que la consigne de ce tour laisse partir (RM-857) : du même
- * modèle, elle garde son départ direct. Toute autre carte : rien, elle garde son clic.
+ * Le modèle de cette session pour la carte cloud d'une task que la consigne de ce tour laisse partir (RM-857), ou que la
+ * personne vient de dire de lancer : du même modèle, elle garde son départ direct. Toute autre carte, ou un accord repris
+ * pendant la lecture : rien, elle garde son clic.
  */
 export async function selfLaunchModel($: EngineInterface, card: Record<string, unknown>): Promise<string | undefined> {
   const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
-  if (card.target !== 'cloud' || id === undefined || !selfLaunchIds.has(id)) return undefined
+  const granted = () => id !== undefined && (selfLaunchIds.has(id) || askedLaunch.turn.has(id))
+  if (card.target !== 'cloud' || !granted()) return undefined
   try {
     if (!(await maestroHere($))) return undefined
     const ran = await sessionRead($, { tool: GET_SESSION_TOOL, session_id: 'self' })
     if (ran === LATE_SESSION_CALL || ran.deny !== undefined || ran.isError) return undefined
     const model = (JSON.parse(ran.text ?? '{}') as { model?: unknown }).model
-    return typeof model === 'string' && model !== '' ? model : undefined
+    return typeof model === 'string' && model !== '' && granted() ? model : undefined
   } catch {
     return undefined
   }
@@ -9425,6 +9507,7 @@ export async function resumeLotsTask($: EngineInterface, source: Source, task: T
 async function launchTask($: EngineInterface, source: Source, task: Task, shortTitle: string, target: Sessions, extra = '', kind = '', routineClosed = false, resumeLots = false): Promise<void> {
   // `check` : le bouton « Vérifier », une session qui contrôle la tâche sans la faire.
   const key = taskKey(task)
+  if (task.id) clickedLaunch(task.id)
   const layerKind = launchLayer(source, task, target)
   const failPrefix = layerKind === 'mac' ? 'Lancement impossible : ' : 'Lancement en cloud impossible : '
   // Le bouton se grise et dit « Lancement… » : une seule écriture.

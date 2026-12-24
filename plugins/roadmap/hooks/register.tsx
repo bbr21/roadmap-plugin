@@ -33,6 +33,7 @@ import {
   startSessionId,
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
+import { launchAsked, launchAskedText, launchRefused, launchRefusedText, launchTakenBack } from './depart-seul'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
@@ -465,6 +466,12 @@ import {
   selfBriefCard,
   selfLaunch,
   selfLaunchModel,
+  closeAskedLaunch,
+  launchBarred,
+  launchStopped,
+  launchStops,
+  noteAskedLaunch,
+  openAskedLaunch,
   closeSelfLaunch,
   unsentAsk,
   updateBandContextAtom,
@@ -752,6 +759,9 @@ export const register: Register = (on, options) => {
     // #710 : le brief de tâche se note sur l'événement d'origine, avant toute réécriture du texte.
     noteCadrageBrief(e)
     closeSelfLaunch()
+    const takenBack = launchTakenBack(e.text, (e.origin as { kind?: string } | undefined)?.kind)
+    const refused = takenBack ? launchRefused(e.text) : { ids: [], all: false }
+    const askedAt = closeAskedLaunch(takenBack, refused)
     // #522 : un message est un geste : la minuterie lente reprend son pas de 3 s.
     gesture($)
     // La fenêtre de tour s'ouvre avec le message (#523) ; le turn.start qui suit ne la rouvre pas.
@@ -798,7 +808,7 @@ export const register: Register = (on, options) => {
       typed = typeof e.text === 'string' && (origin === undefined || origin === 'human') && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
       // Pas de `maestroHere` (un get_session à chaque message) : seule une entrée retenue de ce Maestro, lue au store, fait partir.
       if (typed) {
-        const released = await typedRelease($)
+        const released = await typedRelease($, refused.all)
         if (released !== undefined) texts.push(released)
       }
     } catch {
@@ -923,10 +933,19 @@ export const register: Register = (on, options) => {
         texts.push(`${Person()} a dit « Maestro », mais l'état de la roadmap n'a pas pu être lu (${err instanceof Error ? err.message : String(err)}) : dis-le en une phrase.`)
       }
     }
+    // RM-857 : « Lance 856 » tapé chez Maestro vaut le clic, pour les tasks qu'il nomme.
+    try {
+      const roadmap = typed && (maestroSeen || (call && (await maestroHere($)))) ? await sourceNow($) : undefined
+      const asked = roadmap ? launchAsked(e.text, roadmap.prefix) : []
+      if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix))
+      if (roadmap && refused.ids.length > 0) texts.push(launchRefusedText(refused.ids, roadmap.prefix))
+    } catch {
+      // roadmap illisible : la carte garde son clic
+    }
     // RM-857 : les tasks prêtes partent sans clic, sur un mot tapé ou à la fin des sessions de Maestro ; une
     // demande neuve passe d'abord.
     if (call?.request === undefined && (typed || sideSessionsTurn(e.text)) && (maestroSeen || (call && (await maestroHere($))))) {
-      const start = await selfLaunch($, !typed)
+      const start = await selfLaunch($, !typed, askedAt)
       if (start !== undefined) texts.push(start)
     }
     // #683 : la boîte d'arrivée du projet, chez Maestro seulement (le premier « Maestro » d'une session neuve compris).
@@ -1000,6 +1019,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: START_SESSION_TOOL }, async ($, sent, next) => {
     if (await inCloud($)) return next(sent)
     const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
+    const stopsAt = launchStops()
     // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.
     const briefed = byModel ? await selfBriefCard($, sent) : undefined
     if (briefed !== undefined && 'deny' in briefed) return { deny: briefed.deny }
@@ -1023,7 +1043,9 @@ export const register: Register = (on, options) => {
       // #383 : Maestro a essayé de lancer la tâche de sa relève ; un refus de l'app se règle par `settleQueued`.
       const tried = (e as { title?: unknown }).title
       if (releaseTurn && typeof tried === 'string' && sessionTitleId(tried) === releaseTurn.id) releaseTurn.tried = true
-      const refusal = await launchRefusal($, e)
+      // RM-857 : « ne lance pas 8 » vaut pour toute carte sans clic de la 8, Mac, cloud ou mission : celle que Claude a demandée,
+      // avant que la carte cloud ne passe en proposition.
+      const refusal = (byModel ? launchBarred(sent as Record<string, unknown>) : undefined) ?? (await launchRefusal($, e))
       if (refusal !== undefined) {
         titleRefused = true
         // #374 : une entrée en vol de ce Maestro refusée par le contrôle du titre garde sa trace et rend sa place.
@@ -1049,7 +1071,14 @@ export const register: Register = (on, options) => {
       // #436, RM-858 : le signe de la cible s’écrit en tête du titre de la carte posée ; le titre lu ici (file, réservation) reste celui de la ligne.
       // #643 : une tâche `projet` prend le titre « <axe> #N · nom ».
       const shown = mission ? { card: e as Record<string, unknown> } : await clientCard($, e as Record<string, unknown>)
-      const posted = mission ? await next(withTargetTitle(shown.card) as typeof e) : await launchWithMode($, shown.card as typeof e, card => next(withTargetTitle(card) as typeof e))
+      // RM-857 : un départ sans clic de Claude se relit une dernière fois, sans rien attendre entre les deux : un mot tapé
+      // pendant l'appel l'arrête, même né d'un ▶ ou de la file.
+      const granted = byModel && shown.card.initiation === 'user_asked' && typeof cardTitle === 'string' && sessionTitleId(cardTitle) !== undefined
+      const post = async (card: Record<string, unknown>) => {
+        const stopped = granted ? launchStopped(stopsAt, cardTitle) : undefined
+        return stopped !== undefined ? { deny: stopped } : next(withTargetTitle(card) as typeof e)
+      }
+      const posted = mission ? await post(shown.card) : await launchWithMode($, shown.card as typeof e, post)
       // #810 : « Nothing was proposed » ne pose aucune carte : pas de place à réserver.
       if (dose.ownId && typeof cardTitle === 'string' && posted.deny === undefined && !posted.isError && !cardNotProposed(posted)) await reserveCard($, cardTitle)
       // #374 : la réponse de l'app règle l'entrée en file : acceptée, elle sort ; refusée, elle reste avec sa trace.
@@ -1370,6 +1399,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) {
       // La fenêtre de tour (#523) : ouverte par le message, ou ici quand aucun message ne l'a précédée ; git se relit.
       forgetGit()
+      openAskedLaunch()
       if (!submitOpened) openTurnWindow()
       setSubmitOpened(false)
       setStopTurn({ id: e.turnId, stopRan: false, fromReminder: reminderCarried })

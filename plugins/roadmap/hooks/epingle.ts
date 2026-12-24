@@ -63,14 +63,23 @@ const NO_ARCHIVE = [
 ]
 
 /**
+ * Les seuls mots de la personne dans un message : ceux d'avant le premier bloc venu d'ailleurs et d'après le dernier. Rien quand
+ * il vient d'ailleurs, ni dans le doute : balise restée ouverte, ou texte entre deux blocs, qu'un texte collé a pu écrire en
+ * fermant sa balise lui-même pour la rouvrir plus loin.
+ */
+export function personWords(text: string | undefined): string {
+  if (text === undefined || wakeTurn(text) || text.includes('<task-notification>')) return ''
+  const parts = text.replace(FOREIGN_BLOCK, '\u0000').split('\u0000')
+  if (parts.some(part => FOREIGN_TAG.test(part)) || parts.slice(1, -1).some(part => part.trim() !== '')) return ''
+  return parts.length === 1 ? parts[0]! : `${parts[0]!}\n${parts.at(-1)!}`
+}
+
+/**
  * La personne a-t-elle demandé l'archivage dans ce tour, de ses propres mots : ce qui vient d'ailleurs dans le message ne
  * compte pas. Dans le doute (balise restée ouverte, demande de ne pas archiver), non : l'épingle reste.
  */
 export function archiveOrder(text: string | undefined): boolean {
-  if (text === undefined || text === '') return false
-  if (wakeTurn(text) || text.includes('<task-notification>')) return false
-  const said = text.replace(FOREIGN_BLOCK, '\n')
-  if (FOREIGN_TAG.test(said)) return false
+  const said = personWords(text)
   return /archiv/i.test(said) && !NO_ARCHIVE.some(no => no.test(said))
 }
 

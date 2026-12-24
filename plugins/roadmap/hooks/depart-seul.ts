@@ -2,6 +2,8 @@
 // une task prête d'un projet de code part sans clic ; ses vrais choix se posent dans sa session. Seule garde son clic celle
 // qui porte un geste où une erreur coûte trop cher. Fonctions pures, sans moteur : `socle.tsx` les appelle.
 
+import { personWords } from './epingle'
+import { wakeTurn } from './lecture'
 import { isPriority, natureOf, person, taskLabel, type Source, type Task } from './parse'
 
 const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'").toLowerCase()
@@ -75,6 +77,98 @@ export function selfLaunchable(ready: readonly Task[], o: { besoinsOf: (t: Task)
       reservedFor(t, o.besoinsOf(t)) === undefined,
   )
   return [...free.filter(isPriority), ...free.filter(t => !isPriority(t))]
+}
+
+/** « lance », en tête de phrase, après un mot d'accord ou le nom de Maestro. */
+const LAUNCH_LEAD = /^\s*(?:(?:maestro|ok(?:ay)?|oui|go|vas[- ]y|allez|bon|alors|donc|et|puis|stp|parfait|super)[\s,:]+)*(?:lance[rz]?|relance[rz]?|demarre[rz]?|launch|start|go)\s+(?:(?:la|le|les|the|aussi|moi|tasks?|taches?)\s+)*/
+const LAUNCH_REF = "(?:n°\\s?|#)?(?:([a-z]{2,4})-)?([1-9]\\d{0,4})(?![\\d\\p{L}-])"
+const LAUNCH_REFS = new RegExp(`^${LAUNCH_REF}(?:\\s*(?:,\\s*(?:(?:et|puis|and)\\s+)?|&|\\+|(?:et|puis|and)\\s)\\s*(?:(?:la|le|les)\\s+)?${LAUNCH_REF})*`, 'u')
+const LAUNCH_TAIL = /^(?:\s*(?:(?:en|au|dans le|sur le) (?:cloud|local|mac)|stp|svp|s'il te plait|please|maintenant|tout de suite|now|aussi|direct(?:ement)?|sans clic)(?![\p{L}\d]))*\s*/u
+/** Ce qui met une condition ou un contraire à l'ordre, où que ce soit dans le message : dans le doute, la carte. */
+const LAUNCH_HELD = /(?<![\p{L}\d])(?:si|quand|apres|des (?:que|qu')|une fois|mais|sauf|seulement|ne|pas|non|jamais|rien|aucune?|attend(?:s|ez|re)?|arrete[rz]?|annule[rz]?|stop|laisse[rz]?|finalement|plutot|au lieu|a la place|avant|demain|plus tard|if|when|after|before|until|unless|only|but|no|not|never|don'?t|wait|hold|cancel)(?![\p{L}\d])/u
+
+/**
+ * Les tasks que la personne dit de lancer dans ce message, de ses propres mots (« Lance 856 », BBR, 2026-12-23) : son mot vaut
+ * le clic. L'ordre se lit en tête de phrase et seulement si le message entier est sans équivoque : ni question, ni condition ou
+ * contraire dans une autre phrase, ni citation (deux-points plus haut, guillemet resté ouvert), ni texte collé, ni numéro d'un
+ * autre projet (`prefix` : celui de la roadmap ; `*` : tous). Tout autre message : rien, la carte reste.
+ */
+export function launchAsked(text: string | undefined, prefix?: string): string[] {
+  const words = personWords(text).replace(/«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`/g, ' ¤ ')
+  const said = flat(words.replace(/\n+/g, ' ; '))
+  if (/[«»"“”]/.test(words) || LAUNCH_HELD.test(said)) return []
+  const ids = said.split(/(?<=[.!?;])/).flatMap((sentence, i, all) => {
+    if (/:(?=\s|$)/.test(all.slice(0, i).join('').replace(/^\s*maestro\s*:/, ''))) return []
+    const lead = LAUNCH_LEAD.exec(sentence)
+    const rest = lead ? sentence.slice(lead[0].length) : ''
+    const refs = LAUNCH_REFS.exec(rest)?.[0]
+    if (refs === undefined || sentence.includes('?')) return []
+    const after = rest.slice(refs.length).replace(LAUNCH_TAIL, '').replace(/[.!;]$/, '').trim()
+    if (after !== '' && (!/^(?:,|et |puis )/.test(after) || /(?<![\p{L}\d])des(?![\p{L}\d])/u.test(after))) return []
+    return [...refs.matchAll(new RegExp(LAUNCH_REF, 'gu'))].flatMap(m => (m[1] === undefined || prefix === '*' || m[1] === prefix?.toLowerCase() ? [m[2]!] : []))
+  })
+  return [...new Set(ids)]
+}
+
+/**
+ * Un message tapé qui ne lance rien de clair (« non », « attends ») reprend l'ordre donné plus tôt ; une note de l'app ou d'une
+ * session, jamais. Sans origine dite, n'est une note que ce qui n'a rien d'autre que ses blocs : le doute reprend l'ordre.
+ */
+export function launchTakenBack(text: string | undefined, origin: string | undefined): boolean {
+  if (origin !== undefined && origin !== 'human') return false
+  const said = text ?? ''
+  const note = origin === undefined && (wakeTurn(said) || (said.includes('<task-notification>') && said.replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '').trim() === ''))
+  return !note && launchAsked(said, '*').length === 0
+}
+
+const NOW_LAUNCH = '(?:re)?(?:lance[rz]?|demarre[rz]?)'
+/** « ne lance pas », « la lance pas » en tête de proposition ; « ne pas lancer », « arrête de lancer » où que ce soit. */
+const NO_LAUNCH = new RegExp(
+  `(?:^|[,:]|(?<!\\p{L})(?:non|mais|et|surtout|ok|maestro))\\s*(?:ne )?(?:(?:la|le|les) )?${NOW_LAUNCH} (?:surtout )?(?:pas|plus|rien|jamais|aucune?)(?!\\p{L})` +
+    `|(?<!\\p{L})(?:pas|plus|jamais|rien|sans|arrete[rz]? de|evite[rz]? de) (?:(?:la|le|les|encore) )?(?:re)?(?:lancer|demarrer)(?!\\p{L})` +
+    `|(?<!\\p{L})(?:don'?t|do not|never|stop) (?:launch|start)(?:ing)?(?!\\p{L})`,
+  'u',
+)
+/** Un arrêt tout court, en tête de phrase : « Stop », « Non, attends », ou « Non » seul. */
+const LAUNCH_STOP = /^\s*(?:(?:non|ok|maestro)[\s,:]+)*(?:stop|attends?|attendez|arrete[rz]?|annule[rz]?|laisse[rz]? tomber|wait|hold|cancel)(?!\p{L})|^\s*non[\s,.!;]*$/u
+const NAMED_REF = /(?:#|(?<!\p{L})[a-z]{2,4}-)([1-9]\d{0,4})(?![\d\p{L}-])/gu
+const NEXT_REF = new RegExp(`^\\s*(?:(?:,|(?:et|ou|ni|la|le|les|tasks?|taches?)(?!\\p{L}))\\s*)*${LAUNCH_REF}`, 'u')
+
+/**
+ * Ce que la personne ne veut pas voir partir, de ses propres mots : les tasks nommées (« ne lance pas 8 »), ou `all` quand elle
+ * arrête sans en nommer (« stop », « attends »), ou quand ses mots ne se démêlent pas du reste. Une question ou un constat ne
+ * retient rien.
+ */
+export function launchRefused(text: string | undefined): { ids: string[]; all: boolean } {
+  if (text !== undefined && text.trim() !== '' && personWords(text) === '' && !wakeTurn(text)) return { ids: [], all: true }
+  const said = flat(personWords(text).replace(/«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`/g, ' ¤ ').replace(/\n+/g, ' ; '))
+  const ids = new Set<string>()
+  let all = false
+  for (const sentence of said.split(/(?<=[.!?;])/)) {
+    if (sentence.includes('?') || /^\s*(?:pourquoi|comment|why|how)(?!\p{L})/u.test(sentence)) continue
+    const no = NO_LAUNCH.exec(sentence)
+    if (!no && !LAUNCH_STOP.test(sentence)) continue
+    const found: string[] = []
+    for (let rest = no ? sentence.slice(no.index + no[0].length) : '', ref = NEXT_REF.exec(rest); ref; ref = NEXT_REF.exec(rest)) {
+      found.push(ref[2]!)
+      rest = rest.slice(ref[0].length)
+    }
+    if (found.length === 0) found.push(...[...sentence.matchAll(NAMED_REF)].map(m => m[1]!))
+    if (found.length === 0) all = true
+    for (const id of found) ids.add(id)
+  }
+  return { ids: [...ids], all }
+}
+
+/** Ce que Maestro reçoit avec un refus qui nomme ses tasks. */
+export function launchRefusedText(ids: readonly string[], prefix?: string): string {
+  return `Départ retenu par ${person()} dans ce message (RM-857) : ${ids.map(id => taskLabel(id, prefix)).join(', ')}. Ne ${ids.length > 1 ? 'les' : 'la'} lance pas ; le plugin ne ${ids.length > 1 ? 'les' : 'la'} fait plus partir sans clic dans cette conversation, tant que ${person()} ne dit pas de ${ids.length > 1 ? 'les' : 'la'} lancer.`
+}
+
+/** Ce que Maestro reçoit avec cet ordre : la carte part directement, sans recopier de brief. */
+export function launchAskedText(ids: readonly string[], prefix?: string): string {
+  const refs = ids.map(id => taskLabel(id, prefix))
+  return `Lancement demandé par ${person()} dans ce message (RM-857) : ${refs.join(', ')}. Pose ${refs.length > 1 ? 'chaque carte' : 'sa carte'} en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : ${refs[0]} »${refs.length > 1 ? ' (le numéro de chacune)' : ''} : le plugin y met le brief entier au départ.`
 }
 
 /** Une task prête à partir : son titre et les champs de `start_session` que veut sa charge. Son brief n'y est pas (`selfBriefAsk`). */

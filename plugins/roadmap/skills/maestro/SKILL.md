@@ -223,8 +223,9 @@ to it.
   2026-11-13: a cloud card asking Sonnet 5.5 low, posted by an Opus session, started in claude-sonnet-5-5, Low; without
   them it takes your own model, as #561 left in Fable). Post it `own_initiative`, never `user_asked`: the app queues a
   `user_asked` cloud card without its model and effort (#579 left in Fable under a Fable Maestro, 2026-11-13); the plugin
-  turns such a card into `own_initiative`, except a mission (#510) and a task that this turn's « Départ seul » block lets
-  go while you already run in the wanted model (RM-857: the session inherits your model, only the effort is lost). The plugin adds them to a cloud card « #N · … » that lacks them.
+  turns such a card into `own_initiative`, except a mission (#510) and, while you already run in the wanted model family, a
+  task that this turn's « Départ seul » block lets go or that the person names in the message they typed (« Lance 856 »:
+  their word is worth the click; RM-857: the session inherits your model, only the effort is lost). The plugin adds them to a cloud card « #N · … » that lacks them.
   The person picks nothing in Options. The brief of `brief_cloud.py` repeats them right after « Fini quand » (« Options
   de la carte : Model …, Effort … »), and its « Ton modèle » paragraph has the session delegate each plan step to a
   Sonnet sub-agent. It never asks the session to switch itself (#559): `set_session_model` and `set_session_effort` do
@@ -255,7 +256,8 @@ to it.
   person's message says to wait or to do something else first. Write no brief: `prompt` and `background` hold the one line
   « Brief du plugin roadmap : #N », which the plugin replaces with the whole brief when the card is posted; a word of yours
   for the session goes in `prompt`, under that line. The line starts a session without a click only for a task of this
-  turn's block, its documents read again; anywhere else it is refused, or serves an `own_initiative` card. A task already
+  turn's block, its documents read again, or for a task the person just told you to launch (« Lance 856 », alone or several;
+  the panel then says « Lancement demandé »; anything they type next, other than another order, takes it back; « ne lance pas 8 » keeps #8 out of the block and refuses its `user_asked` card until they launch it; « stop » does the same for every task until they type again); anywhere else it is refused, or serves an `own_initiative` card. A task already
   given comes back by its number only. A task stays out, and keeps its click, when it sits in « Plus tard »
   or « Attend BBR », waits for someone or for a prerequisite, is held, or when its line, its spec folder or its summary
   names a gesture that costs too much when wrong (a spend or a campaign, a message in their name, a secret, a deletion with no way back,
@@ -873,7 +875,7 @@ otherwise they see an empty worktree.
   proposes it and that the person clicks Start. A launch the person asked for counts as consent:
   the card is posted in this turn, without asking them again whether they want it; it is a card and
   not a launch, because the app refuses `user_asked` on a turn woken by a session's message; on a turn the
-  person typed, launch it directly (`user_asked`, not in the cloud, where the app drops the model). Maestro
+  person typed, launch it directly (`user_asked`; in the cloud too when they name it, § « On its own »). Maestro
   does not code it, and adds its step to its list once it is launched. A proposal that is the
   direct continuation of that session's own task (#330: passing its result on, a deliverable it
   has already produced, a gesture the person asked of it there) is neither a line nor a card: send
