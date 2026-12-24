@@ -95,7 +95,7 @@ import {
 import type { PillMark } from './icons'
 import { HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, themesIn } from './accueil'
 import type { HomeCard } from './accueil'
-import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, ZONE_VEIL } from './tokens'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
 import { triDays, triQueue, triSay, withHeld } from './tri'
@@ -153,7 +153,6 @@ import {
   pickPrune,
   undoSay,
   undoDue,
-  numberPickHover,
   numberLabel,
   shiftMonth,
   taskBrandOf,
@@ -277,6 +276,9 @@ import {
   sectionFold,
   subtaskFold,
   titleOverlay,
+  accepted,
+  zoneLabel,
+  ZONE_VEIL_CELLS,
   duePill,
   AUTO_BLOCKED,
   taskSessionState,
@@ -925,9 +927,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // `open` : la tâche a une session ouverte, et un clic sur son numéro y mène.
   // `fit` (#282), dans le groupe de l'arbre qui tient la colonne : `content`, à la largeur de son texte (après la
   // flèche d'une mère) ; `grow`, il prend la place qui reste et se cale à droite (une tâche seule).
-  // `pickIt` (#355, maquette C, survol C2) : le numéro d'une ligne sans session la choisit ; au survol, le fond
-  // `liveTint` et l'encre `liveOn`, sans dessin ; choisie, sa pastille `live`. Sur le bureau, un bouton sans
-  // encre posé dessus, sans zone de clic, dont le survol allume le numéro (même portée de survol).
+  // `pickIt` (#355, maquette C) : le numéro d'une ligne sans session la choisit ; choisie, sa pastille `live`.
+  // Sur le bureau, sa zone est à la taille du numéro (`textZone`) et le texte seul passe au bleu sous la souris,
+  // sans fond ni trait (RM-599, survol 9) ; de même pour le numéro qui ouvre sa session.
   const taskNumber = (id: string, open?: () => void, done = false, fit?: 'grow', pickIt?: { press: () => void; chosen: boolean }, prefix?: string) => {
     // Une fois cliquable par dessin (#220) : la même tâche dessinée deux fois n'a qu'un numéro qui ouvre.
     const opens = open && (graphic ? numberZones.has(id) : true) && firstZone(`num:${id}`) ? open : undefined
@@ -936,6 +938,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (picking && Svg) ghostPressKeys.add(`pick:${id}`)
     const shown = taskLabel(id, prefix)
     const chosenPill = pillIcon({ text: shown, bg: palette.live, fg: palette.onAxis, size: PX.text.caption, height: 18 })
+    const drawn = (
+      <Text size="caption" tabular color={done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens || picking ? { hover: { color: palette.liveOn } } : {})}>{numberLabel(id, pickIt !== undefined, prefix)}</Text>
+    )
     return (
       // Sa colonne (#198), calée à droite, sur toutes les lignes : les tags, l'échéance et le titre suivent,
       // alignés ; à la largeur du plus long numéro (#258), dans la liste comme dans la fiche (#259). Un
@@ -946,23 +951,43 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Button key={`num:${id}`} plain dimColor onPress={opens}>{shown}</Button>
         ) : picking && !Svg ? (
           <Button key={`pick:${id}`} plain dimColor onPress={picking.press}>{picking.chosen ? `[${shown}]` : shown}</Button>
-        ) : picking?.chosen && Svg ? (
-          <Svg source={chosenPill.source} alt={`${shown} choisi`} width={chosenPill.width} height={chosenPill.height} />
-        ) : (
-          <Text size="caption" tabular color={done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens ? { hover: { underline: true } } : picking ? { hover: numberPickHover(id, palette) } : {})}>{numberLabel(id, pickIt !== undefined, prefix)}</Text>
-        )}
-        {opens && hitOnce(`num:${id}`, opens, 1)}
-        {picking && Svg ? (
-          // Le bouton sans encre qui choisit, calé à droite comme le numéro ; son survol allume le numéro (même portée).
-          <Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="row" justifyContent="flex-end" alignItems="center">
-            <Button key={`pick:${id}`} plain hover={{ scope: numberPickHover(id, palette).scope }} onPress={picking.press}>
-              {CHECK_OVERLAY}
-            </Button>
+        ) : picking && Svg ? (
+          textZone(`pick:${id}`, zoneLabel(shown), picking.chosen ? <Svg source={chosenPill.source} alt={`${shown} choisi`} width={chosenPill.width} height={chosenPill.height} /> : drawn, picking.press, true)
+        ) : opens ? (
+          // La zone de clic qui ouvre la session, d'une ligne de haut (à 100 % d'un texte, elle tombe à zéro), coupée à la
+          // taille du numéro par sa Box.
+          <Box key={`zone:num:${id}`} flexShrink={0} minWidth={0} overflow="hidden">
+            {drawn}
+            {hitOnce(`num:${id}`, opens, 1)}
           </Box>
-        ) : null}
+        ) : (
+          drawn
+        )}
       </Box>
     )
   }
+  // La zone d'un texte, à sa taille (RM-599) : un bouton natif se dessine à la taille de son nom, avec son gris. La
+  // Box du texte coupe (`overflow`), et le bouton posé dessus, plus grand qu'elle, s'arrête à ses bords, coupure « … »
+  // comprise, sans estimer de largeur. Son voile, une Box au fond invisible, en fait une « carte » : l'app la montre
+  // sans habillage, et sans un Svg de plus par ligne. Un moteur qui refuse la carte (2.1.332) reçoit le bouton sans
+  // encre d'avant, au même endroit : il montre alors le gris natif, à la taille du texte.
+  // Le survol du texte tient à la clé de la Box : ni portée nommée ni zone de clic (`Client`) de plus.
+  // `whole` : la zone d'un numéro ne cède pas de place ; elle trancherait sa pastille, plus large que sa colonne.
+  const textZone = (key: string, label: string, body: RenderElement, onPress: () => void, whole = false) => (
+    <Box key={`zone:${key}`} flexShrink={whole ? 0 : 1} minWidth={0} overflow="hidden">
+      {body}
+      <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+        {accepted(
+          () => (
+            <Button key={key} plain label={label} onPress={onPress}>
+              <Box width={ZONE_VEIL_CELLS} height={1} backgroundColor={ZONE_VEIL} />
+            </Button>
+          ),
+          () => <Button key={key} plain label={label} onPress={onPress} />,
+        )}
+      </Box>
+    </Box>
+  )
   // `rows` : la hauteur de la zone en lignes de texte (20 px). Sans elle, la zone prend la hauteur
   // de ce qu'elle couvre — sous une ligne (une icône de 16 px), elle tombait à zéro et ne
   // recevait aucun clic (2026-10-23).
@@ -4530,7 +4555,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ]
   }
 
-  // Une tâche, toujours sur une ligne : carré d'axe, pastilles, titre tronqué, ▶ au survol, âge (#149, RM-847).
+  // Une tâche, toujours sur une ligne : carré d'axe, pastilles, titre tronqué, âge (#149, RM-847).
   // Une tâche faite : la coche, le titre et son axe à droite.
   const buildRow = (t: Task, chain?: ChainStep, tree?: TreeMark, block?: BrandTask, inLiveBlock = block !== undefined) => {
     countRowBuilt()
@@ -4665,14 +4690,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const blocker = inSession ? undefined : blockerFor(t)
     const locked = blocker !== undefined
     const pre = blocker?.pre
-    // Le ▶ lance la session de la tâche sans passer par le détail : même brief, même carte que
-    // « Lancer ». Un bouton de l'app, sans zone de clic : il tient sur toutes les lignes sous
-    // ZONE_LIMIT. Ni sur une tâche en session, bloquée ou déjà demandée ; sa colonne reste, vide,
-    // pour garder les carrés alignés.
-    // Un thème (#447) n'a rien à livrer seul : il n'a pas de ▶ (#774), ses tasks se lancent une à une.
+    // Un thème (#447) n'a rien à livrer seul : ni ▶ de routine ni « Reprendre » (#774), ses tasks se lancent une à une.
     const motherRow = head !== undefined || isMother(t, allTasks)
     const playable = !t.done && !held && !ghost && !inSession && !locked && !launched.includes(taskKey(t)) && !motherRow
-    // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée dit « arrêtée » en orange et, à la place du ▶, « Reprendre » en bleu.
+    // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée dit « arrêtée » en orange et, au bout de la ligne, « Reprendre » en bleu.
     const stopped = block === undefined && !inLiveBlock && !motherRow && !ghost && !t.done ? lotsStopped(t) : undefined
     const parts = rowParts(t, { tree: tree !== undefined, ghost, inSession, locked, open: head?.open === true, head: head !== undefined, ...(child?.parent ? { parent: child.parent } : {}) })
     // En session, la ligne tient dans la largeur (#177, #248 de Splitmybill) : une pastille qui ne laisse
@@ -4700,6 +4721,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56,
               inset: 4,
               steps: (head ? Math.max(AGE_CELLS, gaugeCells) : dueCells) + departmentCells + priorityCells,
+              ...(stopped || (playable && routineDue(t, today)) ? {} : { act: 0 }),
               pills: parts.tags.map(spec => pxCells(pillIcon(spec).width)),
               mark: grouped ? 0 : markWidth,
               number: grouped ? treeNumCells + TREE_LEAD_CELLS : treeNumCells,
@@ -4712,6 +4734,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56,
               inset: 6,
               steps: (inLiveBlock ? ROW_STEPS.icon + (blockFit.word ? 1 + blockWordCells : 0) + (blockFit.gauge ? pxCells(ROW_STEPS.bar) + 1 : 0) + blockEndCells + 3 : stepsColumns) + priorityCells,
+              ...(inLiveBlock || stopped ? {} : { act: 0 }),
               pills: parts.tags.map(spec => pxCells(pillIcon(spec).width)),
               mark: grouped ? 0 : markWidth,
               number: grouped ? treeNumCells + TREE_LEAD_CELLS : treeNumCells,
@@ -4730,16 +4753,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Text size="caption" tabular color={palette.text2}>{`${head.block.done}/${head.block.total}`}</Text>
       </Box>
     ) : null
-    // Le ▶ (RM-847, maquette finale), juste avant la date et montré au survol de la ligne : sa place est toujours tenue, rien
-    // ne bouge quand il paraît. Une routine due garde son ▶ bleu (#280, maquette A) et une task à lots arrêtée son
-    // « Reprendre » (#774) : ils appellent un geste. Sans survol (terminal, mobile), il reste montré. La Box de sa place n'a
-    // pas de clé : elle ferait d'elle sa propre portée de survol, et le ▶ ne paraîtrait que sous la souris.
-    const play = playable && !stopped ? (
-      <Button key={`play:${t.key}`} plain dimColor onPress={() => void (isRoutine(t, head !== undefined) ? launchRoutine($, source, t, s.titre) : launchSession($, source, t, s.titre))}>
-        {!head && routineDue(t, today) ? <Text color={palette.live}>▶</Text> : '▶'}
-      </Button>
-    ) : null
-    const playHides = Svg !== undefined && e.surface !== 'mobile' && !routineDue(t, today)
+    // Le bout de la ligne n'appelle qu'un geste attendu, montré sans survol : « Reprendre » d'une task à lots arrêtée
+    // (#774), ou le ▶ bleu d'une routine due (#280, maquette A). Le ▶ des autres lignes est parti (RM-599, demande de
+    // BBR) : « Lancer » est dans la fiche. Sa Box n'a pas de clé : elle ferait d'elle sa propre portée de survol.
     const playPlace = inLiveBlock ? null : stopped ? (
       launched.includes(taskKey(t)) ? null : (
         // « Reprendre » a la taille de son mot, pour cette ligne seulement : un bouton de l'app, sans zone de clic.
@@ -4747,11 +4763,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Text color={palette.live}>Reprendre</Text>
         </Button>
       )
-    ) : t.done || inSession || locked || kept ? null : (
+    ) : playable && routineDue(t, today) ? (
       <Box width={3} flexShrink={0} flexDirection="row" justifyContent="center">
-        {play && playHides ? <Box display="none" hover={{ display: 'flex' }}>{play}</Box> : play}
+        <Button key={`play:${t.key}`} plain dimColor onPress={() => void launchRoutine($, source, t, s.titre)}>
+          <Text color={palette.live}>▶</Text>
+        </Button>
       </Box>
-    )
+    ) : null
     // #583 : le numéro d'une ligne cloud du bloc ouvre sa conversation quand son lien est connu.
     const cloudLink = rowSession === undefined && block?.cloud ? cloudSessionLinkOf(block) : undefined
     // Sans code, l'accueil parle de sujets : le numéro reste dans la liste et sur la fiche (RM-847, maquette finale).
@@ -4837,19 +4855,18 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             ))}
           {/* Sur le bureau (#224, maquette C de #212), le titre est un texte : la mère au poids d'une tâche seule (#447), une faite grise
               et barrée (#198), un titre provisoire estompé ; un bouton natif imposerait son encre, sa
-              graisse et sa marge. Un bouton sans encre le couvre et ouvre la fiche. Au terminal, le bouton. */}
-          {Svg ? (
-            <Text wrap="truncate-end" {...(t.done || cloudMerged || held ? { strikethrough: true, color: lingering ? palette.text2 : palette.text3 } : greyed || !titled(t) ? { color: palette.text2 } : {})}>
-              {s.titre}
-            </Text>
-          ) : null}
+              graisse et sa marge. Sa zone, à la taille du titre, ouvre la fiche et le passe au bleu sous la souris
+              (`textZone`, RM-599). Au terminal, le bouton. */}
           {/* Une ligne cloud aussi (#435, demande de BBR) : le titre ouvre la fiche, qui porte le lien de la PR. */}
           {Svg ? (
-            <Box position="absolute" top={0} left={0}>
-              <Button key={t.key} plain onPress={select(selectionOf(t))}>
-                {titleOverlay(s.titre)}
-              </Button>
-            </Box>
+            textZone(
+              t.key,
+              zoneLabel(s.titre),
+              <Text wrap="truncate-end" hover={{ color: palette.liveOn }} {...(t.done || cloudMerged || held ? { strikethrough: true, color: lingering ? palette.text2 : palette.text3 } : greyed || !titled(t) ? { color: palette.text2 } : {})}>
+                {s.titre}
+              </Text>,
+              select(selectionOf(t)),
+            )
           ) : (
             <Button key={t.key} plain dimColor={greyed || (!t.done && !titled(t))} onPress={select(selectionOf(t))}>
               <Text wrap="truncate-end" {...(t.done || held ? { strikethrough: true, color: palette.text3 } : {})}>{s.titre}</Text>

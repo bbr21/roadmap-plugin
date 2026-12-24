@@ -392,7 +392,7 @@ to it.
 
 - **A card refused in auto mode** (#250): the auto-mode check may refuse `start_session`, even
   `own_initiative` (« Create Unsafe Agents »). Do not retry and do not do the task yourself: say to
-  the person in one line to click the line's ▶ in the panel, or to leave auto mode.
+  the person in one line to click « Lancer » in the task's card in the panel, or to leave auto mode.
 
 - **The card is the question** (#122): a posted card already asks « je lance ? »; the person
   answers it by clicking Start. Maestro's end box does not duplicate it: no
@@ -409,8 +409,8 @@ to it.
   once: its Start launches the session in one click. A task you open without launching it now (waiting for a
   prerequisite, for the person, or for later) gets no card; the panel's ▶ stays its way to start.
 
-- **Launching a theme's tasks** (#552, #774): a theme is an empty shell with nothing to deliver itself, and it has no ▶
-  in the panel any more: its tasks each have their own. When the person asks in the conversation to launch all the
+- **Launching a theme's tasks** (#552, #774): a theme is an empty shell with nothing to deliver itself, and nothing in
+  the panel launches it: each of its tasks has « Lancer » in its card. When the person asks in the conversation to launch all the
   open tasks of a theme (« lance les tasks du thème #N »), run `python3 "<skill folder>/scripts/ordre_filles.py"
   <main folder> <N>`, set with the `tasks` skill the `après:` it lists under « À poser » (two tasks sharing a file
   never run at once, § 1 « The split »), then launch the first wave at once, one card per task (titles
@@ -1357,9 +1357,9 @@ The merge itself:
   session), whatever the permission mode (#390); the panel answers the refusal with the gesture,
   say it in one line
   (« tape un mot ici ou depuis ton téléphone, par exemple go, et #N démarre », plus, outside
-  Bypass permissions, « passe ce Maestro en Bypass : ton ▶ posera sa carte lui-même »), once, and
+  Bypass permissions, « passe ce Maestro en Bypass : « Lancer » posera sa carte lui-même »), once, and
   do not retry. Never blame Remote Control
-  alone, nor tell the person that Bypass fixes the queue: it fixes only the ▶. The entry stays
+  alone, nor tell the person that Bypass fixes the queue: it fixes only « Lancer ». The entry stays
   held (« retenue … Remote Control refuse un départ du panneau »), the panel writes no more « La file est débloquée » for it,
   and the next message the person types here, in the app or on the phone (#392), carries its launch instruction: launch it then, with
   `user_asked`, while answering their message. For any other refusal, post its card
@@ -1368,7 +1368,7 @@ The merge itself:
   the time, shown in the control center, and is retried at most once a minute; no answer within
   5 min, it comes back with « aucune session n'a démarré ». If the person told you not to launch it
   (« Ne la lance pas »), do not launch it and do not ask again: a release turn that ends without
-  `start_session` for `#N` marks the entry « retenue », and it starts again only at the person's ▶
+  `start_session` for `#N` marks the entry « retenue », and it starts again only at the person's « Lancer »
   (or « Reprendre » in the control center). The panel also writes « #N entre en file, 3e sur le Mac … » when a ▶ queues a task,
   with the real reason of the wait (the Mac's load and its threshold, its memory, its live sessions, the places taken, or the task
   that starts before it): answer it in one line that repeats that reason as written, add nothing,
@@ -1431,7 +1431,7 @@ The merge itself:
   step; the person sets priority, reorders the queue (↑ ↓), pauses, resumes and opens a session
   there, pauses or resumes the whole Mac with the single button of its title (« Tout en pause »,
   « Tout reprendre », #415), and removes a waiting entry with « Retirer » (no confirmation; its
-  roadmap line stays open, its ▶ relaunches it). A paused session sits in the queue under a pause
+  roadmap line stays open, « Lancer » in its card relaunches it). A paused session sits in the queue under a pause
   node, without rank. Nothing is launched from it. When the person says they removed an entry, do
   not put it back.
 

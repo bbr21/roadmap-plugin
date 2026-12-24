@@ -454,14 +454,15 @@ export const ROW_TITLE_MIN = 6
  * Ce qui tient sur une ligne en session (#177, #248 de Splitmybill : « [Feedback] [App-ios] » avaient
  * chassé le titre et coupé « 3/5 » au bord). Ne rétrécissent pas : le retrait (`inset` : marges du
  * panneau, du cadre et de la ligne), le carré (16 px), le numéro (6), les pastilles, la colonne de
- * session (`steps`) et celle du ▶ (3), un écart entre chacun. Les pastilles gardées, dans leur ordre,
+ * session (`steps`) et celle du geste au bout de la ligne (`act`, 3 : le ▶ d'une routine due ; 0 sans lui, RM-599), un
+ * écart entre chacun. Les pastilles gardées, dans leur ordre,
  * sont celles qui laissent au titre au moins `ROW_TITLE_MIN` ; les autres partent, avant que le compte
  * ne soit coupé. `fixed` : la largeur de ce qui ne rétrécit pas ; `title` : ce qui reste au titre.
  */
-export function fitRowPills(o: { columns: number; inset: number; steps: number; pills: readonly number[]; mark?: number; number?: number }): { kept: number; fixed: number; title: number } {
-  // Sans pastille, le numéro entre dans le bloc du titre, sans écart (#156) : carré, titre, session, ▶.
+export function fitRowPills(o: { columns: number; inset: number; steps: number; pills: readonly number[]; mark?: number; number?: number; act?: number }): { kept: number; fixed: number; title: number } {
+  // Sans pastille, le numéro entre dans le bloc du titre, sans écart (#156) : carré, titre, session, geste.
   // Dans l'arbre (#258), la marque (32 px, 53 pour une fille) et le # (sa colonne serrée) changent de largeur.
-  const base = o.inset + pxCells(o.mark ?? 16) + (o.number ?? 6) + o.steps + 3 + 3
+  const base = o.inset + pxCells(o.mark ?? 16) + (o.number ?? 6) + o.steps + (o.act ?? 3) + 3
   let fixed = base
   let kept = 0
   for (const w of o.pills) {
@@ -2086,13 +2087,13 @@ export function viaClaudeNote(refusals: readonly string[]): string {
 export const AUTO_VIA_CLAUDE = 'Carte demandée à Claude dans la conversation : en mode auto, seul Claude peut la poser.'
 
 /** La carte refusée par le mode auto : la fiche le dit aussitôt, le bouton « Passer en bypass » sous la note (#248). */
-export const AUTO_BLOCKED = 'Le mode auto de cette session refuse la carte. Passe la session en bypass, puis relance avec ▶.'
+export const AUTO_BLOCKED = 'Le mode auto de cette session refuse la carte. Passe la session en bypass, puis relance avec « Lancer ».'
 
 /** Ce que dit la fiche après le bouton « Passer en bypass » : accordé, ou refusé (le geste à faire à la main). */
 export function autoBypassNote(granted: boolean): string {
   return granted
-    ? 'Session passée en bypass : relance avec ▶.'
-    : 'Bascule refusée : choisis « Bypass permissions » dans le sélecteur de mode sous la saisie, puis relance avec ▶.'
+    ? 'Session passée en bypass : relance avec « Lancer ».'
+    : 'Bascule refusée : choisis « Bypass permissions » dans le sélecteur de mode sous la saisie, puis relance avec « Lancer ».'
 }
 
 /** La note au modèle quand une session Maestro ouvre des lignes : elle ne les code pas, elle les lance. */
@@ -2100,7 +2101,7 @@ export function maestroTasksNote(tasks: readonly Task[]): string {
   const named = tasks.map(t => (t.id ? taskLabel(t.id, t.prefix) : `« ${clip(t.label, 60)} »`)).join(', ')
   return [
     `Roadmap — session Maestro : tu viens d'ouvrir ${named}.`,
-    'Maestro ne code aucune tâche : lance une session par tâche (▶ du panneau, ou start_session avec la clause de Maestro), puis suis-les, priorise les fusions et donne la main sur les ressources uniques.',
+    'Maestro ne code aucune tâche : lance une session par tâche (« Lancer » de sa fiche au panneau, ou start_session avec la clause de Maestro), puis suis-les, priorise les fusions et donne la main sur les ressources uniques.',
     'La doctrine est dans la skill `roadmap:maestro`.',
   ].join(' ')
 }
@@ -5367,12 +5368,41 @@ export const CHECK_OVERLAY = '\u2003'
 const TITLE_OVERLAY_MAX = 24
 
 /**
- * Le libellé du bouton sans encre posé sur le titre d'une ligne (#224) : un bouton natif impose sa
- * graisse, sa couleur et sa marge au texte qu'il porte ; le titre est donc un `Text`, et ce bouton,
- * de cadratins à peu près de sa largeur (une demi-longueur, de 2 à 24), le couvre et ouvre la fiche.
+ * Le libellé du bouton sans encre posé sur le nom d'une tête de section (#224) : un bouton natif impose sa
+ * graisse, sa couleur et sa marge au texte qu'il porte ; le nom est donc un `Text`, et ce bouton, de cadratins
+ * à peu près de sa largeur (une demi-longueur, de 2 à 24), le couvre. Le titre d'une ligne a sa zone à la taille
+ * du texte, qui ne s'estime plus (RM-599, `zoneLabel`).
  */
 export function titleOverlay(title: string): string {
   return CHECK_OVERLAY.repeat(Math.min(TITLE_OVERLAY_MAX, Math.max(2, Math.ceil([...title].length / 2))))
+}
+
+/** La largeur du voile d'une zone de texte (RM-599, `ZONE_VEIL`) : plus que tout texte d'une ligne, dont la Box le coupe. */
+export const ZONE_VEIL_CELLS = 250
+
+/** Cadratins au plus dans le nom du bouton d'une zone de texte. */
+const ZONE_LABEL_MAX = 60
+
+/**
+ * Le nom sans encre du bouton d'une zone de texte (RM-599) : des cadratins à la demi-longueur du texte, de 2 à 60, que
+ * seules les surfaces sans carte dessinent ; puis une espace de largeur nulle, car le moteur refuse une carte dont le
+ * nom n'est que des blancs.
+ */
+export function zoneLabel(text: string): string {
+  return `${CHECK_OVERLAY.repeat(Math.min(ZONE_LABEL_MAX, Math.max(2, Math.ceil([...text].length / 2))))}\u200B`
+}
+
+/**
+ * L'élément que le moteur accepte (RM-599) : `drawn`, ou `simple` s'il refuse le premier à sa création. La 2.1.332 ne
+ * veut que du texte dans un bouton (« holds strings and Text, not <Box> ») et un seul refus éteint tout le panneau ; la
+ * 2.1.354 accepte la carte. Un moteur se juge à ce qu'il fait, pas à son numéro. Refusés tous deux, l'erreur remonte.
+ */
+export function accepted<T>(drawn: () => T, simple: () => T): T {
+  try {
+    return drawn()
+  } catch {
+    return simple()
+  }
 }
 
 /** Le journal des bilans sans la dernière ligne de cette tâche à cette date (#163, une tâche rouverte). */
@@ -5784,17 +5814,9 @@ export function undoDue(undo: DoneUndo | undefined, now: number): boolean {
 }
 
 /**
- * Le survol du numéro qui choisit (#355, survol C2 choisi par Bertrand) : une portée partagée par le texte du
- * numéro et le bouton sans encre posé dessus, qui allume le texte (fond `liveTint`, encre `liveOn`), sans dessin.
- */
-export function numberPickHover(id: string, p: { liveTint: string; liveOn: string }): { scope: string; backgroundColor: string; color: string } {
-  return { scope: `pick:${id}`, backgroundColor: p.liveTint, color: p.liveOn }
-}
-
-/**
- * Le numéro d'une ligne (#355, survol à marges égales validé par Bertrand le 2026-11-06) : dans la liste, une
- * espace d'un quart de cadratin de chaque côté (~3 px à 12 px), si bien que le fond pâle du survol déborde du
- * « # » et du dernier chiffre d'autant qu'en haut et en bas ; toutes les lignes l'ont, la colonne reste alignée.
+ * Le numéro d'une ligne (#355) : dans la liste, une espace d'un quart de cadratin de chaque côté (~3 px à 12 px),
+ * qui laisse à sa zone de clic une marge autour du « # » et du dernier chiffre ; toutes les lignes l'ont, la
+ * colonne reste alignée. Le survol n'a plus de fond (RM-599) : le texte seul passe au bleu.
  */
 export function numberLabel(id: string, padded: boolean, prefix?: string): string {
   const shown = taskLabel(id, prefix)
@@ -11741,7 +11763,7 @@ function maestroRequestLines(request: string, card: string): string[] {
     `2. Ouvre sa ligne par la skill roadmap:tasks, avec ce que le cadrage a appris.`,
     `3. Propose la session fille : sa carte (${card}), titre « #<id> · <nom> », tirés de la ligne écrite (son nom:), brief ouvert par Mission, Fichiers, Fini quand, avec ce que tu as appris et la clause de Maestro ; en user_asked si ${person()} t'a dit de la faire.`,
     `4. N'exécute rien dans Maestro, code ou non : ni volet navigateur (clic, saisie, page de réglages d'un compte), ni écriture MCP sur une plateforme, ni fiche ou fichier du projet hors roadmap, ni configuration d'un compte. Restent à toi : répondre, expliquer, lire pour cadrer, ouvrir et cocher les lignes, poser les cartes, fusionner, donner les ressources uniques.`,
-    `- Ta carte refusée par le contrôle du mode auto (« Create Unsafe Agents », agent non sûr) : ne réessaie pas et ne fais pas la tâche toi-même ; dis à ${person()} en une ligne de cliquer le ▶ de sa ligne dans le panneau, ou de quitter le mode auto.`,
+    `- Ta carte refusée par le contrôle du mode auto (« Create Unsafe Agents », agent non sûr) : ne réessaie pas et ne fais pas la tâche toi-même ; dis à ${person()} en une ligne de cliquer « Lancer » dans la fiche de la tâche au panneau, ou de quitter le mode auto.`,
     `- Si le message n'est qu'une question d'état ou de lancement, réponds-y avec l'état ci-dessous.`,
   ]
 }
@@ -11802,7 +11824,7 @@ export function maestroExecAction(tool: string, input: unknown, keep: readonly s
 
 /** Le rappel de fin de tour quand Maestro a exécuté lui-même (#250) : une phrase, la session fille à la place. */
 export function maestroExecReminder(actions: readonly string[]): string {
-  return `Maestro n'exécute pas (skill roadmap:maestro, § 1) : ce tour a fait ${actions.join(', ')}. Arrête-toi là et propose la session fille à la place : la ligne de la tâche par la skill roadmap:tasks, puis sa carte (start_session, own_initiative, titre « #<id> · <nom> », tirés de la ligne écrite (son nom:), brief ouvert par Mission, Fichiers, Fini quand, avec ce qui est déjà fait) ; la carte refusée en mode auto, dis à ${person()} de cliquer le ▶ de la ligne dans le panneau, ou de quitter le mode auto.`
+  return `Maestro n'exécute pas (skill roadmap:maestro, § 1) : ce tour a fait ${actions.join(', ')}. Arrête-toi là et propose la session fille à la place : la ligne de la tâche par la skill roadmap:tasks, puis sa carte (start_session, own_initiative, titre « #<id> · <nom> », tirés de la ligne écrite (son nom:), brief ouvert par Mission, Fichiers, Fini quand, avec ce qui est déjà fait) ; la carte refusée en mode auto, dis à ${person()} de cliquer « Lancer » dans la fiche de la tâche au panneau, ou de quitter le mode auto.`
 }
 
 /**
@@ -11909,7 +11931,7 @@ export function maestroContext(o: {
   lines.push(MAESTRO_STEP_LIST)
   const card = `pose sa carte de session (${cardTool(o.launchEffort, taskWork(o.source), o.launchModel)}) avec le titre et le brief donnés ci-dessous, sans la lancer toi-même`
   if (o.request !== undefined) {
-    lines.push(`- Pas de menu de lancement ni de carte des tâches à lancer dans ce tour : la demande d'abord ; elles restent au panneau (▶ devant chaque tâche).`)
+    lines.push(`- Pas de menu de lancement ni de carte des tâches à lancer dans ce tour : la demande d'abord ; elles restent au panneau (« Lancer » dans la fiche de chaque tâche).`)
   } else if (o.only === 'sessions') {
     lines.push(`- Puis dis où en est chacune et laquelle débloquer d'abord ; ne lance rien ici (« Maestro quoi lancer » pour ça).`)
   } else if (o.candidates.length === 0) {
@@ -11925,7 +11947,7 @@ export function maestroContext(o: {
       o.questions === false
         ? `- Puis demande dans ton message lesquelles lancer : une liste numérotée de ${menu} tâche${menu > 1 ? 's' : ''} au plus, dans l'ordre ci-dessus, la première marquée (recommandé), chacune « #N · titre court » avec ce qu'elle débloque.`
         : `- Puis demande lesquelles lancer par AskUserQuestion (multiSelect, question « Je lance lesquelles ? », en-tête « Lancer ») : une option par tâche à lancer, ${menu} au plus, dans l'ordre ci-dessus, la première marquée (Recommandé) ; libellé « #N · titre court », description : ce qu'elle débloque.`,
-      `- Pour chaque tâche choisie, ${card} ; ${MAESTRO_CARD_IS_QUESTION} ${Person()} peut aussi lancer depuis le panneau (▶ devant chaque tâche).`,
+      `- Pour chaque tâche choisie, ${card} ; ${MAESTRO_CARD_IS_QUESTION} ${Person()} peut aussi lancer depuis le panneau (« Lancer » dans la fiche de chaque tâche).`,
     )
   }
   lines.push(
@@ -13810,11 +13832,11 @@ const REMOTE_CAUSE = "Remote Control est allumé sur ce Maestro et le départ vi
 
 /**
  * #382, #390 : ce que Maestro reçoit à la place du refus de l'app sous Remote Control. Le mot tapé par la personne,
- * dans l'app ou au téléphone (#392, essai du 2026-11-10), lance la tâche, quel que soit le mode ; hors Bypass permissions, le ▶ passe aussi par un message (mode Auto, #248) :
+ * dans l'app ou au téléphone (#392, essai du 2026-11-10), lance la tâche, quel que soit le mode ; hors Bypass permissions, « Lancer » passe aussi par un message (mode Auto, #248) :
  * le passer en Bypass lui fait poser sa carte lui-même.
  */
 export function remoteHeldText(id: string, mode: string | undefined): string {
-  const bypass = mode === 'bypassPermissions' ? '' : ' ; passe aussi ce Maestro en Bypass permissions : ton ▶ posera alors sa carte lui-même'
+  const bypass = mode === 'bypassPermissions' ? '' : ' ; passe aussi ce Maestro en Bypass permissions : « Lancer » posera alors sa carte lui-même'
   return `L'app refuse de lancer #${id}, carte comprise : ${REMOTE_CAUSE}. Ne pose pas de carte et ne réessaie pas. Dis en une ligne à la personne : « #${id} attend en file : tape un mot ici ou depuis ton téléphone (par exemple « go ») pour la lancer${bypass} » ; #${id} reste en file et partira sur son prochain message.`
 }
 
@@ -13851,13 +13873,13 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
 /** La ligne d'une entrée en file au centre de contrôle (#374) : en file, en vol, carte posée (#393), ou ratée avec son heure et son motif. */
 export function queuedLine(c: { launching?: boolean; held?: { at: number; reason: string; cause: 'refused' }; failed?: { at: number; reason: string; remote?: true }; carded?: { at: number } }): string {
   if (c.launching) return "démarre… · la session va s'ouvrir"
-  if (c.held) return "retenue · ne repart qu'à ton ▶"
+  if (c.held) return "retenue · ne repart qu'à ton « Lancer »"
   // #393 : la carte posée par le panneau sous Remote Control attend le clic de la personne.
   if (c.carded) return 'carte posée · clique Start'
   if (c.failed) {
     const d = new Date(c.failed.at)
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-    if (c.failed.remote) return `retenue depuis ${hm} · Remote Control refuse un départ du panneau · tape go dans Maestro ou clique ▶`
+    if (c.failed.remote) return `retenue depuis ${hm} · Remote Control refuse un départ du panneau · tape go dans Maestro ou « Lancer » dans sa fiche`
     return `départ raté à ${hm} · ${c.failed.reason} · réessaie à son tour`
   }
   return 'pas encore lancée · démarrera seule à son tour'
@@ -13922,7 +13944,7 @@ export function stuckEntries(
     if (e.carded) return said('carte posée, pas démarrée', `Start dans ${maestro}`, holder(e))
     if (e.held) {
       const by = heldByNonMaestro(e, o.rows, o.maestros) ? rowOf(o.rows, e.maestro)?.title : undefined
-      return said(typeof by === 'string' ? `retenue par ${clip(by, 30)}` : 'pas lancée à sa relève', `▶ dans ${maestro}`, projectMaestro(e))
+      return said(typeof by === 'string' ? `retenue par ${clip(by, 30)}` : 'pas lancée à sa relève', `« Lancer » dans ${maestro}`, projectMaestro(e))
     }
     if (e.failed) {
       const d = new Date(e.failed.at)

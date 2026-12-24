@@ -166,6 +166,13 @@ export const PALETTES: Record<ThemeName, Palette> = {
 /** Rien : le dessous d'une palette en voile, et le filet qui arrondit une Box sans se voir. */
 export const CLEAR = '#00000000'
 
+/**
+ * Le voile du bouton d'une zone de texte (RM-599) : un fond invisible à l'œil. Un fond « transparent » ne peindrait
+ * rien, et l'app dessinerait le bouton natif ; un Svg vide en compterait deux de plus par ligne, or le panneau gèle
+ * vers 250.
+ */
+export const ZONE_VEIL = '#7F7F7F03'
+
 /** `hex` à `ratio` d'opacité, en `#RRGGBBAA`. */
 const veil = (hex: string, ratio: number): string => `${hex}${Math.round(ratio * 255).toString(16).padStart(2, '0').toUpperCase()}`
 

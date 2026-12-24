@@ -231,7 +231,7 @@ itself.
 7. **Plugins** (#659) **and connectors** (#328): as step 7.4 above: `plugins <dossier> --couts`, one question, then `--appliquer` on yes (code analysis and SwiftUI plugins are the first to cut here); `connecteurs` likewise, nothing cut by default without code: every connector is « à choisir ».
 8. **Doctor** (`doctor` skill), with `--a-froid --grammaire` as in step 7.5: it runs the checklist of the declared nature, and the « À froid » line must be OK on a freshly posed tree; its « Travail » line says that nature (KO if `travail` is missing).
 9. **Report**: what was set up, then how to use it: open the folder in the Code tab, the panel by
-   due date (the button switches to owner and to tree), ▶ on a task, « Maestro » for what can be
+   due date (the button switches to owner and to tree), « Lancer » in a task's card, « Maestro » for what can be
    launched; task `id:1` lists the tasks in progress; day to day, the `tasks` skill adds, updates,
    reschedules, marks done and drops a task (it reads `ROADMAP-REGLES.md` on every pass, and
    `ecriture` and `preuves`, set by the « Règles » answer).

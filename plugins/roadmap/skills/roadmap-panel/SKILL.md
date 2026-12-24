@@ -216,8 +216,8 @@ writes `me` into it if missing. Both keys are optional.
   Maestro, named « Maestro … » (or with an old title « Lot … », kept as an alias), marked Maestro,
   or that has launched at least two sessions still open (it coordinates features, never attached
   to a task; skill `maestro`), or it already carries another number « #N · … ». The panel renames
-  no session: the title « #N · titre court » is set at launch (▶ of the list, « Lancer » or
-  « Vérifier » of the detail).
+  no session: the title « #N · titre court » is set at launch (« Lancer » or
+  « Vérifier » of the detail, the blue ▶ of a due routine in the list).
 - « Ouvrir la fiche » opens the Mac's default app: the file is not in a folder of the session,
   which the Files panel of Claude Code does not display.
 - « Annuler la tâche » refuses and says so under the confirmation, without writing anything:

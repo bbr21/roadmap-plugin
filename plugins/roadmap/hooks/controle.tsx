@@ -236,7 +236,7 @@ async function resumeAll($: EngineInterface, deps: ControlDeps): Promise<void> {
 /** « Retirer » (#415) : l'entrée sort de la file, sans confirmation ; sa ligne de roadmap reste ouverte. */
 async function retire(deps: ControlDeps, card: ControlCard): Promise<void> {
   await deps.writeQueue(withoutQueueEntry(await deps.queue(), card.key))
-  controlInfo = `${taskLabel(card.id, card.prefix)} est sortie de la file ; sa ligne reste ouverte, son ▶ la relance`
+  controlInfo = `${taskLabel(card.id, card.prefix)} est sortie de la file ; sa ligne reste ouverte, « Lancer » dans sa fiche la relance`
 }
 
 /**
@@ -250,7 +250,7 @@ async function retireRunning($: EngineInterface, deps: ControlDeps, card: Contro
   const out = fresh.cloud?.tone === 'quiet' ? await deps.releaseCloud(cardRoot(d, fresh), fresh.id) : undefined
   await deps.writeRetired(withRetired(await deps.retired(), fresh, await $.clock.now()))
   controlInfo = out?.branch
-    ? `${taskLabel(fresh.id, fresh.prefix)} est retirée : sa ligne est remise à lancer, sa branche ${out.branch} reste sur GitHub, son ▶ la reprend${out.note ? ` · ${out.note}` : ''}`
+    ? `${taskLabel(fresh.id, fresh.prefix)} est retirée : sa ligne est remise à lancer, sa branche ${out.branch} reste sur GitHub, « Lancer » dans sa fiche la reprend${out.note ? ` · ${out.note}` : ''}`
     : `${taskLabel(fresh.id, fresh.prefix)} est retirée d'« En cours » : sa session n'est ni arrêtée ni archivée, sa carte revient dès qu'elle bouge`
 }
 

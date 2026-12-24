@@ -80,13 +80,12 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   (#198) : le carré d'axe de la tâche la choisit (#316), mère comprise avec ses étapes ; la barre
   de sélection, à la place de la ligne de la liste, coche les choisies (« Faites ») ou les édite
   (Date ▾ : raccourcis, mois et « Répéter » ; Statut ▾) ; toutes les lignes s'alignent en colonnes : carré, numéro, titre, tags,
-  département, ▶ au survol, puis la date, en gris, un point rouge devant un retard (RM-847) ;
+  département, puis la date, en gris, un point rouge devant un retard (RM-847) ; le numéro et le titre passent
+  au bleu sous la souris, chacun sur son texte entier : le numéro choisit la tâche, le titre ouvre sa fiche (RM-599) ;
 - les sections se replient, une ligne par tâche (pastilles tiers,
   « à revoir », âge), triées : en session, puis par échéance, puis de la plus récente à la plus
-  ancienne ; une tâche se range sous sa prérequise ; au bout de chaque tâche ouverte (ni en session,
-  ni bloquée, ni déjà demandée), un ▶ lance sa session sans ouvrir la fiche ; il paraît au survol de la ligne, sa
-  place toujours gardée (RM-847), celui d'une routine due reste montré : même brief et même carte que « Lancer » (un bouton de l'app, sans zone de clic : il
-  tient sur toutes les lignes) ; chez Maestro, une tâche en session n'y porte que la pastille
+  ancienne ; une tâche se range sous sa prérequise ; une tâche se lance par « Lancer », dans sa fiche : la ligne n'a
+  plus de ▶ (RM-599), sauf une routine due, le sien en bleu ; chez Maestro, une tâche en session n'y porte que la pastille
   « en session », sa barre et son étape sont dans l'arbre ;
 - toutes les faites, rangées par jour de clôture ou par sujet ;
 - les rangements : Plus récentes, le défaut, et Par axe, partout, par leur icône (dans la liste au terminal) ; Par jour et Par échéance quand une ouverte a `due:`, Par responsable quand une a `resp:` (#176), dans la liste « Ranger… » (un bouton sur mobile) ; « Par sujet » ne reste qu'aux faites (#272) ; les ouvertes sont toujours en arbre, que le rangement trie sans le couper, et par jour chaque arbre se range à sa prochaine échéance, l'étape du jour sous sa mère repliée (#189) ;
@@ -464,8 +463,8 @@ filtres, les rangements) vaut dans tout projet.
   `fiche:<chemin>` est une routine. Due, son ▶ est bleu : un clic coche l'occurrence (comme « Marquer
   faite »), passe la ligne à sa prochaine date (une quotidienne en retard : une seule occurrence, puis
   le jour après aujourd'hui) et pose la carte d'une session « #N · Routine du AAAA-MM-JJ · … », dont
-  le brief lance d'abord la skill, puis suit la fiche, sans bilan ni archivage. Pas due, le ▶ pose la
-  carte seule. Avec `ecriture`, le panneau n'écrit rien : la coche ouvre le brief.
+  le brief lance d'abord la skill, puis suit la fiche, sans bilan ni archivage. Pas due, « Lancer »,
+  dans sa fiche, pose la carte seule. Avec `ecriture`, le panneau n'écrit rien : la coche ouvre le brief.
 - **La fin d'un parent** (#125) : « Marquer faite » sur son dernier enfant ouvert ferme aussi le
   parent, dans la même écriture, avec son bilan (« parent #375 fait aussi ») ; un parent `tous:`
   est reconduit à la place, depuis son `due:` écrit (« parent #411 reconduit au 10/11 »). Une
@@ -880,7 +879,7 @@ conversation, et les lancements des 30 minutes suivantes passent droit par lui. 
 auto (fiche de la session, `permissionMode`) n'essaie même pas depuis le panneau : le ▶ va droit à Claude,
 une seule ligne « Lancement de #N… » dans la conversation (#248). Si le mode auto refuse encore la carte
 de Claude, la fiche le dit aussitôt, avec le bouton « Passer en bypass » (la carte d'approbation de
-l'app ; refusé, la note dit le sélecteur de mode sous la saisie), puis on relance avec ▶. Le détail le dit en
+l'app ; refusé, la note dit le sélecteur de mode sous la saisie), puis on relance avec « Lancer ». Le détail le dit en
 une phrase, qui s'efface dès que la session tourne ; le refus brut de l'app va au relevé `perf`
 (rangée `kind: 'launch'`), jamais à l'écran.
 
@@ -895,6 +894,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.9 (2026-12-24)** : roadmap-panel : le numéro et le titre d'une ligne cliquent sur tout leur texte, le ▶ quitte la ligne (RM-599)
 - **0.394.8 (2026-12-23)** : roadmap-panel : un départ cloud muet se dit à Maestro, et « on lance une task pour … » vaut un clic (RM-857)
 - **0.394.7 (2026-12-23)** : roadmap-panel : les suites et les builds lancés par npx, --prefix, pnpm ou yarn passent par la file des tests lourds (RM-865)
 - **0.394.6 (2026-12-23)** : roadmap-panel : hors de l'écran, une session lit pour toutes (RM-843) ; un point de cadrage validé et daté ne force plus de question (RM-857) ; la recherche reste lisible avec des filtres (RM-864) ; contrôles de types et builds passent par la file (RM-839)
