@@ -31,7 +31,8 @@ published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin
 | Settings | a `requis_sur` (other than `ouvertes`, `lancees`), or `mission` (other than `phrase`, `puces`), or an `a_preuve` that is not a list of `ref:` (#277): « À voir » |
 | Required fields | every launched task (`qui:` or `branche:`) carries `ouvert`, `due`, `qui` and `après`, or the fields of `requis` in `.claude/roadmap.json` (`[]`: no line), on every open task when `requis_sur` is `ouvertes`; otherwise « À voir », with the count |
 | Roadmap plugin | installed and enabled, in the version the app loads |
-| Roadmap plugin twice | one enabled copy only; two (the account's store and the local catalog `roadmap@roadmap`), « À voir » (#229): keep the account's copy, which the app updates, otherwise the most recent, with the exact gesture that removes the other |
+| Roadmap plugin twice | one enabled copy only; two (the account's store and the local catalog `roadmap@roadmap`), « À voir » (#229): keep the local copy (RM-412: the account's one goes first and hides its updates), otherwise the most recent, with the exact gestures: update the kept one when it is behind, remove the other |
+| Plugin options | no line unless the Settings pane noted, for this project, that `/config` listed none of the plugin's options (store key `options-absentes`, RM-412): « À voir », with when, the cause (two enabled copies, no enabled copy, a loaded copy that is not the enabled one, or not found) and the gesture; the note goes away when the pane finds the options again |
 | Plugin fingerprints | one line per installed copy of the roadmap plugin (account's store, local catalog `~/.claude/plugins/cache/roadmap/roadmap/<version>`): its files match the SHA-256 published for its version in `CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin` (#274), read from `main`, otherwise from the mirror commit « roadmap <version> »; only the Finder's `.DS_Store` and `._*`, the app's `.in_use` at the root, and Python's own `__pycache__/<module>.*.pyc` next to a published `<module>.py` are left out: a test, a `node_modules` or any other cache counts as extra, and a symbolic link is always KO. Identical: OK. Changed, extra or missing files, or a link: KO, naming them, with the gesture that reinstalls the copy. No fingerprints for that version (before 0.176.0), or the public repo unreachable: « À voir » |
 | Superpowers | installed and enabled |
 | Method skills | every skill the launched sessions cite exists in the installed version: a skill renamed by Superpowers shows up here |
@@ -70,6 +71,7 @@ In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git 
 | Required fields | the fields of `requis` on every open task (`requis_sur: "ouvertes"`, written by the onboarding; an old `mode: "projet"` form too), else on every launched task; otherwise « À voir », with the count (a line written outside Claude Code is flagged only here) |
 | Roadmap plugin | as with code |
 | Roadmap plugin twice | as with code |
+| Plugin options | as with code |
 | Plugin fingerprints | as with code |
 | Superpowers, its updates | optional (#94): missing or disabled, « À voir » with the command, never KO |
 | Plugin hooks | as with code |

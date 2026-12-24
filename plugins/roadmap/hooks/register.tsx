@@ -38,7 +38,7 @@ import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
-import { SETTINGS_PANE, cloudAllowedNow, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
+import { MISSING_OPTIONS_KEY, SETTINGS_PANE, cloudAllowedNow, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
 import {
   declaredAccount,
   briefTaskOf,
@@ -49,6 +49,7 @@ import {
   type FormTrail,
   formCheck,
   formTrailAfter,
+  responseTexts,
   freshFormTrail,
   reviewLinkText,
   crossProjectText,
@@ -58,6 +59,7 @@ import {
   SETTINGS_SKILL,
   isMockupCall,
   mockupApproval,
+  formAnswered,
   formApproval,
   MOCKUP_TOOLS,
   othersArchiveAsk,
@@ -100,6 +102,7 @@ import {
   simpleModelReminder,
   sourceFirstReminder,
   voiceCallReminder,
+  voiceTalkSaid,
   optimizationTableReminder,
   blockingPlanReminder,
   taskWork,
@@ -170,11 +173,16 @@ import {
   brandTree,
   capture,
   childAlertContext,
+  lotsOver,
   pinAsk,
   archiveOrdered,
   setArchiveOrdered,
   orderedArchive,
   unpinForArchive,
+  gardienRelayNote,
+  setPinned,
+  unpinLateGardien,
+  unpinLotsSession,
   repinAfterRefusal,
   noteGardienClosed,
   stayAsk,
@@ -209,6 +217,7 @@ import {
   fromAgent,
   gardienCardNote,
   gardienHere,
+  isGardienHere,
   gardienTold,
   gesture,
   ghostPressKeys,
@@ -255,6 +264,7 @@ import {
   matchSessions,
   missingSearch,
   missionCardOf,
+  withLotsRule,
   withTaskFreshBackground,
   nameMaestro,
   noteBox,
@@ -380,7 +390,9 @@ import {
   setLaunchPending,
   setLaunchTurn,
   setSourceTurn,
+  setVoiceSaid,
   sourceTurn,
+  voiceSaid,
   setListCall,
   setListDenied,
   setListDeniedTick,
@@ -426,6 +438,8 @@ import {
   setTitlesMemo,
   setToldMaestro,
   setTurnText,
+  setTurnThought,
+  addTurnThought,
   cadrageGate,
   noteCadrageBrief,
   noteCadrageReply,
@@ -894,6 +908,12 @@ export const register: Register = (on, options) => {
     // #617 : le plugin n'a pas pu épingler cette session (Maestro, gardien) : il le demande à Claude, une fois.
     const pinText = pinAsk()
     if (pinText !== undefined) texts.push(pinText)
+    // RM-871 : le dernier lot de sa task est fusionné : elle l'apprend avant de répondre « reste la fusion ».
+    const over = await lotsOver($)
+    if (over !== undefined) texts.push(over)
+    // RM-871 : le gardien resté sur l'ancienne version du plugin, à remplacer au clic de la personne.
+    const relay = maestroSeen && !wakeSeen ? await gardienRelayNote($) : undefined
+    if (relay !== undefined) texts.push(relay)
     // Nouvelles des enfants qui coincent ou sont à archiver (#84).
     try {
       const children = await childAlertContext($)
@@ -1055,7 +1075,9 @@ export const register: Register = (on, options) => {
     // Une mission garde sa voie directe (#510, cas AAFES #644) : ni modèle ajouté ni proposition.
     const modelled = byModel && !mission ? (cloudCardKeepsModel((await withTaskCloudLaunch($, treed)) as Record<string, unknown>, await selfLaunchModel($, treed as Record<string, unknown>, fresh)) as typeof raw) : treed
     // #809 : une carte neuve sans contexte de 80 caractères est refusée par l'app : elle reçoit celui de sa tâche.
-    const e = (mission ? modelled : await withTaskFreshBackground($, modelled as Record<string, unknown>)) as typeof raw
+    const backed = mission ? modelled : await withTaskFreshBackground($, modelled as Record<string, unknown>)
+    // RM-871 : la carte d'une task à lots porte leur règle, même écrite à la main ; une mission part avec sa consigne seule.
+    const e = (byModel && !mission ? await withLotsRule($, backed as Record<string, unknown>) : backed) as typeof raw
     // #263 : la carte qui se pose ici (pas remontée à Maestro) part seulement si son titre vient de la ligne écrite.
     let titleRefused = false
     const ran = await forwardProposal($, e, next.origin.plugin, async () => {
@@ -1200,10 +1222,15 @@ export const register: Register = (on, options) => {
     const own = next.origin.plugin === 'engine' && !fromAgent(e)
     const target = (e as { session_id?: unknown }).session_id
     const plan = own && archiveOrdered ? await unpinForArchive($, target) : { unpinned: [] }
+    // RM-871 : l'épingle que le plugin a posée pour les lots d'une task close, elle, part avec l'archivage.
+    if (own) await unpinLotsSession($, target)
+    // RM-871 : le gardien neuf archive celui qu'il remplace, resté sur l'ancienne version.
+    const replaced = own && (await unpinLateGardien($, target))
     await noteGardienClosed($, plan)
     const result = await next(e)
     const ran = result as { deny?: string; isError?: boolean; text?: string; context?: string[] }
     const refused = ran.deny !== undefined || ran.isError === true
+    if (refused && replaced) await setPinned($, target as string, true)
     if (own && refused && archiveOrdered) {
       const hint = await repinAfterRefusal($, plan, target, `${ran.deny ?? ''} ${typeof ran.text === 'string' ? ran.text : JSON.stringify(result)}`)
       if (hint !== undefined) return { ...result, context: [...(ran.context ?? []), hint] }
@@ -1247,7 +1274,8 @@ export const register: Register = (on, options) => {
       const ran = await next(e)
       // #322 : une option choisie telle quelle, sans note, vaut le oui de la maquette en attente.
       if (capture?.mockupAwaiting !== undefined && ran.deny === undefined && formApproval(e, ran.result ?? ran.text)) capture.mockupAwaiting = undefined
-      return ran
+      // RM-871 : un message arrivé pendant le formulaire se relit avant d'agir.
+      return formAnswered(ran)
     } finally {
       await noteChild($, withoutQuestion)
       // Le formulaire a attendu BBR : de l'attente, pas du travail (#314).
@@ -1257,7 +1285,7 @@ export const register: Register = (on, options) => {
   // #617 : le gardien ne lie aucune PR : l'app archiverait sa session à la fusion.
   on('tool.call', { tool: BIND_PR_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
-    if (!fromAgent(e) && (await gardienHere($)) !== undefined) return { deny: bindPrRefusal() }
+    if (!fromAgent(e) && (await isGardienHere($))) return { deny: bindPrRefusal() }
     return next(e)
   })
   on('tool.call', { tool: WRAP_UP_TOOL }, async ($, e, next) => {
@@ -1380,15 +1408,16 @@ export const register: Register = (on, options) => {
       const kinds = await deliveredBy($, e.command)
       if (kinds.length === 0) return ran
       // #528 : le gardien livre à la place de Maestro : mêmes rappels, plus sa ligne à Maestro.
-      const gardienFor = await gardienHere($)
-      const maestro = gardienFor !== undefined || (await maestroHere($))
+      const gardien = await isGardienHere($)
+      const gardienFor = gardien ? await gardienHere($) : undefined
+      const maestro = gardien || (await maestroHere($))
       setDelivered({ kinds: [...new Set([...delivered.kinds, ...kinds])], maestro: maestro || delivered.maestro })
       // #634 : chez Maestro, la tâche publiée se clôt à sa publication ; le rappel porte la consigne de clôture.
       const said = (ran.result as { stdout?: unknown } | undefined)?.stdout
       const test = maestro && kinds.includes('publication')
         ? await testAfterRelease($, e.command, typeof said === 'string' ? said : (ran.text ?? '')).catch(() => undefined)
         : undefined
-      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...(gardienFor !== undefined ? [gardienDeliveryNote(gardienFor)] : []), ...((maestro || isGardienSession(ownSession?.title ?? '')) && kinds.includes('fusion') ? [mergeClosingNote()] : [])] }
+      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...(gardien ? [gardienDeliveryNote(gardienFor)] : []), ...((maestro || isGardienSession(ownSession?.title ?? '')) && kinds.includes('fusion') ? [mergeClosingNote()] : [])] }
     } catch {
       return ran
     }
@@ -1402,6 +1431,7 @@ export const register: Register = (on, options) => {
       const content = (e as { message?: { content?: unknown } }).message?.content
       const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
       // Les 60 000 derniers signes suffisent : le lien de la planche se donne juste avant le formulaire.
+      addTurnThought(responseTexts(content).filter(t => !texts.includes(t)).join('\n\n'))
       if (texts.length > 0) setTurnText([turnText, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000))
       // #756 : le lien du formulaire se lit aussi dans les blocs `thinking` (sous Opus, l'app y garde une phrase écrite entre deux outils, #714).
       formTrail = formTrailAfter(formTrail, content)
@@ -1409,10 +1439,19 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // RM-871 : ce que l'appel vocal a dit à côté de la session arrive en ligne `system`, jamais en message ni en outil.
+  on('session.append', { door: ['notice', 'note', 'delivery'] }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    const said = e.agentId === undefined ? voiceTalkSaid(e) : undefined
+    if (said !== undefined) setVoiceSaid([...voiceSaid, said])
+    return next(e)
+  })
+
   on('turn.start', async ($, e, next) => {
     if (await inCloud($)) return cloudTurnStart($, e, next)
     if (e.agentId === undefined) {
       setTurnText('')
+      setTurnThought('')
       formTrail = freshFormTrail(formTrail.turns + 1)
       setSourceTurn({ reads: 0 })
     }
@@ -1536,6 +1575,8 @@ export const register: Register = (on, options) => {
       const block = await endOfTurnWithOutputs($, e.answer, stopTurn.fromReminder, false)
       if (block !== undefined) setPendingReminder(block)
     }
+    // Ce que la voix a dit ne vaut que pour le tour qui l'a reçu (RM-871).
+    setVoiceSaid([])
     // #657 : au-delà du seuil, la session se compacte, réveil de Maestro compris.
     if (e.reason === 'answer' && !e.isAborted) await compactPastThreshold($)
     // Stop sauté deux tours de suite, jamais vu tourner : sec-default, l'option s'éteint (#219).
@@ -1950,7 +1991,13 @@ export const register: Register = (on, options) => {
   // #767 : le volet Réglages, redessiné à chaque cran, faisait remonter la fenêtre jusqu'à l'élément tenu (un On / Off
   // du haut) que l'app refocalise sans `preventScroll`. Les mêmes gardes que le panneau (#154, #228, #751), à part.
   on('ui.render', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e) =>
-    retireFocusKeys(await drawSettings($, e, tinted(await paletteOf($), e.surface), await settingsProject($)), settingsFocusHeld.epochs),
+    retireFocusKeys(
+      await drawSettings($, e, tinted(await paletteOf($), e.surface), await settingsProject($), {
+        get: () => storeGet($, MISSING_OPTIONS_KEY),
+        set: value => storeSet($, MISSING_OPTIONS_KEY, value),
+      }),
+      settingsFocusHeld.epochs,
+    ),
   )
   on('ui.scroll', { component: 'Pane', requestId: SETTINGS_PANE }, async ($, e, next) => {
     if (await inCloud($)) return next(e)

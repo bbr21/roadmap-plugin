@@ -52,6 +52,7 @@ import {
   durationLabel,
   fidelityRule,
   firstSentence,
+  heldBySession,
   hasData,
   hashLabel,
   isAbandoned,
@@ -2122,8 +2123,11 @@ function maestroMockups(where: string): string {
   return `Un choix visuel : écris tes 2 ou 3 maquettes dans une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), ${where}, sers-la par \`python3 <skill mockups>/scripts/serve.py <page>\` (le \`serve.py\` du plugin roadmap, skill \`mockups\`) et ouvre dans ton volet navigateur l'url \`http://127.0.0.1:…\` qu'il écrit (\`preview_start\`), jamais par le chemin du fichier ; puis pose le choix toi-même, par le formulaire (\`AskUserQuestion\`), une option par maquette, ta recommandation en premier (sans formulaire, par la question de ta boîte de fin) ; dis « attend une réponse : choix de maquette, <chemin> » en tête de ton compte rendu et termine ton tour. ${Person()} y répond dans ta session : Maestro ne relaie pas la question, il ne te la rappelle qu'après 15 min sans réponse. Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : ${person()} l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. Une correction de sa part n'est pas un oui : redessine, montre la nouvelle version, demande « Je code cette version ? », et ne code qu'après son oui.`
 }
 
+/** Un rendu déjà validé n'attend plus la personne (RM-871, #651) : Maestro avait retenu la PR 852 d'adBricks 8 h pour un oui déjà donné. */
+const APPROVED_RENDER = 'un rendu validé sur maquette se fusionne et se publie sans nouveau oui : la trace du sien, le formulaire de sa session ou le texte de sa PR, suffit'
+
 /** Les choix qui attendent toujours la personne (BBR, 2026-12-23, RM-857). */
-export const RESERVED_CHOICES = 'un choix visuel, une dépense ou une campagne, un message en son nom, un secret, une suppression sans retour, les permissions de Claude'
+export const RESERVED_CHOICES = 'un choix visuel pas encore validé, une dépense ou une campagne, un message en son nom, un secret, une suppression sans retour, les permissions de Claude'
 
 /**
  * Quoi demander au cadrage, quoi ne pas demander (RM-857, BBR, 2026-12-23 : « le cadrage ne doit pas être bypassé »,
@@ -2155,7 +2159,7 @@ const maestroHand = (): string =>
 export function partialCloseRule(who: 'maestro' | 'child' | 'solo'): string {
   const rule =
     `Clôture partielle (#245) : quand notre part d'une tâche est faite mais que sa ligne attend encore un tiers (attend: vers une personne ou une organisation, ni ${person()} ni une tâche), elle ne reste pas ouverte. ` +
-    "En une seule écriture (skill roadmap:tasks, opération handoff) : #A se clôt sur ce qui est fait (fait: à la date de la preuve, le livré en fin de libellé, son bilan) et sa suite #B s'ouvre chez le tiers (même thème, après:#A, attend:<tiers>, src: le message qui lui a fait la demande, même fiche:) ; les renvois des autres lignes ouvertes passent à #B, jamais ceux des closes. " +
+    "En une seule écriture (skill roadmap:tasks, opération handoff) : #A se clôt sur ce qui est fait (fait: à la date de la preuve, le livré en fin de libellé, son bilan) et sa suite #B s'ouvre chez le tiers (même thème, après:#A, attend:<tiers>, src: le message qui lui a fait la demande, même fiche:, et `resume` : deux ou trois phrases simples sur ce qui reste) ; les renvois des autres lignes ouvertes passent à #B, jamais ceux des closes. " +
     "La preuve est le message parti au tiers : pas de clôture partielle avant qu'il soit parti. Puis une ligne : « #A close, la suite chez <tiers> passe en #B »."
   if (who === 'maestro') return `${rule} Chez toi, Maestro : écris les deux lignes toi-même, à la fusion de sa branche en mode Code, aussitôt en mode Projet.`
   if (who === 'child') return `${rule} ${PARTIAL_CLOSE_CHILD}`
@@ -3932,7 +3936,7 @@ export const RESUME_LOTS_MS = 70 * 60_000
 /**
  * La task à lots dont la session s'est arrêtée (#774, lot B2), ou `undefined`. Ouverte, avec des lots à faire, pas
  * `lieu:cloud` (une session cloud se suit par sa PR), et : sa session suivie est ouverte, sans tour en cours et sans
- * activité depuis `RESUME_LOTS_MS` ; ou la ligne est tenue (`branche:` ou `qui:`) sans aucune session suivie. Une session
+ * activité depuis `RESUME_LOTS_MS` ; ou une session la tient (`heldBySession`) sans être suivie : un `qui:` de personne ne compte pas. Une session
  * qui tourne, ou dont l'état est inconnu, n'est jamais arrêtée. `since` : l'instant de sa dernière activité (absent
  * quand la session a disparu) ; `letter` : `ficheLetter` (le premier lot pas fait de la fiche), sinon la lettre du compte.
  */
@@ -3944,7 +3948,7 @@ export function stoppedLotsTask(
 ): { since?: number; letter: string } | undefined {
   if (task.done || !task.lots || task.lots.done >= task.lots.total || task.lieu === 'cloud') return undefined
   const letter = ficheLetter ?? String.fromCharCode(65 + task.lots.done)
-  if (session === undefined) return task.branche !== undefined || task.qui !== undefined ? { letter } : undefined
+  if (session === undefined) return heldBySession(task) ? { letter } : undefined
   if (session.running !== false || session.lastActivity === undefined || now - session.lastActivity < RESUME_LOTS_MS) return undefined
   return { since: session.lastActivity, letter }
 }
@@ -4290,7 +4294,7 @@ export function treeContext(o: {
   }
   const stateOf = (t: Task) => {
     if (t.done) return `${isAbandoned(t) ? 'annulée' : 'faite'}${t.fait ? ` le ${t.fait}` : ''}`
-    const state = t.attend ? `attend : ${t.attend}` : t.branche || t.qui ? `en cours (\`${t.branche ?? t.qui}\`)` : 'à faire'
+    const state = t.attend ? `attend : ${t.attend}` : heldBySession(t) ? `en cours (\`${t.branche ?? t.qui}\`)` : 'à faire'
     return t.due && !t.attend ? `${state}, échéance ${t.due}` : state
   }
   // Sans accents graves : coupé, un libellé en laisserait un seul, qui casserait le Markdown du brief.
@@ -6786,7 +6790,7 @@ function reviewLinkCloud(): string {
   const p = person()
   return [
     `Document à valider (plugin roadmap, règle fixe, #587, version cloud) : tout ce que tu demandes à ${p} de lire ou de valider (note, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien qui s'ouvre d'un clic : jamais un chemin de ta VM, que le Mac n'a pas, ni un lien GitHub (dépôt privé : le navigateur de l'app répond 404).`,
-    "Publie-le en Artifact privé (outil `Artifact`, le même fichier à chaque version pour garder le lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien `[le nom du document](https://claude.ai/artifact/…)`, dans ton message et dans ton commentaire de PR.",
+    "Publie-le en Artifact privé (`publish_version` pour une page, `edit_version` pour la retoucher sans changer son lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien `[le nom du document](https://claude.ai/artifact/…)`, dans ton message et dans ton commentaire de PR.",
     "Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756) : un email ou un plan court en entier (une ligne « À : … », un trait, puis le texte exact tel qu'il partira), un document long, une maquette ou une planche par son lien d'Artifact ; le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (`preview`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.",
   ].join(' ')
 }
@@ -6798,7 +6802,7 @@ export function reviewLinkText(kind: ProposeKind, cloud = false): string {
     `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756, qui retourne #681) : un email ou un plan court en entier, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; un document long (plan, arbre, tableau), une maquette ou une planche s'ouvre à côté du chat, ouvert par toi, et son lien cliquable s'écrit dans ce même message. Le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (\`preview\`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
     reviewWhere(kind),
-    "Le volet Fichiers ouvre le Markdown, le xlsx, le PDF et le HTML (matrice #587) ; un format qu'il n'affiche pas (docx, à vérifier) se double d'une version lisible à côté (page HTML, PDF ou Artifact privé) ; une maquette se donne par l'url de `serve.py`. En cloud, le document se publie en Artifact privé (outil `Artifact`) et son lien `https://claude.ai/artifact/…` se donne : un lien GitHub d'un dépôt privé s'ouvre en 404 dans le navigateur de l'app.",
+    "Le volet Fichiers ouvre le Markdown, le xlsx, le PDF et le HTML (matrice #587) ; un format qu'il n'affiche pas (docx, à vérifier) se double d'une version lisible à côté (page HTML, PDF ou Artifact privé) ; une maquette se donne par l'url de `serve.py`. En cloud, le document se publie en Artifact privé (`publish_version`, puis `edit_version` pour le retoucher) et son lien `https://claude.ai/artifact/…` se donne : un lien GitHub d'un dépôt privé s'ouvre en 404 dans le navigateur de l'app.",
   ].join(' ')
 }
 
@@ -7087,6 +7091,21 @@ export function formTrailOf(rows: unknown, o: { cloud?: boolean; resumed?: boole
 }
 
 /** Le refus d'un formulaire (#756), en une ligne : `apercu` (un texte à relire dans l'aperçu) ou `lien` (un choix sans lien écrit avant lui). `cloud` : la variante de la VM ; `reworded` : le message d'avant est arrivé reformulé (RM-838). */
+/**
+ * RM-871, lot F (choix de BBR du 2026-12-24) : un message d'une autre session envoyé pendant qu'un formulaire attend arrive
+ * avec la réponse, et la personne a répondu sans le savoir. La consigne part avec chaque réponse : le crochet des messages
+ * ne se déclenche pas à chaque remise en cours de tour (vu dans les conversations du Mac), la réponse, si.
+ */
+export const FORM_ANSWER_NOTE =
+  'Plugin roadmap (RM-871) : un message d’une autre session a pu arriver pendant ce formulaire ; il t’est remis avec la réponse, et la personne ne l’a pas vu. Lis-le avant d’agir : s’il change ce qu’elle vient de choisir, n’envoie et n’écris rien, dis le changement en une phrase et repose la question.'
+
+/** La réponse d'un formulaire, sa consigne jointe ; un formulaire refusé, coupé ou en erreur reste tel quel. */
+export function formAnswered<R extends object>(ran: R): R {
+  const r = ran as { deny?: unknown; isError?: unknown; context?: readonly string[] }
+  if (r.deny !== undefined || r.isError === true) return ran
+  return { ...ran, context: [...(r.context ?? []), FORM_ANSWER_NOTE] }
+}
+
 export function formRefusal(kind: 'apercu' | 'lien', cloud: boolean, reworded = false): string {
   if (kind === 'apercu')
     return "Plugin roadmap (#756) : ce formulaire porte dans l'aperçu (`preview`) d'une option un texte à relire (brouillon, email, plan) : le texte à relire va dans ton message, juste au-dessus du formulaire, en entier (un email : une ligne « À : … », un trait, puis le texte exact tel qu'il partira) ; le formulaire ne porte que le choix (oui, non, ou les noms des versions). L'aperçu ne sert qu'à un petit choix visuel (une disposition, un ordre). Écris le texte dans ton message, puis repose le formulaire sans cet aperçu."
@@ -7149,10 +7168,55 @@ export async function formCheck(trail: FormTrail, input: unknown, cloud: boolean
   return gate ? { gate, next: forLink ? { ...next, refused: asked } : next } : { next }
 }
 
-/** Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. */
+// Ce qui demande une lecture ou une validation à la personne (#587), resserré en RM-871 : 744 rappels
+// en six semaines sur le Mac de BBR, dont près d'un sur trois pour « je relis » ou « relisent ». Rejouée sur 742 de ces messages, la
+// règle neuve en garde 85.
+/** Un ordre : « relis … », « valide le … » ; il compte en tête de proposition seulement, jamais après un sujet (« je relis », « BBR valide le rendu »). */
+const REVIEW_ORDER = /(?<![\p{L}\d'-])(?:relis(?:ez)?(?![\p{L}]|-toi)(?:-(?:le|la|les|moi))?|valide[sz]?(?:-(?:le|la|les|moi))?\s+\[?(?:(?:le|la|les|ce|cet|cette|ces|ça|mon|ma|mes)(?![\p{L}])|l'))/giu
+const REVIEW_HEAD = /(?:^|[,:(>*•–—-]|(?<![\p{L}])(?:puis|et|ou|alors|donc|ensuite|d'abord|enfin))[\s*_«[]*$/iu
+/** Dit à la personne : « tu valides … », sauf dans une subordonnée (« que tu valides »). */
+const REVIEW_TOLD = /(?<![\p{L}])(?:tu valides|valides-tu|je te laisse (?:le |la |les |l')?(?:lire|relire|valider))(?![\p{L}])/giu
+const REVIEW_TOLD_IF = /(?<![\p{L}])(?:que|quand|si|dont|où|lorsque)\s+$/iu
+/** Une attente : elle ne compte que si la phrase nomme un document ou s'adresse à la personne (« te », « t' »). */
+const REVIEW_PENDING = /(?<![\p{L}])(?:(?:à|a) (?:relire|valider|lire)|pour (?:validation|relecture)|ta validation|ton feu vert)(?![\p{L}])/giu
+const REVIEW_DOC = /(?<![\p{L}])(?:plan|note|brouillon|e-?mail|réponse|message|maquette|planche|classeur|tableau|pdf|deck|document|fichier|texte|version|rendu|proposition|compte rendu|spec|étude|rapport|liste|récapitulatif|page)s?(?![\p{L}])/iu
+const REVIEW_TO_PERSON = /(?<![\p{L}])(?:te(?![\p{L}])|t')/iu
+const REVIEW_NOT = /(?<![\p{L}])(?:rien|aucune?s?|jamais|sans|ni|pas|plus (?:de|rien|aucune?)|plus d')(?![\p{L}])/iu
+/** Le Start d'une carte, une connexion, un paiement : un geste, pas un document. */
+const REVIEW_NOT_DOC = /(?<![\p{L}])(?:Start|cartes?|authentification|connexion|paiement|commande)(?![\p{L}])/iu
+/** Le travail de la session ou d'un autre : « il reste à lire », « au gardien pour relecture ». */
+const REVIEW_SELF = /(?<![\p{L}])(?:reste(?:nt|ra|ront)?|commenc\p{L}*|arriv\p{L}*|cherch\p{L}*|parvien\p{L}*|rédui\p{L}*|résum\p{L}*|ser(?:t|vent)|suffi\p{L}*|gardien|Maestro|sous-agent)(?![\p{L}])/iu
+const REVIEW_LATER = /^\s*(?:le \d|vers|après|avant|dans (?:\d|une? |deux |quelques )|dès|demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|à \d|par (?!toi))/iu
+
+/**
+ * Une demande de lecture ou de validation dans un message (#587), hors blocs de code ; « validé » n'en est pas une. Lue
+ * phrase par phrase (RM-871) ; ni une ligne de tableau, ni une ligne « Hors de ma tâche » ne demandent.
+ */
 export function reviewAsked(text: string): boolean {
   const prose = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ').replace(/[’]/g, "'")
-  return /(?<![\p{L}])(?:valide(?:s|z)?(?:-(?:le|la|les|tu|moi))?\s+\[?(?:le|la|les|l'|ce|cet|cette|ces|ça|si|mon|ma|mes|ton|ta|tes)\b|tu valides|valides-tu|relis|relisez|(?:à|a) (?:relire|valider|lire)|je te laisse (?:le |la |les |l')?(?:lire|relire|valider)|pour (?:validation|relecture)|ta validation|ton feu vert)/iu.test(prose)
+  return prose
+    .split('\n')
+    .filter(line => !/^\s*\||hors de ma t(?:âche|ask)/i.test(line))
+    .flatMap(line => line.split(/[.!?;]+(?=\s|$)/))
+    .some(reviewSentence)
+}
+
+function reviewSentence(said: string): boolean {
+  if (REVIEW_NOT_DOC.test(said)) return false
+  if ([...said.matchAll(REVIEW_ORDER)].some(m => REVIEW_HEAD.test(said.slice(0, m.index)))) return true
+  if ([...said.matchAll(REVIEW_TOLD)].some(m => !REVIEW_TOLD_IF.test(said.slice(0, m.index)))) return true
+  if (!REVIEW_DOC.test(said) && !REVIEW_TO_PERSON.test(said)) return false
+  return [...said.matchAll(REVIEW_PENDING)].some(m => {
+    const before = said.slice(0, m.index)
+    if (REVIEW_NOT.test(before.split(/[,:(]/).pop() ?? '')) return false
+    if (REVIEW_SELF.test(before) && !/(?<![\p{L}])te reste/iu.test(before)) return false
+    return !REVIEW_LATER.test(said.slice(m.index + m[0].length))
+  })
+}
+
+/** Le texte à relire est-il dans le message même (RM-871) : un bloc de code d'au moins 40 mots, à coller ? */
+function textInMessage(text: string): boolean {
+  return [...text.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].some(m => m[1]!.trim().split(/\s+/).length >= 40)
 }
 
 export type ReviewLinkGap = 'sans-lien' | 'cache'
@@ -7170,6 +7234,8 @@ function reviewTarget(target: string, o: { roots: readonly string[]; relative: b
   if (/^https:\/\/claude\.ai\/(?:code\/)?artifact\//i.test(target)) return 'ok'
   // Un fichier de GitHub : le navigateur de l'app n'a pas la session GitHub, un dépôt privé y répond 404 (matrice #587).
   if (/^https:\/\/github\.com\//i.test(target)) return 'cache'
+  // Une page web, ou la session qui tient le document : s'ouvrent d'un clic (RM-871).
+  if (/^https:\/\//i.test(target) || /^#local_/.test(target)) return 'ok'
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('#')) return 'none'
   const path = decodeURI(target).replace(/^file:\/\//, '').replace(/[#?].*$/, '').replace(/:\d+$/, '')
   if (path.endsWith('/') || !/\.[A-Za-z0-9]{1,6}$/.test(path)) return 'none'
@@ -7188,7 +7254,7 @@ function reviewTarget(target: string, o: { roots: readonly string[]; relative: b
  * `roots` : les dossiers que cette session ouvre ; `relative` : un chemin relatif s'y lit (faux sous Maestro).
  */
 export function reviewLinkGap(text: string | undefined, o: { roots: readonly string[]; relative: boolean }): ReviewLinkGap | undefined {
-  if (text === undefined || !reviewAsked(text)) return undefined
+  if (text === undefined || !reviewAsked(text) || textInMessage(text)) return undefined
   const seen = markdownTargets(text.replace(/```[\s\S]*?```/g, ' ')).map(t => reviewTarget(t, o))
   if (seen.includes('ok')) return undefined
   return seen.includes('cache') ? 'cache' : 'sans-lien'
@@ -7677,6 +7743,63 @@ export function sourceClaimReminder(claims: readonly string[], read: boolean): s
   return `Plugin roadmap (#680) : ton message affirme ${words}, et aucun outil n'a lu la source dans ce tour (Slack, email envoyé, plateforme, fichier). Lis la source et corrige ton message s'il le faut, ou écris « pas vérifié » à côté de ce que tu n'as pas lu, sans réécrire tout le message.`
 }
 
+/** Le nom de la ligne `system` qui porte un bout d'appel vocal (`session.append`, lu le 2026-12-24 dans les conversations). */
+const VOICE_ROW = 'voice_call_talk'
+
+/**
+ * Ce que la voix a dit, d'après une ligne de `session.append` (RM-871) : la ligne d'un appel vocal porte un en-tête, puis
+ * « Claude (voice): … » ou « User (voice): … ». Rien pour une autre ligne, ni pour les mots de la personne.
+ */
+export function voiceTalkSaid(e: unknown): string | undefined {
+  const m = (e as { message?: { name?: unknown; content?: unknown } } | undefined)?.message
+  if (m?.name !== VOICE_ROW || !Array.isArray(m.content)) return undefined
+  const text = m.content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])).join('\n')
+  return /(?:^|\n)Claude \(voice\):\s*([\s\S]+)$/.exec(text)?.[1]?.trim() || undefined
+}
+
+const MAIL_WORD = "(?:e-?mails?|mails?|messages?|réponses?|reply|replies|answers?)"
+/** « aucun email », « n'a pas encore répondu », « no reply ». */
+const VOICE_NONE = new RegExp(`(?<!\\p{L})(?:aucune?s?|pas\\s+(?:de|d['’]))\\s*(?:nouve(?:l|lle|aux|lles)\\s+)?${MAIL_WORD}(?!\\p{L})|(?<!\\p{L})no\\s+(?:new\\s+)?${MAIL_WORD}(?!\\p{L})|n['’](?:a|ont|est|sont)\\s+(?:toujours\\s+|encore\\s+)?(?:pas|rien)\\s+(?:encore\\s+)?(?:répondu|écrit|arrivé|reçu)`, 'iu')
+/** « a répondu », « reçu », « est arrivé », avec un email, un message ou une réponse dans la phrase ; jamais « bien reçu ». */
+const VOICE_GOT = /(?<!bien\s)(?<!\p{L})reçue?s?(?!\p{L})|(?<!\p{L})(?:a|ont)\s+(?:bien\s+|déjà\s+)?répondu(?!\p{L})|(?<!\p{L})(?:est|sont)\s+(?:bien\s+)?arrivée?s?(?!\p{L})|(?<!\p{L})(?:replied|received)(?!\p{L})/iu
+const VOICE_GOT_WHAT = new RegExp(`(?<!\\p{L})${MAIL_WORD}(?!\\p{L})|répondu|replied`, 'iu')
+/** Une nouvelle de session ou l'appel lui-même : pas un email de quelqu'un. */
+const VOICE_NOT = /maestro|gardien|(?<!\p{L})sessions?(?!\p{L})|(?<!\p{L})voix(?!\p{L})/iu
+
+/**
+ * Les faits d'arrivée d'un texte (RM-871) : `aucun` (« aucun email de N. », « n'a pas répondu »), `reçu` (« N. a répondu »).
+ * Seulement eux : « envoyé », « parti », « en pause » ont déjà leur rappel (#680). Hors code, citations et questions. Mesuré
+ * le 2026-12-24 sur les 116 tours du Mac où la voix avait parlé : aucun faux rappel, contre 13 en comparant tous les mots.
+ */
+export function voiceFacts(text: string | undefined): ('aucun' | 'reçu')[] {
+  if (text === undefined) return []
+  const body = text
+    .replace(/```[\s\S]*?(?:```|$)/g, '')
+    .replace(/«[^»]*»/g, '')
+    .split('\n')
+    .filter(l => !l.trimStart().startsWith('>'))
+    .join('\n')
+  const found: ('aucun' | 'reçu')[] = []
+  for (const s of body.split(/(?<=[.!?])\s+|\n/)) {
+    if (s.trimEnd().endsWith('?') || VOICE_NOT.test(s)) continue
+    const fact = VOICE_NONE.test(s) ? 'aucun' : VOICE_GOT.test(s) && VOICE_GOT_WHAT.test(s) ? 'reçu' : undefined
+    if (fact !== undefined && !found.includes(fact)) found.push(fact)
+  }
+  return found
+}
+
+/**
+ * Le rappel de fin de tour (RM-871, F255 de RM-822) : la voix a annoncé un email, une réponse ou leur absence, le message le
+ * reprend, et aucun outil n'a lu la source dans le tour. Rien si le message dit « pas vérifié ».
+ */
+export function voiceRepeatReminder(said: readonly string[], last: string | undefined, read: boolean): string | undefined {
+  if (read || said.length === 0 || last === undefined || /pas v[ée]rifi[ée]|not verified/i.test(last)) return undefined
+  const mine = voiceFacts(last)
+  const heard = said.find(s => voiceFacts(s).some(f => mine.includes(f)))
+  if (heard === undefined) return undefined
+  return `Plugin roadmap (RM-822) : ton message reprend un fait de l'appel vocal, « ${clip(heard, 160)} », et aucun outil n'a lu la source dans ce tour. La voix est un autre agent, qui a pu chercher dans une autre boîte ou lire un état ancien : relis la source et contredis-la s'il le faut, ou écris « pas vérifié » à côté, sans réécrire tout le message.`
+}
+
 export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
   const lines: string[] = []
   if (prefs.questions) {
@@ -7698,7 +7821,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(optimizationTableText())
   lines.push(blockingPlanText())
   lines.push(
-    "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi. Un choix d'architecture sans effet sur ce qui a été cadré (un contrat entre composants, le format d'un fichier, une dépendance) se tranche aussi, et s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par décision dans `docs/decisions/`, ou une entrée datée). Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
+    "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi. Un choix d'architecture sans effet sur ce qui a été cadré (un contrat entre composants, le format d'un fichier, une dépendance) se tranche aussi, et s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par décision dans `docs/decisions/`, ou une entrée datée). Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + " ; " + APPROVED_RENDER + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
   )
   // La liste d'étapes (#84) : dite à toute session, comme les gestes ; le parent la lit pour prendre des nouvelles.
   lines.push(
@@ -7749,7 +7872,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
   lines.push(`- **Un défaut bloquant livre son plan** : un défaut bloquant, ou une fin sur « ne marche pas », écrit son plan dans le même tour (maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), son lien dans le message, et \`Pour Maestro : lance #N, plan ici\` (#811).`)
   lines.push(
-    `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la fusion et la publication ; ne demande ni de fusionner ni de publier ; un choix d'architecture s'écrit au journal des décisions, comme le dit la tête de \`docs/decisions.md\` (un fichier par décision dans \`docs/decisions/\`, ou une entrée datée) ; un vrai choix structurel découvert en route se pose. Une task prête part seule par la consigne « Départ seul ». Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro.`,
+    `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la fusion et la publication ; ne demande ni de fusionner ni de publier ; un choix d'architecture s'écrit au journal des décisions, comme le dit la tête de \`docs/decisions.md\` (un fichier par décision dans \`docs/decisions/\`, ou une entrée datée) ; un vrai choix structurel découvert en route se pose. Une task prête part seule par la consigne « Départ seul ». Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro. Mais ${APPROVED_RENDER}.`,
   )
   lines.push(`- **Liste d'étapes** : une tâche de plus d'un geste tient sa liste (${cloud ? '`TaskCreate`, puis `TaskUpdate` pour cocher' : '`update_plan`'}), trois à sept étapes de 2 à 4 mots, jamais renommées, jamais recopiée dans le message.`)
   lines.push(`- **Gestes hors du code** : un geste hors du dépôt se fait par toi (connecteur, API, volet navigateur), jamais par un texte que ${p} recopie ; sans demander ; tes règles de sécurité restent au-dessus : envoyer un message en son nom, payer, valider un formulaire que son message ne demandait pas se demandent quand même.`)
@@ -7884,9 +8007,14 @@ export function cloudReadyReminder(gaps: readonly string[]): string | undefined 
   ].join('\n')
 }
 
+/** En VM cloud, le message demande-t-il une lecture sans un lien que le Mac ouvre, ni le texte à coller en entier (RM-871) ? */
+export function cloudReviewGap(text: string): boolean {
+  return reviewAsked(text) && !linkBefore(text, true) && !textInMessage(text)
+}
+
 /** Le rappel du document à valider d'une VM cloud (#484, #587) : une demande de lecture sans lien d'Artifact. */
 export function cloudReviewReminder(): string {
-  return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (outil \`Artifact\`, le même fichier à chaque version pour garder le lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message et dans ton commentaire de PR : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
+  return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (\`publish_version\`, puis \`edit_version\` pour le retoucher sans changer son lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message et dans ton commentaire de PR : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
 }
 
 /** Les mots d'un fait pour Maestro (#761), dans un rappel. */
@@ -8108,15 +8236,28 @@ export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefin
   return `Mode ADHD, chez Maestro : verdict en gras compté sur ta liste d'étapes (**Maestro · 2 en session · 1 t'attend**), seulement quand il a changé ; un besoin de ${person()} une seule fois, en \`> **À toi :** …\`.`
 }
 
-/** Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. */
+/**
+ * Les règles fixes, une ligne, entre deux rappels complets ; la partie roadmap seulement dans un projet à roadmap. Chaque
+ * règle tient en quelques mots et son numéro (60 signes au plus, RM-871) : son texte entier est déjà plus haut dans la
+ * conversation. `tests/reveil-sans-blocs.test.tsx` tient la borne, forme cloud comprise ; elle ne se remonte pas.
+ */
 export function fixedRulesLine(roadmap: boolean, cloud = false): string {
-  const rules = ['le modèle simple d\'abord (#647) avant une question sur une anomalie', 'lire la source avant d\'affirmer un envoi ou un état, sinon « pas vérifié » (#680)', 'la voix n\'est pas une source : relire, contredire (RM-822)', 'une optimisation se propose en tableau avant/après, une ligne par plateforme, Total, « Hypothèse » dessous (#682)', 'un défaut bloquant livre son plan et « Pour Maestro : lance #N » (#811)']
-  if (roadmap && cloud) {
-    rules.push('proposer un finding dans le tour même, en ligne `> **Hors de ma tâche :** finding · …` de ton commentaire de PR (#216)', 'un document à valider arrive en lien d’Artifact privé, jamais un chemin de la VM ni un lien GitHub (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible, sans envoi depuis la VM (#670)')
-  } else if (roadmap) {
-    rules.push('proposer une task dans le tour même (#216)', 'un document à valider a son lien cliquable (#587) ; texte à relire et lien dans le message juste au-dessus du formulaire, qui ne porte que le choix (#756)', 'un finding cross-projet rend dans le même message son prompt prêt à coller pour le Maestro du projet cible (#670)')
+  const rules = [
+    'le modèle simple avant une question (#647)',
+    "rien d'affirmé sans lire la source (#680)",
+    "la voix n'est pas une source (RM-822)",
+    'une optimisation en tableau avant/après (#682)',
+    'un défaut bloquant livre son plan (#811)',
+  ]
+  if (roadmap) {
+    rules.push(
+      cloud ? 'idée neuve : « Hors de ma tâche : finding · … » (#216)' : 'une idée neuve devient une task dans le tour (#216)',
+      cloud ? 'un document à valider : lien d’Artifact privé (#587)' : 'un document à valider a son lien cliquable (#587)',
+      'le texte à relire au-dessus du formulaire (#756)',
+      cloud ? 'un finding cross-projet : son prompt, sans envoi (#670)' : 'un finding cross-projet rend son prompt prêt (#670)',
+    )
   }
-  return `Règles fixes du plugin roadmap (données en entier plus haut dans la conversation, valent toujours) : ${rules.join(' ; ')}.`
+  return `Règles fixes du plugin roadmap (texte entier plus haut, valent toujours) : ${rules.join(' ; ')}.`
 }
 
 /** Ce qu'est un besoin de la personne, le seul qui s'écrit chez Maestro. */
@@ -9391,7 +9532,15 @@ export function isOptimLine(line: string): boolean {
 
 // #774, le même texte que brief_cloud.py (REGLE_LOTS) : la consigne d'une task à lots, sur une ligne qui porte `lots:<n>/<n>`.
 export const LOTS_RULE =
-  "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, épingle ta session, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot. Si la section « Lots » de ta fiche dit de quel lot dépend chacun (`— après : A`), la task est en lots parallèles (#793) : Maestro lance une session par lot, deux au plus ; tu ne mènes que le premier lot prêt, sans épingle ni réveil horaire, et tu laisses les suivants à Maestro."
+  "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot. Si la section « Lots » de ta fiche dit de quel lot dépend chacun (`— après : A`), la task est en lots parallèles (#793) : Maestro lance une session par lot, deux au plus ; tu ne mènes que le premier lot prêt, sans épingle ni réveil horaire, et tu laisses les suivants à Maestro."
+
+/** Le début de `LOTS_RULE` : un brief écrit par une autre version du plugin la porte déjà, même si sa suite a changé. */
+export const LOTS_RULE_HEAD = 'Une task à lots (#774)'
+
+/** La session d'un seul lot, en lots parallèles (#793) : « #N · lot X · … ». Sa consigne est celle de son lot, pas `LOTS_RULE`. */
+export function oneLotTitle(title: string): boolean {
+  return /·\s*lot\s+[A-Z]{1,2}\s*(?:·|$)/.test(title)
+}
 
 /** La ligne brute porte un champ `lots:<n>/<n>` (#774), jumelle de `est_lots` de `brief_cloud.py`. */
 export function isLotsLine(line: string): boolean {
@@ -10705,9 +10854,13 @@ export function sessionBrand(o: {
 /**
  * Une mère (#447) : une tâche dont une autre porte le numéro en `parent:`. Elle n'a rien à livrer seule,
  * ses étapes se font une à une : ni ▶, ni « Lancer », ni candidate de Maestro (#443 lancée par erreur).
+ * Une ligne ouverte à lots (`lots:`) dont plus aucune sous-task n'est ouverte est une task : ses lots se font dans sa
+ * session, et ses anciennes sous-tasks, closes, ne la retiennent pas (RM-857).
  */
 export function isMother(task: Task, tasks: readonly Task[]): boolean {
-  return task.id !== undefined && tasks.some(k => k !== task && k.id !== task.id && k.parent === task.id)
+  if (task.id === undefined) return false
+  const alone = !task.done && task.lots !== undefined
+  return tasks.some(k => k !== task && k.id !== task.id && k.parent === task.id && !(alone && k.done))
 }
 
 /**
@@ -11585,8 +11738,11 @@ function inBackupDir(path: string): boolean {
  */
 export function lineTaskId(line: string): string | undefined {
   let id: string | undefined
-  for (const m of line.matchAll(/\[([^\[\]]*)\]/g)) {
-    for (const field of m[1]!.split('|')) {
+  // RM-412 : le bloc `[…]` se lit d'un seul tenant, comme `_numero_de_ligne` de tasks.py : un `src:` peut citer « […] ».
+  const start = line.indexOf('`['), end = line.lastIndexOf(']`')
+  const groups = start >= 0 && start < end ? [line.slice(start + 2, end)] : [...line.matchAll(/\[([^\[\]]*)\]/g)].map(m => m[1] ?? '')
+  for (const group of groups) {
+    for (const field of group.split(/\||`\[|\]`/)) {
       const f = /^id:(?:[A-Z]{2,4}-)?(\d+)$/.exec(field.trim())
       if (f) id = f[1]
     }
@@ -13351,11 +13507,11 @@ export function cloudGate(o: { projectTaken: number; projectMax: number }): { go
 
 /**
  * Les places que tiennent les sessions cloud d'un projet (#510) : ses lignes ouvertes `lieu:cloud` déjà prises
- * (`qui:`), sauf celles dont la carte est encore réservée (`reserved`, leurs numéros) : la carte compte déjà.
+ * (`heldBySession`), sauf celles dont la carte est encore réservée (`reserved`, leurs numéros) : la carte compte déjà.
  * Une session cloud n'apparaît pas dans la liste des sessions de l'app : sa ligne est sa seule trace au Mac.
  */
 export function cloudPlaces(tasks: readonly Task[], reserved: readonly string[]): number {
-  return tasks.filter(t => !t.done && t.lieu === 'cloud' && t.qui !== undefined && !(t.id !== undefined && reserved.includes(t.id))).length
+  return tasks.filter(t => !t.done && t.lieu === 'cloud' && heldBySession(t) && !(t.id !== undefined && reserved.includes(t.id))).length
 }
 
 /** La file dans l'ordre de la chaîne : une tâche passe après ses prérequis encore en file, sinon l'ordre d'arrivée. */

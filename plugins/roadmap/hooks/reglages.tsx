@@ -92,6 +92,13 @@ const mainDirs = new Map<string, string>()
  */
 export async function sessionProject($: EngineInterface): Promise<SessionProject> {
   const home = (await $.env.get('HOME')) ?? ''
+  const dir = await sessionDir($)
+  const key = projectKeyOf(dir, home)
+  return key === undefined ? { home } : { key, name: baseName(dir), home }
+}
+
+/** Le dossier principal du dépôt de la session, ou son dossier hors dépôt. */
+async function sessionDir($: EngineInterface): Promise<string> {
   const root = (await $.session.root()).replace(/\/+$/, '')
   let dir = mainDirs.get(root)
   if (dir === undefined) {
@@ -108,8 +115,7 @@ export async function sessionProject($: EngineInterface): Promise<SessionProject
       // git absent ou trop long : le dossier de la session
     }
   }
-  const key = projectKeyOf(dir, home)
-  return key === undefined ? { home } : { key, name: baseName(dir), home }
+  return dir
 }
 
 async function prefsText($: EngineInterface, path: string): Promise<string | undefined> {
@@ -317,14 +323,53 @@ function setOption($: EngineInterface, o: PluginOption, value: ConfigValue): Pro
  * `roadmap.<champ>`, ou `roadmap@<source>.<champ>` quand deux plugins « roadmap » sont actifs : chez Caroline,
  * le volet n'en trouvait alors aucune (#227).
  */
-async function pluginOptions($: EngineInterface): Promise<PluginOption[]> {
+async function pluginOptions($: EngineInterface, notes: OptionsNotes | undefined): Promise<PluginOption[]> {
   let listed: PluginOption[] = []
+  let error: string | undefined
   try {
     listed = ownOptions(await $.config.list(), $.plugin.name)
-  } catch {
-    listed = []
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err)
   }
+  // Sans attendre : le volet ne dépend pas du store.
+  if (notes) void noteMissingOptions($, notes, listed.length === 0, error)
   return listed.length > 0 ? listed : manifestOptions($)
+}
+
+/** L'accès au store que passe `register.tsx` (RM-412) : ce fichier est sous le socle, il ne l'importe pas. */
+export type OptionsNotes = { get: () => Promise<unknown>; set: (value: Record<string, MissingOptions>) => Promise<void> }
+
+/** Un projet dont le volet n'a trouvé aucune option dans /config : quand, la copie chargée, l'erreur de la liste. */
+export type MissingOptions = { at: number; root: string; error?: string }
+
+/** La clé du store, que lit `doctor.py` (`options_absentes`) : `{ <dossier principal du projet>: MissingOptions }`. */
+export const MISSING_OPTIONS_KEY = 'options-absentes'
+/** Les projets gardés, les plus récents. */
+const MISSING_OPTIONS_MAX = 20
+
+/** L'état déjà noté par ce chargement : le volet se redessine à chaque clic, et le store ne se relit qu'au changement. */
+let missingNoted: string | undefined
+
+/**
+ * Note au store que /config ne liste aucune option du plugin (RM-412) : le volet retombait sans un mot sur le
+ * `plugin.json` (#356), et rien ne disait pourquoi les réglages manquaient à /config. La note part quand la liste revient.
+ */
+async function noteMissingOptions($: EngineInterface, notes: OptionsNotes, missing: boolean, error: string | undefined): Promise<void> {
+  const state = `${missing}:${error ?? ''}`
+  if (missingNoted === state) return
+  missingNoted = state
+  try {
+    const dir = await sessionDir($)
+    const stored = await notes.get()
+    const seen = typeof stored === 'object' && stored !== null && !Array.isArray(stored) ? { ...(stored as Record<string, MissingOptions>) } : {}
+    if (!missing && seen[dir] === undefined) return
+    delete seen[dir]
+    if (missing) seen[dir] = { at: await $.clock.now(), root: $.plugin.root, ...(error ? { error } : {}) }
+    await notes.set(Object.fromEntries(Object.entries(seen).slice(-MISSING_OPTIONS_MAX)))
+  } catch {
+    // Store ou horloge en panne : le prochain dessin du volet réessaie.
+    missingNoted = undefined
+  }
 }
 
 /** Les valeurs des options au chargement du plugin, telles que `register` les reçoit (#356). */
@@ -478,7 +523,7 @@ const OPTIONS_SCOPE = 'partout · tout de suite'
  * son contrôle (On | Off, une liste ou un champ). Le ⓘ ouvre l'explication sous la ligne, une seule à
  * la fois : plus rien au survol (#91), qu'un écran tactile ne montre pas.
  */
-export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, palette: Palette, project?: SettingsProject): Promise<RenderElement> {
+export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, palette: Palette, project?: SettingsProject, notes?: OptionsNotes): Promise<RenderElement> {
   const resolved = $.ui.resolve(e)
   const { Box, Text, Button } = resolved
   // L'application mobile ne dessine pas encore de choix ni de champ (sa table n'a ni Select ni
@@ -490,7 +535,7 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
   const wide = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
   await read($, prefsStampAtom)
   const openInfo = await read($, settingsInfoAtom)
-  const options = await pluginOptions($)
+  const options = await pluginOptions($, notes)
   const compactHere = await readCompactHere($)
 
   const file = await prefsFile($)

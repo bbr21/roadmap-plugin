@@ -2285,7 +2285,7 @@ class _Tenue(audit._Preparation):
         raison = e.get("raison") or e["etat"]
         if e["etat"] != "morte":
             raise Erreur("%s : %s est prise par une session (qui:%s) : on n'y touche pas (%s) ; seuls passent son "
-                         "ordre (update, fields.après et rien d'autre) et sa date (reschedule)"
+                         "ordre (update, fields.après et rien d'autre), un premier résumé (update, resume) et sa date (reschedule)"
                          % (quoi, _nom(t.id), t.get("qui"), raison))
         t.champs = [(k, v) for k, v in t.champs if k not in ("qui", "branche", "lieu")]
         t.touche = True
@@ -2386,7 +2386,11 @@ class _Tenue(audit._Preparation):
         t = self.tache(op.get("id"), "complément")
         quoi = "complément de %s" % _nom(t.id)
         # RM-412, lot B : l'ordre seul se change sur une ligne prise, comme sa date (`redater`) : sa prise reste.
-        if set(op) - {"op", "id"} != {"fields"} or set(op.get("fields") or {}) != {"après"}:
+        # Lot C : un premier résumé aussi, que `check.mjs` exige d'une ligne prise ; il n'écrit que sa fiche.
+        cles = set(op) - {"op", "id"}
+        ordre_seul = cles == {"fields"} and set(op.get("fields") or {}) == {"après"}
+        premier_resume = "resume" in cles <= {"resume", "notes"} and not audit.resume_ecrit(self.rdir, t.id)
+        if not (ordre_seul or premier_resume):
             self.libre(t, quoi)
         self.poser_resume(t, op, quoi, exige=False)
         libelle_avant = t.libelle
@@ -2433,7 +2437,7 @@ class _Tenue(audit._Preparation):
             self.meres_nommees.append(t)
         self.tenue["completees"].append(t.id)
         # #275 : les noms des clés, jamais leurs valeurs brutes (un src: de trois lignes dans le compte rendu).
-        dit = (["libellé"] if "append" in op else []) + (["lots"] if op.get("lots") else []) + [
+        dit = (["libellé"] if "append" in op else []) + (["résumé"] if "resume" in op else []) + (["lots"] if op.get("lots") else []) + [
             "%s retiré" % k if v is None else k for k, v in (op.get("fields") or {}).items()]
         if t.id in self.versees_maj:
             self.changer(t, "complétée d'office (%s)" % self.versees_maj[t.id], d_office=True)
@@ -2727,7 +2731,8 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : le lot %s est déjà coché" % (quoi, lettre))
         lignes = texte.split("\n")
         lignes[lot["ligne"] - 1] = re.sub(r"\[ \]", "[x]", lignes[lot["ligne"] - 1], count=1)
-        self.fiches[chemin] = "\n".join(lignes)
+        # RM-412, lot I : le « À toi » que le versement a écrit part avec son lot, le suivant se montre.
+        self.fiches[chemin] = audit.sans_a_toi("\n".join(lignes), lettre, seulement=audit.attente_du_lot(lot["nom"])[0])
         faits = sum(1 for x in lu["lots"] if x["coche"]) + 1
         t.set("lots", "%d/%d" % (faits, len(lu["lots"])))
         self.tenue["completees"].append(t.id)
@@ -3433,8 +3438,11 @@ def _numero_de_ligne(chemin, ligne):
         return {ref[1]} if ref else set()
     # le numéro de la ligne est le champ `id:N` de son bloc de champs, le dernier groupe `[…]` qui en porte un ;
     # un `id:N` cité dans le texte n'en est pas un (#738)
-    for groupe in reversed(_GROUPE_CROCHETS.findall(ligne)):
-        for champ in groupe.split("|"):
+    debut, fin = ligne.find("`["), ligne.rfind("]`")
+    # RM-412, lot D : le bloc des champs se lit d'un seul tenant, un `src:` peut citer « […] ».
+    groupes = [ligne[debut + 2:fin]] if 0 <= debut < fin else _GROUPE_CROCHETS.findall(ligne)
+    for groupe in reversed(groupes):
+        for champ in reversed(re.split(r"\||`\[|\]`", groupe)):
             m = _CHAMP_ID.fullmatch(champ.strip())
             if m:
                 return {m.group(1)}

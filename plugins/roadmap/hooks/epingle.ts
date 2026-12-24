@@ -1,9 +1,9 @@
 // #617 : Maestro et le gardien restent ouverts. L'app archive d'elle-même une session dont la PR se ferme ou qui dort ;
 // une session épinglée y échappe. Fonctions pures : `socle.tsx` appelle les outils, `register.tsx` branche les crochets.
 
-import { isGardienSession } from './gardien'
+import { gardienOf, isGardienSession } from './gardien'
 import { wakeTurn, type Task } from './lecture'
-import { sessionTitleId } from './parse'
+import { oneLotTitle, sessionTitleId } from './parse'
 
 /** Ce qui garde une session ouverte : Maestro, son gardien, ou une session que la personne a épinglée. */
 export type StayRole = 'maestro' | 'gardien' | 'epinglee'
@@ -86,14 +86,15 @@ export function archiveOrder(text: string | undefined): boolean {
 /**
  * Le gardien archivé de ce Maestro à rouvrir : aucun gardien ouvert lancé par lui, le plus récent des archivés (7 jours
  * au plus d'activité). Le plus récent est celui que la personne a fermé (`closedId`) : aucun, pas un plus ancien à sa place.
+ * Un gardien ouvert dans le projet (`match`), même lancé par un autre Maestro, suffit : rien à rouvrir (RM-871).
  */
-export function archivedGardien(rows: readonly unknown[], maestroId: string, now: number, closedId?: string): { id: string; title: string } | undefined {
+export function archivedGardien(rows: readonly unknown[], maestroId: string, now: number, closedId?: string, match: readonly string[] = []): { id: string; title: string } | undefined {
+  if (gardienOf(rows, maestroId, match) !== undefined) return undefined
   let best: { id: string; title: string; at: number } | undefined
   for (const raw of rows) {
     if (typeof raw !== 'object' || raw === null) continue
     const r = raw as { sessionId?: unknown; title?: unknown; startedBy?: unknown; isArchived?: unknown; lastActivityAt?: unknown }
     if (typeof r.sessionId !== 'string' || typeof r.title !== 'string' || r.startedBy !== maestroId || !isGardienSession(r.title)) continue
-    if (r.isArchived === false) return undefined
     if (r.isArchived !== true) continue
     const at = typeof r.lastActivityAt === 'string' ? Date.parse(r.lastActivityAt) : Number.NaN
     if (Number.isNaN(at) || now - at > GARDIEN_RECENT_MS) continue
@@ -117,13 +118,37 @@ export function bindPrRefusal(): string {
   return 'Refusé (#617) : le gardien ne lie aucune PR, l\'app archiverait sa session à la fusion. Détache-toi (mcp__ccd_pr__unbind_pr) avant de fusionner.'
 }
 
+type LotsLine = Pick<Task, 'id' | 'done' | 'lots'>
+
 /**
  * Une session « #N · … » dont la ligne #N est ouverte et porte `lots:` reste ouverte aussi (#774) : elle attend ses
- * lots suivants entre deux fusions. `tasks` est la lecture de la roadmap ouverte ; une lecture en échec (texte), non.
+ * lots suivants entre deux fusions. Pas la session d'un seul lot, que sa règle dit « sans épingle » (#793). `tasks` est
+ * la lecture de la roadmap ouverte ; une lecture en échec (texte), non.
  */
-export function pinsLotsTask(title: string, tasks: readonly Pick<Task, 'id' | 'done' | 'lots'>[] | string): boolean {
-  if (typeof tasks === 'string') return false
+export function pinsLotsTask(title: string, tasks: readonly LotsLine[] | string): boolean {
+  if (typeof tasks === 'string' || oneLotTitle(title)) return false
   const id = sessionTitleId(title)
-  if (id === undefined) return false
-  return tasks.some(t => t.id === id && !t.done && t.lots !== undefined)
+  return id !== undefined && !lotsPinOver(id, tasks)
+}
+
+/** La clé du store qui note l'épingle posée par le plugin sur la session d'une task à lots (RM-871) : jamais celle de la personne. */
+export const lotsPinKey = (sessionId: string): string => `lots-pin:${sessionId}`
+
+/** L'épingle notée : la ligne, le dossier de sa roadmap, et `off` quand une autre session l'a déjà retirée. */
+export type LotsPin = { id: string; dir: string; at: number; off?: true }
+
+/** L'épingle gardée au store, ou rien si elle est illisible. */
+export function readLotsPin(raw: unknown): LotsPin | undefined {
+  const p = raw as Partial<LotsPin> | null | undefined
+  return typeof p?.id === 'string' && typeof p.dir === 'string' && typeof p.at === 'number' ? (p as LotsPin) : undefined
+}
+
+/** La task n'a plus de lot à attendre : sa ligne n'est plus ouverte, ou ne porte plus `lots:`. Roadmap illisible : non. */
+export function lotsPinOver(id: string, tasks: readonly LotsLine[] | string): boolean {
+  return typeof tasks !== 'string' && !tasks.some(t => t.id === id && !t.done && t.lots !== undefined)
+}
+
+/** Dit une fois à la session que sa task est close (F316) : « Il reste quoi ? » recevait encore « reste la fusion ». */
+export function lotsOverText(ref: string): string {
+  return `Roadmap (RM-871) : la ligne de ta task à lots ${ref} est close, son dernier lot est fusionné. Ne réponds plus « reste la fusion » ni « j'attends Maestro » : lis sa ligne dans ROADMAP-fait (version, ce qui a été livré, reste éventuel) avant de dire où elle en est.`
 }

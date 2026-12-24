@@ -3281,6 +3281,14 @@ export function heldByOther(task: Task, me: readonly string[]): boolean {
 }
 
 /**
+ * Une session tient la ligne : sa `branche:`, ou un `qui:` qui dit une branche, un titre de session (« #47 · … ») ou une
+ * mission cloud. Un nom de personne (`qui:BBR`) dit à qui est la task, pas qu'une session y a travaillé (RM-857).
+ */
+export function heldBySession(task: Pick<Task, 'qui' | 'branche'>): boolean {
+  return (task.branche ?? '') !== '' || /\/|(?:#|\b[A-Z]{2,4}-)\d|^mission$/.test(task.qui ?? '')
+}
+
+/**
  * Un tiers (#245) : `attend:` nomme une personne ou une organisation qui n'est ni un de mes noms, ni
  * une tâche (`id:N`, `#N`, `RM-N`). `attend:BBR` n'est pas un tiers : la tâche est à nous.
  */
@@ -4348,17 +4356,36 @@ const factWord = (body: string) => new RegExp(`${FACT_NOT_LETTER_BEFORE}(?:${bod
 
 // « fusionnée », « j'ai fusionné », « fusion faite », « mergée » ; jamais « fusionner » ni « (le gardien) fusionne ».
 const FACT_FUSION_RE = factWord("fusionn(?:é|ée|és|ées)|fusion (?:faite|en squash)|merg(?:é|ée|ées|és|ed)")
+// « Il n'a rien fusionné », « pas encore fusionnée », « aucune PR fusionnée » (RM-871, F283) : niée dans sa proposition.
+const FACT_FUSION_NOT_RE = new RegExp(`${FACT_NOT_LETTER_BEFORE}(?:rien|pas|jamais|aucune?|ni|non|sans)${FACT_NOT_LETTER_AFTER}[^,:(]*${FACT_FUSION_RE.source}`, 'iu')
 const FACT_LINE_RE = new RegExp(`${FACT_NOT_LETTER_BEFORE}ligne${FACT_NOT_LETTER_AFTER}[^.\\n]{0,60}?${FACT_NOT_LETTER_BEFORE}(?:non close|pas close|pas encore close|reste ouverte|toujours ouverte|à clore|à fermer|pas fermée|non fermée)${FACT_NOT_LETTER_AFTER}|${FACT_NOT_LETTER_BEFORE}(?:clore|clôturer|fermer) la ligne${FACT_NOT_LETTER_AFTER}|clôture de la ligne`, 'iu')
 const FACT_LIVE_RE = factWord('mise en ligne|mise en prod\\p{L}*|déploi\\p{L}*|déployé\\p{L}*|en production|publication|publiée?s?')
 const FACT_TODO_RE = factWord("non|pas|reste|restent|à faire|à vérifier|à mesurer|à lancer|à publier|à déployer")
 // « j'ai fusionné main dans ma branche » : une mise à jour de la branche, pas la fusion de la PR.
 const FACT_UPDATE_RE = /(?:origin\/)?main\s+(?:est\s+)?(?:fusionnée?\s+)?dans|dans\s+(?:ma|ta|sa|la|cette)\s+branche/iu
 const FACT_REST_RE = factWord('il reste|reste à faire|restent à faire|ce qui reste|à faire ensuite|après la fusion')
+// « Il reste à Maestro à fusionner et à clore » (RM-871, cas RM-801) : ses deux gestes de toujours, que « prête » lui dit déjà.
+const FACT_REST_VERB_RE = /(?<!\p{L})(?:à|puis|et)\s+(?:l['’]|(?:la|le|les)\s+)?(\p{L}+(?:er|ir|re))(?!\p{L})/giu
+const FACT_REST_KNOWN = new Set(['fusionner', 'merger', 'clore', 'clôturer', 'fermer'])
 const FACT_FOR_MAESTRO_RE = factWord('pour maestro')
 
 /** La prose d'un texte, sans blocs de code ni code en ligne : un `gh pr merge` cité n'est pas un fait. */
 function factProse(text: string): string {
   return text.replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ')
+}
+
+/** Un reste à faire que Maestro ne sait pas : hors findings (le panneau les porte), citations, et ses gestes de fusion et de clôture. */
+function saysRest(prose: string): boolean {
+  const own = prose
+    .split('\n')
+    .filter(l => !/hors de ma t[âa]che/i.test(l))
+    .join('\n')
+    .replace(/«[^»\n]*»/g, ' ')
+  return own.split(/[.!?;\n]+/).some(s => {
+    if (!FACT_REST_RE.test(s)) return false
+    const verbs = [...s.matchAll(FACT_REST_VERB_RE)].map(m => m[1]!.toLowerCase())
+    return verbs.length === 0 || verbs.some(v => !FACT_REST_KNOWN.has(v))
+  })
 }
 
 /**
@@ -4370,10 +4397,10 @@ export function maestroFacts(text: string | undefined): MaestroFact[] {
   const prose = factProse(text)
   const sentences = prose.split(/[.!?;\n]+/)
   const out: MaestroFact[] = []
-  if (sentences.some(s => FACT_FUSION_RE.test(s) && !FACT_UPDATE_RE.test(s))) out.push('fusion')
+  if (sentences.some(s => FACT_FUSION_RE.test(s) && !FACT_FUSION_NOT_RE.test(s) && !FACT_UPDATE_RE.test(s))) out.push('fusion')
   if (FACT_LINE_RE.test(prose)) out.push('ligne')
   if (sentences.some(s => FACT_LIVE_RE.test(s) && FACT_TODO_RE.test(s.replace(FACT_LIVE_RE, ' ')))) out.push('mise en ligne')
-  if (FACT_REST_RE.test(prose)) out.push('reste')
+  if (saysRest(prose)) out.push('reste')
   // « Pour Maestro : rien » ne demande rien.
   if (FACT_FOR_MAESTRO_RE.test(prose.replace(/pour maestro[\s*:]*(?:rien|aucune?|néant)(?![\p{L}])/giu, ' '))) out.push('pour maestro')
   return out
@@ -4382,14 +4409,15 @@ export function maestroFacts(text: string | undefined): MaestroFact[] {
 /**
  * Ce qu'une fin de tour cloud (#761) dit pour Maestro sans l'avoir posté sur sa PR : `fusion` quand la session a fusionné
  * dans le tour sans commentaire posté après la fusion ; puis chaque fait du message de fin qu'aucun commentaire posté
- * dans le tour ne dit. Un corps illisible (`undefined`) couvre les faits : pas de refus en boucle sur un fichier absent.
+ * dans le tour ne dit ; une fusion seulement constatée (`merged` faux) n'en est pas un (RM-871). Un corps illisible (`undefined`) couvre les faits : pas de refus en boucle sur un fichier absent.
  */
 export function offPrGaps(o: { last?: string; posted: readonly (string | undefined)[]; merged: boolean; postedAfterMerge: boolean }): MaestroFact[] {
   const out: MaestroFact[] = []
   if (o.merged && !o.postedAfterMerge) out.push('fusion')
   if (o.posted.some(p => p === undefined)) return out
   const covered = new Set(o.posted.flatMap(p => maestroFacts(p)))
-  for (const f of maestroFacts(o.last)) if (!covered.has(f) && !out.includes(f)) out.push(f)
+  // Une fusion que la session n'a pas faite, elle l'a seulement constatée (RM-871, F281).
+  for (const f of maestroFacts(o.last)) if (!covered.has(f) && !out.includes(f) && (f !== 'fusion' || o.merged)) out.push(f)
   return out
 }
 
@@ -4427,7 +4455,7 @@ export function localOffNewsGaps(o: { last?: string; merged: boolean }): Maestro
   const covered = new Set(maestroFacts(news))
   const out: MaestroFact[] = []
   if (o.merged && !covered.has('fusion')) out.push('fusion')
-  for (const f of maestroFacts(last)) if (!covered.has(f) && !out.includes(f)) out.push(f)
+  for (const f of maestroFacts(last)) if (!covered.has(f) && !out.includes(f) && (f !== 'fusion' || o.merged)) out.push(f)
   return out
 }
 
@@ -4960,7 +4988,9 @@ export function detailsStory(
   if (!task.done && o.workMs) when.push({ name: 'Travail', value: `${durationLabel(o.workMs)} de session` })
   const who: StoryRow[] = []
   if (task.resp) who.push({ name: 'Qui', value: task.resp })
-  if (task.qui) who.push({ name: 'Session', value: task.qui, mono: task.qui.includes('/') })
+  // Un `qui:` qui nomme une personne n'est pas une session (`heldBySession`), et ne redit pas `resp:`.
+  if (task.qui && heldBySession({ qui: task.qui })) who.push({ name: 'Session', value: task.qui, mono: task.qui.includes('/') })
+  else if (task.qui && task.qui !== task.resp) who.push({ name: 'Qui', value: task.qui })
   if (task.branche && task.branche !== task.qui) who.push({ name: 'Branche', value: task.branche, mono: true })
   if (o.branch?.[0]) who.push({ name: 'Branche', value: o.branch[0] })
   const from: StoryRow[] = []

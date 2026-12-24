@@ -547,7 +547,8 @@ GRAIN_REGLAGES = {
 }
 FILLES_MIN, FILLES_MAX = 2, 8
 # Un libellé plus long se lit avant d'être jugé : une piste, jamais une proposition de découpage.
-LIBELLE_LONG = 400
+# À 400, elle sortait sur plus de la moitié des tasks ouvertes ; à 1500, sur moins d'une sur dix (RM-412, lot D).
+LIBELLE_LONG = 1500
 
 
 def _forme_grain(texte):
@@ -984,6 +985,19 @@ def lots_dans_le_libelle(taches, dossier, rdir):
     return pistes
 
 
+def resume_ecrit(rdir, ident):
+    """Le résumé que porte la fiche d'une task (#790), vide si elle n'en a pas."""
+    return lire_fiche(_lire_fichier(chemin_fiche(rdir, ident)))["resume"]
+
+
+def resumes(taches, rdir):
+    """Les tasks ouvertes sans résumé (RM-412, lot C). `tenus` : le dossier `fiches/` existe, chaque ligne ouverte en
+    doit donc un, prises comprises (`check.mjs`) ; sinon, le premier résumé écrit pose cette exigence."""
+    return {"tenus": os.path.isdir(os.path.join(rdir, DOSSIER_FICHES)), "manquent": [
+        {"task": t["id"], "nom": _nom_court(t), "prise": bool(t["champs"].get("qui") and t["champs"].get("branche"))}
+        for t in taches if not resume_ecrit(rdir, t["id"])]}
+
+
 def _sujets(ouvertes, closes):
     """Les sujets d'un projet sans code : chaque thème ouvert qui range une task ouverte, avec sa phrase."""
     lues = [(t, _dico(t), _num(im.champ(t, "parent"))) for t in ouvertes + closes]
@@ -1108,6 +1122,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         "lots_possibles": lots_possibles(taches, closes),
         "lots_attendus": lots_attendus(taches, dossier, rdir),
         "lots_dans_le_libelle": lots_dans_le_libelle(taches, dossier, rdir),
+        "resumes": resumes(taches, rdir),
     })
 
 
@@ -1398,8 +1413,10 @@ def compter(questions):
 def attente(dossier, ajouter=None, resoudre=(), jour=None, perso="~/.claude/roadmap-perso.json"):
     """Lit, complète (`ajouter` : un fichier JSON, liste de questions ; même `key` : la dernière gagne)
     et résout (`resoudre` : des clés) les questions en attente de ROADMAP-questions.json ; retire
-    celles dont la tâche n'est plus ouverte. Rend les questions, leur compte par priorité, le résumé."""
-    dossier, rdir, _ = situer(dossier)
+    celles dont la tâche n'est plus ouverte. Rend les questions, leur compte par priorité, le résumé.
+    Sans ajout ni résolution, il ne fait que lire : hors de main aussi, et rien ne s'écrit (RM-412, lot E)."""
+    lecture = not ajouter and not resoudre
+    dossier, rdir, mode = situer(dossier, lecture=lecture)
     texte_o = _lire_fichier(os.path.join(rdir, FICHIER_OUVERT)) or ""
     taches = [{"id": im.champ(t, "id")} for t in im.lire_checklist(texte_o)[0] if not t["fait"]]
     avant = _lire_questions(rdir)
@@ -1425,11 +1442,14 @@ def attente(dossier, ajouter=None, resoudre=(), jour=None, perso="~/.claude/road
     questions = [q for q in questions if q.get("key") not in set(resoudre)]
     questions, retirees = _en_attente(questions, taches)
     chemin = os.path.join(rdir, FICHIER_QUESTIONS)
-    if questions != avant:
+    if questions != avant and not lecture:
         texte = json.dumps({"version": 1, "questions": questions}, ensure_ascii=False, indent=2) + "\n"
         im._ecrire_tout({chemin: texte})
     compte, resume = compter(questions)
     res = {"chemin": chemin, "questions": questions, "retirees": retirees, "compte": compte, "resume": resume}
+    branche = hors_main(dossier) if mode == "code" else None
+    if branche:
+        res["lu_sur"] = branche
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return res
 
@@ -1670,6 +1690,42 @@ def _inserer_lots(texte, titre, lignes):
     if derniere is None:
         return "\n".join(morceaux[:b[0] + 1] + [""] + lignes + morceaux[b[0] + 1:])
     return "\n".join(morceaux[:derniere + 1] + lignes + morceaux[derniere + 1:])
+
+
+# Qui attend un lot versé (RM-412, lot I), en fin de son nom : le panneau et les skills le montrent sans rien relire.
+_ATTEND_LOT = re.compile(r"\s*\(attend ([^()]+)\)$")
+
+
+def attente_du_lot(nom):
+    """(nom sans sa marque, qui le lot attend ou None) : « Socle (attend Linda) » → (« Socle », « Linda »)."""
+    m = _ATTEND_LOT.search(nom)
+    return (nom[:m.start()], m.group(1).strip()) if m else (nom, None)
+
+
+def sans_a_toi(texte, lettre, seulement=None):
+    """La fiche sans les lignes « À toi » du lot `lettre` ; `seulement` : celles qui portent ce texte exact, donc
+    jamais un geste écrit à la main, qui peut rester dû une fois le lot coché."""
+    morceaux = texte.split("\n")
+    b = _bornes_lots(morceaux)
+    if b is None:
+        return texte
+    def part(i):
+        m = _LIGNE_A_TOI.match(morceaux[i]) if b[0] < i < b[1] else None
+        return bool(m) and m.group(1) == lettre and seulement in (None, m.group(2))
+    return "\n".join(l for i, l in enumerate(morceaux) if not part(i))
+
+
+def _ajouter_gestes(texte, gestes):
+    """La fiche avec ces lignes « À toi » après celles qu'elle a déjà : le panneau montre la première, qui reste la
+    même ; sans aucune, après le dernier lot, une ligne vide avant."""
+    morceaux = texte.split("\n")
+    b = _bornes_lots(morceaux)
+    dedans = range(b[0] + 1, b[1])
+    deja = [i for i in dedans if _LIGNE_A_TOI.match(morceaux[i])]
+    if deja:
+        return "\n".join(morceaux[:deja[-1] + 1] + gestes + morceaux[deja[-1] + 1:])
+    n = max(i for i in dedans if _LIGNE_LOT.match(morceaux[i]))
+    return "\n".join(morceaux[:n + 1] + [""] + gestes + morceaux[n + 1:])
 
 
 def _remplacer_lot(texte, lettre, ligne):
@@ -2170,15 +2226,27 @@ class _Preparation:
         if depart + len(lots) > 26:
             raise Erreur("%s : plus de 26 lots (la fiche en est à %s, %d à ajouter)"
                          % (quoi, chr(64 + depart) if depart else "aucun", len(lots)))
-        lignes, lettres = [], {}
+        lignes, lettres, gestes = [], {}, []
         for n, (ident, nom, fini, ouverte) in enumerate(lots):
             lettre = chr(65 + depart + n)
             lettres[ident] = lettre
+            # Lot I (F315) : la ligne versée se ferme, son `attend:` passe sur le lot.
+            qui = re.sub(r"[()]", " ", _propre(ouverte.get("attend"))).strip() if ouverte is not None else ""
+            if qui and qui != "-":
+                nom = attente_du_lot(nom)[0]
+                if qui.lower() in {x.lower() for x in self.me}:
+                    gestes.append("À toi · lot %s : %s" % (lettre, nom))
+                nom = "%s (attend %s)" % (nom, qui)
             lignes.append("- [%s] %s · %s%s" % (" " if ouverte is not None else "x", lettre, nom,
                                                 " — fini quand : %s" % fini if fini else ""))
         nouveau = _inserer_lots(texte, task.libelle, lignes)
+        if gestes:
+            nouveau = _ajouter_gestes(nouveau, gestes)
         self.fiches_audit[chemin] = nouveau
         faits = _lots_de_fiche(nouveau) or []
+        attendus = {attente_du_lot(x["nom"])[1] for x in faits if not x["coche"]}
+        if len(attendus) == 1 and None not in attendus and task.get("attend") in (None, "", "-"):
+            task.set("attend", attendus.pop())
         task.set("lots", "%d/%d" % (sum(1 for x in faits if x["coche"]), len(faits)))
         ids_lots = set(lettres)
         ids_ouverts = {o.id for o in ouverts}
@@ -2242,7 +2310,10 @@ class _Preparation:
             raise Erreur("%s : pas de lot %s dans la fiche %s" % (quoi, lettre, rel))
         if lot["coche"]:
             raise Erreur("%s : le lot %s est déjà coché : un lot fait ne sort pas en task" % (quoi, lettre))
+        nom, attendu = attente_du_lot(lot["nom"])
         brut = dict(u.get("fields") or {})
+        if attendu:
+            brut.setdefault("attend", attendu)
         qui = brut.pop("qui", None)
         champs = self.champs_proposes(brut, quoi)
         champs.setdefault("ouvert", self.jour)
@@ -2250,7 +2321,7 @@ class _Preparation:
         self.poser_qui(champs, qui, quoi)
         self.completer(champs, task, quoi)
         champs["id"] = self.numero(u.get("key"))
-        libelle = _propre(u.get("label")) or (lot["nom"] + (" ; fini quand %s" % lot["fini_quand"]
+        libelle = _propre(u.get("label")) or (nom + (" ; fini quand %s" % lot["fini_quand"]
                                                            if lot["fini_quand"] else ""))
         nouvelle = _Tache(id=champs["id"], libelle=libelle, note=_propre(u.get("note")), axe=task.axe,
                           champs=_ordonnes(champs))
@@ -2259,7 +2330,8 @@ class _Preparation:
         self.poser_resume(nouvelle, u, quoi, exige=True)
         self.apres_ligne.setdefault(task.ligne, []).append(nouvelle)
         self.liens.add(nouvelle.id)
-        nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task %s : %s" % (lettre, nom_tache(nouvelle.id), lot["nom"]))
+        nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task %s : %s" % (lettre, nom_tache(nouvelle.id), nom))
+        nouveau = sans_a_toi(nouveau, lettre)
         self.fiches_audit[chemin] = nouveau
         restants = _lots_de_fiche(nouveau) or []
         if restants:

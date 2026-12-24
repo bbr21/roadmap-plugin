@@ -51,7 +51,7 @@ Fixées par le plugin roadmap, les mêmes dans tout projet : elles ne se changen
 
 À quel point {{NOM}} découpe ou regroupe ses tâches ; la skill `tasks`, Maestro, l'audit et `check.mjs` lisent cette section. `niveau` fixe tout d'un mot : `regroupé` (peu de lignes : on ne découpe que ce qui va à des personnes ou à des dates différentes, une étape nouvelle s'ajoute à sa tâche, le regroupement est large), `équilibré` (on découpe ce qui se livre et se prouve seul) ou `découpé` (on découpe dès qu'une partie se fait et se prouve seule, une étape nouvelle devient une task sous un thème, une session par tâche). Une puce de plus corrige un seul point du niveau : `étape d'un sujet suivi` (`versée` ou `fille`), `regroupement` (`strict` ou `large`), `sessions` (`regroupées` ou `une par tâche`), `filles au plus` (un nombre).
 
-- niveau : équilibré
+- niveau : regroupé
 
 
 ## Preuves

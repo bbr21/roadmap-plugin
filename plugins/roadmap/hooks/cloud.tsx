@@ -22,6 +22,7 @@ import {
   cloudLanguageRelayReminder,
   cloudOffPrReminder,
   cloudReadyReminder,
+  cloudReviewGap,
   cloudReviewReminder,
   cloudStepListReminder,
   codeWithoutTests,
@@ -32,10 +33,10 @@ import {
   designSkills,
   findingReminder,
   type FormTrail,
+  formAnswered,
   formCheck,
   formTrailAfter,
   freshFormTrail,
-  hasArtifactLink,
   isCodeEdit,
   isDesignSkill,
   isMethodSkill,
@@ -55,6 +56,7 @@ import {
   prCommentBody,
   proposeTaskText,
   readsSource,
+  responseTexts,
   reviewAsked,
   reviewLinkText,
   rulesPlan,
@@ -78,6 +80,9 @@ import type { Design, SessionPrefs } from './parse'
 
 /** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
 export const CLOUD_PREFS_KEY = 'cloud-prefs'
+
+/** La clé du store où une liste d'étapes posée survit à un rechargement du module (RM-871, F284). */
+export const CLOUD_LIST_KEY = 'cloud-step-list'
 
 /** Les réglages lus du brief : de quoi redire le bloc entier et les rappels aux messages suivants. */
 type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?: string }
@@ -252,13 +257,14 @@ export async function cloudSessionStart<E extends Start, R extends Started>($: E
 }
 
 /** `session.end` en cloud : un /clear oublie ce qui a été donné, le message suivant redonne les réglages et les règles. */
-export async function cloudSessionEnd<E extends { reason?: string }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudSessionEnd<E extends { reason?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   if (e.reason === 'clear') {
     given = ''
     rulesMemo = ''
     pending = undefined
     carried = false
     planned = false
+    await storeSet($, CLOUD_LIST_KEY, false as never).catch(() => undefined)
     skills = []
     methodAsked.clear()
     reviewSkillsAsked.clear()
@@ -305,8 +311,10 @@ export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>
   const own = (next as unknown as { origin?: { plugin?: unknown } }).origin?.plugin === 'engine' && !fromAgent(e) && typeof tool === 'string'
   const listTool = tool === 'TaskCreate' || tool === 'TaskUpdate'
   if (own) {
-    if (listTool) planned = true
-    else turn.tools += 1
+    if (listTool) {
+      if (!planned) await storeSet($, CLOUD_LIST_KEY, true as never).catch(() => undefined)
+      planned = true
+    } else turn.tools += 1
   }
   const result = await next(e)
   if (own && result.deny === undefined && result.isError !== true) {
@@ -369,14 +377,16 @@ export async function cloudAsk<E extends { agentId?: unknown }, R>($: EngineInte
   // Le choix tenté compte pour la planche même refusé : son rappel dit ce que le refus ne voit pas, les versions de la page (#671).
   turn.asked = true
   if (gate) return gate as unknown as R
-  return next(e)
+  // RM-871 : un message arrivé pendant le formulaire se relit avant d'agir.
+  return formAnswered((await next(e)) as object) as R
 }
 
 /** Le texte des réponses du fil principal, gardé pour le tour (60 000 derniers signes), comme au Mac. */
 export function cloudAppend<E extends { agentId?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): R | Promise<R> {
   if (e.agentId === undefined) {
     const content = (e as { message?: { content?: unknown } }).message?.content
-    const texts = Array.isArray(content) ? content.flatMap(b => (b?.type === 'text' && typeof b.text === 'string' ? [b.text as string] : [])) : []
+    // Blocs `thinking` compris : sous Opus, l'app y garde parfois la phrase qui porte le lien de la planche (RM-871, F171).
+    const texts = responseTexts(content)
     if (texts.length > 0) turn.text = [turn.text, ...texts].filter(t => t !== '').join('\n\n').slice(-60_000)
     // #756 : le lien du formulaire se lit aussi dans les blocs `thinking`.
     trail = formTrailAfter(trail, content)
@@ -500,6 +510,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   }
   const worked = turn.tools >= STEP_LIST_MIN_TOOLS
   // La liste d'étapes, avec les outils de la VM.
+  if (worked && !planned) planned = (await storeGet($, CLOUD_LIST_KEY).catch(() => undefined)) === true
   if (worked && !planned) notes.push(cloudStepListReminder())
   // Chaque fin de tour d'un tour de travail se dit en un commentaire de la PR : seulement dans une session de tâche,
   // dont le brief nomme le projet ; une session cloud ouverte à la main n'a pas de PR à tenir.
@@ -526,7 +537,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     // #745 : la langue et le relais, réglage français lu du brief (défaut oui).
     notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true)))
     // Le document à valider : son lien d'Artifact.
-    if (reviewAsked(last) && !hasArtifactLink(last)) notes.push(cloudReviewReminder())
+    if (cloudReviewGap(last)) notes.push(cloudReviewReminder())
   }
   // Design et planche : une maquette écrite dans le tour.
   if (turn.mockup !== undefined) {

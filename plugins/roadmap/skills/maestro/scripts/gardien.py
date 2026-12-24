@@ -5,7 +5,10 @@ Maestro garde la conversation, les lignes et les lancements ; son gardien, une s
 relit, fusionne, publie et clôt. Maestro pose la carte du gardien avec sa première carte de tâche, en projet de
 code (à la demande en projet sans code), et l'utilisateur clique Start.
 
-  python3 gardien.py carte DEPOT [--maestro ID]
+  python3 gardien.py carte DEPOT [--maestro ID] [--remplace ID]
+
+`--remplace` (RM-871) : l'id du gardien ouvert, resté sur l'ancienne version du plugin. Le brief dit alors au neuf de le
+faire finir, de l'archiver, puis seulement de commencer.
 
 Écrit la carte en JSON : `titre` (« Gardien · <dossier du projet> », par où le panneau reconnaît le gardien),
 `model` et `effort` (le modèle qui code, effort haut : le gardien suit une procédure et tourne longtemps),
@@ -69,11 +72,12 @@ def brief_code(depot, a_maestro):
         "- tu reçois les « prête à fusionner » des sessions (message « Roadmap — nouvelle de ta session … ») et le réveil cloud des PR ; tu les traites dès qu'ils arrivent, dans l'ordre de fusion de la skill ;",
         f"- avant de fusionner une PR, tu la prends : `python3 \"{prise}\" prendre {depot} --pr N --id ID --par gardien` ; une PR tenue par Maestro n'est pas à toi (le plugin refuse sa fusion) ; après la fusion `etape … fusionnee`, après la publication `etape … publiee`, à la clôture `lacher` (#723) ;",
         f"- tu livres en série (#804) : tu réunis toutes les PR prêtes, `python3 \"{serie}\" livrer {depot} --id A --id B …` en donne l'ordre et le message de publication ; tu relis chaque diff, vérifies les tests nommés par la session et fusionnes une branche à la fois par la règle du projet (« Finir un chantier » de son CLAUDE.md), puis une seule suite de main et une seule publication pour toute la série, puis une clôture par ligne, avec son bilan ; rien ne se fusionne entre le départ de la suite et la publication : une PR prête entre-temps, `python3 \"{serie}\" relancer --ecoulee <secondes>` dit si la suite se relance avec elle ou si elle attend la série suivante ;",
+        "- un rendu validé sur maquette se fusionne et se publie sans nouveau oui (RM-871) : la trace du oui, le formulaire de sa session ou le texte de sa PR qui le rapporte, suffit ; tu ne redemandes pas, et l'absence de capture ne retient rien ; aucune trace : demande-la à la session, pas à la personne ;",
         "- un conflit ou un test rouge repart à la session fautive, par message (ou par commentaire de PR pour une session cloud), le fichier et le test nommés ; tu ne corriges pas son code ;",
         "- tu ne te lies jamais à une PR (#617) : jamais `bind_pr` ni Auto-fix ; avant chaque fusion, `get_status` (`self`), et une PR qui te serait liée se détache par `unbind_pr` : l'app archive une session dont la PR se ferme ;",
         "- clore une ligne par `tasks.py write --apply` poste lui-même sur la PR d'une tâche cloud le signal « ligne close par Maestro » (#588) : passe `version` dans l'opération `done`, et lis sa sortie ; un signal « NON posté » se poste à la main par la commande qu'elle donne, car une session cloud ne conclut que sur ce commentaire ;",
         "- chaque commentaire que tu postes sur une PR finit par la marque invisible `<!-- roadmap:gardien -->`, seule sur sa dernière ligne (#721) : sans elle, posé après une « prête » de la session, il la cache au réveil cloud et à `suivi_cloud.py` ;",
-        f"- la ligne close, tu écris à {a_maestro} une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
+        f"- tu es le seul gardien du projet, partagé par tous ses Maestro (RM-871) : la ligne close, tu écris au Maestro qui a lancé la task, celui que nomme sa « prête », sinon à {a_maestro}, une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
         "",
         "Ce que tu ne fais jamais : tu n'ouvres aucune ligne, tu ne poses aucune carte de tâche et tu ne lances aucune session (Maestro seul le fait) ; tu ne parles à l'utilisateur que pour un besoin de lui (un secret, un geste que lui seul peut faire), dans ta session.",
         "",
@@ -106,12 +110,25 @@ def brief_projet(depot, a_maestro):
     ])
 
 
-def carte(depot, maestro=None):
+def relais(ancien):
+    """Ce que fait d'abord un gardien qui en remplace un autre (RM-871) : jamais deux à livrer à la fois."""
+    return (
+        f"Tu remplaces le gardien {ancien}, resté sur l'ancienne version du plugin. Avant tout le reste, écris-lui "
+        "(`SendMessage`) de finir la fusion en cours, de ne plus rien prendre et de te dire ce qui reste. Tant qu'il n'a pas "
+        "répondu, ne fusionne rien, ne publie rien, ne clos rien. Sa réponse reçue, ou s'il ne tourne pas "
+        f"(`get_session`, `isRunning`) et ne tient aucune PR, archive-le (`archive_session`, {ancien} : le plugin retire son "
+        "épingle), dis-le à Maestro en une ligne, puis commence."
+    )
+
+
+def carte(depot, maestro=None, remplace=None):
     """La carte du gardien de DEPOT : titre, modèle, effort, worktree, travail et brief."""
     depot = os.path.normpath(depot)
     travail = travail_de(depot)
     a_maestro = f"Maestro (SendMessage, {maestro})" if maestro else "Maestro (SendMessage vers la session qui t'a lancé)"
     brief = brief_projet(depot, a_maestro) if travail == "projet" else brief_code(depot, a_maestro)
+    if remplace:
+        brief = brief.replace("\nPour commencer : ", f"\n{relais(remplace)}\n\nPour commencer : ", 1)
     return {
         "titre": titre_de(depot),
         "model": MODEL,
@@ -128,11 +145,12 @@ def main(argv=None):
     c = sous.add_parser("carte", help="écrit la carte en JSON")
     c.add_argument("depot", help="le dossier principal du projet")
     c.add_argument("--maestro", help="l'id de la session Maestro, pour les messages du gardien")
+    c.add_argument("--remplace", help="l'id du gardien en retard d'une version, que celui-ci remplace")
     args = p.parse_args(argv)
     if roadmap_de(args.depot) is None:
         print(f"gardien : pas de roadmap dans {args.depot} (roadmap/ROADMAP.md ou ROADMAP.md)", file=sys.stderr)
         return 2
-    print(json.dumps(carte(args.depot, args.maestro), ensure_ascii=False, indent=2))
+    print(json.dumps(carte(args.depot, args.maestro, args.remplace), ensure_ascii=False, indent=2))
     return 0
 
 

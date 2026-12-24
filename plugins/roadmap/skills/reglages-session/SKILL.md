@@ -29,7 +29,8 @@ the person answers the real choices at the start, in the task's session, then th
 A technical question, a tool or a reasonable default follows Claude's recommendation, said in one line; an architecture choice
 with no effect on what was framed is settled too and written in the decision log, the way the head of `docs/decisions.md` says
 (one file per decision in `docs/decisions/`, or a dated entry); a real structural choice found on the way,
-the vision or a non-goal touched, stops the work and is asked. What always waits for the person: a visual choice, a spend or a campaign,
+the vision or a non-goal touched, stops the work and is asked. What always waits for the person: a visual choice not validated yet (a render validated on its mockup merges and publishes
+without a second yes: the session's form or the PR text is the trace, RM-871), a spend or a campaign,
 a message in their name, a secret, a deletion with no way back, Claude's permissions. Merging and publishing (a plugin release,
 a deployment, a push of `main`) are allowed in advance: no session asks « je fusionne ? » or « je publie ? »; it does it, by the
 project's rule, then says so in one line. In a code project, Maestro launches on its own the ready tasks, as many as there are free places

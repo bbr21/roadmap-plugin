@@ -51,7 +51,7 @@ import {
   withFreshBackground,
 } from './depart'
 import type { Place } from './depart'
-import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchText, selfLaunchable } from './depart-seul'
+import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
 import type { SelfLaunch } from './depart-seul'
 import {
   CLOUD_WATCH_EVERY_MS,
@@ -124,12 +124,12 @@ import {
 import type { BoxItem, ProjectEntry } from './annuaire'
 import { SHARED_KEY, freshRows, sharedRows } from './releve'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
-import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
+import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, lotsOverText, lotsPinKey, lotsPinOver, pinsLotsTask, readLotsPin, stayRefusal, unpinHint, type LotsPin, type PinState, type StayRole } from './epingle'
 import { closedBar, compactBar, firstBar, guardBar, stuckBar, tryBar, waitBar } from './barre'
 import type { Bar } from './barre'
 import { TRI_MS, triDrop, triHold, triInText, triSplit, triUndo } from './tri'
 import type { TriGesture } from './tri'
-import { gardienBandRow, gardienCardRefusal, gardienOf, gardienReminder, goesToGardien, isGardienSession, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
+import { gardienBandRow, gardienCardRefusal, gardienLateKey, gardienLateOf, gardienOf, gardienRelayKey, gardienRelayText, gardienReminder, readGardienLate, goesToGardien, isGardienSession, maestroOpenFor, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
@@ -571,6 +571,7 @@ import {
   findingLines,
   findingReminder,
   sourceClaimReminder,
+  voiceRepeatReminder,
   sourceClaims,
   blockingPlanGaps,
   blockingPlanNote,
@@ -658,6 +659,9 @@ import {
   resumeLotsText,
   rareOf,
   retirePressedFocus,
+  LOTS_RULE,
+  LOTS_RULE_HEAD,
+  oneLotTitle,
 } from './parse'
 import type {
   Account,
@@ -1765,7 +1769,7 @@ async function plancheNote($: EngineInterface, c: Capture, last: string | undefi
   } catch {
     html = undefined
   }
-  const text = [turnText, last].filter(t => t !== undefined && t !== '').join('\n\n')
+  const text = [turnText, turnThought, last].filter(t => t !== undefined && t !== '').join('\n\n')
   const gap = plancheGap({ page: c.mockupPage, html, text, asked: reportTurn.choice })
   return gap === undefined ? undefined : plancheReminder(gap)
 }
@@ -1892,6 +1896,15 @@ export function setReportTurn(v: typeof reportTurn): typeof reportTurn {
 
 // #671 : le texte que le modèle principal a écrit depuis le début du tour (le lien de la planche de maquettes).
 export let turnText = ''
+/** Les phrases du tour que l'app n'a gardées qu'en bloc `thinking` (RM-871, F171) : le lien de la planche s'y lit aussi. */
+let turnThought = ''
+/** Écrit `turnThought` depuis un autre module (#646). */
+export function setTurnThought(v: string): string {
+  return (turnThought = v)
+}
+export function addTurnThought(v: string): void {
+  turnThought = [turnThought, v].filter(t => t !== '').join('\n\n').slice(-60_000)
+}
 /** Écrit `turnText` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setTurnText(v: typeof turnText): typeof turnText {
   return (turnText = v)
@@ -2034,6 +2047,18 @@ export async function gardienHere($: EngineInterface): Promise<string | undefine
   }
 }
 
+/**
+ * Cette session est-elle un gardien, à son titre seul, avec ou sans parent sur sa fiche (F216, RM-871) ? Les gardes le
+ * demandent ainsi, comme `wakeRoleOf` ; `gardienHere` ne sert plus qu'à nommer son Maestro. Fiche illisible : non.
+ */
+export async function isGardienHere($: EngineInterface): Promise<boolean> {
+  try {
+    return isGardienSession((await readOwnSession($)).title)
+  } catch {
+    return false
+  }
+}
+
 /** #528, #615 : une carte Gardien vraiment posée par ce chargement ; d'ici là, chaque carte de tâche posée rappelle la sienne. */
 export let gardienTold = false
 /** Écrit `gardienTold` depuis un autre module : un import ne s'écrit pas (#646). */
@@ -2052,11 +2077,61 @@ export async function gardienCardNote($: EngineInterface, cardTitle: string): Pr
     maestro,
     code: projectSettings(source).travail !== 'projet',
     cardTitle,
-    open: own.id !== undefined && gardienOf((await readListRows($)).rows, own.id) !== undefined,
+    open: own.id !== undefined && gardienOf((await readListRows($)).rows, own.id, source.match) !== undefined,
     told: gardienTold,
     script: `${$.plugin.root}/skills/maestro/scripts/gardien.py`,
   })
   return note
+}
+
+/** Le gardien compare les versions toutes les dix minutes : deux petits fichiers, jamais dans une autre session. */
+const GARDIEN_LATE_MS = 10 * 60_000
+let gardienLateAt: number | undefined
+
+/** Le gardien note au store qu'il tourne derrière la version de l'app, et l'efface une fois à jour (RM-871). */
+export async function noteGardienLate($: EngineInterface): Promise<void> {
+  try {
+    const own = ownSession ?? (await readOwnSession($))
+    if (!own.id || !isGardienSession(own.title)) return
+    const now = await $.clock.now()
+    if (gardienLateAt !== undefined && now >= gardienLateAt && now - gardienLateAt < GARDIEN_LATE_MS) return
+    gardienLateAt = now
+    const late = gardienLateOf(await loadSessionVersion($), await appVersion($))
+    if (late !== undefined) await storeSet($, gardienLateKey(own.id), late)
+    else if ((await storeGet($, gardienLateKey(own.id))) !== undefined) await storeDelete($, gardienLateKey(own.id))
+  } catch {
+    // fiche, fichier ou store illisible : le contrôle suivant reprend
+  }
+}
+
+/** Maestro, au message de la personne : le gardien en retard se propose à remplacer, une fois par mise à jour (RM-871). */
+export async function gardienRelayNote($: EngineInterface): Promise<string | undefined> {
+  try {
+    const own = ownSession ?? (await readOwnSession($))
+    if (!own.id) return undefined
+    const id = gardienOf((await readListRows($)).rows, own.id, (await sourceNow($))?.match)
+    if (id === undefined) return undefined
+    const late = readGardienLate(await storeGet($, gardienLateKey(id)))
+    if (late === undefined || (await storeGet($, gardienRelayKey(id))) === late.to) return undefined
+    await storeSet($, gardienRelayKey(id), late.to)
+    return gardienRelayText({ id, late, script: `${$.plugin.root}/skills/maestro/scripts/gardien.py` })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Le gardien neuf archive celui qu'il remplace (RM-871) : l'épingle, que le plugin a posée, part d'abord. Seulement d'un
+ * gardien à un autre, noté en retard. Rend vrai si l'épingle est partie : l'archivage refusé la remet.
+ */
+export async function unpinLateGardien($: EngineInterface, target: unknown): Promise<boolean> {
+  try {
+    if (typeof target !== 'string' || target === 'self' || !(await isGardienHere($))) return false
+    if (readGardienLate(await storeGet($, gardienLateKey(target))) === undefined) return false
+    return await setPinned($, target, false)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -2367,6 +2442,12 @@ export let sourceTurn = { reads: 0 }
 /** Écrit `sourceTurn` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setSourceTurn(v: typeof sourceTurn): typeof sourceTurn {
   return (sourceTurn = v)
+}
+/** Ce que la voix a dit depuis la fin du dernier tour (RM-871), les 20 derniers bouts : l'appel court à côté des tours. */
+export let voiceSaid: readonly string[] = []
+/** Écrit `voiceSaid` depuis un autre module. */
+export function setVoiceSaid(v: readonly string[]): typeof voiceSaid {
+  return (voiceSaid = v.slice(-20))
 }
 /** Les gestes d'exécution d'un tour de la personne chez Maestro (#250) : redits une fois en fin de tour. */
 export let maestroExec: string[] = []
@@ -2691,6 +2772,8 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   notes.push(findingReminder(unreadableFindings(last)))
   // Un envoi ou un état affirmé sans qu'une source ait été lue dans le tour (#680) ; pur, dans tout projet.
   notes.push(sourceClaimReminder(sourceClaims(last), sourceTurn.reads > 0))
+  // Un email ou une réponse annoncés par l'appel vocal et repris sans lecture (RM-871) ; pur, dans tout projet.
+  notes.push(voiceRepeatReminder(voiceSaid, last, sourceTurn.reads > 0))
   // Un défaut bloquant sans son plan ni sa ligne pour Maestro (#811) ; pas chez Maestro, qui relaie celui d'une fille.
   const blockingGaps = blockingPlanGaps(last)
   if (blockingGaps.length > 0) {
@@ -3825,6 +3908,26 @@ export async function withTaskFreshBackground($: EngineInterface, card: Record<s
 }
 
 /**
+ * RM-871 (F317, essai RM-801) : la carte d'une task à lots (`#N · …`, sa ligne ouverte porte `lots:`) porte la règle des
+ * lots, au Mac comme en cloud, que Claude écrive son brief à la main ou non. Déjà dans le brief : rien de plus ; la carte
+ * d'un seul lot (« #N · lot X · … », #793) a sa propre consigne. Toute erreur : carte inchangée.
+ */
+export async function withLotsRule($: EngineInterface, card: Record<string, unknown>): Promise<Record<string, unknown>> {
+  if (typeof card.title !== 'string' || typeof card.prompt !== 'string' || card.prompt.includes(LOTS_RULE_HEAD) || oneLotTitle(card.title)) return card
+  const id = sessionTitleId(card.title)
+  if (id === undefined) return card
+  try {
+    const source = await sourceNow($)
+    if (!source) return card
+    const open = await load($, files(source).open, 'ROADMAP.md')
+    const lots = typeof open !== 'string' && open.some(t => t.id === id && !t.done && t.lots !== undefined)
+    return lots ? { ...card, prompt: `${card.prompt.trimEnd()}\n\n${LOTS_RULE}` } : card
+  } catch {
+    return card
+  }
+}
+
+/**
  * #512 (cas AAFES #694) : la carte cloud que pose Claude pour une tâche de travail `projet` (#508) est une mission. Elle part
  * avec la consigne que le panneau a demandée, sinon avec la sienne si elle porte le rappel « #N · retour » (Maestro,
  * `mission_cloud.py carte`), sinon avec celle de la ligne (`missionCardPrompt`) : jamais un brief rédigé par Claude,
@@ -4820,9 +4923,10 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     }
     // #528 : le gardien ne réveille pas Maestro à chaque fin de tour ; il lui écrit lui-même ses livraisons.
     if (isGardienSession(child.title)) return
-    // #528 : une livraison à faire va au gardien ouvert de son Maestro ; aucun, ou message refusé : à Maestro.
+    // #528 : une livraison à faire va au gardien ouvert de son Maestro, sinon à celui du projet (RM-871) ; aucun, ou
+    // message refusé : à Maestro.
     if (goesToGardien(wake.kind)) {
-      const gardien = gardienOf((await readListRows($)).rows, me.parent)
+      const gardien = gardienOf((await readListRows($)).rows, me.parent, (await sourceNow($).catch(() => undefined))?.match)
       if (gardien !== undefined && gardien !== me.id) {
         const toGardien = await sendTracked($, gardien, childWakeText(wake, child, { maestro: me.parent }))
         if (toGardien.deny === undefined && !toGardien.isError) {
@@ -5058,10 +5162,11 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   try {
     const now = await $.clock.now()
     archived = archivedChildrenOf(rows, id, now)
-    const lost = archivedGardien(rows, id, now)
+    const match = (await sourceNow($).catch(() => undefined))?.match
+    const lost = archivedGardien(rows, id, now, undefined, match)
     if (lost !== undefined) {
       const closed = await storeGet($, `gardien-closed:${id}`)
-      const kept = archivedGardien(rows, id, now, typeof closed === 'string' ? closed : undefined)
+      const kept = archivedGardien(rows, id, now, typeof closed === 'string' ? closed : undefined, match)
       if (kept !== undefined) reopen = archivedGardienText(kept)
     }
   } catch {
@@ -7715,7 +7820,7 @@ const SELF_LAUNCH_SCAN = 20
  * `undefined` : cette session ne lance rien (un gardien, un dossier sans code), ou la roadmap ne se lit pas.
  */
 async function selfLaunchReady($: EngineInterface, source: Source) {
-  if (!runsCode(source) || (await gardienHere($)) !== undefined) return undefined
+  if (!runsCode(source)) return undefined
   const own = await readOwnSession($)
   if (!own.id || isGardienSession(own.title)) return undefined
   const [open, done, titles, live, ignored, view, now] = await Promise.all([
@@ -7779,18 +7884,34 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
     const picked: { task: Task; cloud: boolean; point?: string }[] = []
     let mac = 0
-    for (const t of free.slice(0, SELF_LAUNCH_SCAN)) {
+    // Ce qui retient les autres, par cause : la consigne le dit tel quel.
+    const waiting: SelfLaunchWaiting = {}
+    const hold = (why: keyof SelfLaunchWaiting, n = 1) => void (waiting[why] = (waiting[why] ?? 0) + n)
+    if (free.length > SELF_LAUNCH_SCAN) hold('later', free.length - SELF_LAUNCH_SCAN)
+    const scanned = free.slice(0, SELF_LAUNCH_SCAN)
+    for (const [i, t] of scanned.entries()) {
       const projectTakenNow = placesOf(state, project, match) + picked.length
-      if (projectTakenNow >= state.projectMax) break
+      if (projectTakenNow >= state.projectMax) {
+        hold('project', scanned.length - i)
+        break
+      }
       // La reco que contrôle `recoCardRefusal`, documents lus : un départ au mauvais lieu serait refusé.
       // Sans verdict du modèle sur ce texte exact, documents compris, la task garde son clic : le doute ne lance rien.
-      const { reco, docs, sure } = await cardReco($, source, t, repo)
+      const { reco, docs, read: whole, sure } = await cardReco($, source, t, repo)
       const cloud = reco.lieu === 'cloud'
-      if (!sure || (woken && cloud) || reservedFor(t, reco.besoins, docs) !== undefined) continue
+      if (woken && cloud) continue
+      const reserved = reservedFor(t, reco.besoins, docs) !== undefined
+      if (!sure || reserved) {
+        hold(reserved ? 'click' : whole ? 'verdict' : 'doc')
+        continue
+      }
       const gate = cloud
         ? cloudGate({ projectTaken: projectTakenNow, projectMax: state.projectMax })
         : launchGate({ projectTaken: projectTakenNow, projectMax: state.projectMax, macTaken: state.macTaken + mac, macMax: state.macMax, ...(state.load ? { load: state.load } : {}) })
-      if (!gate.go) continue
+      if (!gate.go) {
+        hold(gate.why)
+        continue
+      }
       // Un point ouvert que seuls sa fiche ou sa spec disent : le brief le cite, et le garde du cadrage exige le formulaire.
       const point = docs.map(openPointOf).find(p => p !== undefined)
       picked.push({ task: t, cloud, ...(point !== undefined ? { point } : {}) })
@@ -7823,7 +7944,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     }
     if (told.length === 0 || at !== askedLaunchStops) return undefined
     selfLaunchIds = new Set(told.map(p => p.task.id!))
-    const text = selfLaunchText(fresh, { woken, waiting: woken ? 0 : free.length - told.length, given, rules: ruleSeen !== '', cloud: cloudAllowed() })
+    const text = selfLaunchText(fresh, { woken, waiting: woken ? {} : waiting, given, rules: ruleSeen !== '', cloud: cloudAllowed() })
     return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
   } catch {
     return undefined
@@ -8117,6 +8238,10 @@ async function poll($: EngineInterface): Promise<void> {
     await checkLostMail($)
     // #617 : Maestro et le gardien s'épinglent (il ne lève jamais).
     await pinCoordinator($)
+    // RM-871 : la ligne d'une task à lots close, l'épingle que le plugin a posée part (il ne lève jamais).
+    await releaseLotsPin($)
+    // RM-871 : le gardien note s'il tourne derrière la version de l'app (il ne lève jamais).
+    await noteGardienLate($)
     if (resting) {
       // Au repos (#348) : la file de lancement de Maestro avance quand même ; le reste attend sa minute.
       takesShared = true
@@ -8834,7 +8959,7 @@ let lotsCheck: { title: string; at: number; yes: boolean } | undefined
 /** Le rôle qui garde cette session ouverte : gardien, ou Maestro (titre ou marque, et sa famille). Rien pour une tâche. */
 export async function coordinatorRole($: EngineInterface): Promise<'maestro' | 'gardien' | undefined> {
   try {
-    if ((await gardienHere($)) !== undefined) return 'gardien'
+    if (await isGardienHere($)) return 'gardien'
     const own = await readOwnSession($)
     const marks = await loadMaestros($)
     const named = isMaestroSession(own.title) || (own.id !== undefined && marks[own.id] !== undefined)
@@ -8899,6 +9024,8 @@ async function pinCoordinator($: EngineInterface): Promise<void> {
       toolCalls++
       const ran = await $.tool.call({ tool: SET_PINNED_TOOL, session_id: 'self', pinned: true } as never)
       ok = ran.deny === undefined && !ran.isError
+      // RM-871 : son épingle à lui se note, pour partir au dernier lot ; une session déjà épinglée l'est par la personne.
+      if (ok && lotsTask) await noteLotsPin($, own.id, own.title, now)
     } catch {
       // outil absent ou module rechargé : un essai de plus
     }
@@ -8908,6 +9035,86 @@ async function pinCoordinator($: EngineInterface): Promise<void> {
   } finally {
     pinRunning = false
   }
+}
+
+/** L'épingle que le plugin a posée sur cette session (RM-871) : `null`, aucune au store ; relue une fois. */
+let ownLotsPin: LotsPin | null | undefined
+let lotsPinAt: number | undefined
+/** La task à lots de cette session est close : à dire au message suivant, une fois. */
+let lotsOverRef: string | undefined
+
+async function noteLotsPin($: EngineInterface, sessionId: string, title: string | undefined, at: number): Promise<void> {
+  const id = typeof title === 'string' ? sessionTitleId(title) : undefined
+  const source = await sourceNow($).catch(() => undefined)
+  if (id === undefined || !source) return
+  ownLotsPin = { id, dir: source.dir, at }
+  await storeSet($, lotsPinKey(sessionId), ownLotsPin).catch(() => undefined)
+}
+
+/**
+ * Retire l'épingle que le plugin a posée sur une session de task à lots (RM-871) quand sa ligne n'est plus ouverte dans
+ * la roadmap de ce projet. Jamais une épingle non notée : c'est celle de la personne. Rend vrai si elle est partie.
+ */
+async function dropLotsPin($: EngineInterface, sessionId: string): Promise<boolean> {
+  try {
+    const pin = readLotsPin(await storeGet($, lotsPinKey(sessionId)))
+    if (pin === undefined || pin.off) return false
+    const source = await sourceNow($)
+    if (!source || source.dir !== pin.dir) return false
+    if (!lotsPinOver(pin.id, await loadParsed($, files(source).open, 'ROADMAP.md'))) return false
+    if (!(await setPinned($, sessionId, false))) return false
+    await storeSet($, lotsPinKey(sessionId), { ...pin, off: true })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * La session d'une task à lots, une fois par minute (RM-871) : sa ligne close, son épingle part (sauf si Maestro ou le
+ * gardien l'a déjà retirée), et le message suivant le lui dit. Sans épingle notée, une seule lecture du store.
+ */
+export async function releaseLotsPin($: EngineInterface, force = false): Promise<void> {
+  try {
+    const own = ownSession ?? (await readOwnSession($))
+    // Seule une session « #N · … » porte cette épingle (`noteLotsPin`) : les autres, Maestro compris, ne lisent rien.
+    if (!own.id || ownLotsPin === null || sessionTitleId(own.title) === undefined) return
+    const now = await $.clock.now()
+    // Le premier pas attend sa minute : l'ouverture du panneau ne lit pas le store pour cela (budget de `budget-fond`).
+    const first = lotsPinAt === undefined
+    if (!force && lotsPinAt !== undefined && now >= lotsPinAt && now - lotsPinAt < 60_000) return
+    lotsPinAt = now
+    if (first && !force) return
+    const pin = readLotsPin(await storeGet($, lotsPinKey(own.id)))
+    if (pin === undefined) {
+      ownLotsPin = null
+      return
+    }
+    if (!pin.off && !(await dropLotsPin($, own.id))) return
+    lotsOverRef = taskLabel(pin.id, (await sourceNow($))?.prefix)
+    ownLotsPin = null
+    await storeDelete($, lotsPinKey(own.id)).catch(() => undefined)
+  } catch {
+    // horloge, store ou fiche illisible : le pas suivant reprend
+  }
+}
+
+/** Ce que la session d'une task à lots close apprend, une fois (RM-871, F316). */
+export async function lotsOver($: EngineInterface): Promise<string | undefined> {
+  // La minuterie n'a pas encore lu sa fiche : elle dira au message d'après ; un message ne relit jamais la fiche (#392).
+  if (ownSession === null) return undefined
+  await releaseLotsPin($, true)
+  if (lotsOverRef === undefined) return undefined
+  const text = lotsOverText(lotsOverRef)
+  lotsOverRef = undefined
+  return text
+}
+
+/** Avant `archive_session` sur une session (RM-871) : l'épingle posée par le plugin part si sa task est close. */
+export async function unpinLotsSession($: EngineInterface, target: unknown): Promise<void> {
+  if (typeof target !== 'string') return
+  const id = target === 'self' ? (ownSession ?? (await readOwnSession($).catch(() => undefined)))?.id : target
+  if (id) await dropLotsPin($, id)
 }
 
 /** La personne a parlé d'archivage dans ce tour (#617) : écrit par `turn.start`, lu par le crochet d'`archive_session`. */
@@ -8939,6 +9146,8 @@ export async function stayRole($: EngineInterface): Promise<StayRole | undefined
 /** La boîte « Archiver cette session ? » d'une session qui reste ouverte : refusée, la question ne se pose plus (#617). */
 export async function stayAsk($: EngineInterface, ask: unknown): Promise<string | undefined> {
   if (typeof ask !== 'string' || !/archiver cette session/i.test(ask)) return undefined
+  // RM-871 : l'épingle du plugin part d'abord ; elle passait pour celle de la personne.
+  await releaseLotsPin($, true)
   const role = await stayRole($)
   return role === undefined ? undefined : stayRefusal(role)
 }
@@ -8946,7 +9155,7 @@ export async function stayAsk($: EngineInterface, ask: unknown): Promise<string 
 /** Ce que `archive_session` change dans les épingles : la cible est ce coordinateur ou son gardien, ceux dont l'épingle est retirée, et le gardien qui se ferme. */
 export type ArchivePlan = { coordinator?: true; unpinned: string[]; gardienClosed?: { maestro: string; gardien: string } }
 
-async function setPinned($: EngineInterface, id: string, pinned: boolean): Promise<boolean> {
+export async function setPinned($: EngineInterface, id: string, pinned: boolean): Promise<boolean> {
   try {
     toolCalls++
     const ran = await $.tool.call({ tool: SET_PINNED_TOOL, session_id: id, pinned } as never)
@@ -9566,12 +9775,12 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
 // dernière étape date de plus de `RESUME_MS` lui revient en message : « Reprends #N … », une fois par prise et par
 // étape dans ce chargement du panneau (un chargement neuf, après un redémarrage de l'app, la redit).
 
-/** Un gardien est-il ouvert pour ce rôle (#723) : toujours chez le gardien ; chez Maestro, d'après la liste des sessions. */
+/** Un gardien est-il ouvert pour ce rôle (#723) : toujours chez le gardien ; chez Maestro, le sien ou celui du projet (RM-871). */
 async function gardienOpenFor($: EngineInterface, role: WakeRole): Promise<boolean> {
   if (role === 'gardien') return true
   try {
     const id = (await readOwnSession($)).id
-    return id !== undefined && gardienOf((await readListRows($)).rows, id) !== undefined
+    return id !== undefined && gardienOf((await readListRows($)).rows, id, knownSource?.match) !== undefined
   } catch {
     return false
   }
@@ -9683,8 +9892,8 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     const entry = parseEntry(await readOr($, `${dir}/projet.json`))
     const maestro = parseMaestroEntry(await readOr($, `${dir}/maestro.json`))
     if (!entry) return
-    const targets = maestro ? relayTarget((await readListRows($)).rows, maestro.session).filter(t => t.id !== me) : []
     const source = await relaySource($, entry)
+    const targets = maestro ? relayTarget((await readListRows($)).rows, maestro.session, source.match).filter(t => t.id !== me) : []
     // #777 (finding F229) : le signal de clôture tardif (#776) ne partait que du réveil de Maestro ou du gardien ; eux
     // fermés ou endormis, la session cloud redisait sa question chaque heure. Les closes récentes se lisent ici aussi, et
     // seules elles font lire les PR quand personne n'est là pour recevoir un réveil.
@@ -10098,9 +10307,12 @@ export async function launchRefusal($: EngineInterface, e: unknown): Promise<str
     if (isGardienSession(card.title)) {
       const own = await readOwnSession($)
       const maestro = await maestroHere($)
-      const open = maestro && own.id !== undefined && gardienOf((await readListRows($)).rows, own.id) !== undefined
+      // RM-871 : le gardien du projet compte, même lancé par un autre Maestro.
+      const open = maestro && own.id !== undefined ? gardienOf((await readListRows($)).rows, own.id, (await sourceNow($))?.match) : undefined
+      // RM-871 : un gardien resté sur l'ancienne version du plugin se remplace, au clic de la personne.
+      const late = open !== undefined && readGardienLate(await storeGet($, gardienLateKey(open)).catch(() => undefined)) !== undefined
       // #615 : `gardienTold` ne passe à vrai qu'une fois la carte vraiment posée, au retour de l'app.
-      return gardienCardRefusal({ title: card.title, maestro, open })
+      return gardienCardRefusal({ title: card.title, maestro, open: open !== undefined, late, initiation: card.initiation })
     }
     const source = await sourceNow($)
     if (!source) return undefined
@@ -10863,6 +11075,11 @@ export async function archiveClosedSessions($: EngineInterface, ids: readonly st
     const rows: unknown = JSON.parse(listed.text)
     if (!Array.isArray(rows)) return []
     const own = await readOwnSession($).catch(() => undefined)
+    // RM-871 : une session épinglée par le plugin pour ses lots, sa ligne close, se désépingle et se range comme les autres.
+    for (const r of rows as { sessionId?: unknown; title?: unknown; pinned?: unknown; isRunning?: unknown }[]) {
+      const id = r?.pinned === true && r.isRunning === false && typeof r.title === 'string' ? sessionTitleId(r.title) : undefined
+      if (id !== undefined && ids.includes(id) && typeof r.sessionId === 'string' && (await dropLotsPin($, r.sessionId))) r.pinned = false
+    }
     const all = finishedOpenSessions(rows, { done: new Set(closed.map(t => t.id!)), open: openIds, match: source.match, selfId: own?.id })
     if (all.length === 0) return []
     const refused: { title: string; why: string; sessionId?: string }[] = all
@@ -11600,15 +11817,16 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
   if (prs.length === 0) return undefined
   try {
     const own = await readOwnSession($)
-    const maestroId = isGardienSession(own.title) && typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined
-    const me: HoldRole | undefined = maestroId !== undefined ? 'gardien' : (await maestroHere($)) ? 'maestro' : undefined
+    // RM-871 : le rôle se lit au titre (un gardien sans parent est gardé aussi, F216), et les deux côtés se cherchent dans
+    // tout le projet : un seul gardien pour tous ses Maestro.
+    const me: HoldRole | undefined = isGardienSession(own.title) ? 'gardien' : (await maestroHere($)) ? 'maestro' : undefined
     if (me === undefined) return undefined
-    const rows = (await readListRows($)).rows
-    const gardienOpen = me === 'gardien' || (own.id !== undefined && gardienOf(rows, own.id) !== undefined)
-    if (me === 'maestro' && !gardienOpen) return undefined
-    const otherOpen = me === 'maestro' ? gardienOpen : relayTarget(rows, maestroId as string).some(t => t.role === 'maestro')
     const source = await sourceNow($)
     if (!source) return undefined
+    const rows = (await readListRows($)).rows
+    const gardienOpen = me === 'gardien' || (own.id !== undefined && gardienOf(rows, own.id, source.match) !== undefined)
+    if (me === 'maestro' && !gardienOpen) return undefined
+    const otherOpen = me === 'maestro' ? gardienOpen : maestroOpenFor(rows, typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined, source.match)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return undefined
     const root = source.root ?? source.dir

@@ -256,21 +256,71 @@ def python_intercepte(plugins, which=None):
 
 def roadmap_en_double(roadmap):
     """Deux copies actives du plugin roadmap (#229) : le moteur renomme alors leurs options
-    roadmap@<source>.<champ> (#227). On garde celle du compte, que l'app met à jour elle-même,
-    sinon la plus récente ; le doctor dit le geste pour l'autre, sans le faire."""
+    roadmap@<source>.<champ> (#227). On garde la copie locale (BBR, RM-412) : une publication y vaut aussitôt, alors que
+    celle du compte la masque et attend sa synchro (#547) ; à défaut, la plus récente. Le doctor dit les gestes, sans
+    les faire."""
     actifs = [p for p in roadmap if p.get("enabled")]
     if len(actifs) < 2:
         return None
-    garde = max(actifs, key=lambda p: (_de_l_app(p), _version(p)))
+    garde = max(actifs, key=lambda p: (not _de_l_app(p), _version(p)))
     autres = [p for p in actifs if p is not garde]
-    avance = [p for p in autres if _version(p) > _version(garde)]
-    detail = "%d copies actives : %s ; leurs options se renomment (roadmap@<source>.<champ>). Garder %s%s" % (
+    locale = not _de_l_app(garde) and any(_de_l_app(p) for p in autres)
+    detail = "%d copies actives : %s ; leurs options se renomment (roadmap@<source>.<champ>). Garder %s, %s" % (
         len(actifs), ", ".join("%s %s (%s)" % (p.get("id"), p.get("version", "?"), _source(p)) for p in actifs),
-        garde.get("id"), ", que l'app met à jour elle-même" if _de_l_app(garde) else ", la plus récente")
-    if avance:
-        detail += " ; %s est en avance : le magasin du compte la rattrape par Check for updates dans claude.ai" % (
-            ", ".join(p.get("id") for p in avance))
-    return ligne(VOIR, "Plugin roadmap en double", detail, " ; ".join(_retirer(p) for p in autres))
+        garde.get("id"), "la copie locale : celle du compte passe devant elle et cache ses mises à jour" if locale
+        else "la plus récente")
+    gestes = [_retirer(p) for p in autres]
+    if any(_version(p) > _version(garde) for p in autres):
+        detail += " ; elle est en retard, la mettre à jour d'abord"
+        gestes.insert(0, "claude plugin update %s" % garde.get("id"))
+    return ligne(VOIR, "Plugin roadmap en double", detail, " ; ".join(gestes))
+
+
+STORE_PLUGIN = os.path.join(".claude", "plugins", "store")
+CLE_OPTIONS = "options-absentes"  # MISSING_OPTIONS_KEY de hooks/reglages.tsx
+
+
+def _options_notees(dossier, home):
+    """La dernière note du volet Réglages pour ce projet, dans le store de chaque copie du plugin ; None sans note."""
+    notes = []
+    for chemin in glob.glob(os.path.join(home, STORE_PLUGIN, "roadmap_*.json")):
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                par_projet = json.load(f).get(CLE_OPTIONS)
+        except (OSError, ValueError, AttributeError):
+            continue
+        for projet, n in (par_projet.items() if isinstance(par_projet, dict) else ()):
+            if isinstance(n, dict) and isinstance(n.get("at"), (int, float)) and os.path.realpath(projet) == os.path.realpath(dossier):
+                notes.append(n)
+    return max(notes, key=lambda n: n["at"]) if notes else None
+
+
+def options_absentes(dossier, plugins, home):
+    """Le volet Réglages n'a trouvé aucune option de roadmap dans /config (RM-412, lot F) : la cause et le geste.
+    Le volet l'écrit au store et l'efface quand la liste revient ; sans note, aucune ligne."""
+    note = _options_notees(dossier, home)
+    if note is None:
+        return None
+    copies = [p for p in plugins or [] if _nom(p) == "roadmap"]
+    actives = [p for p in copies if p.get("enabled")]
+    racine = str(note.get("root") or "")
+    # Une mise à jour change le dernier dossier (la version) : c'est la même copie.
+    chargee = any(racine and os.path.dirname(racine) == os.path.dirname(str(p.get("installPath") or "")) for p in actives)
+    geste = "ouvrir une nouvelle session, puis le volet Réglages : la note s'efface quand les options reviennent"
+    if len(actives) > 1:
+        cause, geste = "deux copies de roadmap sont actives", "régler d'abord la ligne « Plugin roadmap en double », puis " + geste
+    elif copies and not actives:
+        cause = "aucune copie de roadmap n'est active, la session en chargeait une hors de la liste"
+        geste = "claude plugin enable %s, puis %s" % (copies[0].get("id"), geste)
+    elif actives and actives[0].get("installPath") and not chargee:
+        cause = "la copie chargée (%s) n'est pas la copie active (%s)" % (racine or "inconnue", actives[0]["installPath"])
+    else:
+        cause = "cause non trouvée, la copie chargée est bien la copie active" if chargee else "cause non trouvée"
+        geste = "/reload-plugins, puis rouvrir le volet Réglages ; toujours rien : " + geste
+    if note.get("error"):
+        cause += " ; /config a répondu « %s »" % note["error"]
+    quand = time.strftime("%d/%m à %H:%M", time.localtime(note["at"] / 1000))
+    return ligne(VOIR, "Options du plugin", "le %s, /config ne listait aucun réglage de roadmap : %s" % (quand, cause), geste)
 
 
 def plugins_et_skills(requis, plugins, home, skills=None, facultatif=False):
@@ -2226,6 +2276,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
         lignes.append(design_system(principal))
         lignes.append(prefixe_du_projet(principal))
         lignes += plugins_et_skills(requis, plugins, home, requis["projet"]["skills"], facultatif=True)
+        lignes += [l for l in [options_absentes(principal, plugins, home)] if l]
         lignes += copies
         lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
         lignes.append(sec_default(home, gere))
@@ -2255,6 +2306,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes.append(design_system(main))
     lignes.append(prefixe_du_projet(main))
     lignes += plugins_et_skills(requis, plugins, home)
+    lignes += [l for l in [options_absentes(main, plugins, home)] if l]
     lignes += copies
     lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
     lignes.append(sec_default(home, gere))

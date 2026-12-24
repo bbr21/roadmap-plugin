@@ -4,7 +4,7 @@
 
 import { personWords } from './epingle'
 import { isOverdue, typedOrigin, wakeTurn } from './lecture'
-import { isPriority, natureOf, person, taskLabel, type Source, type Task } from './parse'
+import { isPriority, natureOf, person, taskLabel, type DoseWhy, type Source, type Task } from './parse'
 
 const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'").toLowerCase()
 /** Le texte où se cherche un choix réservé : sans gras ni code, une ligne coupée ou une espace insécable comptent pour une espace. */
@@ -255,19 +255,40 @@ function selfLaunchRules(cloud: boolean): string {
 }
 
 /**
+ * Combien de tasks prêtes ne partent pas dans ce tour, par cause : la garde qui les retient (`DoseWhy`), l'avis du modèle pas à
+ * jour (`verdict`), un document qui ne se lit pas (`doc`), un geste réservé (`click`), ou pas encore regardées (`later`).
+ */
+export type SelfLaunchWaiting = Partial<Record<DoseWhy | 'verdict' | 'doc' | 'click' | 'later', number>>
+
+/** Ce qui retient les autres, par sa vraie cause : « une place » dit pour la charge faisait attendre la mauvaise chose (2026-12-24). */
+function waitingText(w: SelfLaunchWaiting): string {
+  const part = (n: number, one: string, many: string): string[] => (n > 0 ? [`${n} ${n > 1 ? `autres ${many}` : `autre ${one}`}`] : [])
+  const parts = [
+    ...part((w.project ?? 0) + (w.mac ?? 0) + (w.live ?? 0), 'suivra quand une place se libère', 'suivront quand une place se libère'),
+    ...part(w.load ?? 0, 'suivra quand la charge du Mac baisse', 'suivront quand la charge du Mac baisse'),
+    ...part(w.memory ?? 0, 'suivra quand la mémoire du Mac se détend', 'suivront quand la mémoire du Mac se détend'),
+    ...part(w.verdict ?? 0, "attend l'avis du modèle sur son texte", "attendent l'avis du modèle sur leur texte"),
+    ...part(w.doc ?? 0, 'garde son clic, un de ses documents ne se lit pas', 'gardent leur clic, un de leurs documents ne se lit pas'),
+    ...part(w.click ?? 0, 'garde son clic, elle porte un geste réservé', 'gardent leur clic, elles portent un geste réservé'),
+    ...part(w.later ?? 0, 'sera regardée au prochain message', 'seront regardées au prochain message'),
+  ]
+  return parts.length > 0 ? ` ${parts.join(' ; ')}.` : ''
+}
+
+/**
  * La consigne jointe au contexte de Maestro. L'accord est la règle du plugin, pas un mot que la
  * personne viendrait d'écrire : la consigne le dit, laisse son message l'emporter, et rend toute task refusée à sa carte.
  * `woken` : le tour que l'app ouvre à la fin des sessions de Maestro, où elle n'accepte que le Mac. `given` : les tasks
  * déjà données dans cette conversation, redites en une ligne ; `rules` faux : la règle l'est aussi.
  * `cloud` faux : la personne a coupé le cloud (RM-625), la consigne n'en parle plus.
  */
-export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean; waiting: number; given?: readonly Named[]; rules?: boolean; cloud?: boolean }): string {
+export function selfLaunchText(fresh: readonly SelfLaunch[], o: { woken: boolean; waiting: SelfLaunchWaiting; given?: readonly Named[]; rules?: boolean; cloud?: boolean }): string {
   const given = o.given ?? []
   const all = [...fresh, ...given]
   const many = all.length > 1
   if (fresh.length === 0 && o.rules === false)
     return `Départ seul (RM-857) : ${named(all)} ${many ? 'restent prêtes' : 'reste prête'} ; la consigne, ${many ? 'leurs titres et leurs champs' : 'son titre et ses champs'} donnés plus haut valent, inchangés, sauf si ${person()} a dit de ne pas lancer.`
-  const rest = o.waiting > 0 ? ` ${o.waiting} ${o.waiting > 1 ? 'autres suivront' : 'autre suivra'} quand une place se libère.` : ''
+  const rest = waitingText(o.waiting)
   const cloud = o.cloud !== false
   const mac = o.woken && cloud ? " Au Mac seulement : ce tour vient de la fin d'une de tes sessions, l'app n'y accepte pas le cloud." : ''
   return [

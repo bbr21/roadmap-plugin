@@ -19,23 +19,26 @@ roadmap="$main/{{RM}}ROADMAP.md"; [ -f "$roadmap" ] || roadmap="$root/{{RM}}ROAD
 
 # #813 : le préfixe de projet que déclare .claude/roadmap.json (`"prefixe": "RM"`) : le prochain numéro s'écrit RM-816.
 prefix=$(cat "$main/.claude/roadmap.json" "$root/.claude/roadmap.json" 2>/dev/null | grep -oE '"prefixe"[[:space:]]*:[[:space:]]*"[A-Z]{2,4}"' | head -1 | grep -oE '[A-Z]{2,4}"$' | tr -d '"')
+# Le dernier champ id: d'une ligne, entier entre deux barres ou au bord du bloc ; un id: cité dans un texte n'en est pas un.
+id_field='s/.*(`\[|\|) *id:([A-Z]{2,4}-)?([0-9]+) *(\||\]`).*/'
 echo "{{NOM}} : chantiers en cours (ROADMAP, « En cours »), lus dans $roadmap"
 awk '/^## En cours/{on=1; next} /^## /{on=0} on && /^- \[ \]/' "$roadmap" | while IFS= read -r line; do
   title=$(printf '%s' "$line" | sed -E 's/^- \[ \] //; s/ `\[.*//' | cut -c1-90)
   # Seuls les champs entre `[…]` comptent : une description peut citer un verrou sans le poser.
-  block=$(printf '%s' "$line" | grep -oE '`\[[^]]*\]`' | tail -1)
+  # RM-412 : lus d'un seul tenant, du premier `[ au dernier ]`, comme tasks.py : un src: peut citer « […] ».
+  block=$(printf '%s' "$line" | grep -oE '`\[.*\]`')
   # Le champ id: seul, pas un « attend:id:12 » qui cite une autre tâche.
   # #813 : id:815 ou id:RM-815 ; un numéro nu est celui du projet : « RM-815 » s'il déclare un préfixe, sinon « #815 ».
-  id=$(printf '%s' "$block" | grep -oE '[[|] *id:([A-Z]{2,4}-)?[0-9]+' | head -1 | sed -E 's/^.*id://')
+  id=$(printf '%s' "$block" | sed -nE "$id_field\\2\\3/p")
   case "$id" in *[A-Z]*) ;; ?*) if [ -n "$prefix" ]; then id="$prefix-$id"; else id="#$id"; fi ;; esac
   fields=$(printf '%s' "$block" | grep -oE '(qui|branche|verrou):[^ |`]+' | tr '\n' ' ')
   echo "- ${id:+$id }$title"
   [ -n "$fields" ] && echo "    $fields"
 done
 
-locks=$(grep -oE '`\[[^]]*\]`' "$roadmap" | grep -oE 'verrou:[a-z0-9/-]+@[0-9-]+' | sort -u | tr '\n' ' ')
+locks=$(grep -oE '`\[.*\]`' "$roadmap" | grep -oE 'verrou:[a-z0-9/-]+@[0-9-]+' | sort -u | tr '\n' ' ')
 echo "Verrous posés : ${locks:-aucun}"
-last_id=$(cat "$roadmap" "$(dirname "$roadmap")/ROADMAP-fait.md" 2>/dev/null | grep -oE '`\[[^]]*\]`' | grep -oE '[[|] *id:([A-Z]{2,4}-)?[0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -1)
+last_id=$(cat "$roadmap" "$(dirname "$roadmap")/ROADMAP-fait.md" 2>/dev/null | sed -nE "$id_field\\3/p" | sort -n | tail -1)
 echo "Prochain numéro de tâche (id:) : ${prefix:+$prefix-}$(( ${last_id:-0} + 1 ))"
 {{MIGRATIONS_SH}}
 echo "Copies de travail :"

@@ -420,7 +420,8 @@ to it.
   and « task » to the person, never « mère » or « fille ».
 - **Parallel lots of a task** (#793, the person's choices of 2026-12-19): a task with lots is in parallel lots when
   the « Lots » section of its fiche says what each lot waits for (`- [ ] B · Nom — après : A`, `après : -` for none).
-  Without any `après :`, nothing changes: one session leads every lot (#774, `LOTS_RULE`). In parallel lots, you
+  Without any `après :`, nothing changes: one session leads every lot (#774, `LOTS_RULE`, which the panel adds to
+  every card of such a task, Mac or cloud, even when you write its brief by hand: RM-871). In parallel lots, you
   launch the lots, never a session of the task, and nobody else does (#757: a session never launches):
   - **Which ones**: `python3 "<skill folder>/scripts/lots_paralleles.py" prets <main folder> <id> --en-cours <letters
     of the lot sessions still open>` gives the ready lots (not ticked, every prerequisite ticked, i.e. merged, not in
@@ -1048,7 +1049,10 @@ The merge order, from the first criterion to the last:
    in #M's own session launched by ▶); a gap found opens its correction task, never reopens #N, and #M
    closes once `fidelite.py verifier` is green (each gap `corrige`, `aucun` or `tache` with its number).
    Case that made the rule: #436, published on 2026-11-11 at 05:28 UTC, held #443 back for want of a
-   capture.
+   capture. **A render the person already approved needs no second yes (RM-871)**: a render validated on its
+   mockup, in its task's session, is no longer « un choix visuel ». The trace of that yes is enough: the form
+   answered in the session, or the PR text that reports it. Read it, never ask again; no trace found, ask the
+   session where it is, not the person. Case: on 2026-11-25, adBricks PR 852 waited 8 h for a yes already given.
 2. **Priority first** (#536): a ready `prio:oui` branch is merged, and published when it needs publishing, before
    any other ready branch; several priorities among themselves follow the criteria below.
 3. **Prerequisites first**: what unblocks other tasks (`après:`) goes ahead.
@@ -1186,7 +1190,8 @@ The merge itself:
   « #N » of the answer. Nothing else repeats it: the session, if it still speaks, writes its own.
 - **What is left after the merge has its own line** (#772, the person's decision of 2026-12-15, « que ce blocage
   n'arrive plus »): a line never stays open for a leftover of its merged PR. In the turn that merges, close it: `done`
-  when nothing is left, else `handoff` with `missing`, which closes it and opens the leftover's line in the same write;
+  when nothing is left, else `handoff` with `missing`, which closes it and opens the leftover's line in the same write,
+  and with `resume`, the leftover's plain summary (required once the roadmap has its `fiches/`, RM-412);
   a second leftover is one more `add`. The kind of leftover decides the rest:
   - **A proof** (a bench on the Mac, a look at the deployed version): `holds: false`, the linked tasks (`après:`) are
     free at once. A failed proof opens a correction task of its own; the closed line stays closed.
@@ -1254,14 +1259,15 @@ The merge itself:
   chez <tiers> », with the proof (the message sent to the third party) and what was delivered.
   Maestro checks the proof, then writes both lines in one go with the `tasks` skill (`handoff`:
   #A closed with its bilan, its follow-up #B opened under the same theme, `après:A`,
-  `attend:<tiers>`, `src:` the request's message, same `fiche:`, every reference of the other open
+  `attend:<tiers>`, `src:` the request's message, same `fiche:`, its own `resume`, every reference of the other open
   lines moved to #B), at the merge with code, right away without code, and says « #A close, la
   suite chez <tiers> passe en #B ». A message to the third party not sent yet is no proof (#242).
 - **The finished sub-session**: the panel checks it (its line closed and its commits in its base
   branch, `main` without it, or pushed, or, without a line, its branch merged and its step list
   done; nothing uncommitted in its worktree; no question; no open session of its own; in Projet
   mode, the line alone; a remote session cannot be checked from here) and calls it « à archiver ».
-  A pinned session does not appear there: `archive_session` refuses it. Maestro asks no
+  A pinned session does not appear there: `archive_session` refuses it. One pin is not the person's: the plugin's own,
+  on the session of a task with lots; it goes by itself once the line is closed (RM-871), never ask for it. Maestro asks no
   archiving question (#267, the person's choice of 2026-11-03): the app hides Maestro's bar above the
   prompt while the end box asks a question (#147), and « En session » in the panel already shows each
   finished session with its archive icon. So Maestro says it in one line, in the very
@@ -1495,10 +1501,12 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
   the panel recognises it by), `model` and `effort` (the « Modèle qui code », Sonnet, high: it follows a procedure
   and runs long), `use_worktree` false (it merges and publishes in the main folder) and `prompt`. Post it as it is:
   `start_session`, `own_initiative`, `fresh`. On a turn the person typed, launch it directly (`user_asked`, RM-857), and post the card if the app
-  refuses; otherwise launching keeps the person's click on Start, once per Maestro. **The
+  refuses; otherwise launching keeps the person's click on Start, once per project. **One gardien per project,
+  shared by every Maestro open on it (RM-871, the person's decision of 2026-11-13)**: a gardien another Maestro
+  launched is yours too: post no card, write to it, and it writes each delivery to the Maestro that launched the task. **The
   panel reminds you**: the result of your first task card (`#N · …`) without an open gardien carries the instruction,
   once. No gardien for a Maestro that only reads, frames or opens lines. The panel lets this title through without
-  `#N ·`, refuses a second gardien while yours is open, and refuses a gardien card posted by a task session.
+  `#N ·`, refuses a second gardien while one is open in the project, and refuses a gardien card posted by a task session.
 - **A project without code** has no merge: post the card only when the person asks (« Maestro gardien »). The same
   command gives the follow-up brief (below, « Without code »).
 - **What you stop doing while it is open**: reviewing, merging, publishing, running the suite of `main`, closing a
@@ -1528,6 +1536,12 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
   id, then `set_pinned` (`pinned: true`) on it, or the app archives it again for its two idle days; then one line to
   it with what is ready. The panel stays silent when the person asked you to archive it. Never post a new gardien
   card while the old one can be unarchived.
+- **It lags a plugin update** (RM-871, the person's choice of 2026-12-24, « Maestro propose, tu cliques »): on a Mac
+  that loads the account's store copy, a gardien opened before an update keeps the old code (the local catalogue
+  reloads by itself, nothing to do there). It notes this itself, and the panel tells you once per update, at a message
+  the person typed. In that turn, post the card `gardien.py carte <folder> --maestro <your id> --remplace <its id>`,
+  `own_initiative`, never `user_asked` (refused): the click is the person's. Write nothing to the old one and do not
+  archive it: the new one makes it finish its merge, archives it, then starts. No click: the old one goes on.
 - **If it stops** (crashed, context full, or the app refuses to unarchive it): the panel sends the « prête à fusionner » and the cloud wake-up
   back to you by itself (no open gardien in the session list; for the cloud wake-up, no reading by it for 3 minutes).
   While the gardien is open but its panel is silent, your panel writes the cloud « prête à fusionner » to it as a
@@ -1537,6 +1551,9 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
   PR it holds: the cloud wake-up says so, and the panel refuses the merge. Post a new gardien card with your next task card (the panel
   reminds you again in a new session; otherwise run `gardien.py carte` yourself). Never both at once: once the new
   gardien is open, stop.
+- **A form's answer may come with a message** (RM-871, « Relire avant d'agir »): a message another session sent while a
+  form was waiting reaches the asking session with the answer, unseen by the person. The panel says so with every
+  answer: read it first; if it changes what was chosen, do nothing, say the change in one sentence and ask again.
 
 ### The gardien's side
 
@@ -1647,7 +1664,8 @@ closes on proof:
   every message until they are in the ledger, then repeats the ledger's findings without a fate
   (§ 3, « Findings »).
 - The gardien (#528, § 7): a session's « prête à fusionner » and « clôture partielle proposée » go to the open
-  gardien of its Maestro (a session Maestro launched, titled `Gardien …`, not archived), otherwise, or if that
+  gardien of its Maestro (a session Maestro launched, titled `Gardien …`, not archived), or of the project when
+  another Maestro launched it (RM-871); otherwise, or if that
   message is refused, to Maestro; the gardien's own ends of turn notify nobody. The cloud wake-up (#496) is read by
   the gardien, and by Maestro again once the gardien has read nothing for 3 minutes. A Maestro's first task card in a
   code project without an open gardien gets the reminder to post the gardien's card; a gardien card passes without

@@ -713,7 +713,7 @@ remplaçant le précédent (#119) :
   `autonome` a disparu, sa valeur dans un fichier est ignorée) : après le cadrage de départ
   (#303, ci-dessous), Claude suit sa recommandation sur le technique au lieu de poser la question, jusqu'à la
   publication ; un vrai choix structurel découvert en route arrête et se pose, comme ce qui
-  attend toujours Bertrand (un choix visuel et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
+  attend toujours Bertrand (un choix visuel pas encore validé et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
   s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par
   décision dans `docs/decisions/`, ou une entrée datée). Fusionner
   et publier (release d'un plugin, déploiement, push de `main`) sont autorisés d'avance : aucune session ne
@@ -898,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.12 (2026-12-24)** : maestro, doctor, audit et tasks : Maestro et son gardien ne redisent ni ne redemandent plus, les outils de la roadmap ferment leurs trous, une task à lots part seule (RM-871, RM-412, RM-857)
 - **0.394.11 (2026-12-24)** : roadmap-panel : interrupteur « Autoriser le cloud » ; tasks et audit : lots toujours visibles, résumé exigé, ordre d'une ligne prise ; maestro : une PR retenue n'est plus rappelée (RM-625, RM-412, RM-871)
 - **0.394.10 (2026-12-24)** : maestro : une task sans numéro ne part sans clic que sur des documents lus et à la date non dépassée, le clic du cloud se dit d'avance, un numéro d'un autre projet est refusé (RM-857, RM-840)
 - **0.394.9 (2026-12-24)** : roadmap-panel : le numéro et le titre d'une ligne cliquent sur tout leur texte, le ▶ quitte la ligne (RM-599)

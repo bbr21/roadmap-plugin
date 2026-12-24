@@ -54,7 +54,9 @@ the `tasks` skill's `tasks.py`. With code both read and write the roadmap of the
 checkout, on `main`. The survey alone, which only reads, also runs off `main` (#570, a cloud
 session lives on its branch): it then carries `lu_sur`, the branch it read. Say so before the
 first finding (« Relevé lu sur la branche `<lu_sur>`, pas sur main : rien ne s'écrira d'ici »),
-and write nothing from there: `apply`, `pending` and `tasks.py` still refuse off `main`.
+and write nothing from there: `apply`, `pending --add` or `--resolve` and `tasks.py` still refuse off `main`. `pending`
+alone only reads (RM-412): it runs from any branch, carries `lu_sur` off `main`, leaves out the questions of closed
+tasks (`retirees`) and leaves the file as it is; the next `--add` or `--resolve` clears them.
 
 ## 1. Survey
 
@@ -77,7 +79,7 @@ threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
 (the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
 `frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
-(#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles`, `lots_attendus` (#792) and `lots_dans_le_libelle` (RM-412; step 3, « Lots »).
+(#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles`, `lots_attendus` (#792) and `lots_dans_le_libelle` (RM-412; step 3, « Lots »), and `resumes` (RM-412; step 3, « Missing summaries »).
 
 **Rules and conformity** (#567):
 
@@ -104,7 +106,7 @@ it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, bel
   **`ecart`** breaks a rule as written (a required field missing, a taken line outside « En cours », an
   unknown axis, a `nom:` over 40 characters, a `parent:` unknown, closed or three levels deep, a task on
   another axis than its theme (with code only, RM-833), an `après:` unknown, looping or between two families, a theme
-  with more open tasks than `filles_max`). A **`piste`** is a lead to read before calling it a lack (a label over 400 characters, to read in
+  with more open tasks than `filles_max`). A **`piste`** is a lead to read before calling it a lack (a label over 1500 characters, to read in
   full before judging its split; a theme with a single
   task or without `nom:`, without code a theme with no state sentence or an outdated one, a task whose source is said nowhere: no `src:`, `feedback:` nor attribution in
   its label).
@@ -295,14 +297,25 @@ label) and `done_when` are optional. Letters follow those already in the fiche's
 task's `fiche:`, else the proposal's `fiche` (a path from the project folder), set on the line and created when
 missing (« # <label> », then « ## Lots »). `apply` writes the section, sets `lots:<ticked>/<total>` on the line, closes
 each open line poured in « (devenue le lot B de #N) » with its bilan, points every `après:` that named it at the task,
-and moves its own `après:` outside the lots onto the task. Refused: a line held by a session, a line with tasks under
+and moves its own `après:` outside the lots onto the task. A line that waited on someone keeps it (RM-412): its lot is
+written « <name> (attend Linda) », plus a line « À toi · lot B : <name> » when that person is `me`; when every open lot
+waits on the same person, the task gets `attend:` too, unless it already has one. Refused: a line held by a session, a line with tasks under
 it, the task itself among its lots, a theme that would keep an open task outside its lots (pour it in too, or move it
 with `values` `parent`), a task without fiche and no `fiche`, more than 26 lots.
 
 **`unlots`**: the lot `letter` (not ticked) of the task `task`'s fiche becomes a new line `key`: `label` (else the
 lot's name and its « fini quand »), `note`, `fields`, under the task's theme, on its axis, the required fields it lacks
 taken from the task. Its lot line becomes « - Lot D sorti en task #N : <nom> » and `lots:` is counted again (removed
-when no lot is left). The tasks that waited on it are linked through `after`.
+when no lot is left). A lot « (attend Linda) » gives its task `attend:Linda`, and its « À toi » line goes. The tasks that waited on it are linked through `after`.
+
+**Missing summaries** (RM-412): `resumes.manquent` lists every open task without a plain summary (`task`, `nom`, `prise`),
+`resumes.tenus` says whether the project already has its `fiches/` folder. Propose the pass in one question:
+« N tasks n'ont pas de résumé : je les écris ? ». On a yes, read each task (its line, its fiche, what it names) and
+write them all in one `tasks.py write`, one `update` with `resume` alone per task, in the form the tasks skill gives (« resume »): two or
+three everyday sentences, never the label shortened. A task you cannot explain simply is asked about, never guessed. A
+line held by a session (`prise: true`) takes its first summary too: only its file is written. **The first summary
+creates `fiches/`, and from then on `check.mjs` and `tasks.py` require one of every open task**: when `tenus` is false,
+write them all in the same pass, or none.
 
 **Other gaps** (`sans_resp`, `a_relancer`, `parent_introuvable`): one value per task, taken from
 the text, in `values`. A theme whose tasks are all done goes in `closures`. Dates are not
@@ -417,7 +430,7 @@ lines another way.
 1. `python3 "<onboarding skill folder>/scripts/onboarding.py" verifier <folder>`
    (« Conforme au format. »).
 2. In a repository: a commit of the roadmap files only (`ROADMAP.md`, `ROADMAP-fait.md`,
-   `ROADMAP-bilans.csv`, `ROADMAP-questions.json`), on `main` in the main checkout with code,
+   `ROADMAP-bilans.csv`, `ROADMAP-questions.json`, `fiches/`), on `main` in the main checkout with code,
    then push. Backups are not committed; offer to delete them once the roadmap is read in the panel.
 3. The report of what is missing (#567). Run the survey again (the roadmap changed), update the verdicts,
    then:
@@ -440,6 +453,9 @@ When a scheduled task runs the audit (the prompt says so) or nobody can answer, 
 
 1. Survey; look for proofs (step 4). Write only the `done` operations whose proof is **clear**,
    through `tasks.py write` (step 6). Apply no structure change.
+   Missing summaries (RM-412): with `tenus`, write those that are clear from the task's own text; without it, only when
+   every one of them is clear, otherwise none. What is left waits as one `structure` question, key `resumes`, whose
+   options carry the `operations` already drafted, or none.
 2. Every other question waits: the survey's `questions` you did not settle, the `partial_proof`
    ones, the `frictions` propositions as they are, and each structure proposal as a `structure` question (a `lots` or `unlots` one included; the arrangement of the subjects as a single question, RM-833; its options carry `proposals`, a
    piece of proposals.json, instead of `operations`). Write them to a JSON list and add them:

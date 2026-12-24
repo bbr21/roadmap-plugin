@@ -450,7 +450,8 @@ Every operation, and a question (the keys of each are below):
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
   update, unless its take is dead, below; the one change a live take allows is `fields` with `après` and nothing else, RM-412,
-  made by the session that holds the line or by Maestro: the take stays, a loop is refused); `parent` and `après` are
+  made by the session that holds the line or by Maestro: the take stays, a loop is refused; and a first `resume` (with
+  `notes`, nothing else) when its file has none: it only writes `fiches/<id>.md`); `parent` and `après` are
   allowed, and checked; a task given a `parent` takes that theme's axis (it keeps its own without code, RM-833). `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
   is never removed.
   `pj` (attachments, #204) is a field like the others: project file paths (screenshots, PDFs,
@@ -539,7 +540,9 @@ Every operation, and a question (the keys of each are below):
   the « — fini quand : … » part optional); nothing else counts as a lot. An optional « — après : A, C » part, before or
   after « fini quand » (`après : -` for none), says which lots it waits for (#793): one such part in the section puts
   the task in parallel lots, launched lot by lot by Maestro (skill `maestro`, `lots_paralleles.py`). An optional line
-  `À toi · lot C : <what waits for the person>` (at most one) says the gesture that waits for them; the sheet is the
+  `À toi · lot C : <what waits for the person>` (the panel shows the first) says the gesture that waits for them. A lot
+  the audit poured from a line that waited on someone is named « Name (attend Linda) » (RM-412), and `lot-done` removes the
+  « À toi » line written with it, never one written by hand; the sheet is the
   source for the list, `lots:` is only the count. The current lot is the first one not ticked.
 - **drop**: `reason`, `bilan`; the reason goes into the label after « ; », then « (abandonné) » at
   its end (« Préparer le budget mocap ; budget repris par Linda (abandonné) », #285), like the panel's « Annuler la tâche »;
