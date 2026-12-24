@@ -249,6 +249,12 @@ to it.
   la chaîne »: after #A (delivered or not), before #B. Both ask the session to state, in its first
   report, the prerequisites not delivered and a line « Lu : … » with what it read. Do not copy them
   by hand either.
+- **Launch without a second click** (RM-873): the person's typed word is the click, in a project without code too.
+  « lance #N » (« en cloud », « en local » are said back to you: follow them), « on lance une task pour … » (one card, the
+  line opened or completed in that turn), and « lance la carte » for a card posted earlier and still waiting: the panel
+  names it and says how, a Mac card by `start_session` with its `proposal_id` alone, a cloud card by `dismiss_task` then
+  a new `user_asked` card. Several waiting and none named: launch nothing, ask which. « Départ seul » below stays for code
+  projects.
 - **On its own** (RM-857, the person, 2026-12-23: « si les tests sont good, ça enchaîne tout seul »): in
   a code project, on a message the person typed, or on the turn the app opens when your sessions end (where the app opens no cloud session: a cloud task of the block goes out as an `own_initiative` card; with Remote Control on, the app refuses that turn: the
   panel only names the ready tasks, once, and they start on the person's next typed message), the

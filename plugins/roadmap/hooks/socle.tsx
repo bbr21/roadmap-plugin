@@ -7,6 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput, ToolCallResult } from 'claude-code'
 import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
+import { checkAsk, checkPrompt, checkReminder, checkTaskId, fireAt, newChecks } from './controle-a-date'
 import type { Proposal } from './cloture'
 import { catchUpText, clickedSentStatus, reopenAskText, sentByClickNote, sentNext, withSentStatus } from './envoi'
 import {
@@ -74,6 +75,7 @@ import {
   silentStarts,
   silentStartText,
   unclickedCards,
+  startedAtCall,
 } from './prise-cloud'
 import type { CloudWatch } from './prise-cloud'
 import {
@@ -2896,6 +2898,8 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
       // roadmap illisible : pas de rappel de clôture partielle
     }
   }
+  // Le contrôle à date (RM-873) : demandé à l'écriture, sa tâche planifiée pas posée.
+  if (settings.capture && c) notes.push(datedReminder())
   // La liste d'étapes (#98, #104) : dans tout projet ; après une fusion ou une publication (#136).
   notes.push(stepListNote())
   // #761 : chez une fille de Maestro (pas le gardien), un fait pour Maestro que la nouvelle du panneau ne lui porte pas,
@@ -3024,6 +3028,51 @@ async function liveSource($: EngineInterface, source: Source): Promise<Source> {
 }
 
 /**
+ * Le contrôle à date (RM-873, lot H). `wanted` : les tasks dont la tâche planifiée est demandée et pas encore vue
+ * posée (numéro → son écriture à l'écran) ; `posed` : ce que les appels de tâche planifiée de la session ont nommé.
+ */
+const datedState = { wanted: new Map<string, string>(), posed: [] as { taskId: string; said: string }[] }
+
+/** Un appel nomme-t-il la task `id` : son numéro dans `taskId`, ou `#id` / `RM-id` dans le titre ou le texte. */
+const namesTask = (call: { taskId: string; said: string }, id: string): boolean =>
+  new RegExp(`(?<!\\d)${id}(?!\\d)`).test(call.taskId) || new RegExp(`(?:#|\\b[A-Z]{2,4}-)${id}(?!\\d)`).test(call.said)
+
+export function noteScheduled(input: unknown): void {
+  const { taskId, title, prompt } = input as Record<string, unknown>
+  const text = (v: unknown) => (typeof v === 'string' ? v : '')
+  const call = { taskId: text(taskId), said: `${text(title)}\n${text(prompt)}` }
+  datedState.posed.push(call)
+  for (const id of [...datedState.wanted.keys()]) if (namesTask(call, id)) datedState.wanted.delete(id)
+}
+
+/** Le rappel de fin de tour, une fois par demande. */
+function datedReminder(): string | undefined {
+  const refs = [...datedState.wanted.values()]
+  datedState.wanted.clear()
+  return refs.length > 0 ? checkReminder(refs) : undefined
+}
+
+/** Les tâches planifiées à poser pour les contrôles à date que cette écriture ouvre ou redate. */
+async function datedCheckNotes($: EngineInterface, source: Source, before: string | undefined, after: string): Promise<string[]> {
+  if (sessionWork(source) !== 'projet' || (await inCloud($))) return []
+  const { prefix } = projectSettings(source)
+  const notes: string[] = []
+  for (const { task, day, moved } of newChecks({ before, after, today: todayOf(await $.clock.now()), me: source.me })) {
+    const id = task.id as string
+    const ref = taskLabel(id, prefix)
+    const taskId = checkTaskId(source.name, id)
+    const prompt = checkPrompt({ ref, day, root: source.root ?? source.dir, roadmap: files(source).open, taskId })
+    if (prompt === undefined) continue
+    const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+    // Le décalage du jour visé : l'heure d'été peut changer d'ici là.
+    notes.push(checkAsk({ ref, day, fireAt: fireAt(day, new Date(y, m - 1, d, 9).getTimezoneOffset()), taskId, prompt, moved }))
+    // Posée avant la ligne : rien à rappeler, sauf si sa date vient de changer.
+    if (moved || !datedState.posed.some(call => namesTask(call, id))) datedState.wanted.set(id, ref)
+  }
+  return notes
+}
+
+/**
  * Après une écriture : contrôle les lignes de la roadmap qui ont changé depuis la dernière vue.
  * `before`, la roadmap relue juste avant l'outil (juste après un Bash qui ne l'écrit pas, #89) :
  * seules les tâches que lui a ajoutées sont à la session, pas celles qu'une autre session a écrites
@@ -3053,6 +3102,8 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
       const regles = reglesPath(c.source)
       const rule = added.length > 0 && (await $.fs.exists(regles).catch(() => false)) ? reglesNote(regles, added) : undefined
       if (rule) notes.push(rule)
+      // RM-873 : le contrôle à date que personne ne porterait le jour dit.
+      notes.push(...(await datedCheckNotes($, live, (before ?? c.seen).open, after).catch(() => [])))
     }
   }
   const bilan = await bilanNote($, c.source, c.seen.done, now.done)
@@ -3966,7 +4017,7 @@ async function proposeCard($: EngineInterface, raw: Record<string, unknown>, opt
     refusals.push(`${dropped[2]} : ${cardReason(ran)}`)
     ran = await $.tool.call(withFields())
   }
-  if (ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) await noteNativeCard($, card.title, { target: cardTargetOf(card), text: ran.text })
+  if (ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) await noteNativeCard($, card.title, { target: cardTargetOf(card), text: ran.text, waits: !startedAtCall(card as { initiation?: unknown }, ran.text) })
   return { ran, refusals }
 }
 
@@ -3984,8 +4035,9 @@ export async function clientCard($: EngineInterface, card: Record<string, unknow
 /**
  * #465 : les cartes « New session » posées par cette session et qui attendent Start, par tâche (`<projet>|<id>`) : leur
  * lieu et l'identifiant que l'app a rendu. En mémoire du module : la carte et la fiche qui la remplace vivent ici.
+ * `gone` (RM-873) : démarrée, retirée ou jamais posée, « lance la carte » ne la désigne plus ; sa task reste occupée.
  */
-const pendingCards = new Map<string, { target: Place; proposal?: string }>()
+const pendingCards = new Map<string, { target: Place; proposal?: string; gone?: boolean }>()
 const pendingKey = (source: Source, id: string) => `${source.root ?? source.dir}|${id}`
 
 /**
@@ -4338,17 +4390,64 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
  * La carte native d'une tâche est posée (#465) : on garde son lieu et son identifiant en attente de Start, pour qu'un départ
  * ailleurs la retire. Elle ne touche plus aux messages (#495 : la carte Nouvelle ne se dessine plus). Sans numéro ou sans projet : rien.
  */
-export async function noteNativeCard($: EngineInterface, title: unknown, posted?: { target: Place; text: string | undefined }): Promise<void> {
+export async function noteNativeCard($: EngineInterface, title: unknown, posted?: { target: Place; text: string | undefined; waits: boolean }): Promise<void> {
   const id = typeof title === 'string' ? sessionTitleId(title) : undefined
   if (id === undefined) return
   try {
     const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
     if (!source) return
     // #465 : la carte en attente de Start, son lieu et son identifiant, pour qu'un départ ailleurs la retire.
-    if (posted) pendingCards.set(pendingKey(source, id), { target: posted.target, ...(proposalIdIn(posted.text) ? { proposal: proposalIdIn(posted.text)! } : {}) })
+    if (!posted) return
+    const key = pendingKey(source, id)
+    const proposal = proposalIdIn(posted.text)
+    // La dernière posée prend le rang : « la dernière » se compte dans l'ordre de pose.
+    pendingCards.delete(key)
+    pendingCards.set(key, { target: posted.target, ...(proposal ? { proposal } : {}), ...(posted.waits ? {} : { gone: true }) })
   } catch {
     // une note perdue : la carte en attente n'est pas retenue, rien de cassé
   }
+}
+
+/** Combien de cartes attendent, sans rien lire : de quoi reconnaître « lance la carte » (`launchTakenBack`). */
+export function pendingCardCount(): number {
+  return [...pendingCards.values()].filter(c => !c.gone).length
+}
+
+/**
+ * Les cartes de task de ce projet qui attendent encore leur Start, dans l'ordre de pose (RM-873, lot D) : une session
+ * ouverte du même numéro dit la carte partie. Une liste illisible les laisse en attente.
+ */
+export async function waitingCards($: EngineInterface, source: Source): Promise<{ id: string; target: Place; proposal?: string }[]> {
+  const root = `${source.root ?? source.dir}|`
+  const mine = () => [...pendingCards].filter(([key, card]) => key.startsWith(root) && !card.gone)
+  if (mine().length === 0) return []
+  const { project, match } = doseProject()
+  for (const raw of (await readListRows($)).rows) {
+    const r = raw as { title?: unknown; cwd?: unknown; isArchived?: unknown }
+    const id = typeof r.title === 'string' && r.isArchived !== true ? sessionTitleId(r.title) : undefined
+    const card = id !== undefined && (typeof r.cwd !== 'string' || projectTaken([r.cwd], [project, ...match]) > 0) ? pendingCards.get(root + id) : undefined
+    if (card) card.gone = true
+  }
+  return mine().map(([key, card]) => ({ id: key.slice(root.length), target: card.target, ...(card.proposal ? { proposal: card.proposal } : {}) }))
+}
+
+/** Le numéro de la carte que démarre ou retire cet identifiant ; inconnu : rien. */
+function pendingCardId(proposal: unknown): string | undefined {
+  if (typeof proposal !== 'string') return undefined
+  const found = [...pendingCards].find(([, card]) => card.proposal === proposal)
+  return found?.[0].slice(found[0].lastIndexOf('|') + 1)
+}
+
+/** La carte est démarrée ou retirée : elle n'attend plus. */
+export function cardGone(proposal: unknown): void {
+  if (typeof proposal !== 'string') return
+  for (const card of pendingCards.values()) if (card.proposal === proposal) card.gone = true
+}
+
+/** Les cartes que l'app dit démarrées au clic (« The user started your suggested background task … ») n'attendent plus. */
+export function cardsStarted(text: unknown): void {
+  const ids = new Set(startedCardTitles(text).flatMap(title => sessionTitleId(title) ?? []))
+  for (const [key, card] of pendingCards) if (ids.has(key.slice(key.lastIndexOf('|') + 1))) card.gone = true
 }
 
 /** #390 : « Passer en bypass » de la pastille Remote Control ; l'app montre sa carte d'approbation, la pastille se relit. */
@@ -8052,6 +8151,17 @@ export function launchBarred(card: Record<string, unknown>): string | undefined 
   return `Rien n'est parti : ${person()} a dit de ne pas lancer #${id}. Laisse la task ; si ${person()} la redemande depuis, pose sa carte en initiation own_initiative, à lancer d'un clic.`
 }
 
+/**
+ * La carte que Claude démarre par son seul `proposal_id` (RM-873) : connue, elle repasse `launchBarred` sous son numéro. Inconnue
+ * (remplacée, ou plugin rechargé), sa task ne se lit plus : un arrêt ou un refus de la personne la retient.
+ */
+export function proposalBarred(proposal: unknown): string | undefined {
+  const id = pendingCardId(proposal)
+  if (id !== undefined) return launchBarred({ initiation: 'user_asked', title: `#${id} · carte` })
+  if (launchPaused === undefined && refusedLaunch.size === 0) return undefined
+  return `Rien n'est parti : cette carte n'est plus connue du plugin, et ${person()} a demandé de ne pas lancer. Repose la carte avec son titre.`
+}
+
 /** Où en sont les reprises, à relire (`launchStopped`) juste avant de poser une carte sans clic. */
 export function launchStops(): number {
   return askedLaunchStops
@@ -8130,10 +8240,11 @@ const SELF_LAUNCH_SCAN = 20
  * Les tasks que le départ seul peut lancer, `prio:oui` d'abord, avant la lecture de leurs documents et des places : projet de
  * code, prérequis livrés, ligne libre (`selfLaunchable`), ni partie, ni promise, ni refusée, ni tenue par une autre personne.
  * `waiting` : les tasks dont la carte cloud attend, que cette carte ne rend pas occupées (`moveUnclicked`).
- * `undefined` : cette session ne lance rien (un gardien, un dossier sans code), ou la roadmap ne se lit pas.
+ * `undefined` : cette session ne lance rien (un gardien), ou la roadmap ne se lit pas. Sans code (RM-873), aucune task n'est
+ * écartée pour son travail : seul le départ sans demande reste réservé aux projets de code, à l'appelant de le dire.
  */
 async function selfLaunchReady($: EngineInterface, source: Source, waiting: ReadonlySet<string> = new Set()) {
-  if (!runsCode(source)) return undefined
+  const code = runsCode(source)
   const own = await readOwnSession($)
   if (!own.id || isGardienSession(own.title)) return undefined
   const [open, done, titles, live, ignored, view, now] = await Promise.all([
@@ -8174,7 +8285,7 @@ async function selfLaunchReady($: EngineInterface, source: Source, waiting: Read
     besoinsOf: t => recoOf(source, t).besoins,
     busy: t =>
       taken.has(t.id ?? '') || refusedLaunch.has(t.id ?? '') || view.launched.includes(taskKey(t)) || (pendingCards.has(pendingKey(source, t.id ?? '')) && !waiting.has(t.id ?? '')) || isMother(t, all) ||
-      heldByOther(t, source.me) || taskWork(source, t) === 'projet' || !isCodeTask(t, all, source) || (axis !== undefined && axis !== '' && t.axis !== axis),
+      heldByOther(t, source.me) || (code && (taskWork(source, t) === 'projet' || !isCodeTask(t, all, source))) || (axis !== undefined && axis !== '' && t.axis !== axis),
   })
   const queued = queue.some(e => e.project === project && e.kind !== 'resume' && !queueRetained(e))
   return { own: own.id, open, titles, now, project, match, state, root, free, queued }
@@ -8190,7 +8301,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
   if (launchPaused !== undefined) return undefined
   try {
     const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
-    const ready = source ? await selfLaunchReady($, source) : undefined
+    const ready = source && runsCode(source) ? await selfLaunchReady($, source) : undefined
     if (!source || ready === undefined || ready.queued) return undefined
     const { own, open, titles, now, project, match, state, root, free } = ready
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
@@ -8303,6 +8414,9 @@ export async function selfBriefCard($: EngineInterface, e: unknown, fresh = fals
     const task = open.find(t => t.id === id && !t.done)
     if (!task) return missing
     const repo = await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot)
+    // RM-873 : sans dépôt, le cloud n'a rien à cloner ; le dire, pas « ligne introuvable ». Une tâche de code garde le refus de la reco.
+    const unlinked = repo === undefined && cardTargetOf(card) === 'cloud' ? { deny: `Rien n'est parti : #${id}, pas de dépôt relié pour le cloud : lance-la en local.` } : undefined
+    if (unlinked && taskWork(source, task) === 'projet') return unlinked
     const { reco, docs, read: whole, sure } = await cardReco($, source, task, repo)
     if (card.initiation !== 'own_initiative' && !askedLaunch.turn.has(id!)) {
       const click = `pose sa carte (initiation own_initiative, la même ligne de brief), que ${person()} lance d'un clic.`
@@ -8322,7 +8436,7 @@ export async function selfBriefCard($: EngineInterface, e: unknown, fresh = fals
     // Le brief se fait en plusieurs lectures : un « non » tapé entre-temps l'emporte, quel que soit l'accord.
     const stopped = card.initiation !== 'own_initiative' ? launchStopped(at, card.title) : undefined
     if (stopped !== undefined) return { deny: stopped }
-    return brief ? { card: { ...card, prompt: brief.prompt, background: brief.background } } : missing
+    return brief ? { card: { ...card, prompt: brief.prompt, background: brief.background } } : (unlinked ?? missing)
   } catch {
     return missing
   }
@@ -9077,7 +9191,7 @@ async function tellSilentStarts($: EngineInterface, source: Source, root: string
  * « Not withdrawn » d'une carte déjà partie : rien ne repart. Retirée, la task entre dans la file, qui la lance.
  */
 async function moveUnclicked($: EngineInterface, source: Source, root: string, now: number): Promise<void> {
-  if (launchPaused !== undefined || !(await isMaestroHere($))) return
+  if (launchPaused !== undefined || !runsCode(source) || !(await isMaestroHere($))) return
   const cards = (await fileWatches($, root))?.cards ?? (await storedWatches($)).filter(w => w.root === root)
   const [card] = unclickedCards(cards, ownSession?.id, now)
   if (!card?.proposal) return

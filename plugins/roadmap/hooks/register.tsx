@@ -20,7 +20,7 @@ import {
 import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
-import { cardTargetOf, cloudOffRefusal } from './depart'
+import { cardTargetOf, cloudOffRefusal, DISMISS_TASK_TOOL } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
 import { startedAtCall } from './prise-cloud'
@@ -34,7 +34,7 @@ import {
   startSessionId,
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
-import { launchAsked, launchAskedText, launchNewAsked, launchNewText, launchRefused, launchRefusedText, launchTakenBack } from './depart-seul'
+import { cardAsked, cardAskedText, launchAsked, launchAskedText, launchNewAsked, launchNewText, launchRefused, launchRefusedText, launchTakenBack, placeAsked, whichCardText } from './depart-seul'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
@@ -138,6 +138,8 @@ import {
   closedByTasksWrite,
   awaitsPerson,
   person,
+  runsCode,
+  taskLabel,
 } from './parse'
 import { isMother } from './parse'
 import type { Task, ChildWake } from './parse'
@@ -276,6 +278,11 @@ import {
   noteFocus,
   noteMockupDrawn,
   noteNativeCard,
+  pendingCardCount,
+  waitingCards,
+  proposalBarred,
+  cardGone,
+  cardsStarted,
   notePaneDraw,
   notePerf,
   notePress,
@@ -291,6 +298,7 @@ import {
   openLineAsk,
   proposalAsk,
   resetProposalTurn,
+  noteScheduled,
   openPane,
   openSession,
   openTaskFiche,
@@ -788,7 +796,7 @@ export const register: Register = (on, options) => {
     // #710 : le brief de tâche se note sur l'événement d'origine, avant toute réécriture du texte.
     noteCadrageBrief(e)
     closeSelfLaunch()
-    const takenBack = launchTakenBack(e.text, (e.origin as { kind?: string } | undefined)?.kind)
+    const takenBack = launchTakenBack(e.text, (e.origin as { kind?: string } | undefined)?.kind, pendingCardCount())
     const refused = takenBack ? launchRefused(e.text) : { ids: [], all: false }
     const askedAt = closeAskedLaunch(takenBack, refused)
     // #522 : un message est un geste : la minuterie lente reprend son pas de 3 s.
@@ -805,7 +813,10 @@ export const register: Register = (on, options) => {
       setNoticeTurn(true)
     }
     // #510 (C4) : le message de départ d'une carte cloud prend sa ligne.
-    if (typeof e.text === 'string' && e.text.includes('started your suggested background task')) await takeStartedLines($, e.text).catch(() => undefined)
+    if (typeof e.text === 'string' && e.text.includes('started your suggested background task')) {
+      cardsStarted(e.text)
+      await takeStartedLines($, e.text).catch(() => undefined)
+    }
     const texts: string[] = []
     // Une compaction que sec-default cache à session.compact (#119) : le contexte a fondu depuis le
     // message précédent, et les réglages complets sont à redonner ; avant l'heure, qui revient alors entière (#676).
@@ -981,7 +992,13 @@ export const register: Register = (on, options) => {
     try {
       const roadmap = typed && (maestroSeen || (call && (await maestroHere($)))) ? await sourceNow($) : undefined
       const asked = roadmap ? launchAsked(e.text, roadmap.prefix) : []
-      if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix, await cloudAllowedNow($)))
+      // RM-873 : « lance la carte » désigne celles qui attendent leur Start ; leur numéro vaut alors comme « lance #N ».
+      const cards = roadmap && asked.length === 0 ? await waitingCards($, roadmap) : []
+      const picked = cardAsked(e.text, cards.length)
+      const chosen = picked === 'all' ? cards : typeof picked === 'number' ? [cards[picked]!] : []
+      if (roadmap && asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap.prefix, await cloudAllowedNow($), { place: placeAsked(e.text), noWorktree: !runsCode(roadmap) }))
+      else if (picked === 'which') texts.push(whichCardText(cards.map(c => taskLabel(c.id, roadmap?.prefix))))
+      else if (chosen.length > 0 && noteAskedLaunch(chosen.map(c => c.id), askedAt)) texts.push(cardAskedText(chosen.map(c => ({ ref: taskLabel(c.id, roadmap?.prefix), target: c.target === 'cloud' ? 'cloud' : 'local', ...(c.proposal ? { proposal: c.proposal } : {}) }))))
       else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt, await lineTexts($, roadmap))) texts.push(launchNewText(await cloudAllowedNow($)))
       if (roadmap && refused.ids.length > 0) texts.push(launchRefusedText(refused.ids, roadmap.prefix))
     } catch {
@@ -1059,6 +1076,13 @@ export const register: Register = (on, options) => {
     if (!fromAgent(e)) delegation.agentCalls += 1
     return next(e)
   })
+  // RM-873 : une carte retirée n'attend plus de Start.
+  on('tool.call', { tool: DISMISS_TASK_TOOL }, async ($, e, next) => {
+    if (await inCloud($)) return next(e)
+    const ran = await next(e)
+    if (ran.deny === undefined && !ran.isError) cardGone((e as { task_id?: unknown }).task_id)
+    return ran
+  })
   // La carte New task d'une sous-session remonte à son Maestro (#67).
   // Option « Lancer en bypass » : la carte qui reste ici demande le bypass (#87).
   on('tool.call', { tool: START_SESSION_TOOL }, async ($, sent, next) => {
@@ -1077,6 +1101,9 @@ export const register: Register = (on, options) => {
     }
     const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
     const stopsAt = launchStops()
+    // RM-873 : une carte démarrée par son seul `proposal_id` n'a pas de titre : ses gardes passent par lui.
+    const proposalId = (sent as { proposal_id?: unknown }).proposal_id
+    const byProposal = byModel && proposalId !== undefined
     // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.
     const fresh = byModel && (await grantNewLaunch($, sent))
     const briefed = byModel ? await selfBriefCard($, sent, fresh) : undefined
@@ -1105,7 +1132,7 @@ export const register: Register = (on, options) => {
       if (releaseTurn && typeof tried === 'string' && sessionTitleId(tried) === releaseTurn.id) releaseTurn.tried = true
       // RM-857 : « ne lance pas 8 » vaut pour toute carte sans clic de la 8, Mac, cloud ou mission : celle que Claude a demandée,
       // avant que la carte cloud ne passe en proposition.
-      const barred = byModel ? launchBarred(sent as Record<string, unknown>) : undefined
+      const barred = byModel ? (byProposal ? proposalBarred(proposalId) : launchBarred(sent as Record<string, unknown>)) : undefined
       // RM-551 : un autre projet sans task ouverte là-bas. La carte telle que demandée (les ajouts du plugin sont
       // ceux de ce projet), et sans `settleQueued` : son #N n'est pas celui de la file d'ici.
       const elsewhere = barred === undefined ? await elsewhereRefusal($, sent) : undefined
@@ -1141,7 +1168,7 @@ export const register: Register = (on, options) => {
       const shown = mission ? { card: e as Record<string, unknown> } : await clientCard($, e as Record<string, unknown>)
       // RM-857 : un départ sans clic de Claude se relit une dernière fois, sans rien attendre entre les deux : un mot tapé
       // pendant l'appel l'arrête, même né d'un ▶ ou de la file.
-      const granted = byModel && shown.card.initiation === 'user_asked' && typeof cardTitle === 'string' && sessionTitleId(cardTitle) !== undefined
+      const granted = byProposal || (byModel && shown.card.initiation === 'user_asked' && typeof cardTitle === 'string' && sessionTitleId(cardTitle) !== undefined)
       const post = async (card: Record<string, unknown>) => {
         const stopped = granted ? launchStopped(stopsAt, cardTitle) : undefined
         return stopped !== undefined ? { deny: stopped } : next(withTargetTitle(card) as typeof e)
@@ -1169,7 +1196,11 @@ export const register: Register = (on, options) => {
     const title = (e as { title?: unknown }).title
     const id = !ran.isError && !fromAgent(e) && typeof title === 'string' ? sessionTitleId(title) : undefined
     if (id !== undefined) launchTurn.cards.push(`#${id}`)
-    if (id !== undefined && next.origin.plugin === 'engine' && ran.deny === undefined) await noteNativeCard($, title, { target: cardTargetOf(e as Record<string, unknown>), text: ran.text })
+    if (id !== undefined && next.origin.plugin === 'engine' && ran.deny === undefined) {
+      const waits = !ran.isError && !cardNotProposed(ran) && !startedAtCall(e as { initiation?: unknown }, ran.text)
+      await noteNativeCard($, title, { target: cardTargetOf(e as Record<string, unknown>), text: ran.text, waits })
+    }
+    if (byProposal && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) cardGone(proposalId)
     // #515 : la carte du ▶ Cloud demandée à Claude est posée : la demande est servie.
     if (cloudAsked && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) pendingClouds.delete(cloudAsked.key)
     // #474 : la carte cloud de Maestro posée, le panneau guette sa branche sur origin pour prendre la ligne au départ.
@@ -1203,6 +1234,15 @@ export const register: Register = (on, options) => {
     }
     return next(e)
   })
+  // RM-873 : la tâche planifiée d'un contrôle à date se note posée ; l'appel passe toujours.
+  for (const tool of ['mcp__scheduled-tasks__create_scheduled_task', 'mcp__scheduled-tasks__update_scheduled_task']) {
+    on('tool.call', { tool }, async ($, e, next) => {
+      if (await inCloud($)) return next(e)
+      const result = await next(e)
+      if (result.deny === undefined && result.isError !== true) noteScheduled(e)
+      return result
+    })
+  }
   // Une maquette montrée à Bertrand (#96) : le rappel de fin de tour se tait pour la session.
   for (const tool of MOCKUP_TOOLS) {
     on('tool.call', { tool }, async ($, e, next) => {

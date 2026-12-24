@@ -450,6 +450,10 @@ Every operation, and a question (the keys of each are below):
   project requires `qui:` (a code project, #255), a new line gets the person, the first `me` name
   of `.claude/roadmap.json`; `fields.qui` only takes one of the `me` names: a new line is never
   taken, a session takes it by hand (`qui:<branch>` and `branche:<branch>`).
+  In a project without code, a dated check (a label that starts with a reading verb, or with a gesture
+  verb and says a date, and a future `due:`) comes back from the write with a scheduled task to create
+  in the same turn (RM-873): post it as given, keep one that already carries the number, and post
+  nothing when the date is only a deadline (say so in one sentence).
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
   update, unless its take is dead, below; the one change a live take allows is `fields` with `après` and nothing else, RM-412,

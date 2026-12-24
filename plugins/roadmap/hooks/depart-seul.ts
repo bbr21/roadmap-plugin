@@ -111,17 +111,80 @@ const LAUNCH_TAIL = /^(?:\s*(?:(?:en|au|dans le|sur le) (?:cloud|local|mac)|stp|
 const LAUNCH_HELD = /(?<![\p{L}\d])(?:si|quand|apres|des (?:que|qu')|une fois|mais|sauf|seulement|ne|pas|non|jamais|rien|aucune?|attend(?:s|ez|re)?|arrete[rz]?|annule[rz]?|stop|laisse[rz]?|finalement|plutot|au lieu|a la place|avant|demain|plus tard|if|when|after|before|until|unless|only|but|no|not|never|don'?t|wait|hold|cancel)(?:(?<=')|(?![\p{L}\d]))/u
 
 /**
+ * Les phrases d'un message où un ordre de départ peut se lire : aucune si le message entier est équivoque (condition ou
+ * contraire, guillemet resté ouvert, texte collé), et aucune de celles qui suivent un deux-points (une citation).
+ */
+function orderSentences(text: string | undefined): string[] {
+  const words = personWords(text).replace(/«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`/g, ' ¤ ')
+  const said = flat(words.replace(/\n+/g, ' ; '))
+  if (/[«»"“”]/.test(words) || LAUNCH_HELD.test(said)) return []
+  return said.split(/(?<=[.!?;])/).filter((_, i, all) => !/:(?=\s|$)/.test(all.slice(0, i).join('').replace(/^\s*maestro\s*:/, '')))
+}
+
+/** « lance la carte » (RM-873, lot D) : le verbe, sans « relance » ni « go », qui disent aussi autre chose. */
+const CARD_VERB = /^\s*(?:(?:maestro|ok(?:ay)?|oui|go|vas[- ]y|allez|bon|alors|donc|et|puis|stp|parfait|super)[\s,:]+)*(?:lance[rz]?|demarre[rz]?|launch|start)(?![\p{L}\d])/u
+const CARD_RANKS: Readonly<Record<string, number>> = { premiere: 0, deuxieme: 1, seconde: 1, troisieme: 2, derniere: -1 }
+/** Ce qui désigne la carte après le verbe : toutes, celle d'un rang, ou la seule. */
+const CARD_ALL = /^(?:-les(?: toutes)?|[ -]tout(?:es)?(?: les(?: deux| trois)? cartes)?| les(?: deux| trois)? cartes)(?![\p{L}\d-])/u
+const CARD_RANK = /^ (?:la )?(premiere|deuxieme|seconde|troisieme|derniere)(?: carte)?(?![\p{L}\d-])/u
+const CARD_ONE = /^(?:-la| la carte| the card| it)(?![\p{L}\d-])/u
+
+/** Ce que la phrase dit après son ordre, lieu et politesses ôtés : `''` si elle n'est qu'un ordre. */
+const afterOrder = (rest: string): string => rest.replace(/,/g, ' ').replace(LAUNCH_TAIL, '').replace(/[.!;\s]+$/, '').trim()
+
+/** La phrase entière dit-elle de lancer une carte ? `all`, un rang (`-1` : la dernière), `one` sans rang, ou rien. */
+function cardOrder(sentence: string): { which: 'all' | 'one' | number; rest: string } | undefined {
+  const verb = CARD_VERB.exec(sentence)
+  if (!verb || sentence.includes('?')) return undefined
+  const object = sentence.slice(verb[0].length).replace(/\s+/g, ' ')
+  const all = CARD_ALL.exec(object)
+  const rank = all ? null : CARD_RANK.exec(object)
+  const one = all || rank ? null : CARD_ONE.exec(object)
+  const rest = object.slice((all ?? rank ?? one)?.[0].length ?? 0)
+  if (afterOrder(rest) !== '') return undefined
+  return { which: all ? 'all' : rank ? CARD_RANKS[rank[1]!]! : 'one', rest }
+}
+
+/**
+ * La carte que désigne ce message parmi les `pending` qui attendent, dans l'ordre de pose (RM-873, lot D) : son index,
+ * `all`, ou `which` quand un singulier sans rang en vise plusieurs. Mêmes gardes que « lance #N » ; dans le doute, rien.
+ */
+export function cardAsked(text: string | undefined, pending: number): 'all' | number | 'which' | undefined {
+  if (pending < 1) return undefined
+  const found = orderSentences(text).flatMap(sentence => {
+    const order = cardOrder(sentence)
+    if (!order) return []
+    const { which } = order
+    if (which === 'all') return ['all' as const]
+    if (which === 'one') return [pending === 1 ? 0 : ('which' as const)]
+    const at = which < 0 ? pending - 1 : which
+    return [at < pending ? at : undefined]
+  })
+  const distinct = [...new Set(found)]
+  return distinct.length === 1 ? distinct[0] : undefined
+}
+
+/** Le lieu que la personne dit avec son ordre (« en cloud », « sur le mac ») ; les deux, ou aucun : rien. */
+export function placeAsked(text: string | undefined): 'cloud' | 'local' | undefined {
+  const places = orderSentences(text).flatMap(sentence => {
+    const lead = LAUNCH_LEAD.exec(sentence)
+    const refs = lead ? LAUNCH_REFS.exec(sentence.slice(lead[0].length))?.[0] : undefined
+    const rest = refs !== undefined ? sentence.slice(lead![0].length + refs.length) : cardOrder(sentence)?.rest
+    const tail = rest === undefined ? '' : (LAUNCH_TAIL.exec(rest.replace(/,/g, ' '))?.[0] ?? '')
+    return [...tail.matchAll(/(?:en|au|dans le|sur le) (cloud|local|mac)/g)].map(m => (m[1] === 'cloud' ? ('cloud' as const) : ('local' as const)))
+  })
+  const distinct = [...new Set(places)]
+  return distinct.length === 1 ? distinct[0] : undefined
+}
+
+/**
  * Les tasks que la personne dit de lancer dans ce message, de ses propres mots (« Lance 856 », BBR, 2026-12-23) : son mot vaut
  * le clic. L'ordre se lit en tête de phrase et seulement si le message entier est sans équivoque : ni question, ni condition ou
  * contraire dans une autre phrase, ni citation (deux-points plus haut, guillemet resté ouvert), ni texte collé, ni numéro d'un
  * autre projet (`prefix` : celui de la roadmap ; `*` : tous). Tout autre message : rien, la carte reste.
  */
 export function launchAsked(text: string | undefined, prefix?: string): string[] {
-  const words = personWords(text).replace(/«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`/g, ' ¤ ')
-  const said = flat(words.replace(/\n+/g, ' ; '))
-  if (/[«»"“”]/.test(words) || LAUNCH_HELD.test(said)) return []
-  const ids = said.split(/(?<=[.!?;])/).flatMap((sentence, i, all) => {
-    if (/:(?=\s|$)/.test(all.slice(0, i).join('').replace(/^\s*maestro\s*:/, ''))) return []
+  const ids = orderSentences(text).flatMap(sentence => {
     const lead = LAUNCH_LEAD.exec(sentence)
     const rest = lead ? sentence.slice(lead[0].length) : ''
     const refs = LAUNCH_REFS.exec(rest)?.[0]
@@ -176,13 +239,13 @@ export function launchNewAsked(text: string | undefined): boolean {
 
 /**
  * Un message tapé qui ne lance rien de clair (« non », « attends ») reprend l'ordre donné plus tôt ; une note de l'app ou d'une
- * session, jamais. D'elle, n'est une note que ce qui n'a rien d'autre que ses blocs (une image sans un mot) : le doute reprend l'ordre.
+ * session, jamais, ni « lance la carte » quand `pending` cartes attendent. D'elle, n'est une note que ce qui n'a rien d'autre que ses blocs (une image sans un mot) : le doute reprend l'ordre.
  */
-export function launchTakenBack(text: string | undefined, origin: string | undefined): boolean {
+export function launchTakenBack(text: string | undefined, origin: string | undefined, pending = 0): boolean {
   if (!typedOrigin(origin)) return false
   const said = text ?? ''
   const note = wakeTurn(said) || (said.includes('<task-notification>') && said.replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '').trim() === '')
-  return !note && launchAsked(said, '*').length === 0
+  return !note && launchAsked(said, '*').length === 0 && cardAsked(said, pending) === undefined
 }
 
 const NOW_LAUNCH = '(?:re)?(?:lance[rz]?|demarre[rz]?)'
@@ -229,10 +292,46 @@ export function launchRefusedText(ids: readonly string[], prefix?: string): stri
   return `Départ retenu par ${person()} dans ce message (RM-857) : ${ids.map(id => taskLabel(id, prefix)).join(', ')}. Ne ${ids.length > 1 ? 'les' : 'la'} lance pas ; le plugin ne ${ids.length > 1 ? 'les' : 'la'} fait plus partir sans clic dans cette conversation, tant que ${person()} ne dit pas de ${ids.length > 1 ? 'les' : 'la'} lancer.`
 }
 
-/** Ce que Maestro reçoit avec cet ordre : la carte part directement, sans recopier de brief. */
-export function launchAskedText(ids: readonly string[], prefix?: string, cloud = true): string {
+/** La ligne que Maestro écrit dans la carte d'une task que la personne a dit de lancer. */
+const BRIEF_ONLY = (ref: string): string => `dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : ${ref} »`
+
+/**
+ * Ce que Maestro reçoit avec cet ordre : la carte part directement, sans recopier de brief. `place` : le lieu que la personne
+ * a dit (`placeAsked`) ; `noWorktree` : un projet sans code, où la session du Mac travaille dans le dossier.
+ */
+export function launchAskedText(ids: readonly string[], prefix?: string, cloud = true, o: { place?: 'cloud' | 'local'; noWorktree?: boolean } = {}): string {
   const refs = ids.map(id => taskLabel(id, prefix))
-  return `Lancement demandé par ${person()} dans ce message (RM-857) : ${refs.join(', ')}. Pose ${refs.length > 1 ? 'chaque carte' : 'sa carte'} en initiation user_asked ; dans prompt et dans background, la seule ligne « ${SELF_BRIEF} : ${refs[0]} »${refs.length > 1 ? ' (le numéro de chacune)' : ''} : le plugin y met le brief entier au départ.${cloud ? ` ${CLOUD_CLICK()}` : ''}`
+  const many = refs.length > 1
+  const place = o.place === 'cloud'
+    ? ' Lieu demandé : en cloud, target: "cloud".'
+    : o.place === 'local'
+      ? ` Lieu demandé : en local, sans target${o.noWorktree ? ', avec use_worktree: false' : ''}.`
+      : ''
+  return `Lancement demandé par ${person()} dans ce message (RM-857) : ${refs.join(', ')}. Pose ${many ? 'chaque carte' : 'sa carte'} en initiation user_asked ; ${BRIEF_ONLY(refs[0]!)}${many ? ' (le numéro de chacune)' : ''} : le plugin y met le brief entier au départ.${place}${cloud && o.place !== 'local' ? ` ${CLOUD_CLICK()}` : ''}`
+}
+
+/** L'identifiant d'une carte, lu dans la réponse de l'app : recopié seulement s'il n'a que la forme d'un identifiant. */
+const CARD_ID = /^[A-Za-z0-9_.:-]+$/
+
+/**
+ * « Lance la carte » (RM-873, lot D) : ce que Maestro reçoit pour les cartes désignées, leur numéro seul, jamais leur titre.
+ * La carte du Mac part par son `proposal_id` ; la carte cloud, que l'app ne démarre pas ainsi, se retire puis se repose.
+ */
+export function cardAskedText(cards: readonly { ref: string; target: 'cloud' | 'local'; proposal?: string }[]): string {
+  const lines = cards.map(({ ref, target, proposal }) => {
+    const id = proposal !== undefined && CARD_ID.test(proposal) ? proposal : undefined
+    const at = target === 'cloud' ? ', target: "cloud"' : ''
+    if (id === undefined) return `- ${ref} : pose sa carte en initiation user_asked${at} ; ${BRIEF_ONLY(ref)} : le plugin y met le brief entier au départ.`
+    if (target === 'local') return `- ${ref}, carte au Mac : appelle start_session avec proposal_id: "${id}" et rien d'autre.`
+    return `- ${ref}, carte cloud : retire-la (dismiss_task avec task_id "${id}"), puis pose-la de nouveau, sous le même titre, en initiation user_asked${at} ; ${BRIEF_ONLY(ref)}. Si l'app répond « Not withdrawn », ne repose rien : la session est peut-être partie, lis la liste des sessions.`
+  })
+  const cloud = cards.some(c => c.target === 'cloud')
+  return [`Lancement demandé par ${person()} dans ce message (RM-873) : ${cards.map(c => c.ref).join(', ')}, carte${cards.length > 1 ? 's' : ''} en attente.`, ...lines, ...(cloud ? [CLOUD_CLICK()] : [])].join('\n')
+}
+
+/** Un singulier quand plusieurs cartes attendent : rien ne part, Maestro demande laquelle. */
+export function whichCardText(refs: readonly string[]): string {
+  return `Plusieurs cartes attendent (${refs.join(', ')}, dans l'ordre de pose) et le message de ${person()} n'en désigne aucune : ne lance rien, demande-lui laquelle en les nommant (RM-873).`
 }
 
 /** En Bypass, l'app n'ouvre jamais seule une session cloud, et rarement ailleurs : son clic se dit d'avance (choix de BBR, 2026-12-24). */
