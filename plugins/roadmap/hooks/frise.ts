@@ -30,9 +30,11 @@ export function whenOf(view: { attend: string; when?: unknown }): When | undefin
   return readWhen(view.when) ?? OLD_PILLS[view.attend]
 }
 
-/** Étroit : « 60 retard », « +82 » et l'initiale des jours, au lieu de « 60 en retard », « 82 plus tard » et « sam ». */
-export function isNarrow(width: number): boolean {
-  return width < 440
+/**
+ * Étroit : « 60 retard », « +82 » et l'initiale des jours, au lieu de « 60 en retard », « 82 plus tard » et « sam ».
+ * `shrink` : ce que l'app fait d'une unité du dessin, en px ; le seuil est sur la place vue (RM-864). */
+export function isNarrow(width: number, shrink = 0.87): boolean {
+  return width * shrink < 435
 }
 
 export type FriseMark = {
@@ -60,6 +62,8 @@ export type Frise = {
 
 /** Une ligne de l'app : la hauteur du dessin en est un multiple, pour que la zone de clic, comptée en lignes, le couvre juste. */
 const LINE = 20
+/** Le pied que la case choisie ajoute sous les étiquettes, en px de l'app (RM-864). */
+export const CASE_FOOT = 4
 /** Les tailles essayées, de la plus basse à la plus dense : rangs, pas des carrés, du plus grand au plus petit. */
 const FITS: readonly (readonly [rows: number, steps: readonly number[]])[] = [
   [4, [7.5, 7, 6.5, 6]],
@@ -74,49 +78,62 @@ const FITS: readonly (readonly [rows: number, steps: readonly number[]])[] = [
  * Le dessin, étiquettes comprises : leur place est vide, la zone les écrit. Un seul tracé par axe et par ton : le poids
  * suit le nombre d'axes, presque pas celui des tasks. Rien n'est peint derrière. Un peu plus large que sa place, l'app
  * le réduit sans le déformer, calé en bas, et les parts tombent encore juste.
+ * `shrink`, cette réduction, divise toute mesure voulue en px, pour que 8 px restent 8 px (RM-864).
  */
-export function friseSvg(marks: readonly FriseMark[], when: When | undefined, width: number, ink: FriseInk): Frise {
+export function friseSvg(marks: readonly FriseMark[], when: When | undefined, width: number, ink: FriseInk, shrink = 0.87): Frise {
   const counts = Array.from({ length: WHEN_LAST + 1 }, () => 0)
   for (const m of marks) counts[m.cell] = (counts[m.cell] ?? 0) + 1
   const late = counts[0] ?? 0
   const later = counts[WHEN_LAST] ?? 0
   const busiest = Math.max(...counts.slice(1, WHEN_LAST))
-  const narrow = isNarrow(width)
-  const gap = narrow ? 8 : 14
-  const dayMin = narrow ? 24 : 30
-  // « auj. » est plus large qu'une initiale : en étroit, sa colonne prend un peu plus.
-  const wider = narrow ? 6 : 0
-  // La place des étiquettes des deux tas (« ● 60 retard », « 82 plus tard »), un dixième de plus : l'app peut réduire le dessin.
-  const digits = (n: number) => 6.7 * String(n).length
-  const lateMin = 1.12 * ((narrow ? 50 : 65) + digits(late))
-  const laterMin = 1.12 * ((narrow ? 8 : 56) + digits(later))
-  const pile = (cols: number, step: number, least: number) => Math.max(cols * step, least)
-  const taken = (lateCols: number, laterCols: number, step: number) => pile(lateCols, step, lateMin) + pile(laterCols, step, laterMin) + 2 * gap + 8 * dayMin + wider
+  const narrow = isNarrow(width, shrink)
+  /** Des px de l'app en unités du dessin. */
+  const px = (v: number) => v / shrink
+  // La marge d'un tas, de chaque côté : ses carrés et son texte ne touchent pas le bord de sa case (RM-864).
+  const pad = px(8)
+  const gap = px(narrow ? 10 : 18)
+  const dayMin = px(narrow ? 21 : 26)
+  // « auj. » est plus large qu'une initiale : en étroit, sa colonne prend un peu plus, et jamais moins de 27 px.
+  const todayMore = px(narrow ? 5 : 0)
+  const todayMin = narrow ? Math.max(dayMin + todayMore, px(27)) : dayMin
+  // La place des étiquettes des deux tas (« ● 60 retard », « 82 plus tard ») ; les 13 px sont le point et son écart.
+  const digits = (n: number) => 7.5 * String(n).length
+  const lateMin = 2 * pad + px(13 + (narrow ? 38 : 55) + digits(late))
+  const laterMin = 2 * pad + px((narrow ? 8 : 55) + digits(later))
+  const pile = (cols: number, step: number, least: number) => Math.max(cols * step + 2 * pad, least)
+  const taken = (lateCols: number, laterCols: number, step: number) => pile(lateCols, step, lateMin) + pile(laterCols, step, laterMin) + 2 * gap + 7 * dayMin + todayMin
+  // Quand les seuls minimums dépassent la largeur, les jours rétrécissent : les tas ne passent pas pour autant au plus dense.
+  const room = Math.max(width, taken(0, 0, 0))
   const sizes = FITS.flatMap(([r, steps]) => steps.map(s => [r, s] as const))
-  const piles = sizes.filter(([r, s]) => taken(Math.ceil(late / r), Math.ceil(later / r), s) <= width)
+  const piles = sizes.filter(([r, s]) => taken(Math.ceil(late / r), Math.ceil(later / r), s) <= room)
   // La première taille où les tas tiennent, le jour le plus plein aussi ; à défaut les tas seuls ; au pire, la plus dense.
   const [rows, step] = piles.find(([r, s]) => Math.floor(dayMin / s) * r >= busiest) ?? piles[0] ?? [10, 5]
   // Un tas qui ne tient plus se coupe : son nombre, écrit dessous, reste juste.
   let lateCols = Math.ceil(late / rows)
   let laterCols = Math.ceil(later / rows)
-  const lateCuts = () => lateCols * step > lateMin
-  const laterCuts = () => laterCols * step > laterMin
-  while (taken(lateCols, laterCols, step) > width && (lateCuts() || laterCuts())) {
+  const lateCuts = () => lateCols * step + 2 * pad > lateMin
+  const laterCuts = () => laterCols * step + 2 * pad > laterMin
+  while (taken(lateCols, laterCols, step) > room && (lateCuts() || laterCuts())) {
     if (laterCuts() && (laterCols >= lateCols || !lateCuts())) laterCols--
     else lateCols--
   }
   const lateW = pile(lateCols, step, lateMin)
   const laterW = pile(laterCols, step, laterMin)
-  const dayW = (width - lateW - laterW - 2 * gap - wider) / 8
+  const days = width - lateW - laterW - 2 * gap
+  const even = (days - todayMore) / 8
+  const todayW = Math.max(even + todayMore, todayMin)
+  const dayW = (days - todayW) / 7
   const cells: [x: number, w: number][] = [
     [0, lateW],
-    ...Array.from({ length: 8 }, (_, i): [number, number] => (i === 0 ? [lateW + gap, dayW + wider] : [lateW + gap + wider + i * dayW, dayW])),
+    [lateW + gap, todayW],
+    ...Array.from({ length: 7 }, (_, i): [number, number] => [lateW + gap + todayW + i * dayW, dayW]),
     [width - laterW, laterW],
   ]
   // Les carrés tiennent dans deux lignes ou trois, l'étiquette dans la dernière.
   const lines = rows * step <= 30.5 ? 3 : 4
-  const height = lines * LINE
-  const floor = height - LINE - 4
+  const floor = lines * LINE - LINE - 4
+  // Le dessin s'allonge au pied seulement : les lignes et le sol des carrés ne bougent pas.
+  const boxH = +(lines * LINE + px(CASE_FOOT)).toFixed(4)
   const side = step - (step > 7 ? 2 : 1.4)
   const round = (v: number) => +v.toFixed(1)
   const paths = new Map<string, string>()
@@ -125,11 +142,11 @@ export function friseSvg(marks: readonly FriseMark[], when: When | undefined, wi
     const mine = marks.filter(m => m.cell === cell).sort((a, b) => Number(a.undated ?? false) - Number(b.undated ?? false) || a.rank - b.rank)
     const isPile = cell === 0 || cell === WHEN_LAST
     const cols = cell === 0 ? lateCols : cell === WHEN_LAST ? laterCols : Math.max(1, Math.floor(w / step))
-    const room = cols * rows
-    const over = !isPile && mine.length > room ? mine.length - room + 1 : 0
-    const shown = mine.slice(0, over ? room - 1 : room)
+    const holds = cols * rows
+    const over = !isPile && mine.length > holds ? mine.length - holds + 1 : 0
+    const shown = mine.slice(0, over ? holds - 1 : holds)
     const used = Math.ceil(shown.length / rows)
-    const x0 = isPile ? x : x + (w - used * step + (step - side)) / 2
+    const x0 = isPile ? x + pad : x + (w - used * step + (step - side)) / 2
     // Sous un choix, le reste pâlit ; sans choix, le retard et la suite pèsent un peu moins que les jours.
     const tone = when ? (cell >= when[0] && cell <= when[1] ? 1 : 0.2) : cell === 0 ? 0.55 : cell === WHEN_LAST ? 0.8 : 1
     shown.forEach((m, i) => {
@@ -146,7 +163,7 @@ export function friseSvg(marks: readonly FriseMark[], when: When | undefined, wi
   const now = round((cells[1] as [number, number])[0] - gap / 2)
   const picked = when ? [cells[when[0]] as [number, number], cells[when[1]] as [number, number]] : undefined
   const veil = picked
-    ? `<rect x="${round(Math.max(0, picked[0]![0] - 2))}" y="0" width="${round(Math.min(width, picked[1]![0] + picked[1]![1] + 2) - Math.max(0, picked[0]![0] - 2))}" height="${height}" rx="6" fill="${ink.sel}"/>`
+    ? `<rect x="${round(picked[0]![0])}" y="0" width="${round(picked[1]![0] + picked[1]![1] - picked[0]![0])}" height="${boxH}" rx="6" fill="${ink.sel}"/>`
     : ''
   const squares = [...paths]
     .map(([key, d]) => {
@@ -158,12 +175,12 @@ export function friseSvg(marks: readonly FriseMark[], when: When | undefined, wi
   const axis = `<path d="M0 ${base}H${round(lateW)}M${round((cells[1] as [number, number])[0])} ${base}H${width}" stroke="${ink.border}" fill="none"/><path d="M${now} ${top}V${base}" stroke="${ink.text2}" fill="none"/><circle cx="${now}" cy="${top}" r="2.5" fill="${ink.text2}"/>`
   const part = (v: number) => +(v / width).toFixed(4)
   return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMax meet">${veil}${squares}${axis}${extra}</svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${boxH}" viewBox="0 0 ${width} ${boxH}" preserveAspectRatio="xMidYMax meet">${veil}${squares}${axis}${extra}</svg>`,
     width,
-    height,
+    height: lines * LINE + CASE_FOOT,
     lines,
     cuts: [part(now), ...cells.slice(2, 9).map(c => part(c[0])), part((cells[WHEN_LAST] as [number, number])[0] - gap / 2), 1],
-    parts: [lateW, gap, dayW + wider, ...Array.from({ length: 7 }, () => dayW), gap, laterW].map(part),
+    parts: [lateW, gap, todayW, ...Array.from({ length: 7 }, () => dayW), gap, laterW].map(part),
   }
 }
 

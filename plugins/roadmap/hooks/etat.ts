@@ -3,7 +3,7 @@
 import { hashLabel } from './lecture'
 
 export const STATE_VERSION = 1
-export type StateKind = 'child-status' | 'cloud-prs' | 'cloud-wake' | 'mission-wake' | 'cloud-watch'
+export type StateKind = 'child-status' | 'cloud-prs' | 'cloud-wake' | 'mission-wake' | 'cloud-watch' | 'sessions-list'
 export type StateRead = { state: 'absent' } | { state: 'broken' } | { state: 'ok'; value: unknown }
 
 /** Le dossier des états ; `home` peut finir par `/`. */

@@ -74,7 +74,8 @@ const FriseHit: ClientModule<FriseHitProps, State> = (props, surface) => {
     const first = props.names[lo] ?? ''
     const [day, rest] = lo === hi ? (props.says[lo] ?? ['', '']) : [`${first.charAt(0).toUpperCase()}${first.slice(1)} → ${props.names[hi] ?? ''}`, `${tasks} task${tasks > 1 ? 's' : ''}`]
     return (
-      <Box width="100%" height="100%" flexDirection="column" justifyContent="flex-end">
+      // La marge des tas, à gauche : juste après un clic, c'est ce texte qu'on lit sur la case (RM-864).
+      <Box width="100%" height="100%" flexDirection="column" justifyContent="flex-end" paddingLeft={1}>
         <Text size="caption" wrap="truncate-end" color={ink.text2}>
           <Text weight="semibold" color={ink.text}>{day}</Text>
           {rest === '' ? '' : `  ${rest}`}
@@ -87,9 +88,20 @@ const FriseHit: ClientModule<FriseHitProps, State> = (props, surface) => {
   const strong = (i: number) => i === 1 || (chosen !== null && i >= chosen[0] && i <= chosen[1])
   const label = (i: number) => (
     <Text size="caption" tabular wrap="truncate-end" color={strong(i) ? ink.text : ink.text2} weight={strong(i) ? 'semibold' : undefined}>
-      {i === 0 && (props.counts[0] ?? 0) > 0 ? <Text color={ink.late} weight="bold">{'• '}</Text> : null}
       {props.labels[i] ?? ''}
     </Text>
+  )
+  // Au pied d'un tas, à une cellule du bord. Une Box intérieure : une marge sur la colonne décalerait les jours (RM-864).
+  const pile = (i: number) => (
+    <Box flexDirection="row" paddingLeft={1} minWidth={0} gap="xs">
+      {i === 0 && (props.counts[0] ?? 0) > 0 ? (
+        // Le point rouge est une Box ronde, de 6 px : la zone n'a pas de `Svg`.
+        <Box width={1} flexShrink={0} flexDirection="column" justifyContent="center">
+          <Box borderStyle="round" borderColor={ink.late} backgroundColor={ink.late} paddingX={0} paddingY={0} width="71%" height={0.3} />
+        </Box>
+      ) : null}
+      {label(i)}
+    </Box>
   )
   return (
     <Box width="100%" height="100%" flexDirection="column" justifyContent="flex-end">
@@ -99,7 +111,7 @@ const FriseHit: ClientModule<FriseHitProps, State> = (props, surface) => {
           const cell = slot === 0 ? 0 : slot >= 2 && slot <= 9 ? slot - 1 : slot === 11 ? 9 : undefined
           return (
             <Box key={`c${slot}`} flexDirection="row" width={0} flexGrow={part} flexShrink={0} minWidth={0} justifyContent={cell === 0 || cell === 9 ? 'flex-start' : 'center'}>
-              {cell === undefined ? null : label(cell)}
+              {cell === undefined ? null : cell === 0 || cell === 9 ? pile(cell) : label(cell)}
             </Box>
           )
         })}

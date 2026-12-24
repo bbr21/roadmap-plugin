@@ -363,6 +363,24 @@ export function pxCells(px: number): number {
   return Math.ceil(px / CELL_PX)
 }
 
+/** Une colonne du panneau dans l'app, en px, relevée sur les captures de BBR (RM-864). */
+export const APP_CELL_PX = 8.4
+
+/** La place d'une rangée du panneau, en px : sa largeur moins deux colonnes de chaque côté (RM-864). */
+export function paneRowPx(columns: number): number {
+  return Math.max(0, columns - 4) * APP_CELL_PX
+}
+
+/** La case où l'on écrit la recherche, au moins (RM-864). */
+export const SEARCH_FIELD_PX = 110
+/** Le bouton ↵ que l'app colle au champ, son écart compris : il se compte en plus (RM-864). */
+export const SEARCH_SUBMIT_PX = 45
+
+/** Ce qui reste à la recherche, bouton compris, à côté des autres de sa rangée, un écart devant chacun (RM-864). */
+export function searchRoom(row: number, others: readonly number[], gap: number): number {
+  return others.reduce((room, width) => room - width - gap, row)
+}
+
 /**
  * La largeur, en % de sa marque (`markPx`), de la Box qui centre le bouton de la case (#282) : posée à
  * gauche de la marque, elle a pour centre `centerPx`, celui du carré. Le bouton natif, plus large qu'elle,
@@ -7290,10 +7308,22 @@ const stripAccents = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/
 const CADRAGE_OPEN_RE = /a affiner avec|a trancher avec|reste a trancher|rien de tranche|a decider avec|a voir avec bbr|au choix de bbr/i
 /** Les tournures d'une ligne de roadmap (accents ôtés) qui laissent un choix à la personne (RM-857) ; trop larges pour un document entier. */
 const CADRAGE_OPEN_LINE_RE = /(?<![Rr]ien )\b[Aa] trancher\b|\b[Cc]hoisir avec [A-Z]|\b[Ll]e oui d(?:e |')[A-Z]/
+/** L'accord noté d'une personne (accents ôtés) : « validé par BBR le 2026-12-23 ». Sans date, ce n'est qu'une condition ou un souhait. */
+const CADRAGE_SETTLED_RE = /\b(?:valide|tranche|choisi|decide)e?s? par [A-Z][\w-]* le \d/g
+
+/**
+ * Le texte laisse-t-il un point ouvert ? Une ligne garde son histoire : « au choix de BBR ; … ; validé par BBR le … »
+ * est tranché (RM-864). Seul un accord daté, écrit après le dernier point ouvert, le clôt.
+ */
+function leavesOpen(text: string, marks: readonly RegExp[]): boolean {
+  const plain = stripAccents(text)
+  const last = Math.max(-1, ...marks.flatMap(re => [...plain.matchAll(new RegExp(re.source, `${re.flags}g`))].map(m => m.index)))
+  return last >= 0 && ![...plain.matchAll(CADRAGE_SETTLED_RE)].some(m => m.index > last)
+}
 
 /** Le passage d'un document (fiche, spec) qui laisse un point ouvert, en une ligne courte, ou `undefined` (RM-857). */
 export function openPointOf(doc: string): string | undefined {
-  const passage = doc.split(/\n|(?<=[.!?])\s+/).find(l => CADRAGE_OPEN_RE.test(stripAccents(l)))
+  const passage = doc.split(/\n|(?<=[.!?])\s+/).find(l => leavesOpen(l, [CADRAGE_OPEN_RE]))
   return passage === undefined ? undefined : clip(passage.replace(/^[\s>*#-]+/, '').trim(), 240)
 }
 
@@ -7311,8 +7341,7 @@ export function cadrageBriefOf(text: unknown): { id: string; open: boolean } | u
   // Seules la ligne « Mission : » et la ligne citée (`> …`) disent la tâche : les règles du brief citent elles-mêmes
   // « à affiner avec … » (clause de Maestro, règle cloud) et ne sont pas un point ouvert.
   const taskLines = text.split('\n').filter(l => /^[\s*_]*(?:Mission\s*:|>)/i.test(l)).join('\n')
-  const plain = stripAccents(taskLines)
-  return { id, open: CADRAGE_OPEN_RE.test(plain) || CADRAGE_OPEN_LINE_RE.test(plain) }
+  return { id, open: leavesOpen(taskLines, [CADRAGE_OPEN_RE, CADRAGE_OPEN_LINE_RE]) }
 }
 
 /**
@@ -12097,6 +12126,12 @@ export function waitNote(kind: 'titles' | 'launched'): WaitNote {
 
 // ---------------------------------------------------------------- la file des tests lourds (#222)
 
+/** Les étapes qui sont un build complet ou le rejeu de CI (RM-839) : elles font elles-mêmes un contrôle de types. */
+const BUILD_STEPS: readonly RegExp[] = [
+  /^npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*build(?=\s|$|[<>)}])/,
+  /^(?:node\s+(?:-\S+\s+)*)?(?:\S*\/)?replay-ci-locally\.mjs(?=\s|$|[<>)}])/,
+]
+
 /**
  * Les débuts de commande d'une suite de tests lourde (#222) : chacune occupe le processeur de 2 à 6 min,
  * et plusieurs en même temps ont porté la charge du Mac à 380 pour 10 cœurs. Un test ciblé
@@ -12104,6 +12139,10 @@ export function waitNote(kind: 'titles' | 'launched'): WaitNote {
  * en est une : il lance la suite lui-même, puis en rejoue les délais dépassés (#249). `banc_panneau.py` en est
  * une (#524) : il lance le banc par `claude plugin test`, plusieurs minutes ; son `--compare` ne lit que deux
  * relevés et reste léger. `release.py status` est léger, `status --check` lourd (#463).
+ * Un build complet en est aussi (RM-839) : `npm run build` et le rejeu de CI `replay-ci-locally.mjs`, qui relance
+ * `tsc` puis toute la suite ; `build:x` n'en est pas un, c'est souvent un petit script. Les contrôles de types se
+ * reconnaissent à part (`typecheckArgs`), leurs arguments décidant s'ils sont lourds : un `tsc` borné à quelques
+ * fichiers ne l'est pas. Voir docs/plans/feat-controles-de-types-en-file/.
  */
 const HEAVY_TESTS: readonly RegExp[] = [
   /^claude\s+plugin\s+test(?=\s|$)/,
@@ -12117,7 +12156,62 @@ const HEAVY_TESTS: readonly RegExp[] = [
   /^(?:(?:bash|sh)\s+)?(?:\S*\/)?un_test\.sh(?=\s|$)/,
   /^xcodebuild\s(?:.*\s)?test(?=\s|$)/,
   /^swift\s+test(?=\s|$)/,
+  ...BUILD_STEPS,
 ]
+
+/** Un contrôle de types (RM-839) : `npm run typecheck`, ou `tsc` seul, par un chemin, par `npx` ou par `node`. */
+const TYPECHECK_NPM = /^npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*typecheck(?=\s|$|[<>)}])/
+const TYPECHECK_TSC = /^(?:npx\s+(?:(?:-p|--package)\s+\S+\s+|-\S+\s+)*|node\s+(?:-\S+\s+)*)?(?:[^\s=]*\/)?tsc(?=\s|$|[<>)}])/
+/** Les options avec lesquelles `tsc` ne contrôle pas, ou ne rend pas la main (casse ignorée, comme lui). */
+const TSC_LIGHT_FLAGS = new Set(['-w', '--watch', '-v', '--version', '--init', '--showconfig', '--listfilesonly'])
+const TSC_PROJECT_FLAGS = new Set(['-p', '--project'])
+
+/** Le texte d'un mot d'une étape : les guillemets que `commandSteps` a mis de côté rendus, puis ôtés. */
+function unquote(token: string, quotes: readonly string[]): string {
+  return token.replace(/"§(\d+)§"/g, (_, i) => quotes[Number(i)]!).replace(/^(['"])([\s\S]*)\1$/, '$2')
+}
+
+/**
+ * Les arguments que reçoit `tsc` quand `start` est un contrôle de types, redirections ôtées, sinon `undefined`.
+ * Après `npm run typecheck`, seuls ceux qui suivent `--` lui parviennent.
+ */
+function typecheckArgs(start: string, quotes: readonly string[]): string[] | undefined {
+  const npm = TYPECHECK_NPM.exec(start)
+  const head = npm ?? TYPECHECK_TSC.exec(start)
+  if (!head) return undefined
+  const rest = start.slice(head[0].length).replace(/(?:\d+|&)?(?:>>?|<)&?[ \t]*(?:[^\s<>]+)?/g, ' ')
+  const args = rest.split(/\s+/).map(t => unquote(t.replace(/[)}]+$/, ''), quotes)).filter(Boolean)
+  if (!npm) return args
+  const dash = args.indexOf('--')
+  return dash < 0 ? [] : args.slice(dash + 1)
+}
+
+/** La valeur du dernier `-p` ou `--project`. */
+function tscProject(args: readonly string[]): string | undefined {
+  let project: string | undefined
+  args.forEach((arg, i) => {
+    if (TSC_PROJECT_FLAGS.has(arg.toLowerCase())) project = args[i + 1]
+  })
+  return project
+}
+
+/** Un contrôle borné ou qui ne contrôle rien : un autre réglage `.json` que `tsconfig.json`, des sources nommées, `--watch`… */
+function lightTypecheck(args: readonly string[]): boolean {
+  const project = tscProject(args)
+  if (project !== undefined && /\.json$/i.test(project) && !/(?:^|\/)tsconfig\.json$/i.test(project)) return true
+  return args.some(arg => TSC_LIGHT_FLAGS.has(arg.toLowerCase()) || /\.(?:[mc]?ts|tsx)$/i.test(arg))
+}
+
+/**
+ * Le dossier que vise `-p` (RM-839), joint au `cd` d'avant quand il est relatif : deux paquets d'un même dépôt
+ * gardent ainsi chacun leur mémoire. `.` et `tsconfig.json` ne changent rien.
+ */
+function typecheckDir(project: string | undefined, cd: string | undefined): string | undefined {
+  if (project === undefined) return cd
+  const path = project.replace(/(^|\/)tsconfig\.json$/i, '$1').replace(/^(?:\.\/)+/, '').replace(/(?<=.)\/+$/, '')
+  if (path === '' || path === '.') return cd
+  return cd === undefined || /^[/~$]/.test(path) ? path : `${cd.replace(/\/+$/, '')}/${path}`
+}
 
 /**
  * Les étapes de `command` (#323) : le corps des heredocs ôté (`<<EOF` jusqu'à la ligne `EOF`, `<<-` et
@@ -12135,19 +12229,39 @@ function commandSteps(command: string): { steps: string[]; quotes: string[] } {
 const ENV_PREFIX = /^(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|time|exec|command)\s+)+/
 const HELP_FLAG = /(?:^|\s)(?:-h|--help)(?=\s|$)/
 
-/** Les étapes lourdes de `command` : leur début de commande, l'aide (`-h`, `--help`) n'en est pas une. */
-function heavySteps(steps: readonly string[]): { index: number; start: string }[] {
-  const out: { index: number; start: string }[] = []
+/**
+ * Les étapes lourdes de `command` : leur début de commande, l'aide (`-h`, `--help`) n'en est pas une.
+ * `types`, les arguments de `tsc`, n'est posé que sur un contrôle de types.
+ */
+function heavySteps(steps: readonly string[], quotes: readonly string[]): { index: number; start: string; types?: string[] }[] {
+  const out: { index: number; start: string; types?: string[] }[] = []
   steps.forEach((step, index) => {
     const start = step.replace(ENV_PREFIX, '')
-    if (!HELP_FLAG.test(start) && HEAVY_TESTS.some(re => re.test(start))) out.push({ index, start })
+    if (HELP_FLAG.test(start)) return
+    const types = typecheckArgs(start, quotes)
+    if (types !== undefined) {
+      if (!lightTypecheck(types)) out.push({ index, start, types })
+    } else if (HEAVY_TESTS.some(re => re.test(start))) out.push({ index, start })
   })
   return out
 }
 
 /** Vrai quand une des commandes simples de `command` lance une suite lourde ; les textes entre guillemets, les heredocs et l'aide ne comptent pas. */
 export function heavyTest(command: string): boolean {
-  return heavySteps(commandSteps(command).steps).length > 0
+  const { steps, quotes } = commandSteps(command)
+  return heavySteps(steps, quotes).length > 0
+}
+
+/**
+ * La sorte d'une commande, que le script lit pour ne jamais lancer deux d'entre elles ensemble (RM-839) : `types`
+ * quand sa seule étape lourde est un contrôle de types, qui peut partir à côté d'une suite ; `build` quand une étape
+ * lourde est un contrôle de types, un build ou un rejeu ; sinon `undefined`.
+ */
+export function queueKind(command: string): 'types' | 'build' | undefined {
+  const { steps, quotes } = commandSteps(command)
+  const heavy = heavySteps(steps, quotes)
+  if (heavy.length === 1 && heavy[0]!.types !== undefined) return 'types'
+  return heavy.some(h => h.types !== undefined || BUILD_STEPS.some(re => re.test(h.start))) ? 'build' : undefined
 }
 
 /**
@@ -12156,7 +12270,8 @@ export function heavyTest(command: string): boolean {
  * `release.py check --avant-prete` (le contrôle allégé, environ une minute, RM-623), sinon `undefined`.
  */
 export function queueLane(command: string): 0 | 1 | undefined {
-  const heavy = heavySteps(commandSteps(command).steps)
+  const { steps, quotes } = commandSteps(command)
+  const heavy = heavySteps(steps, quotes)
   if (heavy.some(h => /release\.py\s+release(?=\s|$)/.test(h.start))) return 0
   const short = /un_test\.sh(?=\s|$)|release\.py\s+check(?:\s+[^\s|;&]+)*\s+--avant-prete(?=\s|$)/
   if (heavy.length > 0 && heavy.every(h => short.test(h.start))) return 1
@@ -12166,17 +12281,20 @@ export function queueLane(command: string): 0 | 1 | undefined {
 /**
  * Le contexte d'une suite (#323) : `dir`, la cible du dernier `cd` avant la première étape lourde (le dossier
  * testé), et `for`, la branche d'un `git … merge [--ff-only|--no-ff] <branche>` de la commande (la fusion
- * que la suite garde).
+ * que la suite garde). Quand la première étape lourde est un contrôle de types avec `-p`, `dir` est le dossier
+ * visé (RM-839, `typecheckDir`).
  */
 export function queueContext(command: string): { dir?: string; for?: string } {
   const { steps, quotes } = commandSteps(command)
-  const first = heavySteps(steps)[0]?.index ?? steps.length
+  const heavy = heavySteps(steps, quotes)[0]
+  const first = heavy?.index ?? steps.length
   const out: { dir?: string; for?: string } = {}
-  const unquote = (t: string) => t.replace(/"§(\d+)§"/g, (_, i) => quotes[Number(i)]!).replace(/^(['"])([\s\S]*)\1$/, '$2')
   for (const step of steps.slice(0, first)) {
     const cd = /^cd\s+(\S+)/.exec(step)
-    if (cd && cd[1] !== '-') out.dir = unquote(cd[1]!)
+    if (cd && cd[1] !== '-') out.dir = unquote(cd[1]!, quotes)
   }
+  const dir = typecheckDir(heavy?.types && tscProject(heavy.types), out.dir)
+  if (dir !== undefined) out.dir = dir
   for (const step of steps) {
     const merge = /^git\s.*?\bmerge\s+(?:--(?:ff-only|no-ff)\s+)?([A-Za-z0-9][\w./-]*)/.exec(step)
     if (merge) out.for = merge[1]
@@ -12201,6 +12319,7 @@ function shellQuote(text: string): string {
  * ne l'empêche pas. Depuis #323 `take` reçoit, en affectations de son seul appel, les places réglées
  * (`slots`), la voie, `maestro` (la session qui fusionne), le dossier testé et la branche fusionnée ;
  * le libellé est la commande courte de la file. Sous Maestro une suite sans voie propre prend la voie 0.
+ * Un contrôle de types, un build ou un rejeu dit sa sorte par `ROADMAP_QUEUE_KIND` (RM-839, `queueKind`).
  * `prio` (#536, la session porte une tâche prioritaire) : la suite se marque `ROADMAP_QUEUE_PRIO=1` et prend
  * la voie 0, même un `un_test.sh` qui irait sinon en voie 1.
  * Le code se garde par `set -- $?` puis `(exit $1)` (#630) : une affectation `rc=$?` se lit, pour le garde-fou du
@@ -12211,11 +12330,13 @@ export function queuedCommand(command: string, root: string, opts: { maestro?: b
   const label = queueCommand(command.trim().replace(/\s+/g, ' ').replace(ENV_PREFIX, ''))
   const lane = opts.prio ? 0 : (queueLane(command) ?? (opts.maestro ? 0 : undefined))
   const ctx = queueContext(command)
+  const kind = queueKind(command)
   const env = [
     opts.slots !== undefined ? `ROADMAP_QUEUE_SLOTS=${opts.slots}` : '',
     lane !== undefined ? `ROADMAP_QUEUE_LANE=${lane}` : '',
     opts.maestro ? 'ROADMAP_QUEUE_BY=maestro' : '',
     opts.prio ? 'ROADMAP_QUEUE_PRIO=1' : '',
+    kind !== undefined ? `ROADMAP_QUEUE_KIND=${kind}` : '',
     ctx.dir !== undefined ? `ROADMAP_QUEUE_DIR=${shellQuote(ctx.dir)}` : '',
     ctx.for !== undefined ? `ROADMAP_QUEUE_FOR=${shellQuote(ctx.for)}` : '',
   ].filter(Boolean)
@@ -12275,7 +12396,7 @@ function heavyEntry(text: string | undefined): HeavyEntry | undefined {
 }
 
 /**
- * La file lue des fichiers de one-at-a-time.sh (#321, #323) : pour chaque place (`lock`, `lock-2`…) son
+ * La file lue des fichiers de one-at-a-time.sh (#321, #323) : pour chaque place (`lock`, `lock-2`…, `lock-types`) son
  * `owner` et son `load`, et les tickets de `queue/` (nom et texte), rangés par nom comme le script les range.
  * Un verrou dont le PID est mort ou tenu depuis plus de 30 min ne compte pas, un ticket mort non plus ;
  * `alive` absent, tout PID vit. `undefined` quand rien ne tourne ni n'attend.
@@ -12314,6 +12435,10 @@ const QUEUE_COMMANDS: readonly [RegExp, string][] = [
   [/xcodebuild\s/, 'xcodebuild test'],
   [/swift\s+test/, 'swift test'],
   [/test\.sh\b/, 'test.sh'],
+  [/npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*typecheck(?![\w:.-])/, 'npm run typecheck'],
+  [/npm\s+(?:-\S+\s+)*run\s+(?:-\S+\s+)*build(?![\w:.-])/, 'npm run build'],
+  [/replay-ci-locally\.mjs/, 'replay-ci-locally.mjs'],
+  [/(?:^|[\s/])tsc(?=\s|$|[<>;&|)}])/, 'tsc'],
 ]
 const QUEUE_COMMAND_MAX = 24
 

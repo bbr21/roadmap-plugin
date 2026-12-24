@@ -90,6 +90,7 @@ import {
   PANE_PILL_MAX,
   wrapPillIcon,
   textColumnPx,
+  textWidth,
 } from './icons'
 import type { PillMark } from './icons'
 import { HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, themesIn } from './accueil'
@@ -101,6 +102,11 @@ import { triDays, triQueue, triSay, withHeld } from './tri'
 import { openControl } from './controle'
 import { openSettings } from './reglages'
 import {
+  APP_CELL_PX,
+  paneRowPx,
+  SEARCH_FIELD_PX,
+  SEARCH_SUBMIT_PX,
+  searchRoom,
   squareHitWidth,
   TREE_LEAD_CELLS,
   ageLabel,
@@ -5716,11 +5722,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )
     }
     const rank = new Map(axes.map((a, i) => [a, i] as const))
+    // L'app réduit le dessin quand sa place est plus étroite : la frise le sait, pour ses marges en px (RM-864).
+    // Borné à 0,5 : un panneau pas encore mis en page (0 colonne) donnerait des NaN, et l'app refuserait tout le dessin.
+    const shrink = Math.max(0.5, Math.min(1, paneRowPx((e.props as { bodyColumns?: number }).bodyColumns ?? 48) / wide))
     const f = friseSvg(
       pool.map(t => ({ cell: whenCell(t, today), hex: axisHex(t.axis), rank: rank.get(t.axis) ?? axes.length, ...(t.due === undefined ? { undated: true } : {}) })),
       chosen,
       wide,
       { text: palette.text, text2: palette.text2, border: palette.border, sel: palette.sel },
+      shrink,
     )
     const said = counts.map((n, i) => (n > 0 ? `${n} ${days[i] ?? ''}` : '')).filter(x => x !== '')
     return (
@@ -5734,7 +5744,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               props={{
                 cuts: f.cuts,
                 parts: f.parts,
-                labels: whenLabels(counts, today, isNarrow(wide)),
+                labels: whenLabels(counts, today, isNarrow(wide, shrink)),
                 says: whenSays(cells, today, t => short(t).titre),
                 names: days,
                 counts,
@@ -5848,9 +5858,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // puis les replis (`plan.folds`). Tant qu'une icône est allumée, elle montre son nom, son premier choix ; le reprendre
   // ramène aux plus récentes. Un filtre ou un repli n'est pas un rangement : sous une clé neuve, elle remontre le sien.
   const rangeTo = (g: Grouping) => () => void setView($, () => ({ groupBy: g }))
+  const iconed = graphic && !showDone
+  const inMenu = groupings(rangeable, showDone).filter(g => !iconed || !(VIEW_ICONS as readonly string[]).includes(g))
+  // Ce que montre la liste, partagé avec la mesure de la rangée de recherche (RM-864).
+  const ranged = atHome && !iconed ? HOME_VIEW : !atHome && inMenu.includes(by) ? groupingLabel(by, showDone, rangerPar) : RANGER
   const ranger = () => {
-    const iconed = graphic && !showDone
-    const inMenu = groupings(rangeable, showDone).filter(g => !iconed || !(VIEW_ICONS as readonly string[]).includes(g))
     const again = (run: () => void) => () => {
       retirePressedFocus(focusHeld, 'group-by')
       run()
@@ -5863,7 +5875,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ]
     // Sur mobile, sans menu, l'accueil a le sien ; l'autre montre le rangement en cours et passe au suivant.
     return Select ? (
-      <Select key="group-by" options={menu.map(m => ({ value: m.value }))} value={atHome && !iconed ? HOME_VIEW : !atHome && inMenu.includes(by) ? groupingLabel(by, showDone, rangerPar) : RANGER} onSelect={(v: string) => menu.find(m => m.value === v)?.run()} />
+      <Select key="group-by" options={menu.map(m => ({ value: m.value }))} value={ranged} onSelect={(v: string) => menu.find(m => m.value === v)?.run()} />
     ) : (
       <Box flexDirection="row" gap={SPACE.row}>
         {!showDone && <Button key="view:home" plain dimColor={!atHome} label={HOME_VIEW} onPress={() => void pressView($, 'home')} />}
@@ -5923,8 +5935,28 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       })
     : []
 
-  // En étroit, ou à trois, ils passent sous la recherche : elle garde sa place.
-  const tokensBelow = narrow || tokens.length > 2
+  const columns = (e.props as { bodyColumns?: number }).bodyColumns ?? 76
+  const tight = columns < 40
+  // Trois icônes et la liste laissent alors moins de 100 px à la recherche.
+  const rangerBelow = tight && viewIcons.length > 0
+
+  // RM-864 : les jetons passent sous la recherche dès que son champ serait trop étroit, d'après la largeur de ce qui
+  // l'entoure et non d'après leur nombre. Sans dessin, une cellule par lettre.
+  const drawn = graphic && Svg
+  const lettersPx = (text: string) => [...text].length * APP_CELL_PX
+  const tokenPx = tokenList.map((t, i) => {
+    const n = i === tokenList.length - 1 ? String(tokenCount) : ''
+    if (!drawn) return lettersPx(`${t.text}${n === '' ? '' : ` ${n}`} ×`) + 2 * APP_CELL_PX
+    // Ses deux cellules de retrait, son filet, son carré, son texte, son compte, sa croix.
+    return 2 * APP_CELL_PX + (follows ? 2 : 0) + (t.hex === undefined ? 0 : 14 + 4) + textWidth(t.text, 13) + (n === '' ? 0 : 4 + textWidth(n, 13)) + 4 + 12
+  })
+  const rangerPx = !Select
+    ? lettersPx(showDone ? groupingLabel(by, showDone, rangerPar) : `${HOME_VIEW} ${groupingLabel(by, showDone, rangerPar)}`)
+    : drawn
+      ? textWidth(ranged, 14) + 38
+      : lettersPx(ranged) + 2 * APP_CELL_PX
+  const besideSearch = [...(viewIcons.length > 0 ? [viewIcons.length * SIZE.token] : []), ...tokenPx, ...(rangerBelow ? [] : [rangerPx])]
+  const tokensBelow = tokens.length > 0 && searchRoom(paneRowPx(columns), besideSearch, SPACE.textButtons * APP_CELL_PX) < SEARCH_FIELD_PX + SEARCH_SUBMIT_PX
 
   // Les zones de clic de ce dessin : légende, frise, jetons et roue, puis les en-têtes de section s'il reste de la place.
   if (graphic) sessionRows = new Set(doneTasks.filter(t => !inBlock(t) && doneSessionOf(t) !== undefined).slice(0, SESSION_ROWS).map(taskKey))
@@ -6209,9 +6241,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const bodyPad = brandHead ? {} : { paddingX: SPACE.indent }
   // Le haut tient sur une ligne (RM-847, maquette finale) : le pourcentage, la barre des axes, « N livrées sur M ». Le
   // pourcentage déplie dessous le compte par axe ; replié à chaque ouverture (`OPENING_VIEW`). La liste et le tableau le partagent.
-  const tight = ((e.props as { bodyColumns?: number }).bodyColumns ?? 76) < 40
-  // Trois icônes et la liste laissent alors moins de 100 px à la recherche.
-  const rangerBelow = tight && viewIcons.length > 0
   const percent = `${pct(doneTasks.length, total)} %`
   const delivered = tight ? `${doneTasks.length}/${total}` : `${deliveredCount(doneTasks.length)} sur ${total}`
   const toggleHead = () => void setView($, v => ({ headOpen: !(v.headOpen ?? false) }))
@@ -6315,7 +6344,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           {!tokensBelow && tokens}
           {!rangerBelow && <Box flexShrink={0}>{ranger()}</Box>}
         </Box>
-        {(rangerBelow || (tokensBelow && tokens.length > 0)) && (
+        {(rangerBelow || tokensBelow) && (
           <Box key="tokens" flexDirection="row" flexWrap="wrap" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
             {tokens}
             {rangerBelow && <Box flexShrink={0}>{ranger()}</Box>}

@@ -119,6 +119,7 @@ import {
   unresolvedReminder,
 } from './annuaire'
 import type { BoxItem, ProjectEntry } from './annuaire'
+import { SHARED_KEY, freshRows, sharedRows } from './releve'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, pinsLotsTask, stayRefusal, unpinHint, type PinState, type StayRole } from './epingle'
 import { closedBar, compactBar, firstBar, guardBar, stuckBar, tryBar, waitBar } from './barre'
@@ -3282,16 +3283,24 @@ function statOnce($: EngineInterface, path: string): Promise<{ mtimeMs: number; 
   return stat
 }
 
+/** La date du journal des bilans au dernier pas qui l'a regardé, par fichier. */
+const bilanDates = new Map<string, number>()
+
 async function stampOf($: EngineInterface, source: Source): Promise<number> {
   let sum = 0
   const { open, done } = files(source)
   // Le log des bilans aussi : un bilan écrit redessine le détail de sa task.
-  const bilanLog = await bilanLogOf($, source)
-  for (const path of [open, done, `${source.dir}/${bilanLog}`]) {
+  const bilans = `${source.dir}/${await bilanLogOf($, source)}`
+  for (const path of [open, done, bilans]) {
+    // RM-843 : ce détail ne se voit que dans le panneau ; hors de l'écran, un pas court garde la date connue.
+    const kept = shortStep && path === bilans ? bilanDates.get(path) : undefined
     try {
-      sum += (await statOnce($, path)).mtimeMs
+      const date = kept ?? (await statOnce($, path)).mtimeMs
+      if (path === bilans) bilanDates.set(path, date)
+      sum += date
     } catch {
       // fichier absent : le panneau le dira au rendu
+      if (path === bilans) bilanDates.set(path, 0)
     }
   }
   return sum
@@ -3450,7 +3459,8 @@ export function setLiveMemo(v: typeof liveMemo): typeof liveMemo {
 
 async function loadLive($: EngineInterface): Promise<Record<string, LiveEntry>> {
   // #611 : hors du pas (un clic, un hook), la lecture de la seconde fait foi, comme celle du pas pendant le pas.
-  const stored = polling && liveMemo?.tick === pollTick ? liveMemo.stored : await storeGetKept($, LIVE_KEY)
+  // RM-843 : hors de l'écran, celle du dernier pas complet aussi ; une écriture d'ici l'efface.
+  const stored = polling && liveMemo && (liveMemo.tick === pollTick || shortStep) ? liveMemo.stored : await storeGetKept($, LIVE_KEY)
   if (polling) liveMemo = { tick: pollTick, stored }
   if (typeof stored !== 'object' || stored === null) return {}
   // Seules les entrées bien formées comptent : une valeur abîmée ne met aucune tâche en session.
@@ -5454,29 +5464,59 @@ const LATE_SESSION_CALL = { result: {}, isError: true, text: '' } as unknown as 
  * L'échéance partagée des lectures de sessions : un appel à l'horloge du moteur est un aller-retour, et un pas de la
  * minuterie lit plusieurs fiches. Les lectures parties dans la même seconde attendent la même échéance (3 à 4 s).
  */
-export let sessionDeadline: { at: number; fired: boolean; late: Promise<'late'> } | undefined
+type SessionDeadline = { at: number; fired: boolean; late: Promise<'late'>; waits: number; cancel?: () => void }
+export let sessionDeadline: SessionDeadline | undefined
 /** Écrit `sessionDeadline` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setSessionDeadline(v: typeof sessionDeadline): typeof sessionDeadline {
   return (sessionDeadline = v)
 }
-function sharedSessionDeadline($: EngineInterface): Promise<'late'> {
+function sharedSessionDeadline($: EngineInterface): SessionDeadline {
   const now = Date.now()
   // Une échéance déjà passée ne se reprend jamais : la lecture qui la reprendrait serait « en retard » d'office.
   if (!sessionDeadline || sessionDeadline.fired || now - sessionDeadline.at >= 1_000) {
-    const next: { at: number; fired: boolean; late: Promise<'late'> } = { at: now, fired: false, late: Promise.resolve('late' as const) }
-    next.late = engineWait($, SESSION_CALL_MS).then(() => {
+    const next: SessionDeadline = { at: now, fired: false, late: Promise.resolve('late' as const), waits: 0 }
+    next.late = new Promise<void>(resolve => {
+      try {
+        const timer = $.clock.after(SESSION_CALL_MS, () => resolve())
+        next.cancel = () => timer.cancel()
+      } catch {
+        void engineWait($, SESSION_CALL_MS).then(resolve)
+      }
+    }).then(() => {
       next.fired = true
       return 'late' as const
     })
     sessionDeadline = next
   }
-  return sessionDeadline.late
+  return sessionDeadline
+}
+
+/**
+ * `ran`, ou « late » passé l'échéance commune. La dernière réponse arrivée annule la minuterie (RM-843) : laissée
+ * courir, elle réveillait le module une seconde fois à chaque pas, 4 s plus tard, dans chaque session.
+ */
+export async function beforeDeadline<T>($: EngineInterface, ran: Promise<T>): Promise<T | 'late'> {
+  const deadline = sharedSessionDeadline($)
+  deadline.waits++
+  try {
+    return await Promise.race([ran, deadline.late])
+  } finally {
+    deadline.waits--
+    if (deadline.waits === 0 && !deadline.fired) {
+      if (sessionDeadline === deadline) sessionDeadline = undefined
+      try {
+        deadline.cancel?.()
+      } catch {
+        // minuterie pas rendue ou déjà partie : elle sonne pour rien, la réponse reçue, elle, ne se perd jamais
+      }
+    }
+  }
 }
 
 /** Une lecture de sessions, bornée à `SESSION_CALL_MS` : sans réponse, `LATE_SESSION_CALL` ; l'appel continue en fond. */
 function sessionCall($: EngineInterface, call: { tool: string } & Record<string, unknown>): Promise<ToolCallResult> {
   const ran = Promise.resolve().then(() => $.tool.call(call as never))
-  return Promise.race([ran, sharedSessionDeadline($)]).then(r => (r === 'late' ? LATE_SESSION_CALL : r))
+  return beforeDeadline($, ran).then(r => (r === 'late' ? LATE_SESSION_CALL : r))
 }
 
 /**
@@ -5552,8 +5592,11 @@ async function readListRows($: EngineInterface): Promise<{ rows: unknown[]; note
       for (;;) {
         const used = listLimit
         const before = lastListRows
+        const asked = await listClock($)
+        const reads = listReads
         const ran = await $.tool.call({ tool: LIST_SESSIONS_TOOL, limit: used })
         const read = takeListRows(ran)
+        if (listReads !== reads) listReadAt = asked
         // Refus (qui peut vider la liste gardée), panne ou réponse illisible : la limite ne bouge pas.
         if (ran.deny !== undefined || ran.isError || lastListRows === before) return read
         const next = nextListLimit(used, read.rows.length)
@@ -5569,7 +5612,7 @@ async function readListRows($: EngineInterface): Promise<{ rows: unknown[]; note
       if (listCall?.ran === ran) listCall = undefined
     })
   }
-  const read = await Promise.race([listCall.ran, sharedSessionDeadline($)])
+  const read = await beforeDeadline($, listCall.ran)
   return read === 'late' ? { rows: lastListRows, note: '' } : read
 }
 
@@ -5597,6 +5640,7 @@ function takeListRows(ran: ToolCallResult): { rows: unknown[]; note: string } {
     if (!Array.isArray(rows)) return { rows: lastListRows, note: sessionScanNote('error', 'réponse inattendue') }
     lastListRows = rows
     listReadTick = pollTick
+    listReads++
     return { rows, note: '' }
   } catch {
     return { rows: lastListRows, note: sessionScanNote('error', 'réponse illisible') }
@@ -5626,6 +5670,73 @@ async function readSelfRow($: EngineInterface): Promise<unknown> {
   }
 }
 
+// ── La liste lue une fois pour toutes les sessions du Mac (RM-843) ────────────────
+
+/** Les listes que l'app a rendues à cette session : zéro, elle n'a pas l'outil et ne prend pas le relevé d'une autre. */
+let listReads = 0
+/** L'heure de la dernière liste rendue par l'app : un relevé d'avant elle ferait reculer l'effet d'un geste. */
+let listReadAt = 0
+/** L'heure d'une liste. Horloge du moteur refusée, celle du module : une heure manquée ne perd jamais la liste elle-même. */
+async function listClock($: EngineInterface): Promise<number> {
+  try {
+    return await $.clock.now()
+  } catch {
+    return Date.now()
+  }
+}
+/** Le dernier relevé écrit par cette session : encore frais, il ne se relit pas au disque. */
+let sharedOwn: unknown
+/** Vrai pendant un pas hors de l'écran que ni un geste ni un retour n'a demandé : lui seul prend le relevé partagé. */
+let takesShared = false
+
+/** Vrai pendant un pas court hors de l'écran : les sessions suivies y gardent leur valeur du dernier pas complet. */
+let shortStep = false
+
+type ListedSessions = { rows: unknown[]; note: string; self: unknown }
+
+/** La liste et la fiche de cette session, lues à l'app ; hors de l'écran, le relevé partagé se refait au passage. */
+async function readListed($: EngineInterface): Promise<ListedSessions> {
+  const reads = listReads
+  // La liste et la fiche ensemble : la liste exclut cette session (2026-10-27).
+  const [list, self] = await Promise.all([readListRows($), readSelfRow($)])
+  if (takesShared && listReads !== reads) await shareList($, list.rows, self)
+  return { ...list, self }
+}
+
+async function shareList($: EngineInterface, listed: readonly unknown[], self: unknown): Promise<void> {
+  try {
+    const rows = sharedRows(listed, self)
+    const path = rows && (await stateFile($, 'sessions-list', SHARED_KEY))
+    if (!path) return
+    // L'heure de la demande, pas de l'écriture : un geste tombé entre les deux n'est pas dans ces rangées.
+    const value = { at: listReadAt, by: ownSession?.id, rows }
+    await $.fs.write(path, stateText(SHARED_KEY, value))
+    sharedOwn = value
+  } catch {
+    // relevé pas écrit : chaque session lit l'app, comme avant
+  }
+}
+
+/** Le relevé d'une autre session, ou de celle-ci, s'il est frais ; sinon rien, et l'app se lit. */
+async function takeShared($: EngineInterface): Promise<ListedSessions | undefined> {
+  const own = ownSession
+  if (!takesShared || listReads === 0 || listDenied || !own?.id) return undefined
+  const now = await listClock($)
+  let found = freshRows(sharedOwn, own.id, now, listReadAt)
+  if (!found) {
+    const read = await stateRead($, 'sessions-list', SHARED_KEY)
+    if (read.state === 'ok') found = freshRows(read.value, own.id, now, listReadAt)
+  }
+  if (!found) return undefined
+  // `listReadTick` ne bouge pas : une décision de la file, dans ce même pas, relit l'app (`doseState`).
+  lastListRows = found.rows
+  if (typeof found.own.title === 'string' && found.own.title !== own.title) {
+    ownSession = { ...own, title: found.own.title }
+    await stepUpdate($, 'liveVersion', v => v + 1)
+  }
+  return { rows: found.rows, note: '', self: found.own }
+}
+
 /** Pose la note de relecture des sessions ; inchangée, rien ne se redessine. */
 async function setScanNote($: EngineInterface, note: string): Promise<void> {
   if ((await read($, scanNoteAtom)) !== note) await update($, scanNoteAtom, () => note)
@@ -5651,10 +5762,9 @@ export async function matchSessions($: EngineInterface, source: Source): Promise
   // Une liste refusée ou illisible ne dit rien des autres : leurs fiches se relisent.
   listed = new Map()
   try {
-    // La liste et la fiche de cette session, ensemble : la liste l'exclut (2026-10-27).
-    const [list, self] = await Promise.all([readListRows($), readSelfRow($)])
-    await setScanNote($, list.note)
-    const sessions = withSelfRow(list.rows, self)
+    const { rows, note, self } = (await takeShared($)) ?? (await readListed($))
+    await setScanNote($, note)
+    const sessions = withSelfRow(rows, self)
     const selfId = typeof (self as { sessionId?: unknown } | undefined)?.sessionId === 'string'
       ? (self as { sessionId: string }).sessionId
       : undefined
@@ -5906,12 +6016,15 @@ const SLOW_MS = 15_000
 const IDLE_MS = 5 * 60_000
 /** Les pas de 3 s depuis le dernier geste. */
 let idleTicks = 0
-/** Le panneau présent mais pas montré, lu au pas complet ; `false` sans signal. */
+/** Le panneau fermé (RM-843), ou présent mais pas montré, lu au pas complet ; `false` sans signal. */
 let paneHidden = false
 /** Les pas sautés depuis le dernier pas fait, en marche lente. */
 let slowSkipped = 0
 
-/** La marche lente : panneau caché, session sans geste depuis 5 min, ou au repos. */
+/** Hors de l'écran (RM-843) : ni panneau montré, ni session dessinée ; la barre et les cartes, elles, peuvent l'être. */
+const offScreen = (): boolean => resting || paneHidden
+
+/** La marche lente : panneau caché ou fermé, session sans geste depuis 5 min, ou au repos. */
 const pollIsSlow = (): boolean => resting || paneHidden || idleTicks * TICK_MS >= IDLE_MS
 
 /** Un pas de la minuterie : en marche lente, un sur `SLOW_MS / TICK_MS`, les autres sautés sans rien lire. */
@@ -5926,6 +6039,23 @@ export function onTick($: EngineInterface): void {
   void poll($)
 }
 
+let paneChecking = false
+
+/** Le panneau se dessine alors qu'il était tenu pour caché ou fermé (RM-843) : montré, il se relit tout de suite. */
+export function paneDrawn($: EngineInterface): void {
+  if (!paneHidden || paneChecking) return
+  paneChecking = true
+  void readPaneHidden($).then(() => {
+    paneChecking = false
+    if (paneHidden) return
+    idleTicks = 0
+    slowSkipped = 0
+    wokeUp = true
+    if (polling) pollAgain = true
+    else void poll($)
+  })
+}
+
 /** Un geste de la personne : la marche lente cesse ; en marche lente, la session se relit tout de suite. */
 export function gesture($: EngineInterface): void {
   const wasSlow = pollIsSlow() && !resting
@@ -5938,11 +6068,11 @@ export function gesture($: EngineInterface): void {
   else void poll($)
 }
 
-/** Le panneau présent mais pas montré ; une liste illisible le garde pour montré (sans signal, 3 s). */
+/** Le panneau fermé, ou présent mais pas montré ; une liste illisible le garde pour montré (sans signal, 3 s). */
 async function readPaneHidden($: EngineInterface): Promise<void> {
   try {
     const pane = (await $.ui.panes()).find(p => p.id === PANE)
-    paneHidden = pane !== undefined && pane.isShown === false
+    paneHidden = pane === undefined || pane.isShown === false
   } catch {
     paneHidden = false
   }
@@ -6148,7 +6278,7 @@ export async function readQueue($: EngineInterface): Promise<HeavyQueue | undefi
     const dir = heavyQueueDir(locks)
     const text = (path: string) => $.fs.read(path).catch(() => undefined)
     const entries = await $.fs.list(dir).catch(() => [])
-    const places = entries.filter(e => e.kind === 'dir' && /^lock(?:-\d+)?$/.test(e.name)).map(e => e.name).sort()
+    const places = entries.filter(e => e.kind === 'dir' && /^lock(?:-(?:\d+|types))?$/.test(e.name)).map(e => e.name).sort()
     const names = (await $.fs.list(`${dir}/queue`).catch(() => [])).filter(e => e.kind === 'file' && !e.name.startsWith('.')).map(e => e.name)
     const [slots, tickets] = await Promise.all([
       Promise.all(places.map(async place => {
@@ -6993,6 +7123,15 @@ export function controlDeps($: EngineInterface): ControlDeps {
 }
 
 /**
+ * Cette session a-t-elle à regarder la file ? À l'écran, toujours : ses compteurs s'y montrent. Hors de l'écran (RM-843),
+ * seulement un Maestro (titre, marque ou famille), le seul qui prend, lance et met en pause ; dans le doute, oui.
+ */
+async function tendsQueue($: EngineInterface): Promise<boolean> {
+  if (!offScreen() || !ownSession?.id || (await isMaestroHere($))) return true
+  return sessionIsMaestro(ownSession, lastListRows, new Set(Object.keys(cloudWakeMarks?.ids ?? {})))
+}
+
+/**
  * La relève (#324, #345), à chaque pas chez Maestro : la file commune relue ; une tâche de ce Maestro close ou
  * déjà en session en sort ; la tête éligible (la première dont le projet a une place, le Mac aussi), si elle est
  * à ce Maestro, sort de la file et le panneau écrit dans Maestro « La file est débloquée » avec son brief. Une
@@ -7017,7 +7156,8 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
       // Sans relecture de la liste ni du store tant que la liste n'a pas changé (le repos de #348 tient).
       const rowsJson = JSON.stringify(lastListRows)
       const same = idleRowsSeen !== undefined && idleRowsSeen.json === rowsJson && pollTick - idleRowsSeen.tick < POLL_MS / TICK_MS
-      if (doseView && doseView.queue.length === 0 && doseView.queued === 0 && same) return
+      // RM-843 : hors de l'écran, ces compteurs ne se voient pas ; ils se refont au retour.
+      if (doseView && doseView.queue.length === 0 && doseView.queued === 0 && (same || offScreen())) return
       idleRowsSeen = { json: rowsJson, tick: pollTick }
       const now0 = await $.clock.now()
       const idle = await doseState($, now0, pauses, true)
@@ -7867,8 +8007,8 @@ async function poll($: EngineInterface): Promise<void> {
     await pinCoordinator($)
     if (resting) {
       // Au repos (#348) : la file de lancement de Maestro avance quand même ; le reste attend sa minute.
-      await checkZones($)
-      await relieveLaunches($)
+      takesShared = true
+      if (await tendsQueue($)) await relieveLaunches($)
       await turnOffChildRemote($)
       const now = await $.clock.now()
       if (now - restReadAt < REST_MS) return
@@ -7877,16 +8017,23 @@ async function poll($: EngineInterface): Promise<void> {
       await retryCreated($)
       return
     }
-    const full = wokeUp || pollTick % (POLL_MS / TICK_MS) === 0
+    const woke = wokeUp
     wokeUp = false
     // #522 : le panneau caché se lit au pas complet, et à chaque pas de la marche lente (il peut revenir à l'écran).
-    if (full || pollIsSlow()) await readPaneHidden($)
+    const complete = woke || pollTick % (POLL_MS / TICK_MS) === 0
+    const hidden = paneHidden
+    if (complete || pollIsSlow()) await readPaneHidden($)
+    const back = hidden && !paneHidden
+    const full = complete || back
+    takesShared = offScreen() && !woke
     if (full || !knownSource) await refresh($)
     else {
-      await checkZones($)
+      shortStep = takesShared
+      if (!offScreen()) await checkZones($)
       await refreshSessions($, knownSource, true)
       const stamped = await restamp($, knownSource)
-      await restampQueue($)
+      shortStep = false
+      if (!offScreen()) await restampQueue($)
       await restampBar($)
       // Les sessions, l'empreinte et la file : un seul dessin, avant les titres courts, qui attendent le modèle.
       await flushStep($)
@@ -7895,7 +8042,7 @@ async function poll($: EngineInterface): Promise<void> {
         void judgeRecos($, knownSource)
       }
     }
-    await relieveLaunches($)
+    if (await tendsQueue($)) await relieveLaunches($)
     await turnOffChildRemote($)
     await retryCreated($)
   } catch {
@@ -7906,6 +8053,8 @@ async function poll($: EngineInterface): Promise<void> {
       await flushStep($).catch(() => undefined)
       stepWrites = undefined
       polling = false
+      takesShared = false
+      shortStep = false
       tickStats = undefined
       if (pollAgain) {
         pollAgain = false
@@ -13421,6 +13570,8 @@ export async function openPane($: EngineInterface, source: Source) {
     // liste des volets illisible
   }
   const opened = await $.ui.open({ id: PANE, title: `Roadmap ${source.name}`, columns: COLUMNS })
+  // RM-843 : fermé, il ne se relisait que toutes les 15 s.
+  paneDrawn($)
   if (!opened.isPlaced) $.ui.log(`roadmap : panneau ouvert sans être dessiné (${opened.reason})`, { to: 'debug' })
   return opened
 }

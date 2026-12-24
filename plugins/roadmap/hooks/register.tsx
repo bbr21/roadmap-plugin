@@ -272,6 +272,7 @@ import {
   noteWelcomeCard,
   noticeTurn,
   onTick,
+  paneDrawn,
   openCommand,
   openHttpsUrl,
   openLineAsk,
@@ -1859,6 +1860,7 @@ export const register: Register = (on, options) => {
     sendLaunch($)
     // #496 : le réveil de Maestro par une PR cloud part d'ici aussi, pour la même raison.
     sendWake($)
+    paneDrawn($)
     void notePaneDraw($, 'reachedAt')
     const t0 = tick()
     setPerfLoaded(t0)

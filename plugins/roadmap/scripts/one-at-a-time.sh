@@ -47,6 +47,18 @@
 # Historique (#521) : give ajoute une ligne par suite à <file>/history.tsv (en-tête écrit à la création, 4000
 # dernières lignes gardées au-delà de 5000) ; owner porte wait= et calm= avec run=. Au take, les dossiers de
 # file d'avant #323 sans suite vivante ni history.tsv sont ôtés. Détail : docs/plans/feat-perf-voie-rapide-des-tests/.
+#
+# Contrôles de types et builds (RM-839), détail : docs/plans/feat-controles-de-types-en-file/.
+# ROADMAP_QUEUE_KIND = `types` ou `build` (autre valeur : aucune). Deux commandes à sorte ne tournent jamais
+# ensemble, et aucune ne prend `lock-0`, prio comprise, ni ne la réserve. Ticket et owner portent `kind=` et,
+# pour `types`, `key=` : « projet/dossier/ » testé (ROADMAP_QUEUE_DIR ; illisible : contrôle inconnu).
+# Un `types` part à côté d'une suite, sur la place `lock-types` (ou une autre place ordinaire), quand chaque
+# place ordinaire tenue tourne depuis ROADMAP_QUEUE_SIDE_AFTER s (30), que la charge est lisible et sous le seuil,
+# et que la mémoire, lisible et pas tendue, a de libre son plus haut déjà vu (jamais vu : 8 Go) plus 2 Go.
+# Mémoire totale : `total=` (Mo) de ROADMAP_QUEUE_MEM_FILE, sinon `sysctl -n hw.memsize`.
+# Mémoire apprise : pendant un `types`, un relevé en arrière-plan additionne toutes les ROADMAP_QUEUE_SIDE_POLL s (1)
+# la mémoire des descendants de <pid> dans <file>/peak-<pid> ; give garde le maximum jamais vu dans
+# <file>/types-memory.tsv (`clé<TAB>Mo`), rien sous 200 Mo.
 set -u
 
 usage() {
@@ -77,6 +89,12 @@ prio=0
 [[ "${ROADMAP_QUEUE_PRIO:-}" == 1 ]] && prio=1
 slots="${ROADMAP_QUEUE_SLOTS:-1}"
 [[ "$slots" =~ ^[0-9]+$ ]] && (( slots >= 1 )) || slots=1
+# La sorte (RM-839) : une commande à sorte ne prend jamais la place rapide.
+cmd_kind="${ROADMAP_QUEUE_KIND:-}"
+[[ "$cmd_kind" == types || "$cmd_kind" == build ]] || cmd_kind=""
+[[ -n "$cmd_kind" ]] && fast=0
+types_place="$dir/lock-types"
+sizes="$dir/types-memory.tsv"
 mkdir -p "$queue" || exit 0
 
 # Les places : lock, lock-2, … lock-N.
@@ -123,11 +141,38 @@ history_add() {
   return 0
 }
 
+# La taille connue d'un contrôle de types, en Mo (RM-839) ; vide : jamais vu, ou fichier abîmé.
+known_size() {
+  local v
+  v="$(K="$1" awk -F '\t' '$1 == ENVIRON["K"] { v = $2 } END { print v }' "$sizes" 2>/dev/null)"
+  [[ "$v" =~ ^[0-9]+$ ]] && echo $(( 10#$v ))
+  return 0
+}
+
+# Garder le plus haut jamais vu. Sous 200 Mo la commande n'a sans doute rien contrôlé : rien ne se garde.
+learn_size() {
+  local k="$1" mb="$2" old tmp="$sizes.$$.tmp"
+  [[ -n "$k" && "$mb" =~ ^[0-9]+$ ]] && (( mb >= 200 )) || return 0
+  old="$(known_size "$k")"
+  [[ -n "$old" ]] && (( old > mb )) && mb="$old"
+  {
+    [[ -f "$sizes" ]] && K="$k" awk -F '\t' '$1 != ENVIRON["K"]' "$sizes"
+    printf '%s\t%s\n' "$k" "$mb"
+  } > "$tmp" 2>/dev/null && mv -f "$tmp" "$sizes" 2>/dev/null
+  return 0
+}
+
 if [[ "$action" == give ]]; then
   for p in $(all_places); do
     if [[ "$(field "$p/owner" pid)" == "$pid" ]]; then
       history_add "$p"
+      if [[ "$(field "$p/owner" kind)" == types ]]; then
+        peak=""
+        [[ -f "$dir/peak-$pid" ]] && peak="$(< "$dir/peak-$pid")"
+        learn_size "$(field "$p/owner" key)" "$peak"
+      fi
       rm -rf "$p"
+      rm -f "$dir/peak-$pid"
     fi
   done
   rm -f "$queue"/*-"$pid"
@@ -215,12 +260,40 @@ sweep_old_queues() {
 }
 sweep_old_queues
 
+# Les relevés de mémoire d'un shell mort (RM-839) s'ôtent.
+for f in "$dir"/peak-*; do
+  [[ -f "$f" ]] || continue
+  o="${f##*/peak-}"
+  alive "${o%.tmp}" || rm -f "$f"
+done
+
+# La clé d'un contrôle de types (RM-839) : « <dossier principal du dépôt>/<dossier dans le dépôt> », hors git
+# « <dossier>/ » ; vide si le dossier testé est inaccessible (une variable dans le `cd`).
+size_key() {
+  local d="${ROADMAP_QUEUE_DIR:-.}" common_dir prefix
+  d="${d/#\~/$HOME}"
+  (
+    cd "$d" 2>/dev/null || exit 0
+    common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    if [[ -n "$common_dir" ]]; then
+      prefix="$(git rev-parse --show-prefix 2>/dev/null)"
+      clean "$(basename "$(dirname "$common_dir")")/$prefix"
+    else
+      clean "$(basename "$PWD")/"
+    fi
+  )
+}
+size_key=""
+[[ "$cmd_kind" == types ]] && size_key="$(size_key)"
+
 ticket_name="$lane-$(perl -MTime::HiRes=time -e 'printf "%017.6f", time')-$pid"
 ticket="$queue/$ticket_name"
 {
   printf 'pid=%s\nsince=%s\nbranch=%s\nlabel=%s\nproject=%s\nlane=%s\n' "$pid" "$(now)" "$branch" "$label" "$project" "$lane"
   [[ "${ROADMAP_QUEUE_BY:-}" == maestro ]] && printf 'by=maestro\n'
   (( prio )) && printf 'prio=1\n'
+  [[ -n "$cmd_kind" ]] && printf 'kind=%s\n' "$cmd_kind"
+  [[ -n "$size_key" ]] && printf 'key=%s\n' "$size_key"
 } > "$ticket"
 trap 'rm -f "$ticket"' EXIT
 trap 'exit 143' TERM INT HUP
@@ -322,14 +395,125 @@ mark_run() {
   return 0
 }
 
+# Le seuil de charge de la file : ROADMAP_QUEUE_MAX_LOAD, sinon 2 × <cœurs>.
+load_max() {
+  local m="${ROADMAP_QUEUE_MAX_LOAD:-}"
+  [[ "$m" =~ ^[0-9]+$ ]] || m=$(( 2 * $1 ))
+  echo "$m"
+}
+
+# Une commande à sorte tourne-t-elle (RM-839), hors la place <$1> ?
+kind_running() {
+  local p o since
+  for p in $(all_places); do
+    [[ "$p" != "${1:-}" && -n "$(field "$p/owner" kind)" ]] || continue
+    o="$(field "$p/owner" pid)"; since="$(field "$p/owner" since)"
+    [[ -n "$o" ]] && alive "$o" && (( $(now) - ${since:-0} <= max_age )) && return 0
+  done
+  return 1
+}
+
+# Les places ordinaires (lock, lock-N) tenues par un PID vivant, hors la place <$1>.
+ordinary_held() {
+  local p o
+  for p in $(all_places); do
+    [[ "$p" != "${1:-}" && "$p" != "$fast_place" && "$p" != "$types_place" ]] || continue
+    o="$(field "$p/owner" pid)"
+    [[ -n "$o" ]] && alive "$o" && echo "$p"
+  done
+  return 0
+}
+
+# « 2,3 » : des Mo en Go, une décimale.
+go() { LC_ALL=C awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }' | tr . ,; }
+
+total_mb() {
+  local t=""
+  [[ -n "${ROADMAP_QUEUE_MEM_FILE:-}" ]] && t="$(field "$ROADMAP_QUEUE_MEM_FILE" total)"
+  if [[ -z "$t" ]]; then
+    t="$(sysctl -n hw.memsize 2>/dev/null)"
+    [[ "$t" =~ ^[0-9]+$ ]] && t=$(( t / 1048576 ))
+  fi
+  [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
+  return 0
+}
+
+# Le Mac a-t-il la place pour ce contrôle de types à côté de ce qui tourne (RM-839) ? Pose `room_why`, la raison
+# à dire (vide quand la charge ou la mémoire est illisible ou tendue), et `room_note`, les Go de la ligne « à côté ».
+room_why=""
+room_note=""
+room_beside() {
+  local max mem free swap total size known need avail
+  room_why=""
+  read_load
+  [[ -n "$load" ]] || return 1
+  max="$(load_max "$(cores)")"
+  if (( load > max )); then room_why="charge $load, seuil $max."; return 1; fi
+  mem="$(mem_now)"
+  [[ -n "$mem" ]] || return 1
+  free="${mem%% *}" swap="${mem##* }"
+  total="$(total_mb)"
+  [[ -n "$total" ]] || return 1
+  known="$([[ -n "$size_key" ]] && known_size "$size_key")"
+  size="${known:-8192}"
+  need=$(( size + 2048 ))
+  avail=$(( total * free / 100 ))
+  if (( avail < need )); then
+    room_why="il lui faut $(go "$need") Go de mémoire libre, il y en a $(go "$avail")."
+    return 1
+  fi
+  mem_tense "$free" "$swap" && return 1
+  if [[ -n "$known" ]]; then room_note="$(go "$size") Go au plus haut jusqu'ici, $(go "$avail") Go libres"
+  else room_note="jamais mesuré : compté $(go "$size") Go, $(go "$avail") Go libres"
+  fi
+  return 0
+}
+
+# Un contrôle de types peut-il partir à côté des places ordinaires tenues, hors la place <$1> ? Il en faut une,
+# chacune avec sa suite partie depuis SIDE_AFTER s, et la place sur le Mac.
+side_ok() {
+  local p run after="${ROADMAP_QUEUE_SIDE_AFTER:-30}" held
+  [[ "$after" =~ ^[0-9]+$ ]] || after=30
+  held="$(ordinary_held "${1:-}")"
+  [[ -n "$held" ]] || return 1
+  while IFS= read -r p; do
+    run="$(field "$p/owner" run)"
+    [[ "$run" =~ ^[0-9]+$ ]] && (( $(now) - run >= after )) || return 1
+  done <<< "$held"
+  room_beside
+}
+
+# Le relevé de mémoire d'un contrôle de types (RM-839), en arrière-plan : le plus haut des Mo que prennent les
+# descendants de <pid> (lui exclu), tant que la place <$1> est à <pid> et qu'il vit.
+watch_memory() {
+  local place="$1" every="${ROADMAP_QUEUE_SIDE_POLL:-1}" peak=-1 mb file="$dir/peak-$pid"
+  while alive "$pid" && [[ "$(field "$place/owner" pid)" == "$pid" ]]; do
+    mb="$(ps -A -o pid= -o ppid= -o rss= 2>/dev/null | awk -v root="$pid" '
+      { children[$2] = children[$2] " " $1; rss[$1] = $3 }
+      END {
+        queue[1] = root; seen[root] = 1; last = 1
+        for (i = 1; i <= last; i++) {
+          n = split(children[queue[i]], c, " ")
+          for (j = 1; j <= n; j++) if (!(c[j] in seen)) { seen[c[j]] = 1; queue[++last] = c[j]; sum += rss[c[j]] }
+        }
+        printf "%d", sum / 1024
+      }')"
+    if [[ "$mb" =~ ^[0-9]+$ ]] && (( mb > peak )); then
+      peak="$mb"
+      echo "$peak" > "$file.tmp" 2>/dev/null && mv -f "$file.tmp" "$file" 2>/dev/null
+    fi
+    sleep "$every"
+  done
+  rm -f "$file" "$file.tmp"
+}
+
 # Place prise : attendre que la mémoire se détende (#403) et que la charge passe sous le seuil (#249), au plus
 # load_wait secondes en tout, en disant la vraie raison ; la mémoire passe devant la charge.
 wait_for_calm() {
   local hard_hit=0 ncpu max hard hard_wait cap wait_max mem free swap why began polls=0 said=""
   calm_secs=0
   ncpu="$(cores)"
-  max="${ROADMAP_QUEUE_MAX_LOAD:-}"
-  [[ "$max" =~ ^[0-9]+$ ]] || max=$(( 2 * ncpu ))
+  max="$(load_max "$ncpu")"
   hard="${ROADMAP_QUEUE_HARD_LOAD:-}"
   [[ "$hard" =~ ^[0-9]+$ ]] || hard=$(( 2 * max ))
   hard_wait="${ROADMAP_QUEUE_HARD_WAIT:-360}"
@@ -405,12 +589,21 @@ next_say_ms=0
 said=0
 
 # Prendre la place <chemin> si elle est libre : le propriétaire est posé, le ticket ôté, la suite attend le calme et part.
+# <$2> = side : à côté d'une suite (RM-839), tout vient d'être vérifié, sans attente de calme.
 take_place() {
+  local side="${2:-}"
   lock="$1"
   lift_stale "$lock"
+  [[ -n "$cmd_kind" ]] && kind_running && { lock=""; return 1; }
   mkdir "$lock" 2>/dev/null || { lock=""; return 1; }
   sed "s/^since=.*/since=$(now)/" "$ticket" > "$lock/owner.tmp"
   mv "$lock/owner.tmp" "$lock/owner"
+  # Une autre commande à sorte arrivée en même temps : la place se rend, le ticket reste.
+  if [[ -n "$cmd_kind" ]] && kind_running "$lock"; then
+    rm -rf "$lock"
+    lock=""
+    return 1
+  fi
   rm -f "$ticket"
   trap - EXIT
   taken_at="$(now)"
@@ -419,9 +612,24 @@ take_place() {
   nice="${ROADMAP_QUEUE_NICE:-10}"
   [[ "$nice" =~ ^[0-9]+$ ]] || nice=10
   (( nice > 0 )) && renice -n "$nice" -p "$pid" >/dev/null 2>&1
-  wait_for_calm
+  if [[ "$side" == side ]]; then
+    calm_secs=0
+    echo "roadmap : contrôle de types lancé à côté de la suite en cours ($room_note)."
+  else
+    wait_for_calm
+  fi
+  # Sorties sur /dev/null : sinon l'outil Bash attendrait la fin du relevé.
+  [[ "$cmd_kind" == types && -n "$size_key" ]] && { watch_memory "$lock" </dev/null >/dev/null 2>&1 & }
   mark_run
   exit 0
+}
+
+# La place à côté (RM-839), pour un contrôle de types à n'importe quel rang de la file.
+take_beside() {
+  [[ "$cmd_kind" == types ]] || return 0
+  kind_running && return 0
+  side_ok && take_place "$types_place" side
+  lock=""
 }
 
 while :; do
@@ -444,15 +652,25 @@ while :; do
   if (( want_fast && ! prio )); then
     for t in "$queue"/*; do
       [[ -f "$t" && "$t" != "$ticket" ]] || continue
-      [[ "$(field "$t" prio)" == 1 ]] && { want_fast=0; break; }
+      # Un ticket à sorte ne prend jamais lock-0 (RM-839) : il ne la réserve pas.
+      [[ "$(field "$t" prio)" == 1 && -z "$(field "$t" kind)" ]] && { want_fast=0; break; }
     done
   fi
-  { IFS= read -r head_name; IFS= read -r first_fast; } <<< "$(ls "$queue" 2>/dev/null | sort | awk -v w="$want_fast" 'NR == 1 { h = $0 } w == 1 && f == "" && $0 ~ /^1-/ { f = $0 } END { print h; print f }')"
+  head_name="$(ls "$queue" 2>/dev/null | sort | head -1)"
+  first_fast=""
+  if (( want_fast )); then
+    for t in $(ls "$queue" 2>/dev/null | sort); do
+      [[ "$t" == 1-* && -z "$(field "$queue/$t" kind)" ]] && { first_fast="$t"; break; }
+    done
+  fi
   candidate=0
   if [[ "$head_name" == "$ticket_name" ]]; then
     candidate=1
     for i in $(seq 1 "$slots"); do
-      take_place "$(place_path "$i")"
+      place="$(place_path "$i")"
+      # Une autre place ordinaire tenue : un contrôle de types n'en prend une qu'aux conditions de la place à côté.
+      [[ "$cmd_kind" == types && -n "$(ordinary_held "$place")" ]] && ! side_ok "$place" && continue
+      take_place "$place"
     done
     (( want_fast )) && take_place "$fast_place"
     lock=""
@@ -461,11 +679,16 @@ while :; do
     take_place "$fast_place"
     lock=""
   fi
+  # Un contrôle de types guette aussi sa place à côté, où qu'il soit dans la file.
+  if [[ "$cmd_kind" == types ]]; then
+    candidate=1
+    take_beside
+  fi
   if (( slept_ms >= next_say_ms )); then
     ahead="$(ls "$queue" 2>/dev/null | sort | awk -v me="$ticket_name" '$0 < me' | wc -l | tr -d ' ')"
     # Le titulaire à nommer : la première place occupée, la place rapide d'abord pour un test ciblé (#521).
     obranch="" olabel="" osince="" oproject=""
-    for op in $( (( want_fast )) && echo "$fast_place"; for i in $(seq 1 "$slots"); do place_path "$i"; done ); do
+    for op in $( (( want_fast )) && echo "$fast_place"; for i in $(seq 1 "$slots"); do place_path "$i"; done; echo "$types_place" ); do
       op="$op/owner"
       [[ -f "$op" ]] || continue
       obranch="$(field "$op" branch)"; olabel="$(field "$op" label)"
@@ -479,6 +702,14 @@ while :; do
       behind="derrière une autre session"
     fi
     echo "roadmap : tests lourds en file depuis $(span $(( $(now) - start ))), $behind, $ahead devant."
+    # La raison propre à une commande à sorte (RM-839).
+    if [[ -n "$cmd_kind" ]]; then
+      if kind_running; then
+        echo "roadmap : un autre contrôle de types ou un build tourne déjà."
+      elif [[ "$cmd_kind" == types && -n "$(ordinary_held)" ]] && ! room_beside && [[ -n "$room_why" ]]; then
+        echo "roadmap : contrôle de types en attente : $room_why"
+      fi
+    fi
     said=1
     next_say_ms=$(( slept_ms + say_ms ))
   fi
