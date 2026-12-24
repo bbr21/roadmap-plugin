@@ -269,7 +269,6 @@ import {
   isAbandoned,
   isMovedElsewhere,
   CHECK_OVERLAY,
-  checkLingers,
   treeNumberCells,
   AGE_CELLS,
   splitRowPills,
@@ -395,7 +394,6 @@ import {
   cancelUndo,
   caseClick,
   checkMoveOf,
-  checkMoves,
   clearDrafts,
   clearPick,
   cloudQuietWord,
@@ -779,10 +777,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const cancelledTasks = done.filter(t => t.done && isAbandoned(t))
   // Le # de l'arbre (#258) : sa colonne à la largeur du plus long numéro, contre la flèche.
   const treeNumCells = treeNumberCells([...openTasks, ...doneTasks, ...cancelledTasks].flatMap(t => (t.id ? [t.id] : [])), Math.max(0, ...[...openTasks, ...doneTasks, ...cancelledTasks].map(t => t.prefix?.length ?? 0)))
-  // Toutes faites : les Done par jour, barre verte, plutôt qu'une liste vide (#202) ; la dernière
-  // cochée compte encore le temps de son mouvement, dans les ouvertes (#182).
-  const settling = doneTasks.filter(t => checkLingers(checkMoves.get(taskKey(t)), now)).length
-  const showDone = doneViewOn(doneChosen, openTasks.length + settling, doneTasks.length)
+  // Toutes faites : les Done par jour, barre verte, plutôt qu'une liste vide (#202).
+  const showDone = doneViewOn(doneChosen, openTasks.length, doneTasks.length)
   // Le nom posé à la main (`nom:`, #235) l'emporte sur le titre tiré ; le sujet vient toujours du modèle.
   // Une réponse par task et par dessin (RM-847), comme `sessionOf` et `blockerFor` plus bas : la liste les redemande des milliers de fois.
   const short = oncePerTask((t: Task): ShortTitle => ({ sujet: '…', ...titles[hashLabel(t.label)], titre: shownTitle(t, titles) }))
@@ -4069,11 +4065,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const heavyMarks: Map<string, QueueMark> = heavy ? queueMarks(heavy, nowSec, (mainCheckout(await $.session.root()).split('/').filter(Boolean).pop() ?? '')) : new Map()
   // Les tâches qui attendent leur place (#324, maquette A), lues par la relève au dernier pas.
   const dose = maestroBrand ? doseView : undefined
-  // Une tâche qu'on vient de cocher reste à sa place le temps de son mouvement (#182, maquette A), puis
-  // part dans les Done ; une fille d'une mère ouverte y reste de toute façon, sous sa mère.
-  const openIds = new Set(openTasks.map(t => t.id))
-  const stepLingers = (t: Task) => checkLingers(checkMoves.get(taskKey(t)), now)
-  const lingering = showDone ? [] : doneTasks.filter(t => stepLingers(t) && !(t.parent !== undefined && openIds.has(t.parent)))
   const blockSteps = new Map<string, ChildStatus>()
   await Promise.all(
     [...blockOf.values()].map(async bt => {
@@ -4102,7 +4093,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const unnumbered = !withCode && (onHome || asSubject)
   // Sans filtre, une tâche du bloc « En session » ne se redit pas dans la liste ; sous un filtre, elle y est, pour que
   // la liste montre autant de tasks que son jeton en annonce.
-  const shown = [...pool, ...lingering.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inTheme(t) && inRare(t))]
+  const shown = pool
     .filter(t => inWhen(t, when, today))
     .filter(t => narrowed || !inBlock(t))
   const filtered = narrowed || showDone || searching
@@ -4712,8 +4703,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // La case qui vient d'être cochée ou rouverte joue son mouvement (#182, maquette A), une fois, dans
     // le cadre interactif qui seul joue le SMIL ; ensuite, le dessin fixe.
     const moving = Svg !== undefined && !head && !ghost ? checkMoveOf($, taskKey(t), t.done || held, now) : undefined
-    // Une tâche faite qui reste dans les ouvertes le temps de sa tenue (#351) : sa ligne se teinte.
-    const lingering = t.done && !head && !ghost && checkLingers(checkMoves.get(taskKey(t)), now)
     const markSource =
       moving !== undefined
         ? squareCheckMoveIcon(axisHex(t.axis), palette.onAxis, t.done || held, moving, palette.ok)
@@ -4908,7 +4897,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         alignItems="center"
         gap={SPACE.row}
         paddingX={SPACE.indent}
-        {...(chosen ? { backgroundColor: palette.liveTint } : lingering ? { backgroundColor: palette.doneTint, hover: { backgroundColor: palette.hover } } : { hover: { backgroundColor: palette.hover } })}
+        {...(chosen ? { backgroundColor: palette.liveTint } : { hover: { backgroundColor: palette.hover } })}
       >
         {/* Une tâche d'une chaîne, au terminal : le trait en glyphe et son étape (1 pour la tête). */}
         {(chain || child) && !Svg && (
@@ -4990,7 +4979,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             textZone(
               t.key,
               zoneLabel(s.titre),
-              <Text wrap="truncate-end" hover={{ color: palette.liveOn }} {...(t.done || cloudMerged || held ? { strikethrough: true, color: lingering ? palette.text2 : palette.text3 } : greyed || !titled(t) ? { color: palette.text2 } : {})}>
+              <Text wrap="truncate-end" hover={{ color: palette.liveOn }} {...(t.done || cloudMerged || held ? { strikethrough: true, color: palette.text3 } : greyed || !titled(t) ? { color: palette.text2 } : {})}>
                 {s.titre}
               </Text>,
               select(selectionOf(t)),
@@ -5507,7 +5496,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (beforeOpen(id)) for (const t of before) doneRights.set(t, doneRight(t, 'subject', undefined, today, ''))
     return { tasks: beforeOpen(id) ? [...tasks, ...before] : tasks, before }
   }
-  const motherRows = (b: TreeBlock) => withBefore(b.key, treeSteps(b, isLive, stepLingers), b.doneBefore)
+  const motherRows = (b: TreeBlock) => withBefore(b.key, treeSteps(b, isLive), b.doneBefore)
   // Une section de l'arbre en groupes : sa bande, puis ses mères et ses suites de tâches seules.
   const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf; pill?: RenderElement } = {}): ListGroup[] => {
     const out: ListGroup[] = [{ key: id, name, tasks: [], band: { count, ...band } }]
@@ -5686,7 +5675,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   ]
 
   // La page d'un thème (RM-867) : ses tasks sont à plat, la ligne qui compte ses faites vient après elles.
-  const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t) && !lingering.includes(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
+  const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
 
   // La page d'un sujet (RM-834, maquette validée) : sa tête et sa pastille, sa phrase, ce qui est à faire et attendu,
   // ses documents, ses faites. « Sans sujet » n'a ni pastille ni documents.
@@ -5695,7 +5684,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (!theme || !homeInput) return []
     const id = `theme:${theme.id}`
     const card = themeHead ? cardOf(themeHead, homeInput) : undefined
-    // Les ouvertes, et celles qu'on vient de cocher, le temps de leur mouvement.
+    // Les ouvertes ; une ligne cochée en est encore, le temps de son sursis.
     const tasks = [...treeShown].sort(near)
     const pill = card?.state && card.pill !== undefined ? <Box flexShrink={0}>{drawnPill({ text: card.pill, ...PRESSING[card.state] })}</Box> : undefined
     const look: { hex: string } | { look: BandLookOf } = theme.hex === undefined ? { look: { tone: 'neutral', glyph: 'list' } } : { hex: theme.hex }

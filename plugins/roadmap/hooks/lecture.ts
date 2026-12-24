@@ -3850,14 +3850,12 @@ export function orderSteps(
   open: readonly Task[],
   doneTasks: readonly Task[],
   isLive: (t: Task) => boolean = () => false,
-  lingers: (t: Task) => boolean = () => false,
 ): Task[] {
   const num = (t: Task) => (t.id === undefined ? Number.MAX_SAFE_INTEGER : Number(t.id))
   const byDue = (a: Task, b: Task) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || num(a) - num(b)
-  const held = doneTasks.filter(lingers)
-  const todo = [...open.filter(t => !isLive(t)), ...held].sort(byDue)
+  const todo = open.filter(t => !isLive(t)).sort(byDue)
   const live = open.filter(isLive).sort((a, b) => num(a) - num(b))
-  const done = doneTasks.filter(t => !held.includes(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '') || num(a) - num(b))
+  const done = [...doneTasks].sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '') || num(a) - num(b))
   return [...todo, ...live, ...done]
 }
 

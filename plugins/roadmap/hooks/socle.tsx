@@ -13243,8 +13243,7 @@ export const checkMoves = new Map<string, CheckMove>()
 
 /**
  * Le temps passé du mouvement de cette ligne au dessin de `now`, s'il joue (#182). À son départ, une
- * minuterie redessine le panneau une fois, `CHECK_HOLD_MS` plus tard : la case redevient fixe, et une
- * tâche cochée quitte les ouvertes.
+ * minuterie redessine le panneau une fois, `CHECK_HOLD_MS` plus tard : la case redevient fixe.
  */
 export function checkMoveOf($: EngineInterface, key: string, done: boolean, now: number): number | undefined {
   const out = checkMoveAt(checkMoves.get(key), done, now)

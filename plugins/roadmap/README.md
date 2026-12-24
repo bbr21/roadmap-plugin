@@ -900,6 +900,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.395.1 (2026-12-24)** : maestro : le volet Réglages lisible et le ménage fini annoncé en vert (RM-867)
 - **0.395.0 (2026-12-24)** : maestro : un projet sans code a son écran « Aujourd'hui » et ses sujets (RM-834), fonds et survols arrondis (RM-867), un départ refusé attend ton mot et un Maestro rouvert se reconnaît (RM-857)
 - **0.394.21 (2026-12-24)** : maestro : la fiche d'une task se lit d'un trait et dit ce qui en est né (RM-398), un thème déplié n'est jamais vide (RM-867)
 - **0.394.20 (2026-12-24)** : maestro : un contrôle à date reçoit sa tâche planifiée, et le mot de la personne suffit pour lancer une task (RM-873)

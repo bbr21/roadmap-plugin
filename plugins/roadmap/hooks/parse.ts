@@ -533,11 +533,10 @@ export type TreeBlock = {
 /**
  * Les filles d'un bloc, dans toutes les vues (#238, choix de Bertrand du 2026-11-02) : à faire par
  * échéance (le retard, puis aujourd'hui, puis la suite ; sans échéance en dernier ; à égalité le
- * numéro), puis en session, puis les faites, la plus récente close d'abord. Une faite qui se tient
- * encore (`lingers`, #182) garde sa place d'échéance le temps de son mouvement.
+ * numéro), puis en session, puis les faites, la plus récente close d'abord.
  */
-export function treeSteps(block: TreeBlock, isLive: (t: Task) => boolean = () => false, lingers: (t: Task) => boolean = () => false): Task[] {
-  return orderSteps(block.aside ? [...block.tasks, ...block.aside] : block.tasks, block.doneTasks, isLive, lingers)
+export function treeSteps(block: TreeBlock, isLive: (t: Task) => boolean = () => false): Task[] {
+  return orderSteps(block.aside ? [...block.tasks, ...block.aside] : block.tasks, block.doneTasks, isLive)
 }
 
 /** La ligne qui compte les tasks faites avant aujourd'hui d'un thème déplié (RM-867, choix de BBR du 2026-12-24) ; son clic les déplie. */
@@ -5930,7 +5929,7 @@ export function batchSummary(outcomes: readonly { task: Task; ok: boolean; why?:
 export const CHECK_MOVE_MS = 700
 /** Le délai dans lequel une case cochée doit paraître changée pour jouer son mouvement (une écriture par Claude comprise). */
 export const CHECK_WAIT_MS = 120_000
-/** Le temps qu'une tâche qu'on vient de cocher reste à sa place, mouvement compris, avant de partir dans les Done (#182). */
+/** Le temps que le mouvement d'une case se garde après son premier dessin, avant de s'oublier (#182). */
 export const CHECK_HOLD_MS = 1_200
 
 /** Un mouvement de case demandé (#182) : vers faite (`done`) ou ouverte, depuis `at` ; `shownAt`, le dessin où il a commencé. */
@@ -5939,7 +5938,7 @@ export type CheckMove = { done: boolean; at: number; shownAt?: number }
 /**
  * Le mouvement de la case d'une ligne au dessin de `now` (#182) : il attend le premier dessin où la
  * ligne a changé, puis joue une fois ; un redessin le continue (`elapsed`) sans le relancer. Joué, il
- * se garde jusqu'à `CHECK_HOLD_MS` (`checkLingers`) ; sans `move` en retour, il s'oublie : fini, ou
+ * se garde jusqu'à `CHECK_HOLD_MS` ; sans `move` en retour, il s'oublie : fini, ou
  * jamais vu dans `CHECK_WAIT_MS`.
  */
 export function checkMoveAt(move: CheckMove | undefined, done: boolean, now: number): { move?: CheckMove; elapsed?: number } {
@@ -5952,15 +5951,6 @@ export function checkMoveAt(move: CheckMove | undefined, done: boolean, now: num
   const elapsed = now - move.shownAt
   if (elapsed >= CHECK_HOLD_MS) return {}
   return elapsed < CHECK_MOVE_MS ? { move, elapsed } : { move }
-}
-
-/**
- * Une tâche qu'on vient de cocher reste-t-elle dans la vue des ouvertes (#182) : le temps que sa
- * case paraisse faite et joue son mouvement, puis `CHECK_HOLD_MS` après son premier dessin.
- */
-export function checkLingers(move: CheckMove | undefined, now: number): boolean {
-  if (move === undefined || !move.done) return false
-  return move.shownAt === undefined ? now - move.at < CHECK_WAIT_MS : now - move.shownAt < CHECK_HOLD_MS
 }
 
 /** La légende de l'encart de clôture : ce qui va se passer, et, avec `ecriture` (#164), à qui c'est confié. */
@@ -8309,7 +8299,7 @@ export const SESSION_PREF_INFO: readonly { key: PrefKey; name: string; detail: s
     key: 'adhd',
     name: 'Mode ADHD',
     detail:
-      "La première ligne de chaque message est un verdict en gras : où on en est et ce qui en sort (tout concorde, en cours et l'étape, j'ai besoin de toi, prête à fusionner). Dessous, la preuve : des faits courts en mots, un petit tableau quand des chiffres ont été vérifiés, et à part, en fin de message, ce qui te revient (à toi, une question, un doute hors de la tâche) ; rien de répété d'un message à l'autre. La liste d'étapes de l'app montre l'avancement. À la fin de la session, une conclusion à part : un titre (c'est livré, ou bloquée), une phrase, puis ce qui a été livré, ce que tu peux essayer et le souci rencontré.",
+      "La première ligne de chaque message est un verdict en gras : où on en est et ce qui en sort (tout concorde, en cours et l'étape, j'ai besoin de toi, prête à fusionner). Dessous, la preuve : des faits courts en mots, un petit tableau quand des chiffres ont été vérifiés, et à part, en fin de message, ce qui te revient (à toi, une question, un doute hors de la tâche) ; rien de répété d'un message à l'autre. Un long message finit par un récap simple : la réponse en gras, trois faits en mots de tous les jours, et ce qui reste. La liste d'étapes de l'app montre l'avancement. À la fin de la session, une conclusion à part : un titre (c'est livré, ou bloquée), une phrase, puis ce qui a été livré, ce que tu peux essayer et le souci rencontré.",
     off: "Des messages libres, sans verdict ni conclusion.",
   },
   {
