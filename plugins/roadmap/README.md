@@ -895,6 +895,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.3 (2026-12-23)** : roadmap-panel : « Lance N », « Stop » et le départ seul réagissent enfin à un message tapé (RM-857)
 - **0.394.2 (2026-12-23)** : roadmap-panel : « Lance N » sans clic et « Stop » (pas encore actifs, correctif à suivre) (RM-857)
 - **0.394.1 (2026-12-23)** : roadmap-panel : le choix Cloud ou Local ne montre qu'un côté en relief, la recherche s'élargit (RM-863)
 - **0.394.0 (2026-12-23)** : roadmap-panel : une décision par fichier, et une marque de conflit git se refuse (RM-856)

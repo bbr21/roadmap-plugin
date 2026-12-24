@@ -112,6 +112,7 @@ import {
   onceWake,
   openListBox,
   openListRefusal,
+  typedOrigin,
   wakeTurn,
   sideSessionsTurn,
   prefsChangeText,
@@ -805,7 +806,7 @@ export const register: Register = (on, options) => {
     let typed = false
     try {
       const origin = (e.origin as { kind?: string } | undefined)?.kind
-      typed = typeof e.text === 'string' && (origin === undefined || origin === 'human') && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
+      typed = typeof e.text === 'string' && typedOrigin(origin) && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
       // Pas de `maestroHere` (un get_session à chaque message) : seule une entrée retenue de ce Maestro, lue au store, fait partir.
       if (typed) {
         const released = await typedRelease($, refused.all)

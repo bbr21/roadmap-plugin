@@ -4578,6 +4578,16 @@ export function proposeHow(kind: ProposeKind): string {
 const WAKE_LEADS = /^(?:Roadmap — nouvelle de ta session|Tâches? proposées? par une session que tu as lancée|Lancements? demandés? dans une session que tu as lancée)/
 
 /**
+ * Un message de la personne, d'après l'origine que l'app remet à `prompt.submit` (`PromptOrigin`, un jeu fermé) : `composer`,
+ * tapé dans l'app ou au terminal ; `bridge`, au téléphone (#392). Le `human` des transcriptions n'en fait pas partie : l'attendre
+ * a rendu muets tous les départs au mot tapé (mesuré le 2026-12-23, RM-857). `sdk`, `unclassified` et le reste ne sont pas
+ * d'elle ; sans origine, seul le kit de test.
+ */
+export function typedOrigin(kind: string | undefined): boolean {
+  return kind === undefined || kind === 'composer' || kind === 'bridge'
+}
+
+/**
  * Un tour qui ne vient pas de la personne : des notes de l'app seules (fin de tour d'un enfant), des
  * messages de session (`<cross-session-message>`, `<side-sessions-event>`), ou un message du panneau.
  * Un texte de la personne, même précédé de notes de l'app, n'en est pas un ; un texte vide non plus.

@@ -3,7 +3,7 @@
 // qui porte un geste où une erreur coûte trop cher. Fonctions pures, sans moteur : `socle.tsx` les appelle.
 
 import { personWords } from './epingle'
-import { wakeTurn } from './lecture'
+import { typedOrigin, wakeTurn } from './lecture'
 import { isPriority, natureOf, person, taskLabel, type Source, type Task } from './parse'
 
 const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'").toLowerCase()
@@ -112,12 +112,12 @@ export function launchAsked(text: string | undefined, prefix?: string): string[]
 
 /**
  * Un message tapé qui ne lance rien de clair (« non », « attends ») reprend l'ordre donné plus tôt ; une note de l'app ou d'une
- * session, jamais. Sans origine dite, n'est une note que ce qui n'a rien d'autre que ses blocs : le doute reprend l'ordre.
+ * session, jamais. D'elle, n'est une note que ce qui n'a rien d'autre que ses blocs (une image sans un mot) : le doute reprend l'ordre.
  */
 export function launchTakenBack(text: string | undefined, origin: string | undefined): boolean {
-  if (origin !== undefined && origin !== 'human') return false
+  if (!typedOrigin(origin)) return false
   const said = text ?? ''
-  const note = origin === undefined && (wakeTurn(said) || (said.includes('<task-notification>') && said.replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '').trim() === ''))
+  const note = wakeTurn(said) || (said.includes('<task-notification>') && said.replace(/<(task-notification|system-reminder)>[\s\S]*?<\/\1>/g, '').trim() === '')
   return !note && launchAsked(said, '*').length === 0
 }
 
