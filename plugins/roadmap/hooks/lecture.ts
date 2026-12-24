@@ -3315,6 +3315,24 @@ export function waitedTasks(text: string, prefix?: string): string[] {
   return [...(m[2] ?? '').matchAll(/(?:([A-Z]{2,4})-)?(\d+)/g)].flatMap(r => (r[1] && prefix && r[1] !== prefix ? [] : [r[2] as string]))
 }
 
+const AWAITED = new RegExp(`(?:\\b[Aa]ttend(?:ent|re)?|\\b[Ee]n attente d[eu])\\b([^#.:;,\\n]{0,40}?)(${TASK_REF}(?:(?:\\s*,\\s*|\\s+et\\s+)${TASK_REF})*)`, 'g')
+const SUBJECT = new RegExp(`(${TASK_REF})\\s*$`)
+
+/**
+ * Les tasks qu'une fin de tour dit attendre (F340), toutes ses phrases lues : « E et F attendent RM-834 », « en attente de
+ * RM-834 ». Une attente niée ne compte pas, ni celle d'une autre task que `own` (« RM-834 attend RM-812 »).
+ */
+export function tasksAwaited(text: string, prefix?: string, own?: string): string[] {
+  const ids = [...text.matchAll(AWAITED)].flatMap(m => {
+    const before = text.slice(Math.max(0, m.index - 24), m.index)
+    const subject = SUBJECT.exec(before)?.[1]
+    if (/\bn['’]\s*$/.test(before) || (subject !== undefined && /\d+$/.exec(subject)?.[0] !== own)) return []
+    if (/\bPR\s*$|r[ée]ponse/i.test(m[1] ?? '')) return []
+    return [...(m[2] ?? '').matchAll(/(?:([A-Z]{2,4})-)?(\d+)/g)].flatMap(r => (r[1] && prefix && r[1] !== prefix ? [] : [r[2] as string]))
+  })
+  return [...new Set(ids)].filter(id => id !== own)
+}
+
 /** Cette semaine (#99) : ouverte, pas en retard, l'échéance dans les 7 jours. */
 export function isDueSoon(task: Task, today: string): boolean {
   return !task.done && task.due !== undefined && !isOverdue(task, today) && daysBetween(today, task.due) <= 7
@@ -4622,7 +4640,7 @@ export function wakeTurn(text: string): boolean {
   return rest.replace(/\u0000/g, '').trim() === '' && rest.includes('\u0000')
 }
 
-/** Le tour que l'app ouvre à la fin des sessions lancées d'ici (RM-857) : le seul réveil où elle accepte un départ, au Mac. */
+/** Le tour que l'app ouvre à la fin des sessions lancées d'ici (RM-857) : le seul réveil où elle peut accepter un départ, au Mac (`launchTurnNext`). */
 export function sideSessionsTurn(text: string): boolean {
   return wakeTurn(text) && text.includes('<side-sessions-event>') && !text.includes('<cross-session-message')
 }

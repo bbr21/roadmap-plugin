@@ -924,6 +924,20 @@ export function treeMotherRowIcon(hex: string, open: boolean, chevronHex: string
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${TREE_MARK_PX}" height="24" viewBox="0 0 ${TREE_MARK_PX} 24"><rect x="3" y="7" width="10" height="10" rx="${RADIUS.square}" fill="${hex}"/>${innerChevron(21.5, 12, 3, open, chevronHex)}</svg>`
 }
 
+/**
+ * La hauteur d'une marque reliée à ses voisines, dans la liste (RM-867, lot H) : les 24 px de la ligne et 2 de chaque
+ * côté, qui passent son filet et l'écart jusqu'à la ligne suivante.
+ */
+export const ROW_REACH_PX = 28
+
+/** Une marque reliée (`treeChildRowIcon`, `chainRowIcon`) dont le trait dépasse la ligne : sans cela, il serait coupé entre deux lignes. */
+export function reachRowIcon(source: string): string {
+  return source
+    .replace(/height="24" viewBox="0 0 (\d+) 24"/, `height="${ROW_REACH_PX}" viewBox="0 -2 $1 ${ROW_REACH_PX}"`)
+    .replace(/M([48]) 0V/, 'M$1 -2V')
+    .replace(/V24M/, 'V26M')
+}
+
 /** La largeur de la marque d'une ligne qui n'est que son carré (#282) : `squareRowIcon` et ses variantes. */
 export const MARK_SQUARE_PX = 16
 

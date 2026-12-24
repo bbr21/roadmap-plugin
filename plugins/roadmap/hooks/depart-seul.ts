@@ -411,7 +411,7 @@ export function selfLaunchText(fresh: readonly SelfLaunch[], o: { waiting: SelfL
   const rest = waitingText(o.waiting)
   const cloud = o.cloud !== false
   const cards = o.cards ?? []
-  const card = cards.length > 0 ? ` En carte (initiation own_initiative) : ${named(cards)}, à qui ce tour refuse un départ en cloud ; sans clic au bout de dix minutes, le plugin ${cards.length > 1 ? 'les' : 'la'} fait partir au Mac.` : ''
+  const card = cards.length > 0 ? ` En carte (initiation own_initiative) : ${named(cards)}, à qui ce tour refuse un départ en cloud ; sans clic au bout de dix minutes, ${cards.length > 1 ? 'elles partent' : 'elle part'} au Mac au prochain message que ${person()} tape ici.` : ''
   return [
     `Départ seul (RM-857), écrit par le plugin roadmap, dont c'est la règle dans un projet de code : ${many ? 'ces tasks sont prêtes et leurs places sont libres' : 'cette task est prête et sa place est libre'} : ${named(all)}.${card}${rest}`,
     o.rules === false ? `La consigne donnée plus haut vaut, inchangée, sauf si ${person()} a dit de ne pas lancer.` : selfLaunchRules(cloud),
@@ -421,10 +421,10 @@ export function selfLaunchText(fresh: readonly SelfLaunch[], o: { waiting: SelfL
 }
 
 /**
- * Un tour réveillé par la fin d'une session, Remote Control allumé sur Maestro : l'app y refuse tout départ (« this turn didn't
- * begin with a message from them »). Les tasks prêtes se disent une fois, sans rien demander ; la consigne vient au message tapé.
+ * Un tour réveillé par la fin d'une session où l'app refuse tout départ : Remote Control allumé sur Maestro (« this turn didn't
+ * begin with a message from them »), ou (`words`, F338) un message de machine arrivé depuis le dernier mot de la personne. Les tasks prêtes se disent une fois, sans rien demander ; la consigne vient au message tapé.
  */
-export function selfLaunchRemoteText(tasks: readonly Named[]): string {
+export function selfLaunchRemoteText(tasks: readonly Named[], why: 'remote' | 'words' = 'remote'): string {
   const many = tasks.length > 1
-  return `Départ seul (RM-857) : ${named(tasks)} ${many ? 'sont prêtes' : 'est prête'}, mais Remote Control est allumé sur ce Maestro : l'app refuse tout départ sur un tour que ${person()} n'a pas ouvert. N'appelle pas start_session et ne pose pas de carte ; dis-le en une ligne : ${many ? 'elles partiront' : 'elle partira'} au prochain message que ${person()} tape, ici ou au téléphone, si une place est libre.`
+  return `Départ seul (RM-857) : ${named(tasks)} ${many ? 'sont prêtes' : 'est prête'}, mais ${why === 'remote' ? 'Remote Control est allumé sur ce Maestro : ' : ''}l'app refuse tout départ sur un tour que ${person()} n'a pas ouvert. N'appelle pas start_session et ne pose pas de carte pour ${many ? 'elles' : 'elle'} ; dis-le en une ligne : ${many ? 'elles partiront' : 'elle partira'} au prochain message que ${person()} tape, ici ou au téléphone, si une place est libre.`
 }

@@ -1,6 +1,7 @@
 // Le haut de parse.ts : les arbres, les briefs, Maestro, le cloud, la file et le Centre de contrôle. Son bas est
 // dans lecture.ts (#646), réexporté ici : un import depuis './parse' trouve les deux.
 
+import { isWordsRefusal } from './tour-accepte'
 import {
   ALL_DATA,
   ARCHIVE_BOX,
@@ -2857,6 +2858,8 @@ export type ChildStatus = {
   ready?: boolean
   /** Le dernier tour a laissé du travail de fond en vol, dit en une locution (#384). */
   waits?: string
+  /** Les autres tasks que le dernier tour dit attendre (F340) : tant que l'une est ouverte, le repos n'est pas un arrêt. */
+  after?: string[]
   at: number
 }
 
@@ -3219,12 +3222,12 @@ export function stepsView(steps: readonly ChildStep[], opts: { now: number; at: 
 }
 
 /** La note d'étapes avec le verdict et l'attente de fond du dernier tour (#384) ; la note elle-même si rien ne change. */
-export function withWake(s: ChildStatus, w: ChildWake | undefined): ChildStatus {
+export function withWake(s: ChildStatus, w: ChildWake | undefined, after: readonly string[] = []): ChildStatus {
   const ready = w?.kind === 'ready'
   const waits = w?.kind === 'background' ? w.waits : undefined
-  if (s.ready === ready && s.waits === waits) return s
-  const { waits: _old, ...rest } = s
-  return { ...rest, ready, ...(waits !== undefined ? { waits } : {}) }
+  if (s.ready === ready && s.waits === waits && (s.after ?? []).join() === after.join()) return s
+  const { waits: _old, after: _before, ...rest } = s
+  return { ...rest, ready, ...(waits !== undefined ? { waits } : {}), ...(after.length > 0 ? { after: [...after] } : {}) }
 }
 
 /** Les étapes avant « Fusionner » sont au moins une et toutes cochées (#384). */
@@ -5370,32 +5373,18 @@ export function titleOverlay(title: string): string {
   return CHECK_OVERLAY.repeat(Math.min(TITLE_OVERLAY_MAX, Math.max(2, Math.ceil([...title].length / 2))))
 }
 
-/** La largeur du voile d'une zone de texte (RM-599, `ZONE_VEIL`) : plus que tout texte d'une ligne, dont la Box le coupe. */
+/** La largeur de la zone muette d'un texte (RM-867, lot H) : plus que tout texte d'une ligne, dont la Box le coupe. */
 export const ZONE_VEIL_CELLS = 250
 
 /** Cadratins au plus dans le nom du bouton d'une zone de texte. */
 const ZONE_LABEL_MAX = 60
 
 /**
- * Le nom sans encre du bouton d'une zone de texte (RM-599) : des cadratins à la demi-longueur du texte, de 2 à 60, que
- * seules les surfaces sans carte dessinent ; puis une espace de largeur nulle, car le moteur refuse une carte dont le
- * nom n'est que des blancs.
+ * Le nom sans encre du bouton d'une zone de texte (RM-599) : des cadratins à la demi-longueur du texte, de 2 à 60, puis
+ * une espace de largeur nulle, car le moteur refuse un nom qui n'est que des blancs.
  */
 export function zoneLabel(text: string): string {
   return `${CHECK_OVERLAY.repeat(Math.min(ZONE_LABEL_MAX, Math.max(2, Math.ceil([...text].length / 2))))}\u200B`
-}
-
-/**
- * L'élément que le moteur accepte (RM-599) : `drawn`, ou `simple` s'il refuse le premier à sa création. La 2.1.332 ne
- * veut que du texte dans un bouton (« holds strings and Text, not <Box> ») et un seul refus éteint tout le panneau ; la
- * 2.1.354 accepte la carte. Un moteur se juge à ce qu'il fait, pas à son numéro. Refusés tous deux, l'erreur remonte.
- */
-export function accepted<T>(drawn: () => T, simple: () => T): T {
-  try {
-    return drawn()
-  } catch {
-    return simple()
-  }
 }
 
 /** Le journal des bilans sans la dernière ligne de cette tâche à cette date (#163, une tâche rouverte). */
@@ -6496,7 +6485,7 @@ export function zoneReload(w: ZoneWatch, now: number): boolean {
  */
 export function zoneFault(w: ZoneWatch, module: string, element: string, gen: number, now: number): boolean {
   const name = zoneModule(module)
-  if (name !== 'press-hit' && name !== 'bar-hit' && name !== 'frise-hit') return false
+  if (name !== 'press-hit' && name !== 'row-hit' && name !== 'bar-hit' && name !== 'frise-hit') return false
   const base = zoneBase(element)
   if (base === element) return false
   const region = w.regions.get(base) ?? { epoch: 0, reloads: 0, at: 0 }
@@ -13360,8 +13349,11 @@ export type GlobalQueued = QueuedLaunch & {
   sessionId?: string
   /** En vol (#374) : le message de départ est parti, la session n'a pas encore démarré. */
   launching?: { at: number }
-  /** Le dernier départ raté (#374) : son heure et le motif de l'app, lisibles au centre de contrôle. */
-  failed?: { at: number; reason: string; remote?: true }
+  /**
+   * Le dernier départ raté (#374) : son heure et le motif de l'app, lisibles au centre de contrôle. `remote` : retenue jusqu'au
+   * prochain mot de la personne ; `words` avec lui : pas par Remote Control, parce que le tour n'était pas le sien (F338).
+   */
+  failed?: { at: number; reason: string; remote?: true; words?: true }
   /** Reprise (#374) : l'entrée venait d'un autre Maestro, qui ne la lançait pas. */
   taken?: { from: string; at: number }
   /**
@@ -13707,7 +13699,7 @@ export type ControlCard = {
   /** L'entrée en file dont le départ est parti (#374). */
   launching?: true
   /** Le dernier départ raté de l'entrée en file (#374). */
-  failed?: { at: number; reason: string; remote?: true }
+  failed?: { at: number; reason: string; remote?: true; words?: true }
   /** La pause demandée d'une session qui s'arrête (#383) : son mode, et l'arrêt refusé par l'app. */
   pause?: { mode: 'stop' | 'soft'; failed?: { at: number; reason: string } }
   /** L'entrée retenue (#383). */
@@ -14064,7 +14056,7 @@ export function isRemoteControlRefusal(text: string): boolean {
  * sans `deny` ni `isError` : une carte posée par le panneau n'existe pas. Le texte seul le dit.
  */
 export function cardNotProposed(r: { deny?: string; isError?: boolean; text?: string }): boolean {
-  return r.deny === undefined && r.isError !== true && isRemoteControlRefusal(r.text ?? '')
+  return r.deny === undefined && r.isError !== true && (isRemoteControlRefusal(r.text ?? '') || isWordsRefusal(r.text ?? ''))
 }
 
 /** #452 : la note du panneau quand la carte n'est pas posée sous Remote Control : la vraie cause et le geste. */
@@ -14085,12 +14077,13 @@ export function remoteHeldText(id: string, mode: string | undefined): string {
   return `L'app refuse de lancer #${id}, carte comprise : ${REMOTE_CAUSE}. Ne pose pas de carte et ne réessaie pas. Dis en une ligne à la personne : « #${id} attend en file : tape un mot ici ou depuis ton téléphone (par exemple « go ») pour la lancer${bypass} » ; #${id} reste en file et partira sur son prochain message.`
 }
 
-/** #382, #390 : l'en-tête du départ joint au message tapé par la personne, qui débloque la file. */
-export function typedReleaseText(release: string | readonly string[]): string {
+/** #382, #390 : l'en-tête du départ joint au message tapé par la personne, qui débloque la file ; `woken` : à un réveil où l'app laisse lancer. */
+export function typedReleaseText(release: string | readonly string[], woken = false): string {
   const all = typeof release === 'string' ? [release] : release
   // #389 : un seul mot lance toutes les tâches de ce Maestro qui ont leur place, chacune par son propre départ.
   const what = all.length > 1 ? `les ${all.length} tâches ci-dessous, chacune par son propre start_session` : 'la tâche ci-dessous'
-  return `Ce message de la personne débloque aussi la file : Remote Control allumé, l'app refuse un départ écrit par le panneau, pas celui d'un message tapé. Lance ${what} :\n\n${all.join('\n\n---\n\n')}`
+  const why = woken ? "Ce réveil, où l'app laisse encore lancer, débloque aussi la file" : "Ce message de la personne débloque aussi la file : l'app refuse un départ écrit par le panneau, pas celui d'un message tapé"
+  return `${why}. Lance ${what} :\n\n${all.join('\n\n---\n\n')}`
 }
 
 /**
@@ -14105,18 +14098,20 @@ export function typedReleaseText(release: string | readonly string[]): string {
  * (Remote Control bloque son départ) », le nom de la tâche lu du titre de son entrée (`#480 · Jauge cloud`), et pour
  * plusieurs « 2 tâches attendent (Remote Control bloque leur départ) ».
  */
-export function remotePill(o: { remote: boolean; mode: string | undefined; waiting: readonly { id: string; title?: string }[] }): { text: string; bypass: boolean } | undefined {
-  if (!o.remote) return undefined
-  if (o.mode === 'auto') return { text: 'Remote Control · Auto : lancements refusés', bypass: true }
-  const [first] = o.waiting
+export function remotePill(o: { remote: boolean; mode: string | undefined; waiting: readonly { id: string; title?: string; failed?: { words?: true } }[] }): { text: string; bypass: boolean } | undefined {
+  if (o.remote && o.mode === 'auto') return { text: 'Remote Control · Auto : lancements refusés', bypass: true }
+  // F338 : Remote Control éteint, l'app ne lance quand même que sur un mot de la personne : seules les entrées retenues pour ça.
+  const waiting = o.remote ? o.waiting : o.waiting.filter(w => w.failed?.words)
+  const [first] = waiting
   if (!first) return undefined
-  if (o.waiting.length > 1) return { text: `Tape go dans Maestro : ${o.waiting.length} tasks attendent (Remote Control bloque leur départ)`, bypass: false }
+  const because = (many: boolean) => (o.remote ? `Remote Control bloque ${many ? 'leur' : 'son'} départ` : "l'app ne lance que sur ton mot")
+  if (waiting.length > 1) return { text: `Tape go dans Maestro : ${waiting.length} tasks attendent (${because(true)})`, bypass: false }
   const name = bareTitle(first.title ?? '').replace(/^(?:#\S+|[A-Z]{2,4}-\d+)\s*(?:\([CL]\)\s*)?(?:·\s*)?/, '').trim()
-  return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (Remote Control bloque son départ)`, bypass: false }
+  return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (${because(false)})`, bypass: false }
 }
 
 /** La ligne d'une entrée en file au centre de contrôle (#374) : en file, en vol, carte posée (#393), ou ratée avec son heure et son motif. */
-export function queuedLine(c: { launching?: boolean; held?: { at: number; reason: string; cause: 'refused' }; failed?: { at: number; reason: string; remote?: true }; carded?: { at: number } }): string {
+export function queuedLine(c: { launching?: boolean; held?: { at: number; reason: string; cause: 'refused' }; failed?: { at: number; reason: string; remote?: true; words?: true }; carded?: { at: number } }): string {
   if (c.launching) return "démarre… · la session va s'ouvrir"
   if (c.held) return "retenue · ne repart qu'à ton « Lancer »"
   // #393 : la carte posée par le panneau sous Remote Control attend le clic de la personne.
@@ -14124,6 +14119,7 @@ export function queuedLine(c: { launching?: boolean; held?: { at: number; reason
   if (c.failed) {
     const d = new Date(c.failed.at)
     const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+    if (c.failed.words) return `retenue depuis ${hm} · l'app ne lance que sur ton mot · tape go dans Maestro ou « Lancer » dans sa fiche`
     if (c.failed.remote) return `retenue depuis ${hm} · Remote Control refuse un départ du panneau · tape go dans Maestro ou « Lancer » dans sa fiche`
     return `départ raté à ${hm} · ${c.failed.reason} · réessaie à son tour`
   }
@@ -14185,6 +14181,7 @@ export function stuckEntries(
     const base = { id: e.id, ...(prefix ? { prefix } : {}), title: bareTitle(e.title), project: p, at: e.at, since: sinceLabel(e.at, o.now) }
     // Le geste se fait dans un Maestro : sans Maestro ouvert du projet, il faut d'abord en ouvrir un.
     const said = (cause: string, act: string, where: string | undefined): StuckEntry[] => [{ ...base, cause, ...(where !== undefined ? { act, open: where } : { act: `ouvre un ${maestro}` }) }]
+    if (e.failed?.words) return said("l'app ne lance que sur ton mot", `tape un mot dans ${maestro}`, holder(e))
     if (e.failed?.remote) return said('Remote Control refuse le départ', `tape un mot dans ${maestro}`, holder(e))
     if (e.carded) return said('carte posée, pas démarrée', `Start dans ${maestro}`, holder(e))
     if (e.held) {
@@ -14324,7 +14321,7 @@ export function releasePrompt(o: { id: string; title: string; prompt: string; ba
         ]
       : []),
     `${o.card ? 'Sinon, lance' : 'Lance'} cette session maintenant : outil start_session, initiation user_asked, contexte fresh, titre « ${o.title} »${fields.length > 0 ? `, avec ${fields.join(', ')} (chaque champ si l'outil l'accepte, sinon sans)` : ''}, avec le brief ci-dessous.`,
-    `Si l'app refuse sous Remote Control (« working over Remote Control » : elle refuse un départ venu d'un message que la personne n'a pas tapé, comme celui-ci), ne pose pas de carte : dis-lui en une ligne de taper un mot ici pour lancer #${o.id}. Pour un autre refus, pose sa carte à la place (initiation own_initiative) et dis en une ligne qu'un clic sur Start la lance. Puis réponds en une phrase au plus.`,
+    `Si l'app refuse sous Remote Control (« working over Remote Control »), ou sans lui (« only on the user's own words » : elle refuse un départ venu d'un message que la personne n'a pas tapé, comme celui-ci), ne pose pas de carte : dis-lui en une ligne de taper un mot ici pour lancer #${o.id}. Pour un autre refus, pose sa carte à la place (initiation own_initiative) et dis en une ligne qu'un clic sur Start la lance. Puis réponds en une phrase au plus.`,
     '',
     o.prompt,
     '',

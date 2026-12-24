@@ -34,6 +34,7 @@ import {
   startSessionId,
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
+import { isWordsRefusal, wordsHeldText } from './tour-accepte'
 import { cardAsked, cardAskedText, launchAsked, launchAskedText, launchNewAsked, launchNewText, launchRefused, launchRefusedText, launchTakenBack, placeAsked, whichCardText } from './depart-seul'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
@@ -141,7 +142,7 @@ import {
   runsCode,
   taskLabel,
 } from './parse'
-import { isMother } from './parse'
+import { isMother, tasksAwaited } from './parse'
 import type { Task, ChildWake } from './parse'
 import {
   endTri,
@@ -417,6 +418,8 @@ import {
   setMissingSearch,
   setNoticeTurn,
   setOwnRunningEvent,
+  retryOwnSession,
+  keepMaestroSelf,
   setOwnSession,
   setOwnSteps,
   setPaneCache,
@@ -496,6 +499,10 @@ import {
   turnText,
   typedFields,
   typedRelease,
+  moveUnclicked,
+  noteLaunchMessage,
+  noteLaunchTurnEnd,
+  readRemoteFacts,
   selfBriefCard,
   selfLaunch,
   selfLaunchModel,
@@ -818,6 +825,8 @@ export const register: Register = (on, options) => {
       cardsStarted(e.text)
       await takeStartedLines($, e.text).catch(() => undefined)
     }
+    // F339 : rouverte par ce message, la session n'a peut-être pas pu lire sa fiche au chargement.
+    await retryOwnSession($)
     const texts: string[] = []
     // Une compaction que sec-default cache à session.compact (#119) : le contexte a fondu depuis le
     // message précédent, et les réglages complets sont à redonner ; avant l'heure, qui revient alors entière (#676).
@@ -857,8 +866,12 @@ export const register: Register = (on, options) => {
         }
       }
       // Pas de `maestroHere` (un get_session à chaque message) : seule une entrée retenue de ce Maestro, lue au store, fait partir.
-      if (typed) {
-        const released = await typedRelease($, refused.all)
+      // F338 : l'app ne laisse lancer que dans certains tours ; ce message dit si celui-ci en est un.
+      const ended = sideSessionsTurn(e.text ?? '')
+      const open = noteLaunchMessage(typed ? 'typed' : ended ? 'wake' : 'other')
+      if (typed || (ended && open === true && !(await readRemoteFacts($, await $.clock.now())).remote)) {
+        if (!refused.all) await moveUnclicked($, e.text ?? '').catch(() => undefined)
+        const released = await typedRelease($, refused.all, !typed)
         if (released !== undefined) texts.push(released)
       }
     } catch {
@@ -893,6 +906,7 @@ export const register: Register = (on, options) => {
       // Chez Maestro (#133) : au réveil, son rappel ; aux tours de la personne, l'en-tête stable.
       const maestro = await maestroHere($)
       maestroSeen = maestro
+      if (maestro) await keepMaestroSelf($)
       const wake = maestro && wakeTurn(e.text)
       wakeSeen = wake
       if (wake) {
@@ -1182,7 +1196,7 @@ export const register: Register = (on, options) => {
         const held = await settleQueued($, dose.ownId, cardTitle, posted, shown.card as Record<string, unknown>).catch(() => false)
         // #382 : sous Remote Control, Maestro reçoit la consigne de dire le geste, à la place du refus de l'app.
         const heldId = sessionTitleId(cardTitle)
-        if (held && heldId !== undefined) return { deny: remoteHeldText(heldId, await ownMode($)) }
+        if (held && heldId !== undefined) return { deny: isWordsRefusal(posted.deny ?? posted.text ?? '') ? wordsHeldText(heldId) : remoteHeldText(heldId, await ownMode($)) }
       }
       return posted
     })
@@ -1199,7 +1213,7 @@ export const register: Register = (on, options) => {
     if (id !== undefined) launchTurn.cards.push(`#${id}`)
     if (id !== undefined && next.origin.plugin === 'engine' && ran.deny === undefined) {
       const waits = !ran.isError && !cardNotProposed(ran) && !startedAtCall(e as { initiation?: unknown }, ran.text)
-      await noteNativeCard($, title, { target: cardTargetOf(e as Record<string, unknown>), text: ran.text, waits })
+      await noteNativeCard($, title, { target: cardTargetOf(e as Record<string, unknown>), text: ran.text, waits, taken: !cardNotProposed(ran) })
     }
     if (byProposal && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) cardGone(proposalId)
     // #515 : la carte du ▶ Cloud demandée à Claude est posée : la demande est servie.
@@ -1603,6 +1617,7 @@ export const register: Register = (on, options) => {
     // La fin du tour relit git une fois (#523) : un commit fait hors des outils (un terminal) se voit.
     forgetGit()
     await markOwnRunning($, false)
+    noteLaunchTurnEnd(e.isAborted === true)
     // #383 : la relève finie sans lancement : l'entrée est retenue, au lieu de revenir à chaque pas.
     if (releaseTurn && !releaseTurn.tried) await holdUnlaunched($, releaseTurn.id).catch(() => undefined)
     setReleaseTurn(undefined)
@@ -1640,7 +1655,9 @@ export const register: Register = (on, options) => {
     if (!e.isAborted) await tellMaestro($, wakeNow)
     try {
       const wake = e.isAborted ? undefined : (await ownParent($)) ? await wakeNow() : undefined
-      await noteChild($, s => withWake(s, wake), { keepAt: true })
+      // F340 : les autres tasks que ce tour dit attendre ; Maestro ne se fait pas réveiller tant qu'elles sont ouvertes.
+      const after = wake ? tasksAwaited(`${wakeBox.recap ?? ''}\n${e.answer ?? ''}`, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
+      await noteChild($, s => withWake(s, wake, after), { keepAt: true })
     } catch {
       // réveil illisible : la note garde son dernier verdict
     }

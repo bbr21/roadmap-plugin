@@ -57,6 +57,8 @@ export type Palette = {
   live: string
   liveTint: string
   liveOn: string
+  /** Texte posé sur `live` plein (RM-867, lot H) : le bandeau de sélection. */
+  onLive: string
   /** Tâche bloquée par sa prérequise, et session qui t'attend (#145). */
   block: string
   blockTint: string
@@ -107,6 +109,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     live: '#6E9CF0',
     liveTint: '#1F2C45',
     liveOn: '#9DBCF5',
+    onLive: '#0B1524',
     block: '#F0A24B',
     blockTint: '#45301A',
     blockOn: '#F4B36A',
@@ -147,6 +150,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     live: '#2F6BD8',
     liveTint: '#E6EEFC',
     liveOn: '#1F55B8',
+    onLive: '#FFFFFF',
     block: '#C46A12',
     blockTint: '#FDEBD8',
     blockOn: '#A34A00',
@@ -158,15 +162,8 @@ export const PALETTES: Record<ThemeName, Palette> = {
 /** Rien : le dessous d'une palette en voile, et le filet qui arrondit une Box sans se voir. */
 export const CLEAR = '#00000000'
 
-/**
- * Le voile du bouton d'une zone de texte (RM-599) : un fond invisible à l'œil. Un fond « transparent » ne peindrait
- * rien, et l'app dessinerait le bouton natif ; un Svg vide en compterait deux de plus par ligne, or le panneau gèle
- * vers 250.
- */
-export const ZONE_VEIL = '#7F7F7F03'
-
 /** `hex` à `ratio` d'opacité, en `#RRGGBBAA`. */
-const veil = (hex: string, ratio: number): string => `${hex}${Math.round(ratio * 255).toString(16).padStart(2, '0').toUpperCase()}`
+export const veil = (hex: string, ratio: number): string => `${hex}${Math.round(ratio * 255).toString(16).padStart(2, '0').toUpperCase()}`
 
 /**
  * Les parts des voiles (RM-847, lot B), celles de la maquette validée : la couleur du texte pour les gris, celle de

@@ -13,10 +13,13 @@ export const STOPPED_MS = 15 * 60_000
 export type StallKind = 'asks' | 'paused' | 'failed' | 'idle'
 /** `since` : la date de sa dernière activité, telle que l'app la donne ; elle dit de quel arrêt on a déjà parlé. */
 export type Stall = { sessionId: string; title: string; kind: StallKind; minutes: number; since: string; maestro?: string }
-/** Ce que la session a laissé en fin de tour : ce qu'elle attend de la personne, et si elle s'est dite prête. */
-export type StallNote = { waits?: string; ready?: boolean }
+/** Ce que la session a laissé en fin de tour : ce qu'elle attend de la personne, si elle s'est dite prête, les tasks qu'elle dit attendre, et si ses commandes de fond tournent (F340). */
+export type StallNote = { waits?: string; ready?: boolean; after?: readonly string[]; background?: boolean }
 
-type Row = { sessionId?: unknown; title?: unknown; cwd?: unknown; isArchived?: unknown; isRunning?: unknown; live?: unknown; state?: unknown; lastActivityAt?: unknown; startedBy?: unknown }
+/** Une commande de fond sans un mot depuis deux heures est tenue pour figée. */
+const BACKGROUND_MAX_MIN = 120
+
+type Row = { sessionId?: unknown; pid?: unknown; title?: unknown; cwd?: unknown; isArchived?: unknown; isRunning?: unknown; live?: unknown; state?: unknown; lastActivityAt?: unknown; startedBy?: unknown }
 const rowOf = (raw: unknown): Row => (typeof raw === 'object' && raw !== null ? (raw as Row) : {})
 
 /** Les minutes depuis la dernière activité, `STOPPED_MS` passé ; sinon rien, date illisible comprise. */
@@ -42,9 +45,12 @@ export function sessionStopped(raw: unknown, now: number): { kind: Exclude<Stall
 /**
  * Les arrêts à dire à Maestro, dans l'ordre de la liste : la session d'une task prise (`taken`), ou le gardien ; chacun une
  * fois (`told` : session, date de l'arrêt). Une session prête attend sa fusion, elle ne compte pas ; un gardien en pause
- * n'est à l'arrêt que s'il tient une PR (`held`), un gardien au repos jamais.
+ * n'est à l'arrêt que s'il tient une PR (`held`), un gardien au repos jamais. Au repos en attendant une autre task encore
+ * ouverte (`open`), une session n'a rien à faire : elle se dit quand cette task se ferme (F340).
+ * Un test long ou en file n'est jamais un arrêt (BBR, 2026-12-24) : ni une session dont un ticket vit dans la file du Mac
+ * (`queued`), ni celle qui attend ses commandes de fond, vivantes tant que l'app tient son processus.
  */
-export function stalls(rows: readonly unknown[], o: { now: number; match: readonly string[]; taken: ReadonlySet<string>; held: boolean; told: Record<string, string>; notes: Record<string, StallNote> }): Stall[] {
+export function stalls(rows: readonly unknown[], o: { now: number; match: readonly string[]; taken: ReadonlySet<string>; held: boolean; told: Record<string, string>; notes: Record<string, StallNote>; open?: ReadonlySet<string>; queued?: ReadonlySet<string> }): Stall[] {
   const out: Stall[] = []
   for (const raw of rows) {
     const r = rowOf(raw)
@@ -63,10 +69,36 @@ export function stalls(rows: readonly unknown[], o: { now: number; match: readon
     } else if (kind !== 'asks' && kind !== 'failed') {
       const note = o.notes[sessionId]
       if (note?.waits !== undefined) kind = 'asks'
-      else if (note?.ready) continue
+      else if (note?.ready || note?.after?.some(a => a !== id && o.open?.has(a))) continue
+      else if (o.queued?.has(sessionId) || (note?.background && r.live !== false && minutes < BACKGROUND_MAX_MIN)) continue
       else kind = 'idle'
     }
     out.push({ sessionId, title, kind, minutes, since, ...(typeof r.startedBy === 'string' ? { maestro: r.startedBy } : {}) })
+  }
+  return out
+}
+
+/**
+ * Les sessions dont un test vit dans la file du Mac : du processus de chaque ticket (`pids`) on remonte ses parents (`ps`, la
+ * sortie de `ps -A -o pid=,ppid=`) jusqu'au processus d'une session (`pid` de sa rangée). La branche du ticket ne suffit pas :
+ * une session teste souvent une autre copie que la sienne.
+ */
+export function queuedSessions(rows: readonly unknown[], pids: readonly number[], ps: string): Set<string> {
+  const parents = new Map(ps.split('\n').flatMap((l): [number, number][] => {
+    const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(l)
+    return m ? [[Number(m[1]), Number(m[2])]] : []
+  }))
+  const sessions = new Map(rows.map(rowOf).flatMap((r): [number, string][] => (typeof r.pid === 'number' && r.pid > 1 && typeof r.sessionId === 'string' ? [[r.pid, r.sessionId]] : [])))
+  const out = new Set<string>()
+  for (const start of pids) {
+    const seen = new Set<number>()
+    for (let pid = parents.get(start); pid !== undefined && !seen.has(pid); pid = parents.get(pid)) {
+      seen.add(pid)
+      const id = sessions.get(pid)
+      if (id === undefined) continue
+      out.add(id)
+      break
+    }
   }
   return out
 }

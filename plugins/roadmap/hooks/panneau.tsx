@@ -20,6 +20,8 @@ import {
   chainRowIcon,
   treeMotherRowIcon,
   treeChildRowIcon,
+  reachRowIcon,
+  ROW_REACH_PX,
   treeAloneRowIcon,
   TREE_CHILD_PX,
   TREE_MARK_PX,
@@ -93,13 +95,13 @@ import {
   textWidth,
 } from './icons'
 import type { PillMark } from './icons'
-import { HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, themesIn } from './accueil'
-import type { HomeCard } from './accueil'
+import { cardOf, HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, SUBJECT_DOCS, subjectDoc, subjectDocs, subjectParts, themesIn, waitEnd } from './accueil'
+import type { HomeCard, HomeInput } from './accueil'
 import { avancementOf } from './avancement'
 import type { Mark, StepsView } from './avancement'
 import { AFTER_SHOWN, afterCount, afterRows } from './et-apres'
 import type { AfterState } from './et-apres'
-import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, ZONE_VEIL } from './tokens'
+import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, veil } from './tokens'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
 import { triDays, triQueue, triSay, withHeld } from './tri'
@@ -277,7 +279,6 @@ import {
   sectionFold,
   subtaskFold,
   titleOverlay,
-  accepted,
   zoneLabel,
   ZONE_VEIL_CELLS,
   duePill,
@@ -372,6 +373,7 @@ import {
   THUMB,
   TODAY_RECURRING,
   ZONE_LIMIT,
+  ROW_ZONE_LIMIT,
   aheadBySession,
   applyAxisMoves,
   applyBatch,
@@ -467,6 +469,7 @@ import {
   queueSubmit,
   queueWanted,
   readAttachments,
+  readSubjectDocs,
   readCheckMoveAtom,
   readCloudPrs,
   readDraft,
@@ -547,6 +550,12 @@ import {
 } from './socle'
 import type { Attachment, TreeMark } from './socle'
 
+/** Les faites d'un sujet montrées, une fois dépliées, avant « Voir les N autres » (RM-834). */
+const DONE_SHOWN = 10
+// En lignes de texte (20 px) : l'écart de 2 px entre deux lignes de la liste, et les 24 px de leur marque (RM-867, lot H).
+const ROW_GAP = 0.1
+const ROW_MARK_LINES = 1.2
+
 /** La colonne des étiquettes de Détails (RM-398), en px : « Texte d'origine » y tient. */
 const DETAIL_LABEL_PX = 96
 
@@ -576,6 +585,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Quand le panneau suit la couleur de l'app (RM-847, lot B), un filet rond invisible à la place (`roundEdge`).
   const follows = followsColor(e.surface)
   const rounded = roundEdge(follows)
+  // Tout fond coloré a un rayon, au survol compris, et un bouton ne touche jamais le bord de son fond (RM-867, lot H,
+  // demande de BBR) : le même filet rond et invisible, quelle que soit la couleur du panneau. Il s'écrit avant les marges.
+  const edge = SvgEl ? roundEdge(true) : {}
+  // Un bandeau qui porte des boutons : 4 px d'air autour d'eux.
+  const band = SvgEl ? { ...edge, paddingLeft: SPACE.indent, paddingRight: 'xs', paddingY: 'xs' } as const : { paddingX: SPACE.indent }
   // Une cale : un Svg de 1 px de large et de la hauteur voulue, qui fixe la hauteur d'une ligne au
   // pixel près (une unité verticale vaut une ligne de texte, un pas d'espacement ne se règle pas).
   // Un Svg sans `alt` ne se dessine pas. Rien au terminal.
@@ -903,6 +917,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const drawnZones = new Set<string>()
   // Ce que la ligne en cours a demandé, et la réponse : une ligne gardée ne ressert que si tout se répond pareil (RM-847).
   let zoneAsks: [id: string, first: boolean][] = []
+  // Les zones muettes des lignes, comptées par leur préfixe : une ligne gardée les reprend avec les autres.
+  const rowZone = (key: string) => {
+    const id = `row:${key}`
+    if (!graphic || (!drawnZones.has(id) && [...drawnZones].filter(z => z.startsWith('row:')).length >= ROW_ZONE_LIMIT)) return false
+    return firstZone(id)
+  }
   const firstZone = (id: string) => {
     const first = !drawnZones.has(id)
     drawnZones.add(id)
@@ -927,7 +947,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // `open` : la tâche a une session ouverte, et un clic sur son numéro y mène.
   // `fit` (#282), dans le groupe de l'arbre qui tient la colonne : `content`, à la largeur de son texte (après la
   // flèche d'une mère) ; `grow`, il prend la place qui reste et se cale à droite (une tâche seule).
-  // `pickIt` (#355, maquette C) : le numéro d'une ligne sans session la choisit ; choisie, sa pastille `live`.
+  // `pickIt` (#355, maquette C) : le numéro d'une ligne sans session la choisit ; choisi, il passe au bleu, à la même place et à la
+  // même taille (RM-867, lot H : sa pastille, plus large que la colonne, grossissait et collait à la flèche).
   // Sur le bureau, sa zone est à la taille du numéro (`textZone`) et le texte seul passe au bleu sous la souris,
   // sans fond ni trait (RM-599, survol 9) ; de même pour le numéro qui ouvre sa session.
   const taskNumber = (id: string, open?: () => void, done = false, fit?: 'grow', pickIt?: { press: () => void; chosen: boolean }, prefix?: string) => {
@@ -937,9 +958,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const picking = opens ? undefined : pickIt
     if (picking && Svg) ghostPressKeys.add(`pick:${id}`)
     const shown = taskLabel(id, prefix)
-    const chosenPill = pillIcon({ text: shown, bg: palette.live, fg: palette.onAxis, size: PX.text.caption, height: 18 })
     const drawn = (
-      <Text size="caption" tabular color={done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens || picking ? { hover: { color: palette.liveOn } } : {})}>{numberLabel(id, pickIt !== undefined, prefix)}</Text>
+      <Text size="caption" tabular color={picking?.chosen && Svg ? palette.liveOn : done ? palette.text3 : palette.text2} {...(done ? { strikethrough: true } : {})} {...(opens || picking ? { hover: { color: palette.liveOn } } : {})}>{numberLabel(id, pickIt !== undefined, prefix)}</Text>
     )
     return (
       // Sa colonne (#198), calée à droite, sur toutes les lignes : les tags, l'échéance et le titre suivent,
@@ -952,7 +972,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ) : picking && !Svg ? (
           <Button key={`pick:${id}`} plain dimColor onPress={picking.press}>{picking.chosen ? `[${shown}]` : shown}</Button>
         ) : picking && Svg ? (
-          textZone(`pick:${id}`, zoneLabel(shown), picking.chosen ? <Svg source={chosenPill.source} alt={`${shown} choisi`} width={chosenPill.width} height={chosenPill.height} /> : drawn, picking.press, true)
+          textZone(`pick:${id}`, zoneLabel(shown), drawn, picking.press, true)
         ) : opens ? (
           // La zone de clic qui ouvre la session, d'une ligne de haut (à 100 % d'un texte, elle tombe à zéro), coupée à la
           // taille du numéro par sa Box.
@@ -968,26 +988,30 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   }
   // La zone d'un texte, à sa taille (RM-599) : un bouton natif se dessine à la taille de son nom, avec son gris. La
   // Box du texte coupe (`overflow`), et le bouton posé dessus, plus grand qu'elle, s'arrête à ses bords, coupure « … »
-  // comprise, sans estimer de largeur. Son voile, une Box au fond invisible, en fait une « carte » : l'app la montre
-  // sans habillage, et sans un Svg de plus par ligne. Un moteur qui refuse la carte (2.1.332) reçoit le bouton sans
-  // encre d'avant, au même endroit : il montre alors le gris natif, à la taille du texte.
-  // Le survol du texte tient à la clé de la Box : ni portée nommée ni zone de clic (`Client`) de plus.
-  // `whole` : la zone d'un numéro ne cède pas de place ; elle trancherait sa pastille, plus large que sa colonne.
+  // comprise, sans estimer de largeur. L'app peint son gris arrondi sur tout bouton survolé, carte comprise
+  // (`:hover::before`, lu dans son code, lot H de RM-867) : une zone muette posée en dernier prend la souris, et le
+  // bouton ne sert plus qu'au clavier. Elle a une ligne de haut et une largeur fixe, coupée par la Box.
+  // Le survol du texte tient à la clé de la Box. `whole` : la zone d'un numéro ne cède pas de place.
   const textZone = (key: string, label: string, body: RenderElement, onPress: () => void, whole = false) => (
     <Box key={`zone:${key}`} flexShrink={whole ? 0 : 1} minWidth={0} overflow="hidden">
       {body}
       <Box position="absolute" top={0} bottom={0} left={0} right={0}>
-        {accepted(
-          () => (
-            <Button key={key} plain label={label} onPress={onPress}>
-              <Box width={ZONE_VEIL_CELLS} height={1} backgroundColor={ZONE_VEIL} />
-            </Button>
-          ),
-          () => <Button key={key} plain label={label} onPress={onPress} />,
-        )}
+        <Button key={key} plain label={label} onPress={onPress} />
       </Box>
+      {rowCover(key, onPress)}
     </Box>
   )
+  const rowCover = (key: string, onPress: () => void, rows = 1) => {
+    if (!Client || !rowZone(key)) return null
+    pressHandlers.set(key, onPress)
+    return (
+      <Box position="absolute" top={0} left={0} right={0}>
+        <Box width={ZONE_VEIL_CELLS} flexShrink={0}>
+          <Client key={zoneKeyOf(zones, pressKey(key), zoneGen)} module="./row-hit.tsx" props={{ id: key }} width="100%" height={rows} />
+        </Box>
+      </Box>
+    )
+  }
   // `rows` : la hauteur de la zone en lignes de texte (20 px). Sans elle, la zone prend la hauteur
   // de ce qu'elle couvre — sous une ligne (une icône de 16 px), elle tombait à zéro et ne
   // recevait aucun clic (2026-10-23).
@@ -1079,7 +1103,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const footLeft = () => (
     <Box flexDirection="row" alignItems="center" flexShrink={1} minWidth={0}>
       {graphic && Svg ? (
-        <Box key="hit:open-settings" flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+        <Box key="hit:open-settings" {...edge} flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
           {strut(SIZE.strut.row)}
           <Svg source={gearIcon(palette.text2)} alt="Réglages" width={SIZE.icon.md} height={SIZE.icon.md} />
           {hit('open-settings', () => void openSettings($), 1)}
@@ -1246,7 +1270,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const moreLink = (id: string, label: string, onPress: () => void) => (
       <Box flexDirection="row">
         {graphic && Client ? (
-          <Box key={`hit:${id}`} hover={{ backgroundColor: palette.hover }}>
+          <Box key={`hit:${id}`} {...edge} hover={{ backgroundColor: palette.hover }}>
             <Text color={palette.text2}>{label}</Text>
             {hit(id, onPress, 1)}
           </Box>
@@ -1327,7 +1351,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const closed = folded(id)
       const head =
         graphic && Client && Svg ? (
-          <Box key={`hit:card:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
+          <Box key={`hit:card:${id}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
             {strut(SIZE.strut.row)}
             <Svg source={chevronIcon(palette.text2, !closed, SIZE.icon.sm)} alt={closed ? 'replié' : 'déplié'} width={SIZE.icon.sm} height={SIZE.icon.sm} />
             {o.before}
@@ -1394,7 +1418,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         const strong = here
         const title = <Text wrap="truncate-end" {...(strong ? { weight: 'semibold' as const } : {})} {...(x.done ? { strikethrough: true, color: palette.text3 } : {})}>{short(x).titre}</Text>
         return (
-          <Box key={`chain-row:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} {...(here ? { backgroundColor: palette.sel } : {})}>
+          <Box key={`chain-row:${x.key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} {...(here ? { backgroundColor: palette.sel } : {})}>
             <Box flexShrink={0}>
               {Svg ? (
                 <Svg source={x.done ? fade(mark, true) : mark} alt={o.mother ? 'thème' : x.done ? 'faite' : x.axis} width={o.mother ? TREE_MARK_PX : TREE_CHILD_PX} height={24} />
@@ -1483,7 +1507,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         return <Text key="why-sent" size="footnote" color={palette.text2} wrap="wrap">{`« why ${current.id} » envoyé : la carte arrive dans la fiche dès que Claude a répondu.`}</Text>
       const label = keptWhy ? "La ligne a changé · Refaire l'explication" : 'Expliquer cette task'
       return graphic && Client ? (
-        <Box key="hit:why-ask" hover={{ backgroundColor: palette.hover }}>
+        <Box key="hit:why-ask" {...edge} hover={{ backgroundColor: palette.hover }}>
           <Text size="footnote" color={palette.liveOn}>{label}</Text>
           {hit('why-ask', askWhy, 1)}
         </Box>
@@ -1615,7 +1639,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             if (path === undefined) return plainText(x.path, `text:${where}:${i}`)
             const id = `lien:${where}:${path}`
             return graphic && Client ? (
-              <Box key={`link:${where}:${i}`} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
+              <Box key={`link:${where}:${i}`} {...edge} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
                 <Text {...(look.size ? { size: look.size } : {})} color={palette.mine} wrap="truncate-end">{x.name}</Text>
                 {hit(id, () => void openFile($, ficheSource, path), 1)}
               </Box>
@@ -1865,7 +1889,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box key="draft" paddingX={SPACE.indent}>
           <Box flexDirection="column" flexGrow={1} minWidth={0} borderStyle="round" borderColor={mixOver(palette.live, palette.border, MIX.draftBorder)}>
-            <Box key="draft-top" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.liveTint}>
+            <Box key="draft-top" {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.liveTint}>
               {Svg && <Svg source={envelopeTile(palette.live, palette.onAxis, 24)} alt="brouillon" width={24} height={24} />}
               <Text weight="semibold" color={palette.liveOn}>{label}</Text>
               <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" justifyContent="flex-end">
@@ -2192,7 +2216,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {shown.length > 0 && (
               <Box key={`${prefix}-thumbs`} flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingY="xs">
                 {shown.map(a => (
-                  <Box key={`${prefix}-thumb:${a.path}`} flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+                  <Box key={`${prefix}-thumb:${a.path}`} {...edge} flexShrink={0} hover={{ backgroundColor: palette.hover }}>
                     <Svg source={a.thumb!} alt={a.name} width={THUMB.width} height={THUMB.height} />
                     {hit(`${prefix}:${a.path}`, open(a))}
                   </Box>
@@ -2207,7 +2231,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 <Box key={`${prefix}-row:${a.written}`} flexDirection="column">
                   {ruleAbove}
                   {graphic ? (
-                    <Box key={`${prefix}-line:${a.written}`} flexDirection="row" alignItems="center" gap={SPACE.row} {...(a.path ? { hover: { backgroundColor: palette.hover } } : {})}>
+                    <Box key={`${prefix}-line:${a.written}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} {...(a.path ? { hover: { backgroundColor: palette.hover } } : {})}>
                       {strut(SIZE.strut.field)}
                       {icon(mark, kindWord(a), SIZE.icon.sm, '▫', tone)}
                       <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -2563,7 +2587,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box key={`fold:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
           {inset && progressMark('none', SIZE.strut.field)}
           {graphic && Client && Svg ? (
-            <Box key={`hit:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
+            <Box key={`hit:${id}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
               <Text size="footnote" color={palette.text2}>{word}</Text>
               <Svg source={rowMark(chevronIcon(palette.text2, true, SIZE.icon.sm, opened), SIZE.icon.sm, SIZE.strut.row)} alt={opened ? 'déplié' : 'replié'} width={SIZE.icon.sm} height={SIZE.strut.row} />
               {hit(id, toggleUnfold(id), 1)}
@@ -2608,7 +2632,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Box key="progress-body" flexDirection="column">
             {ficheLots?.toi && (
               <Box key="lots-toi-wrap" paddingX={SPACE.indent} paddingY="xs" minWidth={0}>
-                <Box key="lots-toi" flexDirection="row" paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.blockTint}>
+                <Box key="lots-toi" {...edge} flexDirection="row" paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.blockTint}>
                   <Text size="footnote" color={palette.blockOn} wrap="wrap">
                     <Text size="footnote" weight="semibold" color={palette.blockOn}>{`À toi · lot ${ficheLots.toi.letter} :`}</Text>
                     {` ${ficheLots.toi.text}`}
@@ -2680,7 +2704,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )
       return (
         <Box key={`after-block:${l.key}`} flexDirection="column">
-          <Box key={row} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0} {...(graphic ? { hover: { backgroundColor: palette.hover } } : {})}>
+          <Box key={row} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0} {...(graphic ? { hover: { backgroundColor: palette.hover } } : {})}>
             {/* La marque de 24 px d'une ligne de la liste, au milieu d'une ligne de 28. */}
             {Svg ? <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="${SIZE.strut.field}">${l.mark.replace('<svg ', '<svg y="2" ')}</svg>`} alt="axe" width={16} height={SIZE.strut.field} /> : <Text color={palette.text2}>■</Text>}
             {!narrow && <Box flexShrink={0}><Text size="footnote" tabular color={palette.text2}>{l.number}</Text></Box>}
@@ -2820,7 +2844,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const sectionHead = (id: string, name: string, summary: string) => {
       const closed = folded(id)
       return graphic && Client && Svg ? (
-        <Box key={`hit:card:${id}`} flexDirection="row" alignItems="center" paddingX="sm" minWidth={0} hover={{ backgroundColor: palette.hover }}>
+        <Box key={`hit:card:${id}`} {...edge} flexDirection="row" alignItems="center" paddingX="sm" minWidth={0} hover={{ backgroundColor: palette.hover }}>
           <Svg source={familyChevronIcon(palette.text2, !closed)} alt={closed ? 'replié' : 'déplié'} width={FAMILY_MARK_PX} height={24} />
           <Text size="footnote" weight="semibold" color={palette.text2}>{name}</Text>
           <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" justifyContent="flex-end">
@@ -2846,6 +2870,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box
           key={`family:${key}`}
+          {...edge}
           flexDirection="row"
           alignItems="center"
           paddingX="sm"
@@ -3223,7 +3248,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0} marginLeft={1}>
               {queuedText !== undefined && drawnPill({ text: queuedText, bg: palette.sel, fg: palette.text2, weight: TEXT.weight.soft })}
               {graphic && Svg ? (
-                <Box key="hit:fiche-control" flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+                <Box key="hit:fiche-control" {...edge} flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
                   {strut(SIZE.strut.row)}
                   <Svg source={controlIcon(palette.text2, 16)} alt="Centre de contrôle" width={SIZE.icon.md} height={SIZE.icon.md} />
                   {hit('fiche-control', openControlPane, 1)}
@@ -3773,7 +3798,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box key={`edit-slot:${keyPart(spec.field)}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
           {graphic && Client ? (
-            <Box key={`hit:${id}`} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
+            <Box key={`hit:${id}`} {...edge} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
               {shown}
               {hit(id, open)}
             </Box>
@@ -4072,6 +4097,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // À l'accueil (RM-847) : lui-même, ou les tasks d'une de ses cartes. Un autre filtre ou une recherche montre la liste.
   const atHome = groupBy === 'home' && !showDone && !searching && !filters
   const onHome = atHome && theme === undefined
+  // RM-834 : sans code, un thème ouvert de l'accueil est la page d'un sujet ; elle et l'accueil se lisent sans numéro.
+  const asSubject = atHome && !withCode && theme !== undefined
+  const unnumbered = !withCode && (onHome || asSubject)
   // Sans filtre, une tâche du bloc « En session » ne se redit pas dans la liste ; sous un filtre, elle y est, pour que
   // la liste montre autant de tasks que son jeton en annonce.
   const shown = [...pool, ...lingering.filter(t => matches(t, axis, 'all', me) && matchesWho(t, who, me) && inTheme(t) && inRare(t))]
@@ -4106,6 +4134,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const foundDoneShown = foundDone.slice(0, Math.max(0, SEARCH_MAX - foundShown.length))
   // Une suite de tasks seules, sans mère : un bloc de l'arbre à une seule marche.
   const aloneBlock = (key: string, tasks: Task[]): TreeBlock => ({ key, label: '', ghost: false, tasks, rank: new Map(), done: 0, total: 0, doneTasks: [], closed: false })
+  // Les documents de la page d'un sujet (RM-834) : ceux qui existent ; cinq lus d'abord.
+  const docsKey = asSubject ? `documents:${theme.id}` : ''
+  const docsOpen = asSubject && moreGroups.includes(docsKey)
+  const docs = asSubject && themeHead ? await readSubjectDocs($, source, subjectDocs(themeHead.theme, themeHead.open, doneTasks.filter(inTheme)), docsOpen ? 40 : SUBJECT_DOCS, now) : []
   const tree = searching
     ? searchTree([...foundShown, ...foundDoneShown], allTasks, t => short(t).titre, prereqsFor)
     : onHome
@@ -4265,14 +4297,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     return (
       <Box
         key={`hit:${o.key}`}
+        {...edge}
         flexDirection="row"
         justifyContent="space-between"
         alignItems="center"
         paddingX={SPACE.indent}
         hover={o.onPress ? { backgroundColor: palette.hover } : undefined}
       >
-        {/* Pas de coins arrondis au survol, comme les lignes de tâches : quatre Svg de moins par
-            ligne (2026-10-23, un tiers des Svg d'un dessin). La marque de 16 × 24 tient la hauteur. */}
+        {/* Le rayon du survol est celui du filet (`edge`) : aucun Svg de coin. La marque de 16 × 24 tient la hauteur. */}
         {/* Dans un panneau étroit, c'est le nom qui se tronque : l'icône, le crayon et les chiffres gardent leur place. */}
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
           <Box flexDirection="row" alignItems="center" flexShrink={0}>
@@ -4700,7 +4732,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Dans l'arbre, la mère et la tâche seule (#282) : la marque n'est que le carré (16 px) ; la flèche a son
     // dessin, centré dans la place qui va de la marque au #, dans un groupe sans écart (`grouped`).
     const grouped = tree !== undefined && !child && !chain && Svg !== undefined
-    const markWidth = child ? TREE_CHILD_PX : grouped || inLiveBlock || onHome ? MARK_SQUARE_PX : tree ? TREE_MARK_PX : 32 // #561 : au bloc, la case de la bande
+    const markWidth = child ? TREE_CHILD_PX : grouped || inLiveBlock || onHome || asSubject ? MARK_SQUARE_PX : tree ? TREE_MARK_PX : 32 // #561 : au bloc, la case de la bande
     const drawn = head
       ? grouped
         ? asked || chosen
@@ -4708,9 +4740,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           : squareRowIcon(axisHex(t.axis))
         : treeMotherRowIcon(axisHex(t.axis), head.open, palette.text2)
       : child
-        ? treeChildRowIcon(markSource, child.last, palette.border)
+        ? reachRowIcon(treeChildRowIcon(markSource, child.last, palette.border))
         : chain
-          ? chainRowIcon(markSource, chain.pos, chain.step, palette.text3, palette.text2)
+          ? reachRowIcon(chainRowIcon(markSource, chain.pos, chain.step, palette.text3, palette.text2))
           : grouped
             ? markSource
             : treeAloneRowIcon(markSource, markWidth)
@@ -4718,7 +4750,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const checkKey = `check:${t.id ?? keyPart(t.key)}`
     const markFaded = greyed || (t.done && !checkedMark)
     const mark = Svg ? (
-      <Svg source={markFaded ? fade(drawn, true) : drawn} alt={markAlt} width={markWidth} height={24} {...(moving !== undefined ? { isInteractive: true } : {})} />
+      <Svg source={markFaded ? fade(drawn, true) : drawn} alt={markAlt} width={markWidth} height={child || chain ? ROW_REACH_PX : 24} {...(moving !== undefined ? { isInteractive: true } : {})} />
     ) : head ? (
       <Text color={axisTheme(t.axis)}>{head.open ? '⌄' : '›'}</Text>
     ) : checkable ? (
@@ -4790,7 +4822,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Dans l'arbre aussi (#258, la ligne la plus chargée de la vue de référence) : sa marque, son # serré,
     // la jauge de la mère (à droite, à la place de l'échéance), le département et l'échéance comptent dans ce qui ne rétrécit pas.
     const gaugeCells = head && head.block.total > 0 ? pxCells(34) + 1 + pxCells(7.3 * `${head.block.done}/${head.block.total}`.length) + 1 : 0
-    const dueCells = parts.due ? Math.max(AGE_CELLS, pxCells(6.5 * [...parts.due.text].length + (parts.due.kind === 'late' ? LATE_DOT_PX + 4 : 0))) : AGE_CELLS
+    // Sans code, une attente dit au bout de sa ligne qui et depuis quand, à la place de l'échéance (RM-834).
+    const waits = unnumbered && !t.done ? waitEnd(t, today, me) : undefined
+    const dueCells = waits
+      ? Math.max(AGE_CELLS, pxCells(6.5 * [...`${waits.who}${waits.since ? ` · ${waits.since}` : ''}`].length))
+      : parts.due ? Math.max(AGE_CELLS, pxCells(6.5 * [...parts.due.text].length + (parts.due.kind === 'late' ? LATE_DOT_PX + 4 : 0))) : AGE_CELLS
     // Jamais dans « En cours » (#177) : le bloc de Maestro ou le filtre ; le carré d'axe suffit.
     // La priorité (#300, maquette D1) : le drapeau blanc dans son carré rouge, juste devant le titre, le
     // réglage « Priorités » allumé, sur une ouverte ; il compte dans ce qui ne rétrécit pas.
@@ -4860,10 +4896,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // #583 : le numéro d'une ligne cloud du bloc ouvre sa conversation quand son lien est connu.
     const cloudLink = rowSession === undefined && block?.cloud ? cloudSessionLinkOf(block) : undefined
     // Sans code, l'accueil parle de sujets : le numéro reste dans la liste et sur la fiche (RM-847, maquette finale).
-    const number = t.id && (withCode || !onHome) ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
+    // Le trait d'une fille ou d'une chaîne dépasse la ligne de 2 px : sa Box garde les 24 px.
+    const markBox = (child || chain) && Svg ? ({ height: ROW_MARK_LINES, flexDirection: 'row', alignItems: 'center' } as const) : {}
+    const number = t.id && !unnumbered ? taskNumber(t.id, rowSession ? () => void openSession($, rowSession.entry) : cloudLink ? () => void openHttpsUrl($, cloudLink).catch(() => undefined) : undefined, t.done || cloudMerged || held, grouped && !head ? 'grow' : undefined, checkable ? { press: pickByNumber, chosen } : undefined, t.prefix) : undefined
     return (
       <Box
         key={`hit:${t.key}`}
+        {...edge}
+        {...(Svg ? { marginBottom: ROW_GAP } : {})}
         flexDirection="row"
         alignItems="center"
         gap={SPACE.row}
@@ -4896,7 +4936,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {head ? (
               <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1}>
                 {/* Le carré de la mère la choisit avec ses étapes (#316) ; la flèche, à côté, la replie. */}
-                <Box flexShrink={0}>
+                <Box flexShrink={0} {...markBox}>
                   {mark}
                   {squareHit}
                 </Box>
@@ -4907,7 +4947,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 </Box>
               </Box>
             ) : (
-              <Box flexShrink={0}>
+              <Box flexShrink={0} {...markBox}>
                 {mark}
                 {squareHit}
               </Box>
@@ -4915,7 +4955,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {number}
           </Box>
         ) : (
-          <Box flexShrink={0}>
+          <Box flexShrink={0} {...markBox}>
             {mark}
             {head && !head.empty && foldHit(head.id, 'left')}
             {squareHit}
@@ -4986,7 +5026,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {locked && pre && (
           <Box key={`lock:${t.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
             {lock(blocker?.parent ? `Bloquée : son thème attend ${short(pre).titre}, pas encore faite` : `Bloquée : ${short(pre).titre} n'est pas encore faite`)}
-            <Text size="caption" color={palette.text2} wrap="end">{`${blocker?.parent ? 'parent ' : ''}après ${pre.id ? taskLabel(pre.id, pre.prefix) : short(pre).titre}`}</Text>
+            <Text size="caption" color={palette.text2} wrap="end">{`${blocker?.parent ? 'parent ' : ''}après ${unnumbered ? clip(themeName(pre), 24) : pre.id ? taskLabel(pre.id, pre.prefix) : short(pre).titre}`}</Text>
           </Box>
         )}
         {kept && (
@@ -5009,11 +5049,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {/* Une mère y met sa jauge (suite de #552, #258) : calée à droite, alignée sur les échéances de ses filles. */}
         {!kept && !inSession && !locked && (
           <Box key={`age:${t.key}`} minWidth={AGE_CELLS} flexShrink={0} flexDirection="row" justifyContent="flex-end">
-            {gauge ?? due ?? (!head && right !== '' && (
+            {gauge ?? (waits ? (
+              <Box flexDirection="row" alignItems="center">
+                <Text size="caption" color={palette.waitOn} wrap="end">{waits.who}</Text>
+                {waits.since !== undefined && <Text size="caption" tabular color={palette.text2} wrap="end">{` · ${waits.since}`}</Text>}
+              </Box>
+            ) : due ?? (!head && right !== '' && (
               <Text size="caption" tabular color={t.done ? palette.text3 : palette.text2} wrap="end">
                 {right}
               </Text>
-            ))}
+            )))}
           </Box>
         )}
         {/* Une mère en session, tenue ou bloquée n'a pas de colonne de l'âge : sa jauge garde sa place à droite. */}
@@ -5067,14 +5112,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const editing = (view.batchMenu ?? '') !== ''
     const dateOpen = view.batchMenu === 'date'
     const run = (change: BatchChange, what: string) => () => void applyBatch($, source, change, what)
+    const say = `choisie${n > 1 ? 's' : ''}${editing ? '' : ` · ${subjects} sujet${subjects > 1 ? 's' : ''}`}`
+    const count = Svg ? pillIcon({ text: String(n), bg: palette.onLive, fg: palette.live, height: SIZE.pill.row }) : undefined
+    const clear = () => void clearPick($)
+    if (Svg) ghostPressKeys.add('batch-clear')
     return (
       <Box key="batch" flexDirection="column" gap={SPACE.tight}>
-        <Box key="batch-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.liveTint}>
+        <Box key="batch-bar" flexDirection="row" alignItems="center" gap={SPACE.row} {...band} backgroundColor={Svg ? palette.live : palette.liveTint}>
           <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text weight="semibold" color={palette.text} wrap="truncate-end">{editing ? `${n} choisie${n > 1 ? 's' : ''}` : `${n} choisie${n > 1 ? 's' : ''} · ${subjects} sujet${subjects > 1 ? 's' : ''}`}</Text>
+            {count && <Box flexShrink={0}><Svg source={count.source} alt={String(n)} width={count.width} height={count.height} /></Box>}
+            <Text weight="semibold" color={Svg ? palette.onLive : palette.text} wrap="truncate-end">{Svg ? say : `${n} ${say}`}</Text>
           </Box>
           {editing ? (
-            <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
+            // Les menus de l'app gardent leur encre, illisible sur le bleu : un fond de la couleur du panneau les porte.
+            <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0} {...(Svg ? { ...edge, backgroundColor: palette.onLive } : {})}>
               <Button key="batch-date" {...(dateOpen ? { variant: 'primary' as const } : {})} label="Date ▾" onPress={() => void setView($, () => ({ batchMenu: dateOpen ? 'edit' : 'date' }))} />
               {Select ? (
                 <Select
@@ -5092,7 +5143,18 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               <Button key="batch-edit" variant="primary" label="✎ Éditer" onPress={() => void setView($, () => ({ batchMenu: 'edit', batchNote: '' }))} />
             </Box>
           )}
-          <Button key="batch-clear" plain dimColor label="Annuler" onPress={() => void clearPick($)} />
+          {Svg ? (
+            // Un bouton de l'app ne prend pas de couleur : le mot sur le bleu, et sa zone par-dessus.
+            <Box key="zone:batch-clear" {...edge} flexShrink={0} paddingX={SPACE.indent} paddingY="xs" overflow="hidden" hover={{ backgroundColor: veil(palette.onLive, 0.14) }}>
+              <Text color={palette.onLive}>Annuler</Text>
+              <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+                <Button key="batch-clear" plain label={zoneLabel('Annuler')} onPress={clear} />
+              </Box>
+              {rowCover('batch-clear', clear, 2)}
+            </Box>
+          ) : (
+            <Button key="batch-clear" plain dimColor label="Annuler" onPress={clear} />
+          )}
         </Box>
         {dateOpen && batchCalendar(run)}
       </Box>
@@ -5116,7 +5178,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (pill) ghostPressKeys.add('confirm-ok')
     return (
       <Box key="confirm" flexDirection="column">
-        <Box key="confirm-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.doneTint}>
+        <Box key="confirm-bar" flexDirection="row" alignItems="center" gap={SPACE.row} {...band} backgroundColor={palette.doneTint}>
           <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
             <Text weight="semibold" color={palette.text} wrap="truncate-end">{question}</Text>
           </Box>
@@ -5150,8 +5212,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const undo = undoNow as DoneUndo
     const left = Math.max(0, undo.until - now)
     return (
-      <Box key="undo-bar" flexDirection="column" backgroundColor={palette.doneTint}>
-        <Box key="undo-line" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+      <Box key="undo-bar" flexDirection="column" {...band} backgroundColor={palette.doneTint}>
+        <Box key="undo-line" flexDirection="row" alignItems="center" gap={SPACE.row}>
           <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
             <Text weight="semibold" color={palette.text} wrap="truncate-end">{undoSay(undo, allTasks)}</Text>
           </Box>
@@ -5170,8 +5232,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const sentBar = () => {
     const closed = sentNow as NonNullable<typeof sentNow>
     return (
-      <Box key="sent-bar" flexDirection="column" backgroundColor={palette.doneTint}>
-        <Box key="sent-line" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+      <Box key="sent-bar" flexDirection="column" {...band} backgroundColor={palette.doneTint}>
+        <Box key="sent-line" flexDirection="row" alignItems="center" gap={SPACE.row}>
           <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
             <Text weight="semibold" color={palette.text} wrap="truncate-end">{sentClosedSay({ ...closed, prefix: source.prefix })}</Text>
           </Box>
@@ -5228,7 +5290,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Button key={`batch-recur:${value}`} label={label} onPress={run({ tous: value === 'none' ? '' : value }, value === 'none' ? 'sans récurrence' : `récurrence : ${label.toLowerCase()}`)} />
     )
     return (
-      <Box key="batch-cal" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent} paddingY="sm" backgroundColor={palette.note}>
+      <Box key="batch-cal" {...edge} flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent} paddingY="sm" backgroundColor={palette.note}>
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexWrap="wrap">
           <Button key={`batch-day:${quick.today}`} label="Aujourd’hui" onPress={setDay(quick.today)} />
           <Button key={`batch-day:${quick.tomorrow}`} label="Demain" onPress={setDay(quick.tomorrow)} />
@@ -5292,7 +5354,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box key={`section:${id}`} flexDirection="column">
           {/* À l'accueil, une ligne simple : ni place de flèche, ni arbre à dire. */}
           {before.length > 0 && beforeRow(id, before.length)}
-          {tasks.slice(from, from + shownRows).map(t => row(t, undefined, onHome ? undefined : { kind: 'alone' }))}
+          {tasks.slice(from, from + shownRows).map(t => row(t, undefined, onHome || asSubject ? undefined : { kind: 'alone' }))}
           {before.length > 0 && rest > 0 && moreRow(id, moreLabel(rest, shownRows === 0), showMore(id))}
         </Box>
       )
@@ -5341,6 +5403,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box key={`section:${id}`} flexDirection="column" paddingTop="xs">
         <Box
           key={`hit:group:${id}`}
+          {...edge}
           flexDirection="row"
           justifyContent="space-between"
           alignItems="center"
@@ -5434,7 +5497,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // bande par section ; par numéro (#192), une seule bande, « Récentes ». Dedans, les arbres entiers : les mères en blocs, chaque suite de tâches seules
   // en groupe sans en-tête (`bare`). Par jour, une mère porte la tâche du jour de son arbre (`focus`).
   type BandLookOf = ReturnType<typeof bandLook>
-  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf }; under?: string; bare?: boolean; note?: string; link?: { band: string; back: boolean; label: string }; before?: readonly Task[] }
+  // RM-834 : `title`, un petit titre au-dessus de ses lignes ; `page`, un groupe qui se dessine lui-même ; `after`, il se tient après la coupe.
+  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf; pill?: RenderElement }; under?: string; bare?: boolean; note?: string; link?: { band: string; back: boolean; label: string }; before?: readonly Task[]; title?: string; page?: { lines: number; draw: () => RenderElement }; after?: boolean }
   const bandValue = (t: Task) => (rangerPar ? t.extra?.[rangerPar]?.[0] : undefined)
   const lateLead = () => icon(discIcon(palette.late), 'en retard', 16, '●', 'error')
   // Les lignes d'une mère : ses étapes, puis, dépliées, ses faites d'avant aujourd'hui (`before`, RM-867).
@@ -5445,7 +5509,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   }
   const motherRows = (b: TreeBlock) => withBefore(b.key, treeSteps(b, isLive, stepLingers), b.doneBefore)
   // Une section de l'arbre en groupes : sa bande, puis ses mères et ses suites de tâches seules.
-  const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf } = {}): ListGroup[] => {
+  const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf; pill?: RenderElement } = {}): ListGroup[] => {
     const out: ListGroup[] = [{ key: id, name, tasks: [], band: { count, ...band } }]
     let run: Task[] = []
     const flush = () => {
@@ -5512,7 +5576,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : tone === 'mine'
       ? { ink: palette.liveOn, accent: palette.live }
       : { ink: palette[`${tone}On`], accent: palette[tone] }
-  const headRow = (id: string, name: string, count: number, mark: string, nameInk: string, accent: string, axisOf?: string) => (
+  const headRow = (id: string, name: string, count: number, mark: string, nameInk: string, accent: string, axisOf?: string, pill?: RenderElement) => (
     <Box key={`band:${id}`} flexDirection="column" paddingX={SPACE.indent} paddingTop="md" paddingBottom="xs">
       <Box key={`hit:bande:${keyPart(name)}`} flexDirection="row" alignItems="flex-start" gap={SPACE.row}>
         {Svg && <Svg source={mark} alt={`Section ${name}`} width={16} height={24} />}
@@ -5533,6 +5597,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
               {pickAllOf(id) && Svg && <Text size="caption" weight="semibold" color={palette.liveOn}>Tout choisir</Text>}
               {pickAllOf(id) && !Svg && <Button key={`pick-all:${keyPart(id)}`} plain label="Tout choisir" onPress={pickAllOf(id) as () => void} />}
+              {pill}
               {countPill(count, false, palette.text2)}
             </Box>
           </Box>
@@ -5570,23 +5635,24 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (keys.every(k => pickedSet.has(k))) return undefined
     return () => void setView($, v => ({ picked: [...new Set([...(v.picked ?? []), ...keys])], confirmDone: [], batchNote: '' }))
   }
-  const bandRow = (id: string, name: string, count: number, lead?: RenderElement, axisOf?: string, look?: BandLookOf, hex?: string) =>
+  const bandRow = (id: string, name: string, count: number, lead?: RenderElement, axisOf?: string, look?: BandLookOf, hex?: string, pill?: RenderElement) =>
     Svg && axisOf !== undefined && view.axisEdit === axisEditKey('head', axisOf)
       ? <Box key={`band:${id}`} flexDirection="column" paddingTop="md">{axisEditor(axisOf)}</Box>
       : Svg && axisOf !== undefined
       ? headRow(id, name, count, axisHeadIcon(axisHex(axisOf)), palette.text, axisHex(axisOf), axisOf)
       : Svg && hex !== undefined
       ? // Un thème (RM-847) porte le carré de son axe, sans le crayon : son nom est celui d'une task.
-        headRow(id, name, count, axisHeadIcon(hex), palette.text, hex)
+        headRow(id, name, count, axisHeadIcon(hex), palette.text, hex, undefined, pill)
       : Svg && look
       ? // Une seule tête hors sujet (#353, maquette A choisie par Bertrand) : le nom et le trait en blanc, le ton dans l'icône seule.
-        headRow(id, name, count, bandGlyphIcon(look.glyph, toneColors(look.tone).ink), palette.text, palette.text)
+        headRow(id, name, count, bandGlyphIcon(look.glyph, toneColors(look.tone).ink), palette.text, palette.text, undefined, pill)
       : (
     <Box key={`band:${id}`} flexDirection="row" justifyContent="space-between" alignItems="center" paddingX={SPACE.indent} paddingTop="sm">
       {/* Au terminal, sans dessin : la flèche en texte devant le nom. */}
       <Button key={`bande:${keyPart(name)}`} plain label={`${bandOpen(id) ? '⌄' : '›'} ${name}`} onPress={toggleBand(id)} />
       <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
         {lead}
+        {pill}
         {countPill(count, false, palette.text2)}
       </Box>
     </Box>
@@ -5598,22 +5664,142 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     return block?.cloud ? cloudRowFiche(rowOf(block)).band.mark === 'person' : blockState(t, block) === 'wait'
   }
   // L'accueil (RM-847, lot F, maquette finale) : ta journée en lignes, puis ses cartes, dessinées sous la dernière tête.
-  const home = onHome
-    ? homeOf({
-        open: openTasks,
-        closed: doneTasks,
-        today,
-        me,
-        code: withCode,
-        nameOf: themeName,
-        sessionOf: t => (!isLive(t) && !blockKeys.has(taskKey(t)) ? undefined : waitsForYou(t) ? 'wait' : 'run'),
-      })
-    : undefined
+  // La page d'un sujet (RM-834) lit la même chose.
+  const homeInput: HomeInput | undefined =
+    onHome || asSubject
+      ? {
+          open: openTasks,
+          closed: doneTasks,
+          today,
+          me,
+          code: withCode,
+          nameOf: themeName,
+          sessionOf: t => (!isLive(t) && !blockKeys.has(taskKey(t)) ? undefined : waitsForYou(t) ? 'wait' : 'run'),
+        }
+      : undefined
+  const home = onHome && homeInput ? homeOf(homeInput) : undefined
   const homeGroups = (h: NonNullable<typeof home>): ListGroup[] => [
     ...sectionGroups(HOME_DAY, "Aujourd'hui", h.day.length, h.day.map(task => ({ kind: 'alone' as const, task })), { look: { tone: 'neutral', glyph: 'sun' } }),
     ...(h.day.length === 0 ? [{ key: `${HOME_DAY}:vide`, name: '', tasks: [], under: HOME_DAY, bare: true, note: "Rien pour aujourd'hui." }] : []),
     ...(h.cards.length + h.calm.length > 0 ? sectionGroups(HOME_THEMES, withCode ? 'Thèmes' : 'Sujets', h.cards.length, [], { look: { tone: 'neutral', glyph: 'list' } }) : []),
+    ...(!withCode && h.cards.length === 0 && h.calm.length > 0 ? [{ key: `${HOME_THEMES}:vide`, name: '', tasks: [], under: HOME_THEMES, bare: true, note: 'Aucun sujet ne bouge en ce moment.' }] : []),
   ]
+
+  // La page d'un thème (RM-867) : ses tasks sont à plat, la ligne qui compte ses faites vient après elles.
+  const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t) && !lingering.includes(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
+
+  // La page d'un sujet (RM-834, maquette validée) : sa tête et sa pastille, sa phrase, ce qui est à faire et attendu,
+  // ses documents, ses faites. « Sans sujet » n'a ni pastille ni documents.
+  const PRESSING = { you: { bg: palette.blockTint, fg: palette.blockOn }, wait: { bg: palette.waitTint, fg: palette.waitOn }, run: { bg: palette.liveTint, fg: palette.liveOn } }
+  const subjectGroups = (): ListGroup[] => {
+    if (!theme || !homeInput) return []
+    const id = `theme:${theme.id}`
+    const card = themeHead ? cardOf(themeHead, homeInput) : undefined
+    // Les ouvertes, et celles qu'on vient de cocher, le temps de leur mouvement.
+    const tasks = [...treeShown].sort(near)
+    const pill = card?.state && card.pill !== undefined ? <Box flexShrink={0}>{drawnPill({ text: card.pill, ...PRESSING[card.state] })}</Box> : undefined
+    const look: { hex: string } | { look: BandLookOf } = theme.hex === undefined ? { look: { tone: 'neutral', glyph: 'list' } } : { hex: theme.hex }
+    const out = sectionGroups(id, theme.name, tasks.length, [], { ...look, ...(pill ? { pill } : {}) })
+    const page = (key: string, lines: number, draw: () => RenderElement, after = false): ListGroup => ({ key, name: '', tasks: [], under: id, bare: true, page: { lines, draw }, ...(after ? { after } : {}) })
+    // La phrase écrite, alignée sous le nom ; une phrase calculée ne se redit pas.
+    if (card?.written)
+      out.push(
+        page(`${id}:phrase`, 1, () => (
+          <Box key={`phrase:${id}`} flexDirection="row" paddingX={SPACE.indent} gap={SPACE.row}>
+            {Svg && <Svg source={'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="20"/>'} alt="espace" width={16} height={20} />}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text color={palette.text2} wrap="wrap">{card.text}</Text>
+            </Box>
+          </Box>
+        )),
+      )
+    // « À faire », « On attend », « Claude avance » : leurs petits titres s'il y a plusieurs parties ou des documents.
+    const parts = subjectParts(tasks, homeInput)
+    const titled = parts.length > 1 || docs.length > 0
+    for (const part of parts) {
+      const key = `${id}:${part.key}`
+      out.push({ key, name: '', tasks: part.tasks, block: aloneBlock(key, part.tasks), under: id, bare: true, ...(titled ? { title: part.name } : {}) })
+    }
+    if (tasks.length === 0) out.push({ key: `${id}:vide`, name: '', tasks: [], under: id, bare: true, note: "Tout est fait, rien n'est attendu." })
+    if (docs.length > 0) {
+      const shown = docsOpen ? docs : docs.slice(0, SUBJECT_DOCS)
+      const rest = docs.length - shown.length
+      const draw = () => (
+        <Box key={`section:${docsKey}`} flexDirection="column">
+          {subTitle(docsKey, 'Documents')}
+          {shown.map(docRow)}
+          {rest > 0 && moreRow(docsKey, moreLabel(rest, false), showMore(docsKey))}
+        </Box>
+      )
+      out.push(page(docsKey, shown.length + 1, draw, true))
+    }
+    if (themeDone.length > 0) out.push(page(`${id}:faites`, 1 + (beforeOpen(theme.id) ? Math.min(themeDone.length, DONE_SHOWN) : 0), () => doneLines(theme.id), true))
+    // Place gardée : « N en sommeil » sous les faites (RM-873, lot E).
+    return out
+  }
+  const subTitle = (key: string, text: string) => (
+    <Box key={`sub:${key}`} flexDirection="row" paddingX={SPACE.indent} paddingTop="sm">
+      <Text size="caption" weight="semibold" color={palette.text2}>{text}</Text>
+    </Box>
+  )
+  const docRow = (doc: (typeof docs)[number]) => {
+    const { name, role } = subjectDoc(doc.written, doc.text)
+    const key = `doc:${keyPart(doc.written)}`
+    const at = `doc:${doc.written}`
+    const open = () => void openFile($, source, doc.path, { at })
+    return (
+      <Box key={`row:${key}`} flexDirection="column">
+        {Svg ? (
+          <Box key={`hit:${key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
+            <Box flexShrink={0}>
+              <Svg source={rowMark(documentIcon(palette.text2, 16), 16, 24)} alt={role} width={16} height={24} />
+            </Box>
+            <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+              {textZone(key, zoneLabel(name), <Text wrap="truncate-end" hover={{ color: palette.liveOn }}>{name}</Text>, open)}
+            </Box>
+            <Box flexShrink={0}>
+              <Text size="caption" color={palette.text2} wrap="end">{role}</Text>
+            </Box>
+          </Box>
+        ) : (
+          <Box flexDirection="row" paddingX={SPACE.indent}>
+            <Button key={key} plain label={`${name} · ${role}`} onPress={open} />
+          </Box>
+        )}
+        {noteUnder(at)}
+      </Box>
+    )
+  }
+  // Les faites du sujet : la ligne qui les compte, dix sous elle une fois dépliée, puis « Voir les N autres ».
+  const doneLines = (id: string) => {
+    const open = beforeOpen(id)
+    const listKey = beforeKey(id)
+    const allKey = `${listKey}:toutes`
+    const shown = !open ? [] : moreGroups.includes(allKey) ? themeDone : themeDone.slice(0, DONE_SHOWN)
+    const rest = open ? themeDone.length - shown.length : 0
+    return (
+      <Box key={`section:${listKey}`} flexDirection="column">
+        {strut(PX.space.sm)}
+        {homeLine(listKey, doneBeforeLabel(themeDone.length, open).slice(2), undefined, open, () => void setView($, v => ({ moreGroups: toggleIn(v.moreGroups, listKey) })))}
+        {shown.map(t => {
+          const key = `fait:${taskKey(t)}`
+          return (
+            <Box key={`hit:${key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
+              {Svg && <Svg source={'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="24"/>'} alt="espace" width={14} height={24} />}
+              <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+                {Svg ? (
+                  textZone(t.key, zoneLabel(themeName(t)), <Text color={palette.text2} wrap="truncate-end" hover={{ color: palette.liveOn }}>{themeName(t)}</Text>, select(selectionOf(t)))
+                ) : (
+                  <Button key={t.key} plain dimColor label={themeName(t)} onPress={select(selectionOf(t))} />
+                )}
+              </Box>
+            </Box>
+          )
+        })}
+        {rest > 0 && moreRow(allKey, moreLabel(rest, false), showMore(allKey))}
+      </Box>
+    )
+  }
 
   // Les groupes de la liste : « En retard » d'abord, puis les sujets ; les faites par jour.
   // `key` suit l'état d'une section quand son libellé bouge (l'avancement d'un arbre) ; sans lui, son nom.
@@ -5625,6 +5811,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       doneSections.flatMap(sec => sectionGroups(sec.key, sec.label, sec.count, sec.items, sec.key.startsWith('fait-jour:') ? { look: bandLook(sec.key, today, me) } : {}))
     : home
     ? homeGroups(home)
+    : asSubject
+    ? subjectGroups()
     : theme && atHome
     ? tree.flatMap(b => sectionGroups(`theme:${theme.id}`, theme.name, b.tasks.length, b.tasks.map(task => ({ kind: 'alone' as const, task })), theme.hex === undefined ? { look: { tone: 'neutral', glyph: 'list' } } : { hex: theme.hex }))
     : recurringToday.length > 0
@@ -5636,10 +5824,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         }),
       ]
     : treeGroups
-  // La page d'un thème (RM-867) : ses tasks sont à plat, la ligne qui compte ses faites vient après elles.
-  const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t) && !lingering.includes(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
   const allGroups: ListGroup[] =
-    theme && themeDone.length > 0 ? [...listGroups, { key: `theme-fait:${theme.id}`, name: '', bare: true, ...withBefore(`theme-fait:${theme.id}`, [], themeDone) }] : listGroups
+    theme && !asSubject && themeDone.length > 0 ? [...listGroups, { key: `theme-fait:${theme.id}`, name: '', bare: true, ...withBefore(`theme-fait:${theme.id}`, [], themeDone) }] : listGroups
   const idOf = (g: { key?: string; name: string }) => g.key ?? g.name
   // Le plan des lignes sous le plafond du moment. Un dessin refait plus léger le refait, lui seul avec l'assemblage (RM-847).
   const planRows = () => {
@@ -5688,13 +5874,17 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const linkOf = new Map<string, { before?: ListGroup; after?: ListGroup }>()
     const windowBand = (band: string) => {
       const members = allGroups.filter(g => g.under === band)
-      const units = members.flatMap(g => (g.bare ? g.tasks.map((_, at) => ({ g, at, size: 1, all: 1 })) : [{ g, at: 0, size: 1 + under(g), all: (g.block?.ghost ? 0 : 1) + g.tasks.length }]))
+      const units = members.flatMap(g => (g.page ? [] : g.bare ? g.tasks.map((_, at) => ({ g, at, size: 1, all: 1 })) : [{ g, at: 0, size: 1 + under(g), all: (g.block?.ghost ? 0 : 1) + g.tasks.length }]))
       const turns = moreGroups.filter(m => m === band).length
       const { from, to } = bandWindow(units.map(u => u.size), { turns, base, cap: lineCap, room: budget })
       const drawn = new Set(units.slice(from, to).map(u => u.g))
       const spent = lines
       for (const g of members) {
         if (g.note !== undefined) continue
+        if (g.page) {
+          take(g.page.lines)
+          continue
+        }
         if (!drawn.has(g)) {
           cut.add(idOf(g))
           continue
@@ -5733,7 +5923,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       .flatMap((g, i, all) => {
         const band = g.band ? idOf(g) : g.under
         const links = band === undefined ? undefined : linkOf.get(band)
-        const last = band !== undefined && all[i + 1]?.under !== band
+        // Le lien de la coupe se pose avant ce qui se tient après elle (les documents, les faites d'un sujet).
+        const last = band !== undefined && !g.after && (all[i + 1]?.under !== band || all[i + 1]?.after === true)
         return [g, ...(g.band && links?.before ? [links.before] : []), ...(last && links?.after ? [links.after] : [])]
       })
     // La tête d'un bloc de l'arbre est une ligne de tâche dessinée, comme ses enfants (#125).
@@ -5780,7 +5971,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const toggle = (id: string) => () => void setView($, v => ({ verifyPick: (v.verifyPick ?? []).includes(id) ? (v.verifyPick ?? []).filter(x => x !== id) : [...(v.verifyPick ?? []), id] }))
     return (
       <Box key="verify-view" flexDirection="column" gap={SPACE.tight}>
-        <Box key="verify-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} {...(n > 0 ? { backgroundColor: palette.liveTint } : {})}>
+        <Box key="verify-bar" flexDirection="row" alignItems="center" gap={SPACE.row} {...band} {...(n > 0 ? { backgroundColor: palette.liveTint } : {})}>
           <Box flexGrow={1} flexShrink={1} minWidth={0}>
             <Text weight="semibold" color={n > 0 ? palette.text : palette.text2} wrap="truncate-end">{n > 0 ? `${n} choisie${n > 1 ? 's' : ''}` : 'Choisis les tasks essayées'}</Text>
           </Box>
@@ -5791,7 +5982,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           const id = t.id as string
           const on = verifyPicked.includes(id)
           return (
-            <Box key={`verify-row:${keyPart(id)}`} flexDirection="row" alignItems="flex-start" gap={SPACE.row} paddingX={SPACE.indent} {...(on ? { backgroundColor: palette.liveTint } : { hover: { backgroundColor: palette.hover } })}>
+            <Box key={`verify-row:${keyPart(id)}`} {...edge} flexDirection="row" alignItems="flex-start" gap={SPACE.row} paddingX={SPACE.indent} {...(on ? { backgroundColor: palette.liveTint } : { hover: { backgroundColor: palette.hover } })}>
               <Text color={on ? palette.live : palette.text3}>{on ? '☑' : '☐'}</Text>
               <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text wrap="truncate-end">{`${taskLabel(id, t.prefix)} ${short(t).titre}`}</Text>
@@ -5810,13 +6001,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const on = kind === 'verify' ? showVerify : kind === 'cancelled' ? showCancelled : !showCancelled && !showVerify
       const text = `${word} ${n}`
       return graphic && kind === 'verify' ? (
-        <Box key={`hit:done-kind:${kind}`} flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
+        <Box key={`hit:done-kind:${kind}`} {...edge} flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
           <Text size="caption" color={on ? palette.text : palette.text2} {...(on ? { weight: 'semibold' as const } : {})}>{word}</Text>
           <Text size="caption" tabular weight="semibold" color={palette.blockOn}>{String(n)}</Text>
           {hit(`done-kind:${kind}`, pickKind(kind))}
         </Box>
       ) : graphic ? (
-        <Box key={`hit:done-kind:${kind}`} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
+        <Box key={`hit:done-kind:${kind}`} {...edge} paddingX={SPACE.indent} paddingY={0} alignItems="center" {...(on ? { backgroundColor: segmentOn } : { hover: { backgroundColor: palette.hover } })}>
           <Text size="caption" tabular color={on ? palette.text : palette.text2} {...(on ? { weight: 'semibold' as const } : {})}>{text}</Text>
           {hit(`done-kind:${kind}`, pickKind(kind))}
         </Box>
@@ -6074,7 +6265,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           <Box key={`hit:view:${g}`} {...rounded} flexShrink={0} paddingX={0} paddingY={0} hover={{ backgroundColor: palette.hover }}>
             <Svg source={viewIcon(palette, g, on)} alt={on ? `${name} : montré` : name} width={SIZE.token} height={SIZE.token} />
             {hit(`view:${g}`, () => void pressView($, g))}
-            <Box position="absolute" top={-1.2} left={0} width={pxCells(textColumnPx([name])) + 2} paddingX={SPACE.indent} paddingY={0} backgroundColor={palette.pri} display="none" hover={{ display: 'flex' }}>
+            <Box position="absolute" top={-1.2} left={0} {...edge} width={pxCells(textColumnPx([name])) + 2} paddingX={SPACE.indent} paddingY={0} backgroundColor={palette.pri} display="none" hover={{ display: 'flex' }}>
               <Text size="caption" wrap="truncate-end" color={palette.priText}>{name}</Text>
             </Box>
           </Box>
@@ -6135,7 +6326,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const refusedWhy = finishedBatch?.refused.get(s.sessionId)
     const asked = finishedBatch?.asked.has(s.sessionId) === true
     return (
-      <Box key={`finished:${s.sessionId}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
+      <Box key={`finished:${s.sessionId}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
         {/* #544 (écarts de la preuve #541) : au gabarit d'une ligne de la liste, comme la maquette A. La marque du carré se
             pose à sa taille (16 × 24 : rétrécie à 14 × 14, son carré de 10 px tombait à 6) et tient la hauteur de la ligne ;
             sans tâche lue, la cale la tient. Le numéro en `caption` comme `taskNumber`, le titre à la taille du corps. */}
@@ -6169,7 +6360,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               <Svg source={archiveIcon(palette.finished, 16)} alt="Sessions finies" width={SIZE.icon.md} height={SIZE.icon.md} />
             </Box>
           )}
-          <Box key="hit:finished-fold" flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
+          <Box key="hit:finished-fold" {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
             <Box flexShrink={0}>{drawnPill({ text: String(finishedCount), bg: palette.finishedTint, fg: palette.finishedOn, weight: TEXT.weight.soft })}</Box>
             <Box flexShrink={1} minWidth={0}>
               <Text color={palette.text} wrap="truncate-end">{finishedLabel(finishedCount, finishedAfter)}</Text>
@@ -6217,7 +6408,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const { from, to } = homeWindow()
       homeZones = Math.min(to - from, Math.max(0, ZONE_LIMIT - fixedZones - 2 * plan.groups.length - HOME_LINES))
     }
-    const taken = fixedZones + homeZones + (home ? HOME_LINES : 0)
+    const taken = fixedZones + homeZones + (home ? HOME_LINES : 0) + (asSubject && themeDone.length > 0 ? 1 : 0)
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
       const shownWithSession = [...(liveOpen ? blockTasks : []), ...plan.drawnTasks.filter(t => t.id && (liveOf(t) ?? doneSessionOf(t)))]
@@ -6228,11 +6419,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   planZones()
 
   /** Une ligne de l'accueil qui mène ailleurs ou se déplie : son chevron, son nom, son compte. */
-  const homeLine = (key: string, name: string, count: number, open: boolean, press: () => void) => (
-    <Box key={`hit:${key}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
+  const homeLine = (key: string, name: string, count: number | undefined, open: boolean, press: () => void) => (
+    <Box key={`hit:${key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
       {Svg ? <Svg source={rowMark(chevronIcon(palette.text2, open), 14, 24)} alt={open ? 'replier' : 'ouvrir'} width={SIZE.icon.sm} height={24} /> : <Text color={palette.text2}>{open ? '⌄' : '›'}</Text>}
       <Box flexGrow={1} flexShrink={1} minWidth={0}>{graphic ? <Text color={palette.text2} wrap="truncate-end">{name}</Text> : <Button key={key} plain dimColor label={name} onPress={press} />}</Box>
-      {countPill(count, false, palette.text2)}
+      {count !== undefined && countPill(count, false, palette.text2)}
       {hit(key, press)}
     </Box>
   )
@@ -6243,7 +6434,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {press && (graphic ? <Box position="absolute" top={0} left={0}><Button key={key} plain onPress={press}>{titleOverlay(name)}</Button></Box> : <Button key={key} plain label={name} onPress={press} />)}
     </Box>
   )
-  const PRESSING = { you: { bg: palette.blockTint, fg: palette.blockOn }, wait: { bg: palette.waitTint, fg: palette.waitOn }, run: { bg: palette.liveTint, fg: palette.liveOn } }
   const homeCard = (c: HomeCard, at: number) => {
     const key = `theme:${c.theme.id as string}`
     const press = () => pressTheme($, c.theme.id as string)
@@ -6278,7 +6468,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {strut(PX.space.xs)}
         {home.calm.length > 0 && homeLine('calm', withCode ? 'Thèmes calmes' : 'Sujets calmes', home.calm.length, calmOpen, toggleGroup(HOME_CALM))}
         {calmOpen && home.calm.map(c => (
-          <Box key={`hit:theme:${c.theme.id as string}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingLeft={SPACE.nest} hover={{ backgroundColor: palette.hover }}>
+          <Box key={`hit:theme:${c.theme.id as string}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingLeft={SPACE.nest} hover={{ backgroundColor: palette.hover }}>
             {Svg ? <Svg source={squareRowIcon(axisHex(c.theme.axis))} alt={axisShown(c.theme.axis)} width={MARK_SQUARE_PX} height={24} /> : <Text color={axisTheme(c.theme.axis)}>■</Text>}
             {homeName(`theme:${c.theme.id as string}`, c.name, () => pressTheme($, c.theme.id as string), false)}
           </Box>
@@ -6319,7 +6509,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const wheel = undoNow === undefined
   const liveLine =
     blockTasks.length > 0 ? (
-      <Box key="hit:live-fold" flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
+      <Box key="hit:live-fold" {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0} hover={{ backgroundColor: palette.hover }}>
         {Svg ? <Svg source={spinnerIcon(palette.live, 14, undefined, !wheel)} alt="des sessions tournent" width={SIZE.icon.sm} height={SIZE.icon.sm} {...(wheel ? { isInteractive: true } : {})} /> : <Text color="suggestion">◌</Text>}
         {graphic ? (
           <Box flexShrink={1} minWidth={0}>
@@ -6354,7 +6544,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box flexDirection="column" borderStyle="round" borderColor={dose && dose.why !== 'project' ? palette.block : palette.border} paddingX={0} paddingY={0}>
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY={SPACE.tight}>
           {liveLine}
-          <Box key="hit:live-open" flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+          <Box key="hit:live-open" {...edge} flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
             {graphic && Svg ? (
               <Svg source={controlIcon(palette.text3, 16)} alt="Centre de contrôle" width={SIZE.icon.md} height={SIZE.icon.md} />
             ) : (
@@ -6393,7 +6583,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const toggleHead = () => void setView($, v => ({ headOpen: !(v.headOpen ?? false) }))
   const head = (
     <Box key="pane-head" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
-      <Box key="hit:head-fold" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} {...(axes.length > 0 ? { hover: { backgroundColor: palette.hover } } : {})}>
+      <Box key="hit:head-fold" {...edge} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} {...(axes.length > 0 ? { hover: { backgroundColor: palette.hover } } : {})}>
         {graphic || axes.length === 0 ? (
           <Text size="heading" weight="semibold" tabular color={palette.text}>{percent}</Text>
         ) : (
@@ -6422,7 +6612,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
       </Box>
       {/* « N livrées sur M » (#174, #509) est le lien vers les livrées (#152, maquette C), en vert une fois choisi (#180) ; forme courte si très étroit. */}
-      <Box key="hit:done-count" flexDirection="row" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+      <Box key="hit:done-count" {...edge} flexDirection="row" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
         {graphic ? (
           <Text size="caption" tabular underline color={showDone ? palette.done : palette.text2} weight={showDone ? 'semibold' : undefined}>{delivered}</Text>
         ) : (
@@ -6538,13 +6728,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {titleNote !== '' && <Text color={palette.text2}>{titleNote}</Text>}
       {scanNote !== '' && <Text color={palette.text2}>{scanNote}</Text>}
       {searching && foundCount === 0 && <Text color={palette.text2}>Aucune task ne correspond.</Text>}
-      {!searching && !showDone && !onHome && shown.length === 0 && (
+      {!searching && !showDone && !onHome && !asSubject && shown.length === 0 && (
         <Text color={palette.text2}>{theme && atHome ? "Tout est fait, rien n'est attendu." : chosen && attend === 'all' && axis === 'all' && who === 'all' ? (chosen[1] === 0 ? 'Rien en retard.' : chosen[0] === chosen[1] && chosen[0] < WHEN_LAST ? 'Rien ici : un jour libre.' : 'Rien ici.') : 'Aucune task ouverte pour ce filtre.'}</Text>
       )}
 
       {verifyView()}
       <Box flexDirection="column">
-        {plan.groups.map(g => (g.link ? bandLink(g.link) : g.note !== undefined ? <Box key={idOf(g)} paddingX={SPACE.indent}><Text color={palette.text2}>{g.note}</Text></Box> : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look, g.band.hex) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)), g.before)))}
+        {plan.groups.map(g => {
+          const drawn = g.link ? bandLink(g.link) : g.page ? g.page.draw() : g.note !== undefined ? <Box key={idOf(g)} paddingX={SPACE.indent}><Text color={palette.text2}>{g.note}</Text></Box> : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look, g.band.hex, g.band.pill) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)), g.before)
+          return g.title === undefined ? drawn : <Box key={`titled:${idOf(g)}`} flexDirection="column">{subTitle(idOf(g), g.title)}{drawn}</Box>
+        })}
         {homeCards()}
       </Box>
 

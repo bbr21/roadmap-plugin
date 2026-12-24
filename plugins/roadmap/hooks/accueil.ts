@@ -1,6 +1,6 @@
 // L'accueil (RM-847, lot F, maquette finale) : la vue qu'ouvre la maison, dans tous les projets. Ta journée d'abord, puis
 // une carte par thème : son état, une phrase, son compte. Que des calculs : le dessin est dans `panneau.tsx`.
-import { daysBetween, isAbandoned, matches, subjectState, subjectStep, whenCell } from './lecture'
+import { attachmentKind, attendWho, clip, commState, daysBetween, draftPreview, isAbandoned, isMine, isThirdParty, matches, subjectState, subjectStep, waitDays, whenCell, withoutNumbers } from './lecture'
 import type { Task } from './lecture'
 
 /** Les cartes montrées avant « Voir les N autres ». */
@@ -17,6 +17,8 @@ export const LOOSE_THEME = '0'
 export const HOME_LINES = 2
 /** Sans code, un sujet sans rien de daté dans ces jours et sans personne à attendre est calme. */
 const CALM_DAYS = 7
+/** Les documents d'un sujet montrés avant « Voir les N autres ». */
+export const SUBJECT_DOCS = 5
 
 export type Theme = {
   theme: Task
@@ -88,41 +90,117 @@ export type Home = { day: Task[]; cards: HomeCard[]; calm: HomeCard[]; loose: Ta
 
 const RANK: Record<CardState, number> = { you: 0, wait: 1, run: 2 }
 
+/** La carte d'un thème : son état, sa phrase, son compte. `all` : les ouvertes et les closes. */
+export function cardOf(x: Theme, o: HomeInput, all: readonly Task[] = [...o.open, ...o.closed]): HomeCard {
+  const { theme, open, own } = x
+  const states = [theme, ...open].map(t => ({ t, at: o.sessionOf(t) })).filter(s => s.at !== undefined)
+  const session = states.find(s => s.at === 'wait') ?? states[0]
+  const step = subjectStep(theme, all, o.me)
+  const mine = (t: Task) => matches(t, 'all', 'waits', o.me)
+  const yours = open.filter(mine).length
+  // Sans code, la suite est à toi aussi quand elle n'attend personne et presse.
+  const pressing = (t: Task) => isMine(t, o.me) && t.due !== undefined && daysBetween(o.today, t.due) <= CALM_DAYS
+  const state: CardState | undefined = session
+    ? session.at === 'wait' ? 'you' : 'run'
+    : o.code
+      ? yours > 0 ? 'you' : step.kind === 'wait' ? 'wait' : undefined
+      : step.kind === 'wait' ? 'wait' : step.kind === 'next' && (mine(step.task) || pressing(step.task)) ? 'you' : undefined
+  const said = subjectState(theme, all, o.me, o.nameOf)
+  const elsewhere = said.computed && session !== undefined && session.t !== theme
+  let text = elsewhere ? `En session : ${o.nameOf(session.t)}` : said.text
+  if (!o.code && said.computed && !elsewhere && step.kind === 'wait') {
+    const days = waitDays(step.task ?? theme, o.today, o.me)
+    const since = days === undefined ? '' : days === 0 ? ' depuis aujourd\'hui' : ` depuis ${days} j`
+    text = `On attend ${step.who}${since}${step.task ? ` : ${o.nameOf(step.task)}` : ''}`
+  }
+  return {
+    ...x,
+    name: o.nameOf(theme),
+    ...(state ? { state, pill: state === 'run' ? 'Claude avance' : state === 'wait' ? 'On attend' : o.code && yours > 1 ? `À toi ${yours}` : 'À toi' } : {}),
+    text,
+    written: !said.computed,
+    done: own.filter(t => t.done).length,
+    total: own.length,
+  }
+}
+
+/** Sans date connue : après tout ce qui en a une. */
+const LAST = 1e9
+
 export function homeOf(o: HomeInput): Home {
   const { themes, loose } = themesIn(o.open, o.closed)
   const all = [...o.open, ...o.closed]
-  const mine = (t: Task) => matches(t, 'all', 'waits', o.me)
-  const cards = themes.map((x): HomeCard => {
-    const { theme, open, own } = x
-    const states = [theme, ...open].map(t => ({ t, at: o.sessionOf(t) })).filter(s => s.at !== undefined)
-    const session = states.find(s => s.at === 'wait') ?? states[0]
-    const step = subjectStep(theme, all, o.me)
-    const yours = open.filter(mine).length
-    const state: CardState | undefined = session
-      ? session.at === 'wait' ? 'you' : 'run'
-      : (o.code ? yours > 0 : step.kind === 'next' && mine(step.task)) ? 'you' : step.kind === 'wait' ? 'wait' : undefined
-    const said = subjectState(theme, all, o.me, o.nameOf)
-    return {
-      ...x,
-      name: o.nameOf(theme),
-      ...(state ? { state, pill: state === 'run' ? 'Claude avance' : state === 'wait' ? 'On attend' : o.code && yours > 1 ? `À toi ${yours}` : 'À toi' } : {}),
-      text: said.computed && session && session.t !== theme ? `En session : ${o.nameOf(session.t)}` : said.text,
-      written: !said.computed,
-      done: own.filter(t => t.done).length,
-      total: own.length,
-    }
-  })
+  const cards = themes.map(x => cardOf(x, o, all))
   const day = dayOf(o.open.filter(t => !themes.some(x => x.theme === t) && t.isParent !== true), o.today)
   if (!o.code) {
     const soon = (t: Task) => t.due !== undefined && daysBetween(o.today, t.due) <= CALM_DAYS
     const calm = (c: HomeCard) => c.state === undefined && !c.open.some(soon)
     const rank = (c: HomeCard) => (c.state ? RANK[c.state] : 3)
-    return { day, loose, cards: cards.filter(c => !calm(c)).sort((a, b) => rank(a) - rank(b)), calm: cards.filter(calm) }
+    // Dans « À toi » : la question d'une session, puis la date la plus proche ; dans « On attend » : la plus vieille attente.
+    const urgency = (c: HomeCard): number => {
+      if (c.state !== 'you' && c.state !== 'wait') return 0
+      const step = subjectStep(c.theme, all, o.me)
+      const task = step.kind === 'done' ? undefined : step.task
+      if (c.state === 'wait') return -(waitDays(task ?? c.theme, o.today, o.me) ?? -LAST)
+      if ([c.theme, ...c.open].some(t => o.sessionOf(t) === 'wait')) return -LAST
+      return task?.due === undefined ? LAST : daysBetween(o.today, task.due)
+    }
+    const at = new Map(cards.map(c => [c, urgency(c)]))
+    const mineFirst = [...day.filter(t => !isThirdParty(t.attend, o.me)), ...day.filter(t => isThirdParty(t.attend, o.me))]
+    return { day: mineFirst, loose, cards: cards.filter(c => !calm(c)).sort((a, b) => rank(a) - rank(b) || at.get(a)! - at.get(b)!), calm: cards.filter(calm) }
   }
   // En session, puis le dernier qui a bougé (une task ouverte, livrée, un tiers relancé), le fini à la fin.
   const moved = (c: HomeCard) => [c.theme, ...c.open, ...c.own].flatMap(t => [t.fait, t.ouvert, t.relance]).reduce<string>((top, at) => (at !== undefined && at > top ? at : top), '')
   const rank = (c: HomeCard) => ([c.theme, ...c.open].some(t => o.sessionOf(t) !== undefined) ? 0 : c.open.length > 0 ? 1 : 2)
   return { day, loose, calm: [], cards: cards.map(c => ({ c, r: rank(c), at: moved(c) })).sort((a, b) => a.r - b.r || b.at.localeCompare(a.at)).map(x => x.c) }
+}
+
+/** Le bout d'une ligne qui attend un tiers : qui, et depuis quand si une date le dit. */
+export function waitEnd(t: Task, today: string, me: readonly string[]): { who: string; since?: string } | undefined {
+  if (!isThirdParty(t.attend, me)) return undefined
+  const who = clip(withoutNumbers(attendWho(t.attend!), t.prefix), 18)
+  const days = waitDays(t, today, me)
+  return days === undefined ? { who } : { who, since: days === 0 ? 'auj.' : `${days} j` }
+}
+
+/** Les parties de la page d'un sujet, les vides en moins : à faire, ce qu'on attend (la plus vieille attente d'abord), ce que Claude avance. */
+export function subjectParts(tasks: readonly Task[], o: Pick<HomeInput, 'me' | 'today' | 'sessionOf'>): { key: 'todo' | 'wait' | 'run'; name: string; tasks: Task[] }[] {
+  const of = (t: Task) => (o.sessionOf(t) === 'run' ? 'run' : isThirdParty(t.attend, o.me) ? 'wait' : 'todo')
+  const days = (t: Task) => waitDays(t, o.today, o.me) ?? -1
+  return ([['todo', 'À faire'], ['wait', 'On attend'], ['run', 'Claude avance']] as const).flatMap(([key, name]) => {
+    const part = tasks.filter(t => of(t) === key)
+    if (key === 'wait') part.sort((a, b) => days(b) - days(a))
+    return part.length > 0 ? [{ key, name, tasks: part }] : []
+  })
+}
+
+/** Les chemins des livrables d'un sujet : le sien, ceux de ses ouvertes, puis de ses closes. */
+export function subjectDocs(theme: Task, open: readonly Task[], closed: readonly Task[]): string[] {
+  return [...new Set([theme, ...open, ...closed.filter(t => !isAbandoned(t))].flatMap(t => t.livrable ?? []))]
+}
+
+const DOC_ROLES: readonly (readonly [RegExp, string])[] = [
+  [/\.(xlsx|xls|csv|tsv|numbers|ods)$/i, 'Tableur'],
+  [/\.pdf$/i, 'PDF'],
+  [/\.(pptx|ppt|key|odp)$/i, 'Présentation'],
+  [/\.svg$/i, 'Image'],
+  [/\.html?$/i, 'Page'],
+  [/\.(docx|doc|pages|odt|rtf|md|txt|markdown)$/i, 'Document'],
+]
+
+/** Un livrable à l'écran : un nom lisible et son rôle. `text` : son contenu, quand il se lit. */
+export function subjectDoc(written: string, text?: string): { name: string; role: string } {
+  const preview = text === undefined ? undefined : draftPreview(text)
+  const sent = text === undefined ? 'none' : commState(written, text, true)
+  let role: string
+  if (sent !== 'none') {
+    const email = preview?.kind === 'email' || /(?<![a-z])e?mails?(?![a-z])/i.test(written)
+    role = `${email ? 'Email' : 'Message'} · ${sent === 'sent' ? 'envoyé' : 'brouillon'}`
+  } else role = attachmentKind(written) === 'image' ? 'Image' : (DOC_ROLES.find(([re]) => re.test(written))?.[1] ?? 'Fichier')
+  const file = written.split('/').pop()!
+  // Le tiret d'une date reste.
+  const plain = file.replace(/\.[^.]*$/, '').replace(/(?<!\d)[-_]|[-_](?!\d)/g, ' ').replace(/\s+/g, ' ').trim()
+  return { name: preview?.title || (plain ? plain.charAt(0).toUpperCase() + plain.slice(1) : file), role }
 }
 
 /** Ta journée : ce qui est dû ce jour, avec le retard s'ils tiennent ensemble ; sinon le retard reste à la frise. */

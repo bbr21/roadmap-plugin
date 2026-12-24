@@ -54,7 +54,8 @@ import {
   withFreshBackground,
 } from './depart'
 import type { Place } from './depart'
-import { isCodeTask, reservedFor, selfBriefAsk, selfLaunchRemoteText, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
+import { WORDS_HELD_REASON, isWordsRefusal, launchTurnEnded, launchTurnNext, launchTurnOpen, panelMayAsk, type LaunchMessage, type LaunchTurn } from './tour-accepte'
+import { cardAsked, launchAsked, isCodeTask, reservedFor, selfBriefAsk, selfLaunchRemoteText, selfLaunchText, selfLaunchable, type SelfLaunchWaiting } from './depart-seul'
 import type { SelfLaunch } from './depart-seul'
 import {
   cloudRequested,
@@ -102,7 +103,8 @@ import {
 } from './reveil-cloud'
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
-import { sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, type Stall, type StallNote } from './arret'
+import { keptMaestro, withKeptMaestro } from './maestro-garde'
+import { queuedSessions, sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
@@ -1009,6 +1011,12 @@ export const BUTTON_HIT_ROWS = 2
 // tâches et les tiers gardent leurs boutons : le texte se clique.
 export const ZONE_LIMIT = 26
 /**
+ * Les zones muettes des lignes (`row-hit.tsx`, RM-867, lot H), à part de `ZONE_LIMIT` : deux par ligne, pour LINE_CAP
+ * lignes. L'app démonte tout au-delà de 400 messages en une seconde ; chacune n'en envoie qu'un ou deux à son montage
+ * (son dessin, un second si sa taille bouge), 160 au plus. Au-delà, le bouton reste seul, avec le gris de l'app.
+ */
+export const ROW_ZONE_LIMIT = 80
+/**
  * Lignes de tâches dessinées au plus par dessin, toutes sections ouvertes comprises : au-delà,
  * chaque section dit « Voir les N autres ». Une ligne pèse ~14 éléments et 1 à 3 Svg.
  */
@@ -1111,6 +1119,8 @@ const CHILD_ALERTED_PREFIX = 'child-alerted:'
 const MAESTROS_KEY = 'maestro-sessions'
 /** #597 : les sessions Maestro déjà nommées du nom de leur projet (identifiant → date), pour ne les nommer qu'une fois. */
 const MAESTRO_NAMED_KEY = 'maestro-named'
+/** F339 : la fiche de chaque Maestro, par identifiant du moteur (`maestro-garde.ts`). */
+const MAESTRO_SELF_KEY = 'maestro-self'
 /** Ce que le hook de la carte d'accueil a vu sur cette machine (#153) : `WelcomeCardSeen`. */
 const WELCOME_CARD_KEY = 'welcome-card'
 /** Une marque sans nouveau « Maestro » depuis 30 jours tombe. */
@@ -2622,8 +2632,16 @@ export function setReminderCarried(v: typeof reminderCarried): typeof reminderCa
 }
 
 /** Le rappel de la liste d'étapes : tour de travail, aucune liste posée dans la session, dans tout projet (#104). */
-function stepListNote(): string | undefined {
-  return stepList.planned || stepList.tools < STEP_LIST_MIN_TOOLS ? undefined : stepListReminder()
+async function stepListNote($: EngineInterface): Promise<string | undefined> {
+  if (stepList.planned || stepList.tools < STEP_LIST_MIN_TOOLS) return undefined
+  // F339 : rechargé, le module ne sait plus qu'une liste est posée ; la conversation, elle, la garde.
+  try {
+    const rows = await $.session.messages({ last: 400 })
+    if (Array.isArray(rows) && rows.some(r => r.toolUses?.some(u => u.tool === UPDATE_PLAN_TOOL))) stepList.planned = true
+  } catch {
+    // conversation illisible : le rappel reste
+  }
+  return stepList.planned ? undefined : stepListReminder()
 }
 
 /**
@@ -2899,7 +2917,7 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   // Le contrôle à date (RM-873) : demandé à l'écriture, sa tâche planifiée pas posée.
   if (settings.capture && c) notes.push(datedReminder())
   // La liste d'étapes (#98, #104) : dans tout projet ; après une fusion ou une publication (#136).
-  notes.push(stepListNote())
+  notes.push(await stepListNote($))
   // #761 : chez une fille de Maestro (pas le gardien), un fait pour Maestro que la nouvelle du panneau ne lui porte pas,
   // ou une fusion faite par elle dans le tour ; avant `deliveryNote`, qui oublie les livraisons du tour.
   try {
@@ -3930,28 +3948,74 @@ function keptInTurn<T>(key: string, ms: number, read: () => Promise<T>): Promise
   return value
 }
 
+type OwnSession = { id: string | undefined; title: string; parent?: string | null }
 /**
  * Cette session dans l'app : son identifiant (`local_…`) et son titre, lus sur sa fiche. `fresh` la
  * relit : Bertrand peut la nommer après le chargement du panneau (« Maestro »).
  */
-export let ownSession: { id: string | undefined; title: string; parent?: string | null } | null = null
+export let ownSession: OwnSession | null = null
 /** Écrit `ownSession` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setOwnSession(v: typeof ownSession): typeof ownSession {
+  if (v === null) {
+    ownMissAt = undefined
+    selfKept = ''
+  }
   return (ownSession = v)
 }
 
-export async function readOwnSession($: EngineInterface, fresh = false): Promise<{ id: string | undefined; title: string; parent?: string | null }> {
-  if (ownSession !== null && !fresh) return ownSession
+/** F339 : quand la fiche n'a pas pu se lire (`Date.now()`) ; `undefined` : lue. */
+let ownMissAt: number | undefined
+const OWN_RETRY_MS = 15_000
+
+/**
+ * F339 : la fiche illisible ne vaut jamais réponse. Ce qui était connu tient ; sinon ce que ce Maestro a gardé avant d'être mis
+ * en pause ; sinon rien de connu. Dans les deux derniers cas, relue 15 s plus tard, ou au message suivant.
+ */
+async function ownUnread($: EngineInterface): Promise<OwnSession> {
+  if (ownSession?.id !== undefined && ownMissAt === undefined) return ownSession
+  ownMissAt = Date.now()
+  const kept = await (async () => keptMaestro(await storeGet($, MAESTRO_SELF_KEY), await $.session.id()))().catch(() => undefined)
+  return (ownSession = kept ? { id: kept.id, title: kept.title, parent: null } : { id: undefined, title: '' })
+}
+
+/**
+ * F339 : la fiche lue d'un Maestro se garde, une fois par chargement et par titre ; un store en panne ne retient rien. Au
+ * message, jamais à l'ouverture du panneau, dont les lectures du store sont comptées (`tests/budget-fond.test.tsx`).
+ */
+let selfKept = ''
+export async function keepMaestroSelf($: EngineInterface): Promise<void> {
+  const own = ownSession
+  const seen = `${own?.id}|${own?.title}`
+  if (own?.id === undefined || own.parent !== null || ownMissAt !== undefined || selfKept === seen) return
+  selfKept = seen
+  try {
+    const next = withKeptMaestro(await storeGet($, MAESTRO_SELF_KEY), await $.session.id(), { id: own.id, title: own.title }, await $.clock.now())
+    if (next) await storeSet($, MAESTRO_SELF_KEY, next as unknown as StoreValue)
+  } catch {
+    // identifiant ou store illisible : la fiche seule juge, comme avant
+  }
+}
+
+/** Au message qui ouvre un tour : une fiche ratée se relit tout de suite, avant de choisir la consigne (F339). */
+export async function retryOwnSession($: EngineInterface): Promise<void> {
+  if (ownMissAt !== undefined) await readOwnSession($, true)
+}
+
+export async function readOwnSession($: EngineInterface, fresh = false): Promise<OwnSession> {
+  if (ownSession !== null && !fresh && (ownMissAt === undefined || Date.now() - ownMissAt < OWN_RETRY_MS)) return ownSession
   try {
     const ran = await sessionRead($, { tool: GET_SESSION_TOOL, session_id: 'self' })
     // #539 : une fiche sans réponse dans son temps ne se garde pas, la suivante la relit.
-    if (ran === LATE_SESSION_CALL) return ownSession ?? { id: undefined, title: '' }
-    const text = ran.deny === undefined && !ran.isError ? (ran.text ?? '') : ''
-    ownSession = { id: sessionIdIn(text), title: sessionTitleIn(text), parent: sessionParentIn(text) }
+    const text = ran !== LATE_SESSION_CALL && ran.deny === undefined && !ran.isError ? (ran.text ?? '') : ''
+    const id = sessionIdIn(text)
+    const title = sessionTitleIn(text)
+    // Un titre sans identifiant reste une fiche lue : « Maestro … » s'y reconnaît.
+    if (id === undefined && title === '') return await ownUnread($)
+    ownMissAt = undefined
+    return (ownSession = { id, title, parent: sessionParentIn(text) })
   } catch {
-    ownSession = { id: undefined, title: '' }
+    return ownUnread($)
   }
-  return ownSession
 }
 
 /**
@@ -4035,7 +4099,7 @@ export async function clientCard($: EngineInterface, card: Record<string, unknow
  * lieu et l'identifiant que l'app a rendu. En mémoire du module : la carte et la fiche qui la remplace vivent ici.
  * `gone` (RM-873) : démarrée, retirée ou jamais posée, « lance la carte » ne la désigne plus ; sa task reste occupée.
  */
-const pendingCards = new Map<string, { target: Place; proposal?: string; gone?: boolean }>()
+const pendingCards = new Map<string, { target: Place; proposal?: string; gone?: boolean; at?: number }>()
 const pendingKey = (source: Source, id: string) => `${source.root ?? source.dir}|${id}`
 
 /**
@@ -4388,7 +4452,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
  * La carte native d'une tâche est posée (#465) : on garde son lieu et son identifiant en attente de Start, pour qu'un départ
  * ailleurs la retire. Elle ne touche plus aux messages (#495 : la carte Nouvelle ne se dessine plus). Sans numéro ou sans projet : rien.
  */
-export async function noteNativeCard($: EngineInterface, title: unknown, posted?: { target: Place; text: string | undefined; waits: boolean }): Promise<void> {
+export async function noteNativeCard($: EngineInterface, title: unknown, posted?: { target: Place; text: string | undefined; waits: boolean; taken?: boolean }): Promise<void> {
   const id = typeof title === 'string' ? sessionTitleId(title) : undefined
   if (id === undefined) return
   try {
@@ -4399,8 +4463,10 @@ export async function noteNativeCard($: EngineInterface, title: unknown, posted?
     const key = pendingKey(source, id)
     const proposal = proposalIdIn(posted.text)
     // La dernière posée prend le rang : « la dernière » se compte dans l'ordre de pose.
+    // F338 : `taken`, l'app a pris cette carte de Claude ; une entrée de la file plus vieille qu'elle ne repart plus (`cardedSince`).
+    const at = posted.taken ? await $.clock.now() : pendingCards.get(key)?.at
     pendingCards.delete(key)
-    pendingCards.set(key, { target: posted.target, ...(proposal ? { proposal } : {}), ...(posted.waits ? {} : { gone: true }) })
+    pendingCards.set(key, { target: posted.target, ...(proposal ? { proposal } : {}), ...(posted.waits ? {} : { gone: true }), ...(at !== undefined ? { at } : {}) })
   } catch {
     // une note perdue : la carte en attente n'est pas retenue, rien de cassé
   }
@@ -5500,6 +5566,10 @@ function childStatusOf(value: unknown): ChildStatus | undefined {
   }
   if (out.waits !== undefined && typeof out.waits !== 'string') {
     const { waits: _, ...rest } = out
+    out = rest
+  }
+  if (out.after !== undefined && !(Array.isArray(out.after) && out.after.every(a => typeof a === 'string'))) {
+    const { after: _, ...rest } = out
     out = rest
   }
   return out
@@ -7063,7 +7133,27 @@ function globalQueueOf(value: unknown): GlobalQueued[] {
 }
 
 async function readGlobalQueue($: EngineInterface): Promise<GlobalQueued[]> {
-  return globalQueueOf(await storeGet($, LAUNCH_QUEUE_KEY).catch(() => undefined))
+  return globalQueueOf(await storeGet($, LAUNCH_QUEUE_KEY).catch(() => undefined)).filter(e => !cardedSince(e))
+}
+
+/**
+ * F338, suite (RM-732, 2026-12-24) : l'entrée de ce Maestro dont l'app a déjà pris la carte, posée après elle. Son retrait peut
+ * se perdre (une autre session réécrit la file qu'elle avait lue avant) : elle ne compte plus, et la relève l'ôte du store.
+ * Un ▶ cliqué depuis la carte est plus jeune : il reste.
+ */
+function cardedSince(e: GlobalQueued): boolean {
+  if (e.kind === 'resume' || e.carded !== undefined || e.maestro !== ownSession?.id || !knownSource) return false
+  if (e.project !== doseProject().project) return false
+  const at = pendingCards.get(pendingKey(knownSource, e.id))?.at
+  return at !== undefined && e.at < at
+}
+
+/** Ôte du store les entrées que `cardedSince` écarte ; rien à ôter : aucune écriture. */
+async function dropCarded($: EngineInterface): Promise<void> {
+  if (![...pendingCards.values()].some(c => c.at !== undefined)) return
+  const stored = globalQueueOf(await storeGet($, LAUNCH_QUEUE_KEY).catch(() => undefined))
+  const next = stored.filter(e => !cardedSince(e))
+  if (next.length !== stored.length) await storeSet($, LAUNCH_QUEUE_KEY, next as unknown as StoreValue)
 }
 
 /** Les sessions que la liste donne pour archivées : leurs entrées de la file n'ont plus de Maestro pour les lancer. */
@@ -7207,6 +7297,7 @@ export async function settleQueued($: EngineInterface, ownId: string, title: str
   // #810 : « Nothing was proposed » (#452) arrive sans `deny` ni `isError` : il compte comme un refus.
   const refused = ran.deny !== undefined || !!ran.isError || cardNotProposed(ran)
   if (!mine) {
+    // F338 : le refus « own words » d'une carte hors de la file ne se retient pas : elle partirait au premier « ok », sans accord.
     if (!refused || !card || !isRemoteControlRefusal(ran.deny ?? ran.text ?? '')) return false
     // #810 : la carte de Maestro, place libre, refusée sous Remote Control : retenue en file jusqu'au prochain mot tapé.
     const at = await $.clock.now()
@@ -7224,10 +7315,12 @@ export async function settleQueued($: EngineInterface, ownId: string, title: str
   const now = await $.clock.now()
   const said = ran.deny ?? ran.text ?? 'refusée sans motif'
   // #382 : Remote Control retient l'entrée jusqu'au prochain mot de la personne ; une entrée déjà retenue le reste, sans réécriture.
-  const remote = isRemoteControlRefusal(said)
+  // F338 : le même sort quand l'app refuse un tour que la personne n'a pas ouvert.
+  const words = isWordsRefusal(said)
+  const remote = words || isRemoteControlRefusal(said)
   if (remote && mine.failed?.remote) return true
   const reason = clip(said.replace(/\s+/g, ' ').trim(), 200)
-  await writeOwnQueue($, ownId, own => own.map(q => (q.id === id && q.kind !== 'resume' ? failedEntry(q, now, reason, remote) : q)))
+  await writeOwnQueue($, ownId, own => own.map(q => (q.id === id && q.kind !== 'resume' ? failedEntry(q, now, reason, remote, words) : q)))
   await unreserveCard($, title)
   // #383 : la carte de repli du même tour passe la décision, au lieu de rentrer en file.
   doseAllowed.set(id, now + DOSE_RETRY_MS * 2)
@@ -7242,10 +7335,10 @@ function heldEntry(q: GlobalQueued, at: number, reason: string, cause: 'refused'
   return { ...rest, held: { at, reason, cause } }
 }
 
-/** L'entrée dont le départ a raté (#374) : plus en vol, la trace de son refus ; `remote` (#382) : retenue par Remote Control. */
-function failedEntry(q: GlobalQueued, at: number, reason: string, remote = false): GlobalQueued {
+/** L'entrée dont le départ a raté (#374) : plus en vol, la trace de son refus ; `remote` (#382) : retenue jusqu'au mot de la personne, `words` : hors Remote Control. */
+function failedEntry(q: GlobalQueued, at: number, reason: string, remote = false, words = false): GlobalQueued {
   const { launching: _, ...rest } = q
-  return { ...rest, failed: { at, reason, ...(remote ? { remote: true as const } : {}) } }
+  return { ...rest, failed: { at, reason, ...(remote ? { remote: true as const } : {}), ...(words ? { words: true as const } : {}) } }
 }
 
 /** Les pauses du store (#367) : `session-pauses`, les valeurs mal formées ignorées. */
@@ -7818,6 +7911,7 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
   relieving = true
   try {
     await migrateOldQueue($, ownId)
+    await dropCarded($)
     let queue = await readGlobalQueue($)
     const pauses = await readPauses($)
     if (queue.length === 0 && Object.keys(pauses).length === 0) {
@@ -8038,7 +8132,10 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
         } else {
           // #374 : un ▶ comme une carte du modèle partent seuls (voir `startEntry`). #393 : sous Remote Control, hors
           // mode Auto, l'app refuserait le message du panneau : le panneau pose la carte lui-même (`cardEntry`).
+          // F338 : hors d'un tour où l'app laisse lancer, ce message serait refusé et fermerait les réveils suivants : rien ne
+          // s'écrit, l'entrée attend le prochain mot tapé (`typedRelease`).
           if (releaseVia(await readRemoteFacts($, now)) === 'card') queue = await cardEntry($, ownId, head, { source, open }, now, state.rows)
+          else if (panelMayAsk(launchTurnNow) === false) queue = await writeOwnQueue($, ownId, own => own.map(q => (q.id === head.id && q.kind !== 'resume' ? failedEntry(q, now, WORDS_HELD_REASON, true, true) : q)), state.rows)
           else queueSubmit($, await startEntry($, ownId, head, { source, open }, now, state.rows))
         }
       } catch (err) {
@@ -8171,9 +8268,10 @@ async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, 
 /**
  * Le départ que joint le message tapé par la personne (#382) : la première entrée de ce Maestro retenue par Remote Control
  * (ordre de la file) dont le projet a une place part, son texte est rendu. Rien à lancer ou tout échec : `undefined`, l'entrée reste retenue.
- * RM-857 : un mot qui arrête tout (`stopped`) ne lance rien, et une task refusée attend un ordre ou un ▶.
+ * RM-857 : un mot qui arrête tout (`stopped`) ne lance rien, et une task refusée attend un ordre ou un ▶. `woken` : un réveil où
+ * l'app laisse encore lancer (F338).
  */
-export async function typedRelease($: EngineInterface, stopped: boolean): Promise<string | undefined> {
+export async function typedRelease($: EngineInterface, stopped: boolean, woken = false): Promise<string | undefined> {
   if (stopped) return undefined
   try {
     const ownId = ownSession?.id
@@ -8207,10 +8305,24 @@ export async function typedRelease($: EngineInterface, stopped: boolean): Promis
     }
     if (texts.length === 0) return undefined
     doseSeenKey = ''
-    return typedReleaseText(texts)
+    return typedReleaseText(texts, woken)
   } catch {
     return undefined
   }
+}
+
+/** Le tour en cours ou le dernier fini, vu des messages : dit si l'app accepterait un départ (F338). */
+let launchTurnNow: LaunchTurn | undefined
+
+/** Un message arrive chez cette session ; rend si l'app y laisse lancer (`undefined` : inconnu). */
+export function noteLaunchMessage(m: LaunchMessage): boolean | undefined {
+  launchTurnNow = launchTurnNext(launchTurnNow, m)
+  return launchTurnOpen(launchTurnNow)
+}
+
+/** Le tour de cette session finit. */
+export function noteLaunchTurnEnd(cut: boolean): void {
+  launchTurnNow = launchTurnEnded(launchTurnNow, cut)
 }
 
 /** Les tasks que la consigne de ce tour laisse partir : leurs seules cartes cloud gardent leur départ direct. */
@@ -8416,7 +8528,8 @@ async function selfLaunchReady($: EngineInterface, source: Source, waiting: Read
 /**
  * Le départ seul (RM-857) : les tasks prêtes, sans choix réservé à la personne, au plus autant que de places libres,
  * à joindre au contexte d'un tour où l'app laisse Maestro lancer : un message que la personne tape (`woken` faux), ou la
- * fin de ses sessions (`woken`, où une task du cloud se pose en carte ; Remote Control allumé, une ligne sans départ). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
+ * fin de ses sessions (`woken`, où une task du cloud se pose en carte ; Remote Control allumé, ou tour fermé aux départs, une
+ * ligne sans départ). Rien n'est envoyé ni lancé d'ici : Claude lance, l'app décide.
  * La file commune passe devant ; une panne de lecture ne lance rien, ni un mot tapé pendant la lecture (`at` : `closeAskedLaunch`).
  */
 export async function selfLaunch($: EngineInterface, woken: boolean, at: number): Promise<string | undefined> {
@@ -8428,7 +8541,8 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     const { own, open, titles, now, project, match, state, root, free } = ready
     const repo = await cloudRepoOf($, root, projectSettings(source).depot)
     const remote = woken && (await readRemoteFacts($, now)).remote
-    const picked: { task: Task; cloud: boolean; point?: string }[] = []
+    const closed = woken && !remote && launchTurnOpen(launchTurnNow) === false
+    let picked: { task: Task; cloud: boolean; point?: string }[] = []
     let mac = 0
     // Ce qui retient les autres, par cause : la consigne le dit tel quel.
     const waiting: SelfLaunchWaiting = {}
@@ -8464,13 +8578,18 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
       if (!cloud) mac++
     }
     if (picked.length === 0) return undefined
-    // Remote Control allumé : l'app refuse ce tour (RM-612, 2026-12-24). Rien n'est marqué donné, la consigne vient au message tapé.
-    if (remote) {
+    // L'app refuse ce tour : Remote Control allumé (RM-612, 2026-12-24), ou message de machine depuis le dernier mot tapé (F338).
+    // Rien n'est marqué donné, la consigne vient au message tapé ; une carte cloud, elle, se pose sur tout tour sans Remote Control.
+    const held = remote ? picked : closed ? picked.filter(p => !p.cloud) : []
+    let heldText: string | undefined
+    if (held.length > 0) {
       if (at !== askedLaunchStops) return undefined
-      const blocks = picked.map((p): OnceBlock => ({ key: `depart-seul-remote:${p.task.id}`, full: p.task.id!, short: '' }))
+      const blocks = held.map((p): OnceBlock => ({ key: `depart-seul-remote:${p.task.id}`, full: p.task.id!, short: '' }))
       const { texts, next } = onceBlocks(await read($, blocksGivenAtom), blocks)
-      const news = picked.filter((_, i) => texts[i] !== '').map(p => ({ id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) }))
-      return news.length > 0 ? await onceGiven($, () => ({ text: selfLaunchRemoteText(news), next })) : undefined
+      const news = held.filter((_, i) => texts[i] !== '').map(p => ({ id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) }))
+      heldText = news.length > 0 ? await onceGiven($, () => ({ text: selfLaunchRemoteText(news, remote ? 'remote' : 'words'), next })) : undefined
+      picked = picked.filter(p => !held.includes(p))
+      if (picked.length === 0) return heldText
     }
     // Une task se donne une fois par conversation, la règle aussi (`blocksGivenAtom`, vidé à la compaction) : ensuite, une ligne.
     const bypass = wantsBypass(settings.launchBypass, await ownMode($))
@@ -8496,10 +8615,11 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
       }
       told.push(p)
     }
-    if (told.length === 0 || at !== askedLaunchStops) return undefined
+    if (told.length === 0 || at !== askedLaunchStops) return heldText
     selfLaunchIds = new Set(told.map(p => p.task.id!))
     const text = selfLaunchText(fresh, { waiting: woken ? {} : waiting, cards: woken ? told.filter(p => p.cloud).map(p => ({ id: p.task.id!, ...(p.task.prefix ? { prefix: p.task.prefix } : {}) })) : [], given, rules: ruleSeen !== '', cloud: cloudAllowed() })
-    return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
+    const said = await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
+    return heldText === undefined ? said : `${said}\n\n${heldText}`
   } catch {
     return undefined
   }
@@ -9278,7 +9398,6 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
       await update($, liveVersionAtom, v => v + 1)
     }
     await tellSilentStarts($, source, root, now)
-    await moveUnclicked($, source, root, now)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
@@ -9306,46 +9425,61 @@ async function tellSilentStarts($: EngineInterface, source: Source, root: string
   await update($, liveVersionAtom, v => v + 1)
 }
 
+/** Ce que le retrait des cartes sans clic peut prendre au message qui le porte ; au-delà, le reste attend le message suivant. */
+const UNCLICKED_BUDGET_MS = 6_000
+
 /**
- * RM-857 : une carte cloud sans clic au bout de dix minutes, sa task part au Mac (BBR, 2026-12-24), de jour comme de nuit. Seule la
- * session qui l'a posée la retire, si la task partirait seule (`selfLaunchReady`, documents relus, aucun geste réservé), si une
- * place est libre au Mac et si sa branche n'a pas paru ; sinon la carte reste, et la minute suivante regarde encore. L'app répond
- * « Not withdrawn » d'une carte déjà partie : rien ne repart. Retirée, la task entre dans la file, qui la lance.
+ * RM-857 : une carte cloud de cette session, restée sans clic dix minutes, se retire et sa task part au Mac, de jour comme de nuit
+ * (BBR, 2026-12-24). F338 : seulement au message d'un tour où l'app laisse lancer, jamais par la minuterie : ce jour-là RM-732 a
+ * perdu sa carte, puis son départ au Mac. Rien ne se retire tant que le Mac n'a pas de place ou que la branche a paru. L'app répond
+ * « Not withdrawn » d'une carte déjà partie : rien ne repart. Retirée, la task entre en file retenue, et `typedRelease`, appelé
+ * juste après, la joint au message ; un retrait qui répond trop tard la laisse retenue jusqu'au mot suivant. Un message (`text`) qui
+ * parle lui-même de ces cartes ou de cette task décide seul.
  */
-async function moveUnclicked($: EngineInterface, source: Source, root: string, now: number): Promise<void> {
-  if (launchPaused !== undefined || !runsCode(source) || !(await isMaestroHere($))) return
+export async function moveUnclicked($: EngineInterface, text: string): Promise<void> {
+  if (launchPaused !== undefined || !(cloudWatchArmed || !cloudWatchLoaded)) return
+  const source = knownSource ?? undefined
+  if (!source || !runsCode(source) || !(await isMaestroHere($))) return
+  const now = await $.clock.now()
+  const root = source.root ?? source.dir
   const cards = (await fileWatches($, root))?.cards ?? (await storedWatches($)).filter(w => w.root === root)
-  const [card] = unclickedCards(cards, ownSession?.id, now)
-  if (!card?.proposal) return
-  const ready = await selfLaunchReady($, source, new Set(unclickedCards(cards, ownSession?.id, now).map(w => w.id)))
+  const due = unclickedCards(cards, ownSession?.id, now)
+  if (!due.some(w => w.proposal !== undefined) || cardAsked(text, due.length) !== undefined) return
+  const named = launchAsked(text, source.prefix)
+  const ready = await selfLaunchReady($, source, new Set(due.map(w => w.id)))
   if (!ready || ready.queued) return
   const { state, project, match } = ready
   // La place de la carte cloud se rend avec elle.
   const back = (id: string) => (state.reserved.includes(id) ? 1 : 0)
   const repo = await cloudRepoOf($, root, projectSettings(source).depot)
-  for (const w of unclickedCards(cards, ownSession?.id, now)) {
+  let moved = 0
+  for (const w of due) {
+    const left = UNCLICKED_BUDGET_MS - ((await $.clock.now()) - now)
+    if (left <= 0) return
     const task = ready.free.find(t => t.id === w.id)
-    if (!task) continue
-    const gate = launchGate({ projectTaken: placesOf(state, project, match) - back(w.id), projectMax: state.projectMax, macTaken: state.macTaken - back(w.id), macMax: state.macMax, ...(state.load ? { load: state.load } : {}) })
+    if (!task || named.includes(w.id)) continue
+    const gate = launchGate({ projectTaken: placesOf(state, project, match) - back(w.id) + moved, projectMax: state.projectMax, macTaken: state.macTaken - back(w.id) + moved, macMax: state.macMax, ...(state.load ? { load: state.load } : {}) })
     if (!gate.go) return
     const { reco, docs, sure } = await cardReco($, source, task, repo)
     if (!sure || reservedFor(task, reco.besoins, docs) !== undefined) continue
-    const heads = await remoteHeadsOf($, w.repo, [w.branch])
-    if (!heads || pushedSince(w, heads)) continue
+    const heads = await withinMs($, remoteHeadsOf($, w.repo, [w.branch]), left)
+    if (heads === 'late' || !heads || pushedSince(w, heads)) continue
     // Notée avant l'appel : un retrait sans réponse ne se rejoue pas, une session est peut-être partie.
     if (!(await markWatches($, root, new Set([w.key]), { stays: true }))) return
-    const ran = await withinMs($, $.tool.call(dismissCall(w.proposal!, 'mac') as Parameters<EngineInterface['tool']['call']>[0]), CARD_DEADLINE_MS).catch(() => 'late' as const)
-    if (ran === 'late' || ran.deny !== undefined || ran.isError || /not withdrawn/i.test(ran.text ?? '')) continue
-    const key = pendingKey(source, w.id)
-    pendingCards.delete(key)
-    pendingClouds.delete(key)
     const shortTitle = taskTitle(task, ready.titles)
-    await unreserveCard($, `#${w.id} · ${shortTitle}`)
-    await writeOwnQueue($, ready.own, own => [...own.filter(q => q.id !== w.id || q.kind === 'resume'), { id: w.id, title: shortTitle, launch: { shortTitle, unclicked: true }, at: now, maestro: ready.own, project, match, after: [], ...(isPriority(task) ? { prio: true as const } : {}) }])
-    await dropWatches($, root, new Set([w.key]))
-    await update($, liveVersionAtom, v => v + 1)
-    // Une par minute : la suivante se juge sur les places que celle-ci a prises.
-    return
+    const settle = async (ran: ToolCallResult): Promise<boolean> => {
+      if (ran.deny !== undefined || ran.isError || /not withdrawn/i.test(ran.text ?? '')) return false
+      const key = pendingKey(source, w.id)
+      pendingCards.delete(key)
+      pendingClouds.delete(key)
+      await unreserveCard($, `#${w.id} · ${shortTitle}`)
+      await writeOwnQueue($, ready.own, own => [...own.filter(q => q.id !== w.id || q.kind === 'resume'), { id: w.id, title: shortTitle, launch: { shortTitle, unclicked: true }, at: now, maestro: ready.own, project, match, after: [], failed: { at: now, reason: WORDS_HELD_REASON, remote: true as const, words: true as const }, ...(isPriority(task) ? { prio: true as const } : {}) }])
+      await dropWatches($, root, new Set([w.key]))
+      await update($, liveVersionAtom, v => v + 1)
+      return true
+    }
+    const asked = $.tool.call(dismissCall(w.proposal!, 'mac') as Parameters<EngineInterface['tool']['call']>[0]).then(settle).catch(() => false)
+    if ((await withinMs($, asked, left)) === true) moved++
   }
 }
 
@@ -10549,12 +10683,22 @@ const STALL_EVERY_MS = 3 * 60_000
 let stallNextAt: number | undefined
 let stalling = false
 
-/** Ce qu'une session arrêtée a laissé en fin de tour : une question à la personne, ou « prête ». */
+/** Ce qu'une session arrêtée a laissé en fin de tour : une question à la personne, « prête », les tasks qu'elle attend, ses commandes de fond (F340). */
 async function stallNoteOf($: EngineInterface, id: string): Promise<StallNote> {
   const mark = (await storeGet($, awaitsPersonKey(id)).catch(() => undefined)) as { why?: unknown } | null | undefined
   if (typeof mark?.why === 'string') return { waits: mark.why }
   const note = childStatusOf(await readChildNote($, id).catch(() => undefined))
-  return note !== undefined && (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) ? { ready: true } : {}
+  if (note === undefined) return {}
+  if (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) return { ready: true }
+  return { ...(note.after !== undefined ? { after: note.after } : {}), ...(note.waits !== undefined ? { background: true } : {}) }
+}
+
+/** Les sessions qui ont un test vivant dans la file du Mac (F340) ; file vide ou illisible : aucune. */
+async function sessionsInQueue($: EngineInterface, rows: readonly unknown[]): Promise<Set<string>> {
+  const q = await readQueue($)
+  if (!q) return new Set()
+  const ran = await $.process.run(['ps', '-A', '-o', 'pid=,ppid='], { timeoutMs: 5_000 }).catch(() => undefined)
+  return ran?.exitCode === 0 ? queuedSessions(rows, [...q.owners, ...q.waiting].map(e => e.pid), ran.stdout) : new Set()
 }
 
 async function checkStalls($: EngineInterface): Promise<void> {
@@ -10593,12 +10737,14 @@ async function checkStalls($: EngineInterface): Promise<void> {
       }
     }
     const told = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).told) as Record<string, string>
-    const base = { now, match: source.match, taken, told }
+    const base = { now, match: source.match, taken, told, open: openTaskIds(tasks) }
     const held = Object.values(livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))).some(h => h.par === 'gardien' && now - Date.parse(h.maj) >= STOPPED_MS)
     // Les notes ne se lisent que pour les sessions déjà retenues : le plus souvent, aucune.
     const notes: Record<string, StallNote> = {}
     for (const s of stalls(rows, { ...base, held, notes: {} })) if (s.kind === 'idle') notes[s.sessionId] = await stallNoteOf($, s.sessionId)
-    const found = stalls(rows, { ...base, held, notes })
+    let found = stalls(rows, { ...base, held, notes })
+    // La file ne se lit que s'il reste une session au repos à dire.
+    if (found.some(s => s.kind === 'idle')) found = stalls(rows, { ...base, held, notes, queued: await sessionsInQueue($, rows) })
     // Un arrêt n'est noté que remis ; une session partie de la liste sort des notes.
     const listed = new Set(rows.map(r => (r as { sessionId?: unknown } | null)?.sessionId))
     const kept = Object.fromEntries(Object.entries(told).filter(([id]) => listed.has(id)))
@@ -15162,7 +15308,7 @@ function welcomeTree(
     pressHandlers.set(id, choose(to))
     zoneDrawn(zones, 'press-hit', Date.now())
     return (
-      <Box key={id} paddingX={SPACE.indent} {...(on ? { backgroundColor: palette.btn } : { hover: { backgroundColor: palette.hover } })}>
+      <Box key={id} {...roundEdge(true)} paddingX={SPACE.indent} {...(on ? { backgroundColor: palette.btn } : { hover: { backgroundColor: palette.hover } })}>
         {label}
         <Box position="absolute" top={0} left={0} right={0}>
           <Client key={pressKey(id)} module="./press-hit.tsx" props={{ id }} width="100%" height={1} />
@@ -16086,6 +16232,43 @@ export async function readDraft($: EngineInterface, list: readonly Attachment[])
     }
   }
   return { ...head, preview: draftRead.preview }
+}
+
+/** Les documents de la page d'un sujet (RM-834) : un seul sujet gardé, 30 s ; le texte d'un fichier inchangé ne se relit pas (`readText`). */
+let subjectRead: { key: string; at: number; docs: { written: string; path: string; text?: string }[] } | undefined
+
+/** Ceux de `paths` qui existent, dans leur ordre, 40 au plus ; `text` pour les `shown` premiers qui se lisent. */
+export async function readSubjectDocs($: EngineInterface, source: Source, paths: readonly string[], shown: number, now: number): Promise<{ written: string; path: string; text?: string }[]> {
+  if (paths.length === 0) return []
+  const key = `${source.dir}|${shown}|${paths.join(',')}`
+  if (subjectRead && subjectRead.key === key && now - subjectRead.at < FOCUS_FACTS_MS) return subjectRead.docs
+  const found = await Promise.all(
+    paths.slice(0, 40).map(async written => {
+      for (const path of pathCandidates(source, written)) {
+        try {
+          const st = await $.fs.stat(path)
+          if (st.kind === 'file') return { written, path, mtime: st.mtimeMs, size: st.size }
+        } catch {
+          // absent ici : le candidat suivant
+        }
+      }
+      return undefined
+    }),
+  )
+  // Deux chemins écrits qui mènent au même fichier : une ligne.
+  const files = found.filter((f, i): f is NonNullable<typeof f> => f !== undefined && found.findIndex(g => g?.path === f.path) === i)
+  const docs = await Promise.all(
+    files.map(async ({ written, path, mtime, size }, i) => {
+      if (i >= shown || !isPreviewable(path) || size > PREVIEW.bytes) return { written, path }
+      try {
+        return { written, path, text: await readText($, path, mtime) }
+      } catch {
+        return { written, path }
+      }
+    }),
+  )
+  subjectRead = { key, at: now, docs }
+  return docs
 }
 
 /** Les livrables de la tâche qui sont des communications pas encore parties (#242), tels qu'écrits sur la ligne. */

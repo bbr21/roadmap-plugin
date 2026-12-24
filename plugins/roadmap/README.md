@@ -66,8 +66,10 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   étroit, « Ranger… » passe dessous ;
 - l'accueil (RM-847) : « Aujourd'hui », cinq lignes au plus, puis une carte par thème, six d'abord : son nom, ce qui
   presse (« À toi », « On attend », « Claude avance »), une phrase et son compte ; une carte cliquée montre ses tasks par
-  date ; « Sans thème » compte le reste. Dans un projet sans code, ce sont des « sujets », sans numéro ni compte, et ceux
-  où rien ne presse se rangent sous « Sujets calmes » ;
+  date ; « Sans thème » compte le reste. Dans un projet sans code, ce sont des « sujets », sans numéro ni compte, ceux
+  à toi en tête, puis ceux qu'on attend, et depuis combien de jours ; ceux où rien ne presse se rangent sous « Sujets calmes » ;
+- la page d'un sujet, dans un projet sans code (RM-834) : où il en est, ce qui est à faire, ce qu'on attend et de qui, ses
+  documents, chacun à son nom et ouvert d'un clic, puis ce qui est déjà fait, replié ; aucun numéro ;
 - une seule liste, « Ranger… », pour tout le reste : les autres rangements, les filtres rares (« Seulement ce qui
   t'attend », « Seulement ce qu'on attend d'un autre », « Seulement à moi », en cours, retours, et chaque personne nommée,
   avec leur nombre, absents à 0), puis déplier ou replier les sections et les sous-tasks ;
@@ -481,7 +483,7 @@ filtres, les rangements) vaut dans tout projet.
   case, leur département, puis « Rodney · 29/10 » (responsable et date en gris, un point rouge en
   retard) ou le cadenas « après #437 ». Lignes de 30 px, plus d'âge sur la ligne.
   **Choisir, puis cocher ou éditer** (#316, maquette C) : le carré d'axe d'une ligne la choisit,
-  sans rien écrire (fond et filet bleus) ; une mère emmène ses étapes, une étape se choisit seule,
+  sans rien écrire (fond arrondi et filet bleus, numéro au bleu ; bandeau bleu plein, son compte en pastille, RM-867) ; une mère emmène ses étapes, une étape se choisit seule,
   à travers sujets et filtres. La barre de sélection compte les choisies : « ✓ Faites » les clôt
   comme « Marquer faite » (la dernière étape cochée coche sa mère ; une faite se rouvre par
   Statut ▾ « Ouverte », sa ligne revient dans ROADMAP.md, son bilan est retiré) ; Éditer ouvre
@@ -898,6 +900,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.395.0 (2026-12-24)** : maestro : un projet sans code a son écran « Aujourd'hui » et ses sujets (RM-834), fonds et survols arrondis (RM-867), un départ refusé attend ton mot et un Maestro rouvert se reconnaît (RM-857)
 - **0.394.21 (2026-12-24)** : maestro : la fiche d'une task se lit d'un trait et dit ce qui en est né (RM-398), un thème déplié n'est jamais vide (RM-867)
 - **0.394.20 (2026-12-24)** : maestro : un contrôle à date reçoit sa tâche planifiée, et le mot de la personne suffit pour lancer une task (RM-873)
 - **0.394.19 (2026-12-24)** : maestro : l'email part et la task se ferme, la clôture se propose quand une personne est encore attendue (RM-873), et une suite lancée par un script prend sa place dans la file du Mac (RM-857)

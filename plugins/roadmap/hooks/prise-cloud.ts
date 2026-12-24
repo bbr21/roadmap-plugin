@@ -103,7 +103,7 @@ export function silentStartText(watches: readonly Pick<CloudWatch, 'id'>[], pref
     `Départ cloud muet (message du plugin roadmap, pas de ${person()}) : ${watches.map(w => taskLabel(w.id, prefix)).join(', ')}, départ demandé il y a plus de trois minutes, et rien n’a démarré : aucune branche sur origin.`,
     `L'app attend le plus souvent un clic : une session en Bypass n'ouvre jamais seule une session cloud, et la demande reste en carte. Dis à ${person()}, en une ligne : revenir ici, puis cliquer Start sur ${many ? 'leurs cartes' : 'sa carte'}, et te dire ce qu'elle affiche si elle refuse.`,
     `Ne ${many ? 'les' : 'la'} redemande pas en plus de ${many ? 'leurs cartes' : 'sa carte'} : deux sessions partiraient sur la même ligne. ${many ? 'Des cartes disparues' : 'Une carte disparue'} : retire d'abord la demande (dismiss_task), puis redemande ; si l'app répond « Not withdrawn », la session est peut-être partie : ne redemande rien, lis la liste des sessions.`,
-    `Sans clic au bout de dix minutes, le plugin retire lui-même ${many ? 'ces cartes' : 'cette carte'} et fait partir ${many ? 'les tasks' : 'la task'} au Mac, si une place est libre et si aucun geste réservé ne l'en empêche (RM-857).`,
+    `Sans clic au bout de dix minutes, ${many ? 'ces cartes restent' : 'cette carte reste'} : au prochain message que ${person()} tape ici, le plugin ${many ? 'les' : 'la'} retire et fait partir ${many ? 'les tasks' : 'la task'} au Mac, si une place est libre et si aucun geste réservé ne l'en empêche (RM-857).`,
   ].join('\n')
 }
 
