@@ -16,6 +16,23 @@ const GAP = "(?:[^\\s.;:!?]+ ){0,8}?"
 const act = (verbs: string, objects: string): string => `\\b(?:${verbs}) (?:l')?${GAP}(?:[ld]')?(?:${objects})\\b`
 const any = (...parts: string[]): RegExp => new RegExp(parts.join('|'))
 
+/** Ce qui est un secret sous chacun des verbes ci-dessous, nom de fichier compris (« secrets.json »). */
+const SECRET = "secrets?|cles? (?:d'|de l'|de |)api|cles? (?:secretes?|privees?)|api keys?|mots? de passe|passwords?|trousseau|keychain" +
+  // Un jeton que son complément dit d'accès : ailleurs, « tokens » compte le coût d'une session et « jetons » nomme le design.
+  "|(?:tokens?|jetons?) (?:d'acces|d'api|d'authentification|de connexion|oauth)|(?:access|api|auth|bearer) tokens?"
+/** Ce qui ne se fait qu'à un vrai secret : « tokens » au pluriel y compte. */
+const SECRET_CHANGE = 'coller|recoller|saisir|renouveler|regenerer|revoquer|rotation|renouvellement|saisie|revocation|paste|rotate|renew|revoke'
+/** Ce qui se fait aussi à un compte de tokens ou au design : là, seul le singulier parle d'un secret. Poser, lire, montrer, déplacer, ôter. */
+const SECRET_USE =
+  'poser|entrer|renseigner|fournir|donner|demander|recuperer|obtenir|copier|ajouter|mettre|enregistrer|stocker|ranger|creer|generer|changer|remplacer|modifier|configurer|utiliser|brancher|lire|ouvrir' +
+  '|afficher|montrer|envoyer|transmettre|publier|exporter|importer|migrer|transferer|deplacer|partager|ecrire|commiter|committer|journaliser|retirer|enlever|supprimer|effacer|desactiver' +
+  '|creation|ajout|pose|lecture|ecriture|copie|stockage|envoi|export|import|migration|transfert|partage|remplacement|changement|suppression|retrait' +
+  '|set|add|create|store|save|update|change|replace|read|use|enter|get|show|print|send|publish|share|move|migrate|transfer|write|log|commit|remove|delete|disable'
+/** Comme `act`, mais les mots entre le verbe et le secret peuvent porter un point (« .env ») ou finir par deux-points (« à saisir : »). */
+const secretAct = (verbs: string, objects: string): string => `\\b(?:${verbs}) (?:l')?(?:[^\\s;!?]*[^\\s.;!?] ){0,8}?(?:[ld]')?(?:${objects})\\b`
+/** « tokens.ts », « tokens-css.mjs » : un nom de fichier du design ; un fichier de secrets, lui, reste un secret. */
+const NOT_A_FILE = '(?![-.]\\w)'
+
 /**
  * Les gestes qui gardent le clic de départ (accord de BBR, 2026-12-23), lus dans le texte de la ligne, dans l'ordre où la raison
  * se dit. Un choix visuel ou un point à trancher n'en est pas : la session part et le pose chez elle.
@@ -24,7 +41,11 @@ const RESERVED: readonly (readonly [string, RegExp])[] = [
   ['les permissions de Claude', /\bsettings(?:\.local)?\.json|managed-settings|\bpermissions? (?:de|des) (?:claude|sessions?)|\bliste (?:allow|deny|ask)\b/],
   ['une dépense', any(act('lancer|activer|relancer|creer|publier|launch', 'campagnes?|campaigns?'), act('augmenter|monter|increase|raise', 'budgets?'), '\\b(?:payer|acheter|depenser|paiement|buy|purchase)\\b')],
   ['un message en son nom', any(act('envoyer|renvoyer|ecrire|transmettre|send', 'aux? (?:clients?|partenaires?|prospects?|equipes?)|clients?|partenaires?|prospects?'), act('envoyer|renvoyer|ecrire|transmettre|send|write', '(?:e-?mail|mail|courriel|invitation|relance)s?'), act('repondre', '(?:e-?mail|mail|courriel|clients?)s?'), act('prevenir|relancer|contacter|email', 'clients?|partenaires?|prospects?'), act('envoyer|renvoyer|repondre par|ecrire|transmettre|send|write', 'messages? (?:a|au|aux|to)'), '\\bposter (?:sur|dans) slack\\b')],
-  ['un secret', /\bsecrets?\b|\bjetons?\b|\bcles? (?:d'|de l'|de |)api\b|\btokens?\b(?!\.\w)|\bmots? de passe\b|\btrousseau\b/],
+  ['un secret', any(
+    secretAct(`${SECRET_CHANGE}|${SECRET_USE}`, SECRET),
+    secretAct(SECRET_CHANGE, `(?:tokens?|jetons?)${NOT_A_FILE}`),
+    secretAct(SECRET_USE, `(?:token|jeton)${NOT_A_FILE}`),
+  )],
   ['une suppression sans retour', any('\\bsupprimer definitivement\\b', '\\bsans retour\\b', '\\bpurger\\b', act('supprimer|effacer|detruire|vider|delete|drop|wipe', 'bases?|depots?|comptes?|donnees|databases?|repos?|accounts?|data'))],
 ]
 

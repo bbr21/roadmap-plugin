@@ -99,6 +99,13 @@ export function parseBoxItem(text: string | undefined): BoxItem | undefined {
 
 const CROSS = /^cross[ -]projet\s*[:·]\s*(.+)$/i
 
+/**
+ * Où finit la cible (RM-551) : une virgule, un point-virgule, une parenthèse, un deux-points, la fin de la première
+ * phrase, un tiret ou un point médian entre deux espaces. Un point collé (« splitmybill.app ») ou après une initiale
+ * (« M. Bricolage ») et un trait d'union restent dans le nom.
+ */
+const TARGET_END = /[,;(:]|(?<!(?:^|\s)\p{L})\.+(?=\s|$)|[!?…]+(?=\s|$)|\s[—–·-]+\s/u
+
 /** Les envois d'un message : chaque ligne « Cross-projet : <cible> » hors bloc de code, avec le premier bloc clôturé qui la suit. */
 export function crossProjectSends(text: string | undefined): { target: string; prompt: string }[] {
   const out: { target: string; prompt: string }[] = []
@@ -125,32 +132,44 @@ export function crossProjectSends(text: string | undefined): { target: string; p
       continue
     }
     const m = CROSS.exec(line.replace(/^[\s>*-]+/, '').replace(/\*\*/g, ''))
-    if (m) target = (m[1] ?? '').split(/[,;(:]/)[0]?.trim().replace(/\.+$/, '').trim().slice(0, 60) || undefined
+    if (m) target = (m[1] ?? '').split(TARGET_END)[0]?.trim().slice(0, 60) || undefined
   }
   return out
 }
 
-/** Un nom comparable : minuscules, sans accents, `_` et `-` en espace. */
+/** Un nom comparable : minuscules, sans accents, toute ponctuation en espace ; un `/` reste (un chemin n'est pas un nom). */
 function norm(name: string): string {
-  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return name.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}/]+/gu, ' ').trim()
 }
 
 const first = (s: string) => s.split(' ')[0] ?? ''
 
+/** Les mots qui mènent à un nom (« le Maestro de Sharp », « le plugin roadmap »). */
+const LINK_WORDS = new Set('le les l du de des d au aux a chez pour vers projet plugin dossier depot maestro panneau'.split(' '))
+/** Les mots courants d'un message : un projet qui en porte un (« Roadmap ») n'est pas nommé pour autant (RM-551). */
+const COMMON_WORDS = new Set('roadmap task tasks tache taches session fiche lot theme la sa ma ta notre votre leur une cette'.split(' '))
+
 /**
- * Le projet visé par une cible. Quatre paliers, le premier qui donne exactement un projet gagne : le nom, le dernier
- * segment du dossier, le premier mot de l'un ou de l'autre, un nom contenu en mots entiers dans la cible. Plusieurs
- * projets au même palier, ou le projet courant parmi eux : rien (jamais deviner, jamais s'écrire).
+ * Le projet visé par une cible. Le premier palier qui donne un projet gagne, dans l'ordre : la cible telle quelle, la
+ * cible sans ses mots de liaison, puis sans les mots courants, chaque fois le nom ou le dernier segment du dossier,
+ * puis le premier mot de l'un ou de l'autre ; enfin un nom contenu en mots entiers dans la cible, sauf un mot courant
+ * (« la roadmap de Zeta » ne vise pas Roadmap, RM-551). Plusieurs projets au même palier, ou le projet courant parmi
+ * eux : rien (jamais deviner, jamais s'écrire).
  */
 export function resolveProject(target: string, entries: readonly ProjectEntry[], currentKey?: string): ProjectEntry | undefined {
   const t = norm(target)
   if (t === '') return undefined
   const rows = entries.map(e => ({ e, nom: norm(e.nom), seg: norm(e.dossier.replace(/\/+$/, '').split('/').pop() ?? '') }))
-  const words = ` ${t} `
-  const tiers: ((r: (typeof rows)[number]) => boolean)[] = [
-    r => r.nom === t || r.seg === t,
-    r => (r.nom !== '' && first(r.nom) === t) || (r.seg !== '' && first(r.seg) === t),
-    r => (r.nom !== '' && words.includes(` ${r.nom} `)) || (r.seg !== '' && words.includes(` ${r.seg} `)),
+  type Row = (typeof rows)[number]
+  const linked = t.split(' ').filter(w => !LINK_WORDS.has(w))
+  const proper = linked.filter(w => !COMMON_WORDS.has(w))
+  const within = (name: string) => name.split(' ').some(w => !LINK_WORDS.has(w) && !COMMON_WORDS.has(w)) && ` ${t} `.includes(` ${name} `)
+  const tiers: ((r: Row) => boolean)[] = [
+    ...[t, linked.join(' '), proper.join(' ')].flatMap(name => [
+      (r: Row) => name !== '' && (r.nom === name || r.seg === name),
+      (r: Row) => name !== '' && (first(r.nom) === name || first(r.seg) === name),
+    ]),
+    r => within(r.nom) || within(r.seg),
   ]
   for (const hit of tiers) {
     const found = rows.filter(hit)

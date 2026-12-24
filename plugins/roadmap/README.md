@@ -898,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.14 (2026-12-24)** : maestro : la cible d'un « Cross-projet » se lit juste, et un secret se lit comme un geste, plus comme un mot (RM-551, RM-857)
 - **0.394.13 (2026-12-24)** : tests, publication et maestro : moins de faux rouges à la suite et à la publication, et le départ seul tient compte du Remote Control (RM-872, RM-857)
 - **0.394.12 (2026-12-24)** : maestro, doctor, audit et tasks : Maestro et son gardien ne redisent ni ne redemandent plus, les outils de la roadmap ferment leurs trous, une task à lots part seule (RM-871, RM-412, RM-857)
 - **0.394.11 (2026-12-24)** : roadmap-panel : interrupteur « Autoriser le cloud » ; tasks et audit : lots toujours visibles, résumé exigé, ordre d'une ligne prise ; maestro : une PR retenue n'est plus rappelée (RM-625, RM-412, RM-871)
