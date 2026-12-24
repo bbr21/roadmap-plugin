@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.394.16
+Version décrite : roadmap 0.394.17
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -78,7 +78,7 @@ réserve (`session.*`, `turn.*`, `skill.prompt`) ; le plugin a alors un secours 
 ## Les outils de l'app
 
 Le module appelle ces outils de l'app de bureau quand tu cliques dans le panneau, pour lire l'état des
-sessions, et, chez Maestro, pour éteindre une fois Remote Control sur les sessions qu'il a lancées et
+sessions, et, chez Maestro, pour éteindre son propre Remote Control, celui d'une session finie juste avant de l'archiver, et
 pour s'épingler, comme son gardien :
 
 | Outil | Pourquoi |
@@ -86,11 +86,12 @@ pour s'épingler, comme son gardien :
 | `mcp__ccd_session__start_session` | lancer une session sur une tâche (bouton ▶), ou la session du jour d'une routine, qui lance la skill nommée par sa ligne (`skill:`, #280) |
 | `mcp__ccd_session__dismiss_task` | retirer une carte de session de cette conversation qui attend encore ton clic sur Start, quand tu lances la même tâche ailleurs (cloud ou Mac, #465) : la carte d'avant ne retient pas le départ |
 | `mcp__ccd_session_mgmt__list_sessions`, `mcp__ccd_session_mgmt__get_session` | lire les sessions liées et leur état, pour Maestro et la fiche d'une tâche |
-| `mcp__ccd_session_mgmt__send_message` | envoyer un message à une session que tu choisis dans le panneau ; et, seul, quand une session écrit `Cross-projet : <projet>` suivi d'un bloc (#683) : un message au Maestro ouvert de ce projet, d'un texte fixe qui annonce sa boîte d'arrivée et ne porte rien du finding (le projet d'origine et sa tâche, réduits à des lettres, chiffres et quelques signes) ; et, seul, quand les PR cloud d'un de tes projets n'ont été lues par personne depuis cinq minutes (#716) : un message à son gardien ou à son Maestro, même depuis une session d'un autre projet, qui ne porte que le numéro de la tâche, son état et celui de la PR |
+| `mcp__ccd_session_mgmt__send_message` | envoyer un message à une session que tu choisis dans le panneau ; et, seul, quand une session écrit `Cross-projet : <projet>` suivi d'un bloc (#683) : un message au Maestro ouvert de ce projet, d'un texte fixe qui annonce sa boîte d'arrivée et ne porte rien du finding (le projet d'origine et sa tâche, réduits à des lettres, chiffres et quelques signes) ; et, seul, quand les PR cloud d'un de tes projets n'ont été lues par personne depuis cinq minutes (#716) : un message à son gardien ou à son Maestro, même depuis une session d'un autre projet, qui ne porte que le numéro de la tâche, son état et celui de la PR ; et, seul, quand une session du projet est arrêtée depuis plus de quinze minutes (RM-857) : un message à son Maestro, qui ne porte que le titre de la session, son identifiant et la durée |
+| `PushNotification` | te prévenir, sur le Mac et sur le téléphone si Remote Control est allumé sur la session qui l'envoie, qu'une session du projet attend ta réponse depuis plus de quinze minutes (RM-857) ; une fois par arrêt, avec le titre de la session et la durée, rien d'autre |
 | `mcp__ccd_session_mgmt__stop_session` | arrêter le tour d'une session de tâche pour la mettre en pause : pour laisser passer une tâche prioritaire, ou à ton clic sur Pause dans le centre de contrôle ; elle reprend seule à son tour |
 | `mcp__ccd_session_mgmt__set_session_title` | nommer du nom court de son projet (« AAFES ») la session où tu dis « Maestro », une fois, quand son titre n'est pas celui d'une tâche (#597) |
 | `mcp__ccd_session_mgmt__set_session_permission_mode` | passer une session lancée en bypass, si tu as allumé le réglage « Lancer en bypass » |
-| `mcp__ccd_session_mgmt__set_remote_control` | dans le panneau de Maestro en Bypass ou en Auto : éteindre Remote Control une fois sur chaque session qu'il a lancée, pour que l'app puisse la mettre en pause au repos ; jamais de nouveau si tu l'as rallumé (#402) |
+| `mcp__ccd_session_mgmt__set_remote_control` | dans la session Maestro en Bypass ou en Auto : éteindre son propre Remote Control, pour que ses départs partent sans clic, et de nouveau si l'app le rallume (cinq refus au plus) ; l'éteindre aussi sur la session d'une tâche close, juste avant de l'archiver. Il reste allumé sur les sessions qu'il lance ; il n'est jamais allumé par le plugin (RM-857) |
 | `mcp__ccd_session_mgmt__archive_session`, `mcp__ccd_session_mgmt__unarchive_session` | archiver ou désarchiver une session, à ton clic ; archiver d'office la session d'une tâche dont la ligne vient d'être close par `tasks.py`, à l'arrêt et non épinglée (#669) |
 | `mcp__ccd_sidebar__set_pinned` | épingler la session Maestro ou gardien, par elle-même, pour que l'app ne l'archive pas seule ; quand tu demandes à Maestro d'archiver, retirer d'abord l'épingle (la sienne, celle de son gardien), et la remettre si l'app refuse (#617) |
 | `mcp__ccd_window__open_session_in` | ouvrir une session à côté, à ton clic |

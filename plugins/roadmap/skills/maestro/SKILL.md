@@ -278,13 +278,11 @@ to it.
   then the detail (the line to reread, the files, what « fini » means, test included) and the
   Maestro clause, copied in, written in French like the rest of the brief:
   - you work for Maestro (the session « <nom> »), which coordinates and merges;
-  - first of all, turn Remote Control off (`set_remote_control`, `session_id: "self"`,
-    `enabled: false`), so the app's memory governor can pause the session when it rests (it never
-    pauses one whose Remote Control is connected, #397); refused or unavailable: go on and say so in
-    one line. The person turns it back on with the session's Remote Control switch in the app, or by
-    asking the session (`enabled: true`). Maestro keeps its own Remote Control. Your panel also turns
-    it off itself on each session you launched, once, from Bypass or Auto mode (#402): never turn it
-    back off on a session where the person turned it on again;
+  - Remote Control stays on in that session, so that the person follows and answers it from the phone
+    (RM-857, their choice of 2026-12-24, which replaces #402): neither it nor you turn it off. It is
+    off on Maestro, all the time: your panel turns yours off itself, from Bypass or Auto mode, each
+    time the app turns it on (with it on, the app refuses every launch on a turn the person did not
+    type). A closed session loses its own just before the plugin archives it;
   - work on your branch, run only the tests its impact map names and the project controls it lists
     (RM-623; a task without code, doc, rule, roadmap line: the check script and those controls, no test), through the Mac's test queue, the ones the map marks
     heavy last, never the whole suite (#448: Maestro runs it once on `main` before each publication);
@@ -1487,13 +1485,21 @@ back into Maestro's context). Decision in `docs/decisions.md` of the Roadmap rep
 a local file of the main folder, `.git/roadmap-prises-pr.json` (else `.claude/`), written by `python3 "<skill
 folder>/scripts/prise_pr.py"` and read by the panel; nothing goes to GitHub. Four commands: `prendre <main folder> --pr N
 --id ID --par gardien|maestro [--reprendre]` before merging (refused, code 3, when the other holds it, unless
-`--reprendre`: its holder is closed), `etape <main folder> --pr N fusionnee|publiee` after each step, `lacher <main
+`--reprendre`: its holder is closed, or stopped for more than 15 minutes), `etape <main folder> --pr N fusionnee|publiee` after each step, `lacher <main
 folder> --pr N` when the line is closed, `lire <main folder> [--par …]` to see the holds. **The panel's guard**: at
 Maestro or its gardien, `gh pr merge N` is refused when the other holds PR N (still open, task not closed) and, while a
 gardien is open (or at the gardien itself), when nobody holds it (« prends-la d'abord »); a PR named by its branch
 passes. **The resume**: once a minute, the holder with a hold whose task is still open and whose last step is more
 than 20 minutes old gets « Reprends #N : PR M … », once per hold, per step and per panel load: finish it before the
-rest. Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
+rest. **A stopped gardien (RM-857, the person's standing yes of 2026-12-24)**: waiting on an approval card or a form,
+failed, or paused by the app, for more than 15 minutes. Maestro then takes its ready PRs (`prendre … --par maestro
+--reprendre`), tests, merges and publishes them without asking again; the panel's guard gives that command instead of
+refusing. A long test, or a wait in the test queue (« working »), is not a stop. Two things stay the person's: a PR that
+touches the sessions' permissions (#807), and the command left on the gardien's card, never replayed elsewhere.
+**The wake**: once a minute, one awake session of the project (Maestro, gardien or task) reads the session list; a
+session that has waited for the person for more than 15 minutes, a stopped gardien, or the session of a taken task at
+rest without having asked anything (F328) wakes Maestro, once per stop, with a notification when the person is awaited.
+Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
 guarded.
 
 **A PR that touches the sessions' permissions is the person's (#807).** A ready PR that changes `.claude/settings.json`,
@@ -1556,7 +1562,7 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
   While the gardien is open but its panel is silent, your panel writes the cloud « prête à fusionner » to it as a
   message instead (#759); a message it refuses falls back to you, with « Ton gardien est ouvert ».
   You merge, publish and close as in § 5 and § 6, taking each PR first: `prise_pr.py prendre … --par maestro
-  --reprendre` (the gardien is closed, so its holds are yours to take; #723). While the gardien is open, never take a
+  --reprendre` (the gardien is closed, so its holds are yours to take; #723). While the gardien is open and not stopped for more than 15 minutes, never take a
   PR it holds: the cloud wake-up says so, and the panel refuses the merge. Post a new gardien card with your next task card (the panel
   reminds you again in a new session; otherwise run `gardien.py carte` yourself). Never both at once: once the new
   gardien is open, stop.

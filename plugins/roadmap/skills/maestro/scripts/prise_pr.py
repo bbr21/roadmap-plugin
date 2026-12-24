@@ -11,7 +11,7 @@ avant de fusionner ; le panneau lit ce fichier, refuse `gh pr merge N` à l'autr
 
 Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roadmap-prises-pr.json` :
 `{"prises": {"<pr>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
-(sa tenante est fermée) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
+(sa tenante est fermée, ou arrêtée depuis plus de 15 minutes, RM-857) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
 
 Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER (ou arguments invalides) ; 3 prise refusée (PR tenue par l'autre)
 ou étape d'une PR sans prise.
@@ -104,7 +104,7 @@ def prendre(prises, pr, id_tache, par, reprendre, maintenant, prefixe=None):
         return prises, 0, ""
     if not reprendre:
         return prises, 3, (
-            "prise_pr : la PR %s (%s) est tenue par %s depuis %s, étape %s ; ne la fusionne pas. Fermé ? `--reprendre`."
+            "prise_pr : la PR %s (%s) est tenue par %s depuis %s, étape %s ; ne la fusionne pas. Fermé, ou arrêté depuis plus de 15 min ? `--reprendre`."
             % (cle, numeros.etiquette(actuelle.get("id", id_tache), prefixe), NOMS.get(actuelle.get("par"), actuelle.get("par")), actuelle.get("depuis"),
                actuelle.get("etape"))
         )
@@ -142,7 +142,7 @@ def parseur():
     a.add_argument("--pr", type=entier_positif, required=True)
     a.add_argument("--id", type=chiffres, required=True)
     a.add_argument("--par", choices=("gardien", "maestro"), required=True)
-    a.add_argument("--reprendre", action="store_true", help="prend la PR de l'autre, dont la tenante est fermée")
+    a.add_argument("--reprendre", action="store_true", help="prend la PR de l'autre, dont la tenante est fermée, ou arrêtée depuis plus de 15 min")
     e = sous.add_parser("etape", help="avance l'étape d'une prise")
     commun(e)
     e.add_argument("--pr", type=entier_positif, required=True)

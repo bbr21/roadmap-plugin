@@ -96,6 +96,7 @@ import {
 } from './reveil-cloud'
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
+import { sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, type Stall, type StallNote } from './arret'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
@@ -290,6 +291,7 @@ import {
   isMother,
   onceBlocks,
   type OnceBlock,
+  type OwnRemoteOff,
   type PlaceBy,
   archiveContext,
   archiveVerdicts,
@@ -451,9 +453,9 @@ import {
   queueEntryText,
   releasePrompt,
   releaseVia,
-  remoteControlOffOutcome,
-  remoteControlOffTargets,
+  remoteOffAfter,
   remoteOffAllowed,
+  remoteOffDue,
   REMOTE_OFF_MAX_TRIES,
   isRemoteControlRefusal,
   cardNotProposed,
@@ -707,7 +709,6 @@ import type {
   StuckEntry,
   SessionPause,
   YieldCandidate,
-  RemoteOffMemo,
   QueuedLaunch,
   GlobalQueued,
   MacLoad,
@@ -8257,52 +8258,35 @@ async function showDose($: EngineInterface, next: DoseView): Promise<void> {
   }
 }
 
-/** #402 : ce que ce Maestro a fait de Remote Control sur ses filles (store `remote-off:<id>`), lu une fois par chargement. */
-let remoteOffMemo: RemoteOffMemo | undefined
-let remoteOffRunning = false
+/** Ce que cette session retient de ses essais d'éteindre son Remote Control (`turnOffOwnRemote`). */
+let ownRemoteOff: OwnRemoteOff = { tries: 0 }
+let ownRemoteBusy = false
 
 /**
- * #402 : le panneau de Maestro éteint Remote Control sur chaque session qu'il a lancée, une fois, pour que le
- * gouverneur mémoire de l'app puisse la mettre en pause au repos (il ne pause jamais une session dont Remote
- * Control est connecté, étude #397). La consigne du brief (`remoteControlClause`) dépendait du modèle : le
- * 2026-11-10, #360 gardait Remote Control, son tour interrompu avant tout appel. Lit la dernière liste
- * (`lastListRows`), sans appel tant qu'aucune fille n'est à traiter ; une fille traitée ne se rééteint jamais,
- * BBR a pu le rallumer. Un appel refusé (`deny`, sans lever) se reprend une minute plus tard, cinq fois au plus.
+ * RM-857 : Remote Control est éteint tout le temps sur Maestro (BBR, 2026-12-24, remplace #402). L'app l'allume à l'ouverture
+ * de chaque session et refuse alors tout départ sur un tour non tapé : une fois par minute, Maestro relit sa fiche et l'éteint.
  */
-async function turnOffChildRemote($: EngineInterface): Promise<void> {
-  const ownId = ownSession?.id
-  if (!ownId || remoteOffRunning || lastListRows.length === 0) return
-  const key = `remote-off:${ownId}`
-  remoteOffRunning = true
+async function turnOffOwnRemote($: EngineInterface): Promise<void> {
+  if (ownRemoteBusy) return
+  ownRemoteBusy = true
   try {
-    // Sans fille à Remote Control allumé, ni horloge, ni store, ni outil : le pas de 3 s reste léger (budgets du panneau).
-    if (remoteControlOffTargets(lastListRows, ownId, remoteOffMemo ?? {}, Number.MAX_SAFE_INTEGER).length === 0) return
     const now = await $.clock.now()
-    if (!remoteOffAllowed((await readRemoteFacts($, now)).mode)) return
-    if (remoteOffMemo === undefined) {
-      const stored: unknown = await storeGet($, key).catch(() => undefined)
-      remoteOffMemo = stored && typeof stored === 'object' ? (stored as RemoteOffMemo) : {}
+    if (!remoteOffDue(ownRemoteOff, now) || (await coordinatorRole($)) !== 'maestro') return
+    ownRemoteOff = { ...ownRemoteOff, at: now }
+    const { remote, mode } = await readRemoteFacts($, now)
+    if (!remote) {
+      // Mode inconnu : la fiche ne s'est pas lue, ce n'est pas un Remote Control éteint.
+      if (mode !== undefined) ownRemoteOff = { tries: 0, at: now }
+      return
     }
-    const targets = remoteControlOffTargets(lastListRows, ownId, remoteOffMemo, now)
-    if (targets.length === 0) return
-    const marks = new Set(Object.keys(await loadMaestros($)))
-    if (!sessionIsMaestro(ownSession ?? { id: ownId, title: '' }, lastListRows, marks)) return
-    for (const id of targets) {
-      let outcome: 'done' | 'retry' = 'retry'
-      try {
-        toolCalls++
-        outcome = remoteControlOffOutcome(await $.tool.call({ tool: SET_REMOTE_TOOL, session_id: id, enabled: false }))
-      } catch {
-        // outil absent ou module rechargé : à reprendre
-      }
-      const tries = (remoteOffMemo[id]?.tries ?? 0) + 1
-      remoteOffMemo = { ...remoteOffMemo, [id]: { tries, at: now, ...(outcome === 'done' || tries >= REMOTE_OFF_MAX_TRIES ? { done: true } : {}) } }
-    }
-    await storeSet($, key, remoteOffMemo as unknown as StoreValue)
+    if (!remoteOffAllowed(mode) || ownRemoteOff.tries >= REMOTE_OFF_MAX_TRIES) return
+    const ran = await $.tool.call({ tool: SET_REMOTE_TOOL, session_id: 'self', enabled: false })
+    ownRemoteOff = remoteOffAfter(ownRemoteOff, ran, now)
+    remoteFacts = undefined
   } catch {
-    // un pas raté : le suivant reprend
+    // outil absent ou fiche en panne : la minute suivante réessaie
   } finally {
-    remoteOffRunning = false
+    ownRemoteBusy = false
   }
 }
 
@@ -8396,6 +8380,8 @@ async function poll($: EngineInterface): Promise<void> {
     await checkHoldResume($)
     // #716 : le relais des projets dont Maestro et le gardien dorment ; pas attendu, l'envoi peut demander un accord.
     void checkCloudRelay($)
+    // RM-857 : une session du projet arrêtée depuis plus de 15 minutes réveille Maestro ; pas attendu, comme le relais.
+    void checkStalls($)
     // #581 : le rappel de Maestro tant qu'une mission cloud n'a pas de fin lue (il ne lève jamais).
     await checkMissionWake($)
     // #675 : les messages de cette session classés « undelivered », renvoyés une fois s'ils n'ont laissé aucune trace (il ne lève jamais).
@@ -8410,7 +8396,7 @@ async function poll($: EngineInterface): Promise<void> {
       // Au repos (#348) : la file de lancement de Maestro avance quand même ; le reste attend sa minute.
       takesShared = true
       if (await tendsQueue($)) await relieveLaunches($)
-      await turnOffChildRemote($)
+      await turnOffOwnRemote($)
       const now = await $.clock.now()
       if (now - restReadAt < REST_MS) return
       restReadAt = now
@@ -8444,7 +8430,7 @@ async function poll($: EngineInterface): Promise<void> {
       }
     }
     if (await tendsQueue($)) await relieveLaunches($)
-    await turnOffChildRemote($)
+    await turnOffOwnRemote($)
     await retryCreated($)
   } catch {
     // un pas raté (module rechargé, état indisponible) : le suivant réessaie, sans rejet laissé en l'air
@@ -9507,12 +9493,12 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
 // `cloud-wake` et `mission-wake` vivent dans leurs fichiers ; une version d'avant ne lit et n'écrit que le store, à la
 // clé du même nom (`{ [racine]: état }`). Dans le doute, une session ne prend pas : un réveil en retard vaut mieux que deux.
 
-type LeaseKind = 'cloud-wake' | 'mission-wake'
+type LeaseKind = 'cloud-wake' | 'mission-wake' | 'stall-watch'
 /** Un bail lu : son fichier (`path` absent sans HOME) et l'entrée du projet au store ; pris, l'heure de la prise. */
 export type LeaseRead = { path?: string; file: StateRead; fileAgeMs?: number; entry: unknown; takenAt?: number }
 
-const LEASE_KEYS = { 'cloud-wake': CLOUD_WAKE_KEY, 'mission-wake': MISSION_WAKE_KEY } as const
-const LEASE_MARKS = { 'cloud-wake': 'seen', 'mission-wake': 'missions' } as const
+const LEASE_KEYS = { 'cloud-wake': CLOUD_WAKE_KEY, 'mission-wake': MISSION_WAKE_KEY, 'stall-watch': 'stall-watch' } as const
+const LEASE_MARKS = { 'cloud-wake': 'seen', 'mission-wake': 'missions', 'stall-watch': 'told' } as const
 /** Au-delà de ce délai depuis sa prise, une session ne l'écrit plus : figée (veille du Mac), une autre a pu reprendre. */
 const CLAIM_HOLD_MS = 60_000
 /** L'instant du premier essai de prise, par sorte et projet, dans ce chargement. */
@@ -9527,10 +9513,11 @@ function leaseMap(kind: LeaseKind, root: string, read: LeaseRead): Record<string
 /** Un fichier qui existe mais ne se lit pas est abîmé, pas absent : seul un fichier vraiment absent l'est. */
 export async function leaseRead($: EngineInterface, kind: LeaseKind, root: string): Promise<LeaseRead> {
   const path = await stateFile($, kind, root)
-  const stored = storeGet($, LEASE_KEYS[kind])
-  if (!path) return { file: { state: 'absent' }, entry: asMap(await stored.catch(() => undefined))[root] }
+  // `stall-watch` est né au fichier (RM-857) : aucune version d'avant ne l'a écrit au store, qui ne sert que sans HOME.
+  const stored = path && kind === 'stall-watch' ? undefined : storeGet($, LEASE_KEYS[kind])
+  if (!path) return { file: { state: 'absent' }, entry: asMap(await stored?.catch(() => undefined))[root] }
   // Avec HOME, un store en panne lève : sans lui, rien ne dit qu'une version d'avant se tait.
-  const entry = asMap(await stored)[root]
+  const entry = stored && asMap(await stored)[root]
   return { path, ...(await leaseFile($, kind, root, path)), entry }
 }
 
@@ -9880,7 +9867,9 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       if (toGardien.length > 0 && ownSession.id !== undefined) {
         const rows = (await readListRows($)).rows
         const gardien = gardienBandRow(rows, ownSession.id, { match: source.match })
-        if (gardien !== undefined) {
+        // RM-857 : arrêté sur une carte ou en échec, il ne lirait pas le message ; en pause, le message le réveille (#675).
+        const stop = gardien && stoppedRow(rows, gardien.sessionId, now)
+        if (gardien !== undefined && (stop === undefined || stop.kind === 'paused')) {
           const keys = toGardien.map(wakeKey)
           const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
           const ran = await sendTracked($, gardien.sessionId, wakePrompt(toGardien, 'gardien', ownSession.id, [], { prises, gardienOpen: true }), { kind: 'relay', root, prs: keys }).catch(() => undefined)
@@ -9939,12 +9928,16 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
 // dernière étape date de plus de `RESUME_MS` lui revient en message : « Reprends #N … », une fois par prise et par
 // étape dans ce chargement du panneau (un chargement neuf, après un redémarrage de l'app, la redit).
 
-/** Un gardien est-il ouvert pour ce rôle (#723) : toujours chez le gardien ; chez Maestro, le sien ou celui du projet (RM-871). */
+/** Un gardien est-il ouvert, et pas arrêté sur une carte (RM-857), pour ce rôle (#723) : toujours chez le gardien ; chez Maestro, le sien ou celui du projet (RM-871). */
 async function gardienOpenFor($: EngineInterface, role: WakeRole): Promise<boolean> {
   if (role === 'gardien') return true
   try {
     const id = (await readOwnSession($)).id
-    return id !== undefined && gardienOf((await readListRows($)).rows, id, knownSource?.match) !== undefined
+    const rows = (await readListRows($)).rows
+    const gardien = id === undefined ? undefined : gardienOf(rows, id, knownSource?.match)
+    if (gardien === undefined) return false
+    const stop = stoppedRow(rows, gardien, await $.clock.now())
+    return stop === undefined || stop.kind === 'paused'
   } catch {
     return false
   }
@@ -10105,6 +10098,111 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     // un regard raté : le suivant réessaie
   } finally {
     relaying = false
+  }
+}
+
+// --- Ce qui est arrêté depuis plus de 15 minutes (RM-857) --------------------------------------------------------------
+// Toutes les trois minutes et une fois par projet (état `stall-watch`), une session éveillée du projet, Maestro, gardien ou task, lit la
+// liste des sessions. L'app met Maestro en pause au repos : sa minuterie seule ne suffirait pas, un message le réveille.
+// La liste ne donne pas la session qui la lit : sa fiche s'y ajoute, un gardien seul éveillé dit ainsi qu'il attend.
+
+const STALL_EVERY_MS = 3 * 60_000
+let stallNextAt: number | undefined
+let stalling = false
+
+/** Ce qu'une session arrêtée a laissé en fin de tour : une question à la personne, ou « prête ». */
+async function stallNoteOf($: EngineInterface, id: string): Promise<StallNote> {
+  const mark = (await storeGet($, awaitsPersonKey(id)).catch(() => undefined)) as { why?: unknown } | null | undefined
+  if (typeof mark?.why === 'string') return { waits: mark.why }
+  const note = childStatusOf(await readChildNote($, id).catch(() => undefined))
+  return note !== undefined && (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) ? { ready: true } : {}
+}
+
+async function checkStalls($: EngineInterface): Promise<void> {
+  if (stalling || !knownSource || ownSession?.id === undefined) return
+  stalling = true
+  try {
+    const me = ownSession.id
+    const maestro = await isMaestroHere($)
+    if (!maestro && !isGardienSession(ownSession.title) && sessionTitleId(ownSession.title) === undefined) return
+    const now = await $.clock.now()
+    // Une horloge revenue en arrière (veille, réglage) ne fige pas la garde.
+    // Le premier regard attend trois minutes : l'ouverture du panneau ne lit rien de plus (`budget-fond.test.tsx`).
+    const first = stallNextAt === undefined
+    if (stallNextAt !== undefined && now < stallNextAt && stallNextAt - now <= RELAY_REFUSED_MS) return
+    stallNextAt = now + STALL_EVERY_MS
+    if (first) return
+    // Chez Maestro, un envoi attend déjà : le regard suivant réessaie.
+    if (maestro && (wakeInFlight || wakeOutbox !== undefined || launchOutbox !== undefined)) return
+    if (await inCloud($)) return
+    const source = knownSource
+    const root = source.root ?? source.dir
+    const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
+    if (typeof tasks === 'string') return
+    const taken = new Set(tasks.flatMap(t => (!t.done && t.id !== undefined && t.branche !== undefined ? [t.id] : [])))
+    const read = await leaseRead($, 'stall-watch', root)
+    const last = asMap(leaseMap('stall-watch', root, read)[root])
+    if (now - atOf(last) >= 0 && now - atOf(last) < STALL_EVERY_MS) return
+    const lease = await leaseTake($, 'stall-watch', root, read, now)
+    if (!lease) return
+    const rows = [...(await readListRows($)).rows]
+    if (!maestro) {
+      const ran = await sessionCall($, { tool: GET_SESSION_TOOL, session_id: 'self' })
+      if (ran.deny === undefined && !ran.isError) {
+        const own = asMap(JSON.parse(ran.text ?? '{}'))
+        rows.push({ ...own, startedBy: own.startedBy ?? own.parentSessionId })
+      }
+    }
+    const told = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).told) as Record<string, string>
+    const base = { now, match: source.match, taken, told }
+    const held = Object.values(livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))).some(h => h.par === 'gardien' && now - Date.parse(h.maj) >= STOPPED_MS)
+    // Les notes ne se lisent que pour les sessions déjà retenues : le plus souvent, aucune.
+    const notes: Record<string, StallNote> = {}
+    for (const s of stalls(rows, { ...base, held, notes: {} })) if (s.kind === 'idle') notes[s.sessionId] = await stallNoteOf($, s.sessionId)
+    const found = stalls(rows, { ...base, held, notes })
+    // Un arrêt n'est noté que remis ; une session partie de la liste sort des notes.
+    const listed = new Set(rows.map(r => (r as { sessionId?: unknown } | null)?.sessionId))
+    const kept = Object.fromEntries(Object.entries(told).filter(([id]) => listed.has(id)))
+    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: kept }, lease)) || found.length === 0) return
+    const mark = (list: readonly Stall[]) =>
+      leaseAmend($, 'stall-watch', root, map => {
+        const state = asMap(map[root])
+        return { ...state, told: { ...asMap(state.told), ...Object.fromEntries(list.map(s => [s.sessionId, s.since])) } }
+      })
+    const notify = async (list: readonly Stall[]) => {
+      const notice = stallNotice(list)
+      if (notice !== undefined) await $.tool.call({ tool: 'PushNotification', message: notice, status: 'proactive' }).catch(() => undefined)
+    }
+    if (maestro) {
+      queueWake($, stallText(found), async () => {
+        await mark(found)
+        await notify(found)
+      })
+      await update($, liveVersionAtom, v => v + 1)
+      return
+    }
+    // À qui l'écrire : au Maestro qui a lancé la session arrêtée, sinon au Maestro du projet, ouverts.
+    const open = rows.map(r => r as { sessionId?: unknown; title?: unknown; cwd?: unknown; isArchived?: unknown }).filter(r => r.isArchived === false && typeof r.sessionId === 'string')
+    const project = open.find(r => typeof r.title === 'string' && isMaestroSession(r.title) && typeof r.cwd === 'string' && source.match.some(p => (r.cwd as string).startsWith(p)))?.sessionId as string | undefined
+    const byMaestro = new Map<string, Stall[]>()
+    for (const s of found) {
+      const to = s.maestro !== undefined && open.some(r => r.sessionId === s.maestro) ? s.maestro : project
+      if (to !== undefined && to !== me) byMaestro.set(to, [...(byMaestro.get(to) ?? []), s])
+    }
+    for (const [to, list] of byMaestro) {
+      const ran = await sendTracked($, to, stallText(list)).catch(() => undefined)
+      // Un refus ne lève pas (Pièges) : rien n'est noté, et cette session se tait une heure, comme le relais (#729).
+      if (!ran || ran.deny !== undefined || ran.isError || heldByMode(ran.text ?? '')) {
+        stallNextAt = now + RELAY_REFUSED_MS
+        continue
+      }
+      await mark(list)
+      await notify(list)
+    }
+  } catch {
+    // un regard raté : le suivant réessaie
+  } finally {
+    stalling = false
   }
 }
 
@@ -11269,6 +11367,8 @@ export async function archiveClosedSessions($: EngineInterface, ids: readonly st
     if (viaModel) asModel.push(...found)
     else {
       for (const s of found) {
+        // RM-857 : livrée et close, la session n'est plus suivie du téléphone ; un refus ne retient pas l'archivage.
+        await $.tool.call({ tool: SET_REMOTE_TOOL, session_id: s.sessionId, enabled: false }).catch(() => undefined)
         const ran = await $.tool.call({ tool: ARCHIVE_SESSION_TOOL, session_id: s.sessionId })
         if (ran.deny !== undefined || ran.isError) {
           const why = ran.deny ?? ran.text ?? ''
@@ -11965,6 +12065,11 @@ export async function loadPrises($: EngineInterface, root: string): Promise<Reco
   return kept.prises
 }
 
+/** L'arrêt d'une session de la liste, d'après son identifiant (RM-857). */
+function stoppedRow(rows: readonly unknown[], id: string, now: number): ReturnType<typeof sessionStopped> {
+  return sessionStopped(rows.find(r => (r as { sessionId?: unknown } | null)?.sessionId === id), now)
+}
+
 /** Les numéros des tâches ouvertes : une prise dont la tâche est close ne compte plus (#723). */
 function openTaskIds(tasks: readonly Task[]): Set<string> {
   return new Set(tasks.flatMap(t => (!t.done && typeof t.id === 'string' ? [t.id] : [])))
@@ -11988,7 +12093,10 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const source = await sourceNow($)
     if (!source) return undefined
     const rows = (await readListRows($)).rows
-    const gardienOpen = me === 'gardien' || (own.id !== undefined && gardienOf(rows, own.id, source.match) !== undefined)
+    const gardien = me === 'maestro' && own.id !== undefined ? gardienOf(rows, own.id, source.match) : undefined
+    const gardienOpen = me === 'gardien' || gardien !== undefined
+    // RM-857 : un gardien arrêté depuis plus de 15 minutes laisse sa PR ; Maestro la prend d'abord par écrit.
+    const stopped = gardien === undefined ? undefined : stoppedRow(rows, gardien, await $.clock.now())?.minutes
     if (me === 'maestro' && !gardienOpen) return undefined
     const otherOpen = me === 'maestro' ? gardienOpen : maestroOpenFor(rows, typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined, source.match)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
@@ -11996,7 +12104,7 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const root = source.root ?? source.dir
     // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
     const prises = await loadPrises($, root)
-    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
+    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
   } catch {
     return undefined
   }

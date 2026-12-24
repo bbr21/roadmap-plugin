@@ -135,6 +135,8 @@ export function mergeHoldRefusal(o: {
   openIds: ReadonlySet<string>
   otherOpen: boolean
   gardienOpen: boolean
+  /** RM-857 : l'autre est ouvert mais arrêté depuis tant de minutes (`sessionStopped`) : sa prise se reprend, comme fermé. */
+  stopped?: number
   script: string
   dossier: string
   /** Le préfixe du projet (#813) : la task se nomme `RM-700` dans le refus ; la commande garde le numéro. */
@@ -150,12 +152,12 @@ export function mergeHoldRefusal(o: {
     if (h && !o.openIds.has(h.id)) {
       return `Refusé (#723) : la PR ${pr} est tenue par ${nameOf(other)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
-    if (h && o.otherOpen) {
+    if (h && o.otherOpen && o.stopped === undefined) {
       const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
       return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h) {
-      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est fermé : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est ${o.stopped === undefined ? 'fermé' : `arrêté depuis ${o.stopped} min`} : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     return `Refusé (#723) : prends d'abord la PR ${pr}, pour qu'une seule session la tienne : \`${take(pr, '<N>', false)}\` (N : le numéro de sa tâche), puis relance la fusion. Après elle, \`etape … fusionnee\` ; après la publication, \`publiee\` ; à la clôture, \`lacher\`.`
   }
@@ -169,10 +171,10 @@ export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRol
     const since = `depuis ${h.depuis} (étape ${h.etape})`
     if (h.par === me) return ` ; tenue par toi ${since}`
     // Chez Maestro, le gardien qui la tient est fermé : la PR lui revient, par une reprise notée.
-    if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé : reprends-la (prise_pr.py prendre --reprendre) avant de fusionner`
+    if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé ou arrêté : reprends-la (prise_pr.py prendre --reprendre) avant de fusionner`
     return ` ; tenue par ${nameOf(h.par)} ${since} : ne la fusionne pas`
   }
-  if (me === 'maestro' && gardienOpen) return " ; libre : écris-la au gardien, ne la prends que s'il est fermé"
+  if (me === 'maestro' && gardienOpen) return " ; libre : écris-la au gardien, ne la prends que s'il est fermé ou arrêté depuis 15 min"
   return ' ; libre : prends-la (prise_pr.py prendre) avant de fusionner'
 }
 

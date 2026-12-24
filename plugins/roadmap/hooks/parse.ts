@@ -2328,66 +2328,38 @@ export function closeLaterReminder(ids: readonly string[], prefix?: string): str
 }
 
 /**
- * #402 (étude #397) : une session lancée par Maestro éteint elle-même Remote Control à sa naissance, pour que
- * le gouverneur mémoire de l'app puisse la mettre en pause au repos (il ne pause jamais une session dont Remote
- * Control est connecté). `start_session` n'a pas de champ pour cela, et Maestro ne peut pas l'éteindre au retour
- * du lancement (« Needs a session that has run a turn ») : la consigne voyage dans le brief. Maestro, sans
- * clause, garde Remote Control.
+ * Remote Control d'une session lancée par Maestro (RM-857, choix de BBR du 2026-12-24, qui remplace #402) : il reste
+ * allumé, pour que la personne la suive et lui réponde du téléphone ; le plugin l'éteint à la clôture de sa ligne. Maestro
+ * garde le sien éteint : allumé, l'app refuse tout départ sur un tour que la personne n'a pas tapé (#382).
  */
 export function remoteControlClause(): string {
-  return [
-    'Remote Control (#402) : avant tout, éteins-le pour cette session, par `set_remote_control` avec `session_id: "self"` et `enabled: false` (charge l\'outil par ToolSearch s\'il est différé), pour que l\'app puisse la mettre en pause au repos ; Maestro garde le sien.',
-    'Refusé ou indisponible : continue, dis-le en une ligne, sans réessayer.',
-    `Pour le rallumer, ${person()} a l'interrupteur Remote Control de la session dans l'app ; s'il te le demande, appelle \`set_remote_control\` sur \`self\` avec \`enabled: true\`.`,
-  ].join(' ')
+  return `Remote Control reste allumé sur cette session, pour que ${person()} la suive et te réponde du téléphone : ne l'éteins pas. L'app y refuse un lancement ou une carte sur un tour que ${person()} n'a pas tapé, mais tes cartes n'y passent pas : le plugin les remet à Maestro.`
 }
 
-/** Ce que le panneau de Maestro retient d'une fille dont il éteint Remote Control (#402) : `done` ne se rejoue jamais. */
-export type RemoteOffMemo = Record<string, { tries: number; at: number; done?: boolean }>
-
-/** Un essai à reprendre attend une minute ; au cinquième, le panneau cède (la consigne du brief reste). */
+/** Un essai par minute pour éteindre le Remote Control de Maestro ; au cinquième refus, le plugin cède jusqu'à ce qu'il le voie éteint. */
 export const REMOTE_OFF_RETRY_MS = 60_000
 export const REMOTE_OFF_MAX_TRIES = 5
 
-/**
- * #402 : les sessions dont le panneau de ce Maestro éteint Remote Control : ses filles (`startedBy`), non
- * archivées, Remote Control allumé, jamais traitées (une fille traitée garde ce que BBR en a fait depuis), un
- * essai à reprendre une minute après le précédent, cinq au plus.
- */
-export function remoteControlOffTargets(rows: readonly unknown[], ownId: string, memo: RemoteOffMemo, now: number): string[] {
-  return rows.flatMap(r => {
-    const row = r as { sessionId?: unknown; startedBy?: unknown; remoteControlActive?: unknown; isArchived?: unknown }
-    if (typeof row.sessionId !== 'string' || row.startedBy !== ownId || row.remoteControlActive !== true || row.isArchived === true) return []
-    const seen = memo[row.sessionId]
-    if (seen && (seen.done || seen.tries >= REMOTE_OFF_MAX_TRIES || now - seen.at < REMOTE_OFF_RETRY_MS)) return []
-    return [row.sessionId]
-  })
+/** Ce que Maestro retient de ses essais (RM-857) : l'heure du dernier regard, les refus d'affilée. */
+export type OwnRemoteOff = { tries: number; at?: number }
+
+/** Le moment de relire Remote Control : jamais lu, ou il y a une minute (une horloge qui recule compte). */
+export function remoteOffDue(memo: OwnRemoteOff, now: number): boolean {
+  return memo.at === undefined || now < memo.at || now - memo.at >= REMOTE_OFF_RETRY_MS
+}
+
+/** Après un essai : une session sans tour (« has run a turn ») ne compte pas, l'app l'acceptera au tour suivant. */
+export function remoteOffAfter(memo: OwnRemoteOff, ran: { deny?: unknown; isError?: boolean; text?: string }, now: number): OwnRemoteOff {
+  const early = /run a turn/i.test(`${typeof ran.deny === 'string' ? ran.deny : ''} ${ran.text ?? ''}`)
+  return { tries: memo.tries + (early ? 0 : 1), at: now }
 }
 
 /**
- * #402 : le panneau n'éteint Remote Control d'une fille que depuis un Maestro en Bypass (l'app ne demande rien)
- * ou en Auto (son contrôle décide, sans carte) : dans un autre mode, chaque appel montrerait à BBR une carte
- * d'approbation, et la consigne du brief suffit. Mode inconnu : rien.
+ * Le plugin n'éteint Remote Control que depuis une session en Bypass (l'app ne demande rien) ou en Auto (son contrôle
+ * décide, sans carte) : dans un autre mode, chaque appel montrerait une carte d'accord. Mode inconnu : rien.
  */
 export function remoteOffAllowed(mode: string | undefined): boolean {
   return mode === 'bypassPermissions' || mode === 'auto'
-}
-
-/**
- * #402 : la réponse de l'app à `set_remote_control` (`enabled: false`). « off » : fini. À reprendre : une
- * session qui n'a pas encore fait de tour (« has run a turn »), un refus du contrôle du mode auto (`deny`), un
- * état encore en route. Tout autre refus (session d'un autre appareil, sans surveillance) : fini, sans réessayer.
- */
-export function remoteControlOffOutcome(ran: { deny?: unknown; isError?: boolean; text?: string }): 'done' | 'retry' {
-  if (ran.deny !== undefined) return 'retry'
-  const text = ran.text ?? ''
-  if (ran.isError) return /run a turn/i.test(text) ? 'retry' : 'done'
-  try {
-    const state = (JSON.parse(text) as { remoteControlState?: unknown } | null)?.remoteControlState
-    return state === 'off' || state === 'unavailable' ? 'done' : 'retry'
-  } catch {
-    return 'retry'
-  }
 }
 
 /** La ligne de la clause de Maestro (#811) : un défaut bloquant livre son plan, et le dit à Maestro. */

@@ -3,7 +3,7 @@
 import { hashLabel } from './lecture'
 
 export const STATE_VERSION = 1
-export type StateKind = 'child-status' | 'cloud-prs' | 'cloud-wake' | 'mission-wake' | 'cloud-watch' | 'sessions-list'
+export type StateKind = 'child-status' | 'cloud-prs' | 'cloud-wake' | 'mission-wake' | 'stall-watch' | 'cloud-watch' | 'sessions-list'
 export type StateRead = { state: 'absent' } | { state: 'broken' } | { state: 'ok'; value: unknown }
 
 /** Le dossier des états ; `home` peut finir par `/`. */
@@ -76,7 +76,7 @@ export function claimName(at: number): string {
  * plus récente donne `at` et le lecteur. Les marques (`seen`, `missions`) s'ajoutent ; celles du store ne l'emportent
  * que si son `at` est plus récent : une entrée revenue après son retrait ne fait pas reculer le fichier.
  */
-export function leaseState(marks: 'seen' | 'missions', file: StateRead, stored: unknown): unknown {
+export function leaseState(marks: 'seen' | 'missions' | 'told', file: StateRead, stored: unknown): unknown {
   const own = file.state === 'ok' ? file.value : undefined
   if (!isRecord(own)) return stored
   if (!isRecord(stored)) return own
