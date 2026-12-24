@@ -68,7 +68,6 @@ import {
   gearIcon,
   discIcon,
   mixOver,
-  personIcon,
   ringIcon,
   ruleIcon,
   undoCountIcon,
@@ -96,6 +95,10 @@ import {
 import type { PillMark } from './icons'
 import { HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, themesIn } from './accueil'
 import type { HomeCard } from './accueil'
+import { avancementOf } from './avancement'
+import type { Mark, StepsView } from './avancement'
+import { AFTER_SHOWN, afterCount, afterRows } from './et-apres'
+import type { AfterState } from './et-apres'
 import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, ZONE_VEIL } from './tokens'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
@@ -129,19 +132,15 @@ import {
   codeKeptWhole,
   foldCell,
   livreOfNote,
-  missionFrame,
   recapKey,
   recapOf,
   pitchKey,
   pitchOf,
-  liveHead,
   liveSince,
   missionShort,
   stepTimes,
-  stepsSpent,
   bilanRows,
   columnLabel,
-  askedOf,
   changesCard,
   changesKey,
   durationView,
@@ -167,6 +166,7 @@ import {
   nextGrouping,
   groupingLabel,
   byTree,
+  doneBeforeLabel,
   viewKeeps,
   axisTree,
   BAND_LINES,
@@ -185,7 +185,6 @@ import {
   isRoutine,
   isMother,
   routineDue,
-  missionEditable,
   entrustedNote,
   editableFields,
   editPlace,
@@ -266,6 +265,7 @@ import {
   finishedLabel,
   finishedOpenSessions,
   isAbandoned,
+  isMovedElsewhere,
   CHECK_OVERLAY,
   checkLingers,
   treeNumberCells,
@@ -300,7 +300,6 @@ import {
   PLUGINS_URL,
   footNote,
   waitNote,
-  cartonOf,
   detailsStory,
   familyOf,
   batchFamily,
@@ -309,13 +308,10 @@ import {
   heldKidsSay,
   familySay,
   srcFile,
-  gaugeLine,
-  stepGauge,
   AXIS_NAMES,
   axisName,
   axisPalette,
   axisSlug,
-  verifiedLabel,
   RANGER,
   VIEW_ICONS,
   HOME_VIEW,
@@ -335,7 +331,6 @@ import {
 import type {
   BrandTask,
   Grouping,
-  FinRow,
   FicheCard,
   EditField,
   EditPlace,
@@ -352,10 +347,7 @@ import type {
   Task,
   FinishedSession,
   ChildStatus,
-  ChildStep,
   WaitNote,
-  Gauge,
-  GaugeKind,
   QueueMark,
 } from './parse'
 import {
@@ -417,7 +409,6 @@ import {
   doseView,
   editDrafts,
   faint,
-  ficheSteps,
   files,
   finishedBatch,
   finishedFolded,
@@ -481,6 +472,7 @@ import {
   readDraft,
   readFicheDocs,
   readFicheResume,
+  readBornKept,
   openDoc,
   readFicheLots,
   lastActivityOf,
@@ -554,6 +546,9 @@ import {
   zones,
 } from './socle'
 import type { Attachment, TreeMark } from './socle'
+
+/** La colonne des étiquettes de Détails (RM-398), en px : « Texte d'origine » y tient. */
+const DETAIL_LABEL_PX = 96
 
 /**
  * Un dessin de la liste trop lourd pour l'app se refait avec moins de lignes (#414) : cette fonction, gardée avec son
@@ -1124,7 +1119,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const stored = (key: string) => storeGet($, key).catch(() => undefined)
     // #387 : toutes les lectures de la fiche partent ensemble. L'une après l'autre, chacune un aller-retour, le
     // dessin d'une close dépassait son temps sur un Mac chargé (« Le dessin attendait encore : la fiche de la tâche »).
-    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw, ficheText] = await Promise.all([
+    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw, ficheText, born] = await Promise.all([
       inSession && ownBrand ? readFocusFacts($, ownBrand.data.source, current, ownBrand.data.own.id, now) : undefined,
       readFicheDocs($, ficheSource, current, now),
       // #774 : les lots écrits dans la fiche, lus seulement pour une tâche qui a `lots:` et une `fiche:`.
@@ -1144,14 +1139,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       current.id ? stored(whyKey(ficheSource.name, current.id)) : undefined,
       // #790 : le résumé simple et les notes de la task, lus dans sa fiche `fiches/<id>.md`.
       readFicheResume($, ficheSource, current, now),
+      // RM-398 : les tasks nées de la session de cette task, pour « Et après ? ».
+      readBornKept($, ficheSource, current, allTasks, now),
     ])
     const draft = await readDraft($, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
     const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrOf(await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot), current.branche) : undefined
     const prLink = cloudPr?.url !== undefined ? cloudPr : undefined
     const storedRecap = current.id ? recapOf(recapRaw) : undefined
-    // #307 (maquette A) : la Mission garde la demande ; le récap de fin ouvre la carte Fin.
-    const frame = missionFrame(current.label)
     const storedChanges = current.id ? changesOf(changesRaw) : undefined
     const storedTiming = current.done && current.id ? timingOf(timingRaw) : undefined
     const storedPitch = !current.done && current.id ? pitchOf(pitchRaw) : undefined
@@ -1162,9 +1157,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const noteShown = current.done ? livreOfNote(current.note).rest : current.note
     // #278 : un projet en `mission: puces` montre le libellé un fait par puce (maquette A de Caroline) ;
     // un libellé sans « ; » qui coupe reste une phrase.
-    const bulleted = !frame.recap && projectSettings(ficheSource).mission === 'puces' ? missionBullets(frame.text) : undefined
-    // La mission toujours dépliée, son texte entier (#352, maquette A3 de BBR) : plus de coupe en signes (#146)
-    // ni de fondu (#205) ; seul le récap garde son lien vers la ligne de la roadmap.
+    const bulleted = projectSettings(ficheSource).mission === 'puces' ? missionBullets(current.label) : undefined
+    // RM-398 : « Texte d'origine » déplié dans Détails ; les puces du libellé (#278) gardent le même geste.
     const missionShown = missionOpen === current.key
     const toggleMission = () => void setView($, v => ({ missionOpen: v.missionOpen === current.key ? '' : current.key }))
     const s = short(current)
@@ -1327,8 +1321,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // droite, se clique pour la replier ou la déplier. Repliée par son nom, pour toutes les tâches ; en
     // édition, toutes dépliées. Au terminal, la tête est un bouton de l'app.
     // Une Done ouvre ses Étapes repliées (#210) ; un choix fait à la main l'emporte.
-    const folded = (id: string) => !(editing && (id === 'chaine' || id === 'details')) && cardFolded(id, { foldedCards, openedCards }, current.done)
-    const toggleCard = (id: string) => () => void setView($, v => toggleFold(id, v, current.done))
+    const folded = (id: string) => !(editing && (id === 'chaine' || id === 'details')) && cardFolded(id, { foldedCards, openedCards })
+    const toggleCard = (id: string) => () => void setView($, v => toggleFold(id, v))
     const card = (id: string, name: string, summary: string, body: RenderElement, o: { before?: RenderElement | false | null; after?: RenderElement | false | null } = {}) => {
       const closed = folded(id)
       const head =
@@ -1454,7 +1448,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const finValue = (r: { tone?: string }, md: string) =>
       r.tone === 'ok' ? <Text wrap="wrap" color={palette.ok}>{md}</Text> : <Markdown text={codeKeptWhole(md)} {...(r.tone === 'dim' ? { dimColor: true } : {})} />
     // #535 (maquette A, version finale choisie par BBR le 2026-11-12) : l'explication de « why N » gardée, en carte
-    // « Pourquoi » repliée d'office sous le carton : l'accroche, puis les quatre cases, l'étiquette au-dessus de son
+    // « Pourquoi » repliée d'office, sous « Avancement » : l'accroche, puis les quatre cases, l'étiquette au-dessus de son
     // texte (la colonne d'étiquettes coupe à 7 signes). Sans elle, sur une ouverte : le lien « Expliquer cette
     // tâche », qui envoie « why N » par la boîte d'envoi (le hook prompt.submit y joint le contexte, #140) ; une
     // ligne réécrite depuis propose de la refaire. Une close sans explication ne montre rien.
@@ -1480,39 +1474,32 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             ))}
           </Box>,
         )
-      if (current.done || !current.id) return null
+      return null
+    }
+    // Sans explication gardée, une ouverte la demande depuis Détails (RM-398) : le lien, puis ce qui est parti.
+    const whyRow = (): RenderElement | undefined => {
+      if (storedWhy || current.done || !current.id) return undefined
       if (whyAsked === current.key)
-        return (
-          <Box key="why-sent" paddingX={SPACE.indent}>
-            <Box paddingX="sm" minWidth={0}><Text size="caption" color={palette.text2} wrap="wrap">{`« why ${current.id} » envoyé : la carte arrive ici dès que Claude a répondu.`}</Text></Box>
-          </Box>
-        )
+        return <Text key="why-sent" size="footnote" color={palette.text2} wrap="wrap">{`« why ${current.id} » envoyé : la carte arrive dans la fiche dès que Claude a répondu.`}</Text>
       const label = keptWhy ? "La ligne a changé · Refaire l'explication" : 'Expliquer cette task'
-      return (
-        <Box key="why-ask-row" paddingX={SPACE.indent}>
-          <Box paddingX="sm" flexDirection="row" minWidth={0}>
-            {graphic && Client ? (
-              <Box key="hit:why-ask" hover={{ backgroundColor: palette.hover }}>
-                <Text size="footnote" color={palette.liveOn}>{label}</Text>
-                {hit('why-ask', askWhy, 1)}
-              </Box>
-            ) : (
-              <Button key="why-ask" plain dimColor label={label} onPress={askWhy} />
-            )}
-          </Box>
+      return graphic && Client ? (
+        <Box key="hit:why-ask" hover={{ backgroundColor: palette.hover }}>
+          <Text size="footnote" color={palette.liveOn}>{label}</Text>
+          {hit('why-ask', askWhy, 1)}
         </Box>
+      ) : (
+        <Button key="why-ask" plain dimColor label={label} onPress={askWhy} />
       )
     }
+    // RM-398 : la carte Bilan ne vaut que pour une task encore ouverte dont une session a rendu sa fiche de fin ; close,
+    // son bilan est dans Détails.
     const finBox = (): RenderElement | null => {
-      if (!fin) return null
+      if (!fin || current.done) return null
       const opened = conclusionOpen === current.key
-      // Le Fait, le Souci et la version livrée sont dans le carton (#291) : la carte Fin ne les redit pas.
-      // #341 (A2) : la carte Bilan s'ouvre sur le Souci, l'Essai suit (noms courts, #368) ; close, ni État ni Fait.
-      const own = bilanRows(fin.rows, { done: current.done }).filter(r => !cartonFin.has(r.name))
-      // « Ce qu'on a fait » d'une close est dans le carton.
-      const recapHere = fin.recap && !current.done ? fin.recap : undefined
-      // Une conclusion réclamée garde sa carte, ne serait-ce que pour sa pastille.
-      if (own.length === 0 && fin.more.length === 0 && !recapHere && !fin.missing) return null
+      // #341 (A2) : la carte Bilan s'ouvre sur le Souci, l'Essai suit (noms courts, #368).
+      const own = bilanRows(fin.rows, { done: false })
+      const recapHere = fin.recap
+      if (own.length === 0 && fin.more.length === 0 && !recapHere) return null
       const shown = [...own, ...(opened ? fin.more : [])].map(r => ({ ...r, fold: opened ? { md: r.md, cut: false } : foldCell(r.md) }))
       // Mesuré sur les cellules repliées (F272) : ouvertes, aucune n'est coupée, et la carte perdait son « Replier ».
       const canOpen = fin.more.length > 0 || own.some(r => foldCell(r.md).cut)
@@ -1574,48 +1561,35 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           after: (
             <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
               {fin.ressenti && drawnPill({ text: fin.ressenti, ...tone, height: SIZE.pill.detail, weight: TEXT.weight.soft })}
-              {fin.missing && drawnPill({ text: 'conclusion manquante', bg: palette.lateTint, fg: palette.lateOn, height: SIZE.pill.detail, weight: TEXT.weight.soft })}
             </Box>
           ),
         },
       )
     }
-    // La carte « Ce qui a changé » (#269, maquette A) : la demande citée (mots de `src:`), puis une rangée par
-    // zone, son point vert, son nom, ses fichiers et la phrase de la session ; quatre zones, le reste déplié.
+    // Les fichiers touchés (#269), une rangée de Détails depuis RM-398 : quatre zones, leurs fichiers et la phrase de la
+    // session, le reste déplié.
     const changesShown = view.changesOpen === current.key
-    const changes = changesCard(storedChanges, { done: current.done, open: changesShown })
+    const changes = changesCard(storedChanges, { open: changesShown })
     const toggleChanges = () => void setView($, v => ({ changesOpen: v.changesOpen === current.key ? '' : current.key }))
-    const changesBox = (): RenderElement | null => {
-      if (!changes) return null
-      const asked = askedOf(current.src)
-      const folds = changesShown && changes.shown.length > 4
-      return card(
-        'changes',
-        'Ce qui a changé',
-        changes.summary,
-        <Box key="changes-body" flexDirection="column" gap={SPACE.tight}>
-          {asked && <Text size="footnote" color={palette.text2} wrap="wrap">{asked}</Text>}
-          {changes.shown.map(z => (
-            <Box key={`changes-zone:${keyPart(z.name)}`} flexDirection="column">
-              {ruleAbove}
-              <Box flexDirection="row" alignItems="center" gap={SPACE.row} minWidth={0}>
-                {strut(SIZE.strut.row)}
-                <Text size="caption" color={z.why ? palette.ok : palette.text3}>●</Text>
-                <Text weight="semibold">{z.name}</Text>
-                {z.files.length > 0 && (
-                  <Box flexShrink={1} minWidth={0}>
-                    <Text size="caption" color={palette.text3} wrap="truncate-end">{z.files.join(', ')}</Text>
-                  </Box>
-                )}
-              </Box>
-              {z.why && <Text size="footnote" color={palette.text2} wrap="wrap">{z.why}</Text>}
+    const changesRow = (c: NonNullable<typeof changes>) => (
+      <Box key="changes-body" flexDirection="column" gap={SPACE.tight} flexShrink={1} minWidth={0}>
+        {c.shown.map(z => (
+          <Box key={`changes-zone:${keyPart(z.name)}`} flexDirection="column" minWidth={0}>
+            <Box flexDirection="row" alignItems="center" gap={SPACE.row} minWidth={0}>
+              <Text size="footnote" weight="semibold">{z.name}</Text>
+              {z.files.length > 0 && (
+                <Box flexShrink={1} minWidth={0}>
+                  <Text size="caption" color={palette.text2} wrap="truncate-end">{z.files.join(', ')}</Text>
+                </Box>
+              )}
             </Box>
-          ))}
-          {changes.more > 0 && moreLink('changes-more', `${changes.more} autre${changes.more > 1 ? 's' : ''} zone${changes.more > 1 ? 's' : ''}`, toggleChanges)}
-          {folds && moreLink('changes-more', 'Replier', toggleChanges)}
-        </Box>,
-      )
-    }
+            {z.why && <Text size="footnote" color={palette.text2} wrap="wrap">{z.why}</Text>}
+          </Box>
+        ))}
+        {c.more > 0 && moreLink('changes-more', `${c.more} autre${c.more > 1 ? 's' : ''} zone${c.more > 1 ? 's' : ''}`, toggleChanges)}
+        {changesShown && c.shown.length > 4 && moreLink('changes-more', 'Replier', toggleChanges)}
+      </Box>
+    )
     const mono = (text: string | undefined) =>
       text !== undefined && text !== '' && (
         <Text mono size="caption" color={palette.text2} wrap="wrap">
@@ -1990,6 +1964,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const cloudNow = cloudRow?.cloud
     // #469 : une mission dit son état à elle (lancée, au travail, la phrase de fin), pas celui d'une PR.
     const cloudState = cloudNow ? cloudRowFiche({ cloud: cloudNow, ...(cloudRow?.mission ? { mission: cloudRow.mission } : {}) }) : undefined
+    // Les étapes de sa session, et depuis quand elle tourne (#385) : une seule origine, le lancement, celle de la ligne En
+    // cours et de la bande (`sinceOf`), pour la bande d'état et la durée de chaque étape.
+    const stepsStatus = stepsNote ? shownStatus(stepsNote, stepsSession, stepsDone) : undefined
+    const liveOrigin = live && !current.done ? (sinceOf(live.entry.sessionId, live.entry, live.inferred) ?? liveSince(live.entry.startedAt, live.entry.sessionId ? createdBySession.get(live.entry.sessionId) : undefined)) : undefined
+    // RM-398 : une question posée l'emporte sur « en session » (un formulaire ouvert laisse la session tourner), et une
+    // session sans état de bande (« #N · … » hors Maestro) reste « en session ».
+    const question = live && !current.done ? stepsStatus?.question?.text : undefined
+    const shownState = question !== undefined && (headState === undefined || headState === 'live') ? 'wait' : headState ?? (live && !current.done ? 'live' : undefined)
     // #480 : les passes de ses livraisons, dès la deuxième ; la PR de la lecture déjà gardée (60 s), rien à lire sans `livré:`.
     const fichePr = cloudRow?.mission ? undefined : cloudNow ?? currentPr(await prsOfDelivered($, source, [current]), current)
     const fichePasses = (current.livre?.length ?? 0) > 0
@@ -2033,23 +2015,28 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       pj: cardSummary('pj', { attachments: attachments.length }),
       livrables: cardSummary('livrables', { deliverables: deliverables.length }),
     }
-    const stepsPart = ficheSteps($, e, palette, stepsNote, now, stepsDone, stepsSession, headState)
     // L'état sous l'en-tête (#199, choix de Bertrand) : une bande teintée, son icône, son mot et pourquoi ;
     // il a quitté la ligne « Tâche lancée par Maestro », où il flottait à droite.
     const band = cloudState
       ? cloudState.band
-      : headState
+      : shownState
       ? stateBand({
-          state: headState,
+          state: shownState,
           abandoned,
-          ...(stepsNote?.question ? { question: stepsNote.question.text } : {}),
-          ...(stepsNote?.steps.find(x => x.status === 'in_progress') ? { current: stepsNote.steps.find(x => x.status === 'in_progress')!.content } : {}),
+          ...(question ?? stepsNote?.question?.text ? { question: (question ?? stepsNote?.question?.text)! } : {}),
           ...(aheadNow ? { ahead: aheadNow } : {}),
           ...(current.fait ? { fait: current.fait } : {}),
           ...(ficheMerged ? { merged: true } : {}),
           ...(relaunchOf(current) ? { relaunch: relaunchOf(current)! } : {}),
         })
       : undefined
+    // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée. Lancée de nouveau (session disparue), la fiche
+    // reprend son cours.
+    const stoppedLots = current.done || launched.includes(taskKey(current)) ? undefined : lotsStopped(current, ficheLots?.lots.find(l => !l.done)?.letter)
+    // RM-398 : « en session », lue depuis la roadmap, la bande est le bouton qui ouvre la session ; le temps y laisse place au
+    // geste sous la souris. Une vérification se distingue d'une réalisation (#291). Au terminal, le bouton reste dessous.
+    const openWord = live && sessionTitleKind(live.entry.title) === 'check' ? 'Ouvrir la vérification' : 'Ouvrir la session'
+    const bandOpens = Boolean(live && !inSession && !stoppedLots && band?.tone === 'live' && graphic && Client && Svg)
     const stateBox = () => {
       if (!band) return null
       const [bg, fg] = {
@@ -2061,7 +2048,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       }[band.tone]
       const mark =
         band.mark === 'person'
-          ? personIcon(fg, SIZE.icon.sm)
+          ? handIcon(fg, SIZE.icon.sm)
           : band.mark === 'merge'
             ? mergeIcon(fg, SIZE.icon.sm)
             : band.mark === 'check'
@@ -2071,28 +2058,30 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 : band.mark === 'bell'
                   ? bellIcon(fg, SIZE.icon.sm)
                   : undefined
+      // La question se lit entière, à la ligne s'il le faut : l'icône et le mot restent sur sa première ligne.
+      const wraps = band.tone === 'wait'
+      const time = band.tone === 'live' && liveOrigin !== undefined ? sinceLabel(liveOrigin, now) : ''
       const row = (
         <Box key="state-band-row" paddingX={SPACE.indent}>
-          <Box key="state-band" {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={bg}>
+          <Box key="state-band" {...rounded} flexDirection="row" alignItems={wraps ? 'flex-start' : 'center'} gap={SPACE.row} paddingX={SPACE.indent} {...(wraps ? { paddingY: 'xs' as const } : {})} flexGrow={1} minWidth={0} backgroundColor={bg}>
             {corners(RADIUS.control, palette.bg)}
-            {strut(SIZE.strut.field, true)}
-            {Svg && mark && <Svg source={mark} alt={BAND_MARK_WORDS[band.mark!]} width={SIZE.icon.sm} height={SIZE.icon.sm} {...(band.mark === 'spinner' ? { isInteractive: true } : {})} />}
+            {!wraps && strut(SIZE.strut.field, true)}
+            {Svg && mark && <Svg source={rowMark(mark, SIZE.icon.sm, 20)} alt={BAND_MARK_WORDS[band.mark!]} width={SIZE.icon.sm} height={20} {...(band.mark === 'spinner' ? { isInteractive: true } : {})} />}
             {band.tone === 'cancel' && <Text color={fg}>⊘</Text>}
-            <Text weight="semibold" color={fg}>{band.word}</Text>
-            {band.why !== '' && (
-              <Box flexShrink={1} minWidth={0}>
-                <Text color={palette.text} wrap="truncate-end">{band.why}</Text>
-              </Box>
-            )}
-            {reopenRow && <Box flexGrow={1} />}
+            <Box flexShrink={0}>
+              <Text weight="semibold" color={fg}>{band.word}</Text>
+            </Box>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              {band.why !== '' && <Text color={palette.text} wrap={wraps ? 'wrap' : 'truncate-end'}>{band.why}</Text>}
+            </Box>
+            {time !== '' && <Text size="caption" tabular color={palette.text} {...(bandOpens ? { hover: { color: CLEAR } } : {})}>{time}</Text>}
             {reopenRow && reopenArm(fg)}
-            {current.done && current.verifie !== undefined && (
-              <Box key="verified-pill" flexGrow={reopenRow ? 0 : 1} flexShrink={0} flexDirection="row" justifyContent="flex-end">
-                {Svg
-                  ? drawnPill({ text: verifiedLabel(current.verifie), bg: current.verifie === 'non' ? palette.blockTint : palette.doneTint, fg: current.verifie === 'non' ? palette.blockOn : palette.done, height: SIZE.pill.detail })
-                  : <Text color={current.verifie === 'non' ? palette.blockOn : palette.done}>{verifiedLabel(current.verifie)}</Text>}
+            {bandOpens && (
+              <Box position="absolute" top={0} bottom={0} right={0} paddingX={SPACE.indent} flexDirection="row" alignItems="center" display="none" hover={{ display: 'flex' }}>
+                <Text size="caption" weight="semibold" color={fg}>{openWord}</Text>
               </Box>
             )}
+            {bandOpens && live && hit('open-session', () => void openSession($, live.entry))}
           </Box>
         </Box>
       )
@@ -2114,37 +2103,32 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
-    // L'encart « À vérifier » (#635, fiche A) sous la bande d'une close publiée : l'essai, et « C'est bon, vérifiée »
-    // (clé verify-task) ; vérifiée, le filet gris, l'essai en gris et « Repasser non vérifiée » (unverify-task).
+    // L'encart « À essayer » (#635, redessiné par RM-398) d'une close publiée : ce qu'il faut regarder, et « C'est bon » (clé
+    // verify-task) ; ensuite le filet gris et « Essayée », le retour en arrière étant dans Détails (unverify-task).
+    const tried = current.done && current.verifie !== undefined && !isAbandoned(current) && current.id ? { id: current.id, ok: current.verifie !== 'non' } : undefined
+    const markTried = (id: string, on: boolean) => () => void setVerified($, ficheSource, [id], on)
     const verifyBox = () => {
-      if (!current.done || current.verifie === undefined || isAbandoned(current) || !current.id) return null
-      const id = current.id
-      const ok = current.verifie !== 'non'
-      const title = ok ? `✓ Vérifiée le ${shortDate(current.verifie)}` : 'À vérifier'
-      const run = () => void setVerified($, ficheSource, [id], !ok)
-      const label = ok ? 'Repasser non vérifiée' : "C'est bon, vérifiée"
-      const key = ok ? 'unverify-task' : 'verify-task'
+      if (!tried || (tried.ok && current.essai === undefined)) return null
+      const run = markTried(tried.id, true)
       return (
         <Box key="verify-row" paddingX={SPACE.indent}>
-          <Box key="verify-box" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent} paddingY="xs" flexGrow={1} flexShrink={1} minWidth={0} borderStyle="round" borderColor={ok ? palette.border : palette.block}>
-            <Text weight="semibold" color={ok ? palette.done : palette.blockOn} wrap="wrap">{title}</Text>
-            {current.essai !== undefined && <Text size="caption" color={ok ? palette.text2 : palette.text} wrap="wrap">{current.essai}</Text>}
-            <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-              {ok ? (
-                <Button key={key} plain dimColor label={label} onPress={run} />
-              ) : (
-                pressable(
-                  key,
+          <Box key="verify-box" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent} paddingY="sm" flexGrow={1} flexShrink={1} minWidth={0} borderStyle="round" borderColor={tried.ok ? palette.border : palette.block}>
+            <Text size="footnote" weight="semibold" color={tried.ok ? palette.text2 : palette.blockOn} wrap="wrap">{tried.ok ? 'Essayée' : 'À essayer'}</Text>
+            {current.essai !== undefined && <Text color={tried.ok ? palette.text2 : palette.text} wrap="wrap">{current.essai}</Text>}
+            {!tried.ok && (
+              <Box key="verify-act" flexDirection="row" alignItems="center">
+                {pressable(
+                  'verify-task',
                   run,
-                  <Box {...rounded} flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri}>
+                  <Box {...rounded} flexDirection="row" alignItems="center" paddingX={SPACE.indent} backgroundColor={palette.pri} hover={{ backgroundColor: mixOver(palette.pri, palette.clear, MIX.primaryHover) }}>
                     {corners(RADIUS.control, palette.bg)}
-                    {strut(SIZE.strut.row, true)}
-                    <Text weight="semibold" color={palette.priText}>{label}</Text>
+                    {strut(SIZE.strut.control, true)}
+                    <Text weight="semibold" color={palette.priText}>C'est bon</Text>
                   </Box>,
-                  <Button key={key} variant="primary" label={label} onPress={run} />,
-                )
-              )}
-            </Box>
+                  <Button key="verify-task" variant="primary" label="C'est bon" onPress={run} />,
+                )}
+              </Box>
+            )}
           </Box>
         </Box>
       )
@@ -2368,9 +2352,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       if (current.done) return null
       // Dans sa propre session, « Ouvrir la session » n'a pas de sens (#336) : la bande d'état suffit.
       if (live && inSession) return null
-      // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée : sa note, puis « Reprendre au lot X », qui
-      // l'emporte sur « Ouvrir la session » et sur « Lancer ». Lancée de nouveau (session disparue), la fiche reprend son cours.
-      const stoppedLots = launched.includes(taskKey(current)) ? undefined : lotsStopped(current, ficheLots?.lots.find(l => !l.done)?.letter)
+      // #774 (lot B2) : sa note, puis « Reprendre au lot X », qui l'emporte sur « Ouvrir la session » et sur « Lancer ».
       if (stoppedLots) {
         const resume = () => void resumeLotsTask($, source, current, s.titre, live?.entry, stoppedLots.letter)
         return (
@@ -2383,21 +2365,18 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )
       }
       if (live) {
-        // La durée et la roue montent dans la tête du carton (#341, B1).
+        // RM-398 : une session qui tourne s'ouvre par sa bande ; le bouton bleu reste pour celle qui attend un geste.
+        if (bandOpens) return null
         const openIt = () => void openSession($, live.entry)
-        // Une vérification se distingue d'une réalisation (#291) : le mot du bouton dit laquelle il ouvre.
-        const openWord = sessionTitleKind(live.entry.title) === 'check' ? 'Ouvrir la vérification' : 'Ouvrir la session'
         return (
           <Box key="top-action" paddingX={SPACE.indent} flexDirection="row">
             {pressable(
               'open-session',
               openIt,
-              <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} backgroundColor={palette.live} hover={{ backgroundColor: mixOver(palette.live, palette.clear, MIX.primaryHover) }}>
+              <Box {...rounded} flexDirection="row" justifyContent="center" alignItems="center" paddingX={SPACE.indent} flexGrow={1} backgroundColor={palette.live} hover={{ backgroundColor: mixOver(palette.live, palette.clear, MIX.primaryHover) }}>
                 {corners(RADIUS.control, palette.bg)}
                 {strut(SIZE.strut.control, true)}
-                {Svg && <Svg source={externalIcon(palette.bg, 14)} alt="Ouvrir" width={SIZE.icon.sm} height={SIZE.icon.sm} />}
                 <Text weight="semibold" color={palette.bg}>{openWord}</Text>
-                <Box flexGrow={1} />
               </Box>,
               <Button key="open-session" variant="primary" label={openWord} onPress={openIt} />,
               true,
@@ -2467,61 +2446,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
-    // Le carton (#291) : la mission dans une Box teintée de l'état. Close, il prend le Fait et le Souci de la
-    // carte Fin, qui ne les redit pas, et son titre la version livrée.
-    const livreRow = fin?.rows.find(r => r.name === 'Livré')
-    const version = livreRow ? /\b\d+\.\d+\.\d+\b/.exec(livreRow.md)?.[0] : undefined
-    // La ligne Livré quitte la carte Fin quand elle ne dit que la version, que le titre du carton reprend.
-    const versionOnly = livreRow !== undefined && /^\s*(roadmap\s+)?v?\d+\.\d+\.\d+\.?\s*$/.test(livreRow.md)
-    // #341 (A2) : le souci quitte le carton pour la carte Bilan ; le Fait y reste, ou « Ce qu'on a fait » à sa place.
-    const cartonFin = new Set(current.done ? ['Fait', ...(versionOnly ? ['Livré'] : [])] : [])
-    // Une session qui tourne sans état de bande (une session « #N · … » hors Maestro) reste « en session ».
-    const cartonState = headState ?? cloudState?.state ?? (live ? 'live' : undefined)
-    const carton = cartonOf({
-      ...(cartonState ? { state: cartonState } : {}),
-      done: current.done,
-      abandoned,
-      ...(version ? { version } : {}),
-      ...(current.due ? { due: current.due } : {}),
-      ...(current.ouvert ? { ouvert: current.ouvert } : {}),
-      ...(current.fait ? { fait: current.fait } : {}),
-      ...(cloudNow ? { cloud: cloudNow.state } : ficheMerged ? { cloud: 'merged' as const } : {}),
-      ...(relaunchOf(current) ? { relaunch: relaunchOf(current)! } : {}),
-      today,
-    })
-    const cartonLook = {
-      plan: { bg: palette.planTint, edge: palette.planEdge, on: palette.pri },
-      live: { bg: palette.liveTint, edge: mixOver(palette.liveOn, palette.clear, MIX.sessionBorder), on: palette.liveOn },
-      wait: { bg: palette.blockTint, edge: mixOver(palette.blockOn, palette.clear, MIX.sessionBorder), on: palette.blockOn },
-      merge: { bg: palette.waitTint, edge: mixOver(palette.waitOn, palette.clear, MIX.sessionBorder), on: palette.waitOn },
-      done: { bg: palette.finishedTint, edge: mixOver(palette.finishedOn, palette.clear, MIX.sessionBorder), on: palette.finishedOn },
-      cancel: { bg: palette.sel, edge: palette.border, on: palette.text2 },
-    }[carton.tone]
-    // La mission telle que la fiche la montrait (#146, #205, #278), sur le fond du carton.
-    const missionBody = (bg: string, dim: boolean) => (
-      <Box key="mission-body" flexDirection="column" gap={SPACE.tight}>
-        {bulleted ? missionList(bulleted) : <Text wrap="wrap" {...(dim ? { color: palette.text2 } : {})}>{frame.text}</Text>}
-        {frame.recap && moreLink('mission-line', missionShown ? 'Replier' : 'La ligne de la roadmap', toggleMission)}
-        {frame.recap && missionShown && <Text size="caption" wrap="wrap">{current.label}</Text>}
-        {noteShown && (bulleted || !frame.recap || missionShown) && linked('note', noteShown, { color: palette.text2 })}
-      </Box>
-    )
-    // La durée (#314), montée en haut à droite du carton (#341, A2) : le temps total à gauche du petit donut ;
-    // un clic sur une part ne montre que sa ligne, son nom et son temps, sa précision sous la tête du carton ;
+    // La durée d'une close (#314), au bout de la ligne du titre (#341, A2) : le temps total à gauche du petit donut ;
+    // un clic sur une part ne montre que sa ligne, son nom et son temps, sa précision au-dessus du texte ;
     // un second clic, sur la part ou sur sa ligne, revient au total.
     const dureePrefix = `duree:${taskKey(current)}:`
     const dureePick = gaugePick.startsWith(dureePrefix) && gaugePick.length > dureePrefix.length ? Number(gaugePick.slice(dureePrefix.length)) : undefined
     const dureePart = duration && dureePick !== undefined ? duration.parts[dureePick] : undefined
     const dureeToggle = (i: number) => () => void setView($, v => ({ gaugePick: v.gaugePick === `${dureePrefix}${i}` ? '' : `${dureePrefix}${i}` }))
     const drawsDonut = Boolean(Svg && graphic && Client)
-    // Le haut d'une tâche en cours (#341, B1) : depuis quand elle tourne, son étape et depuis quand, sa question.
-    // Calculé au dessin du carton : les étapes de la session se lisent plus bas.
-    // #385 : une seule origine, le lancement de la session, celle de la ligne En cours et de la bande (`sinceOf`),
-    // pour le haut de la fiche, l'en-tête des Étapes et la durée de chaque étape.
-    const liveOrigin = live && !current.done ? (sinceOf(live.entry.sessionId, live.entry, live.inferred) ?? liveSince(live.entry.startedAt, live.entry.sessionId ? createdBySession.get(live.entry.sessionId) : undefined)) : undefined
-    const liveTopOf = () => live && !current.done && liveOrigin !== undefined
-      ? liveHead({ startedAt: liveOrigin, now, steps: stepsStatus?.steps ?? [], ...(stepsStatus?.question ? { question: stepsStatus.question } : {}) })
-      : undefined
     const timeSide = (big: string, small: string, pick?: () => void) => (
       <Box key="carton-time-side" flexDirection="column" alignItems="flex-end">
         <Text weight="semibold" tabular>{big}</Text>
@@ -2529,7 +2461,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         {pick && hit('duree-part', pick)}
       </Box>
     )
-    const timeBox = (liveTop: ReturnType<typeof liveTopOf>): RenderElement | null => {
+    const timeBox = (): RenderElement | null => {
       if (current.done && duration) {
         const total = spanLabel(duration.total)
         return (
@@ -2548,194 +2480,325 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           </Box>
         )
       }
-      // #532 : la durée seule, sans roue à sa droite : elle sortait coupée par le bord du volet.
-      if (liveTop && live) {
-        return (
-          <Box key="carton-time" flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
-            {timeSide(liveTop.total, 'tourne depuis')}
-          </Box>
-        )
-      }
       return null
     }
-    const finLine = (r: FinRow) => (
-      <Box key={`carton-fin:${r.name}`} flexDirection="row" gap={SPACE.row}>
-        <Box flexGrow={1} flexShrink={1} minWidth={0}>{finValue(r, r.md)}</Box>
-      </Box>
-    )
-    // Le texte du carton (#341) : close, « Ce qu'on a fait » à la place du Fait du bilan (A2) ; à lancer ou en
-    // cours, « Ce qu'on va lancer » (C1). La ligne de la roadmap passe alors sous l'étiquette « ▸ Mission ».
-    // #790 (maquette 1) : le résumé de la fiche d'abord, tel quel ; à défaut, les phrases gardées par #341.
+    // Le texte de la fiche, sans cadre (RM-398) : close, « Ce qu'on a fait », le récap de sa session ou le Fait du bilan ;
+    // sinon le résumé de la fiche (#790), les phrases gardées par #341, ou le libellé, ses puces (#278) ou ses trois
+    // premières lignes. Le reste se lit dans Détails, « Texte d'origine ».
+    const madeRow = current.done ? fin?.rows.find(r => r.name === 'Fait') : undefined
     const lead = current.done
-      ? (fin?.recap ? `**Ce qu'on a fait.** ${fin.recap}` : undefined)
-      : ficheText?.resume
-        ? ficheText.resume
-        : storedPitch
-          ? `**Ce qu'on va lancer.** ${storedPitch.text}`
-          : undefined
-    // #790 (maquette 1) : les Notes de la fiche, dans leur bloc gris sous le carton, toujours visibles.
-    const notesBox = () =>
-      ficheText?.notes ? (
-        <Box key="fiche-notes-row" paddingX={SPACE.indent}>
-          <Box key="fiche-notes" flexDirection="column" paddingX="sm" paddingY="xs" flexGrow={1} minWidth={0} backgroundColor={palette.note}>
-            <Text size="caption" weight="semibold" color={palette.text2}>Notes</Text>
-            <Text wrap="wrap" color={palette.text2}>{ficheText.notes}</Text>
+      ? fin?.recap
+        ? `**Ce qu'on a fait.** ${fin.recap}`
+        : madeRow
+          ? `${abandoned ? '' : "**Ce qu'on a fait.** "}${madeRow.md}`
+          : ficheText?.resume || undefined
+      : ficheText?.resume || (storedPitch ? `**Ce qu'on va lancer.** ${storedPitch.text}` : undefined)
+    const shortLabel = lead || bulleted ? undefined : missionShort(current.label)
+    const wholeShown = !lead && !shortLabel?.cut
+    const textBlock = () => (
+      <Box key="fiche-text" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent}>
+        {dureePart && <Text key="duree-note" size="caption" color={palette.text2} wrap="wrap">{dureePart.note}</Text>}
+        {/* Sans dessin (le terminal), les parts du donut en boutons. */}
+        {current.done && duration && !drawsDonut && (
+          <Box flexDirection="row" flexWrap="wrap" gap={SPACE.row}>
+            {duration.parts.map((p, i) => <Button key={`duree:${p.kind}`} plain dimColor={dureePick !== i} label={p.label} onPress={dureeToggle(i)} />)}
           </Box>
-        </Box>
-      ) : null
-    const missionTag = () => {
-      const label = `${missionShown ? '▾' : '▸'} Mission`
-      return graphic && Client ? (
-        <Box key="mission-tag-row" flexDirection="row">
-          <Box key="hit:mission-tag" {...rounded} flexDirection="row" alignItems="center" paddingX="xs" backgroundColor={mixOver(palette.bg, follows ? palette.clear : cartonLook.bg, MIX.tag)} hover={{ backgroundColor: mixOver(palette.bg, follows ? palette.clear : cartonLook.bg, MIX.tagHover) }}>
-            {corners(RADIUS.chip, cartonLook.bg)}
-            {strut(SIZE.strut.chip, true)}
-            <Text size="caption" weight="medium" color={palette.text2}>{label}</Text>
-            {hit('mission-tag', toggleMission, 1)}
-          </Box>
-        </Box>
-      ) : (
-        <Button key="mission-tag" plain dimColor label={label} onPress={toggleMission} />
-      )
-    }
-    // « Oui coupe les anciennes ! » (BBR, 2026-11-08) : sans phrases, un libellé long se coupe à trois lignes.
-    const shortLabel = lead || bulleted ? { text: frame.text, cut: false } : missionShort(frame.text)
-    const cartonBox = () => {
-      const liveTop = liveTopOf()
-      const finShown = fin && !(current.done && lead) ? fin.rows.filter(r => cartonFin.has(r.name) && r.name !== 'Livré') : []
-      return (
-        <Box key="carton-row" paddingX={SPACE.indent}>
-          <Box key="carton" flexDirection="column" gap={SPACE.tight} padding="sm" flexGrow={1} borderStyle="round" borderColor={cartonLook.edge} backgroundColor={cartonLook.bg}>
-            <Box key="carton-head" flexDirection="row" alignItems="flex-start" gap={SPACE.row}>
-              <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text size="heading" weight="semibold" color={cartonLook.on}>{carton.title}</Text>
-                {carton.meta !== '' && <Text size="caption" tabular color={palette.text2} wrap="truncate-end">{carton.meta}</Text>}
-              </Box>
-            </Box>
-            {dureePart && <Text key="duree-note" size="caption" color={palette.text2} wrap="wrap">{dureePart.note}</Text>}
-            {/* Sans dessin (le terminal), les parts du donut en boutons. */}
-            {current.done && duration && !drawsDonut && (
-              <Box flexDirection="row" flexWrap="wrap" gap={SPACE.row}>
-                {duration.parts.map((p, i) => <Button key={`duree:${p.kind}`} plain dimColor={dureePick !== i} label={p.label} onPress={dureeToggle(i)} />)}
-              </Box>
-            )}
-            {liveTop?.step && <Text key="live-step" size="footnote" tabular color={palette.liveOn} wrap="wrap">{liveTop.step}</Text>}
-            {liveTop?.ask && (
-              <Box key="live-ask" flexDirection="row" gap={SPACE.row}>
-                <Text size="footnote" color={palette.block}>●</Text>
-                <Box flexShrink={1} minWidth={0}><Text size="footnote" tabular color={palette.blockOn} wrap="wrap">{liveTop.ask}</Text></Box>
-              </Box>
-            )}
-            {finShown.map(finLine)}
-            {/* En édition (#342), le texte du carton « À lancer » s'ouvre en champ : le libellé de la mission. Celui de la session, non. */}
-            {editSlot(
-              missionEditable(carton.tone) ? editSpecs.find(spec => spec.field === 'label') : undefined,
-              lead ? (
-                <Box key="carton-lead" flexDirection="column" gap={SPACE.tight}>
-                  <Markdown text={codeKeptWhole(lead)} />
-                  {missionTag()}
-                  {missionShown && <Text key="mission-line" size="caption" wrap="wrap">{current.label}</Text>}
-                  {missionShown && noteShown && linked('note', noteShown, { color: palette.text2 })}
-                </Box>
-              ) : shortLabel.cut ? (
-                // Une ligne sans phrases (#341, retour de test) : trois lignes du libellé, le reste sous « ▸ Mission ».
-                <Box key="carton-lead" flexDirection="column" gap={SPACE.tight}>
-                  <Text key="mission-short" wrap="wrap" {...(current.done ? { color: palette.text2 } : {})}>{missionShown ? frame.text : shortLabel.text}</Text>
-                  {missionTag()}
-                  {missionShown && noteShown && linked('note', noteShown, { color: palette.text2 })}
-                </Box>
-              ) : (
-                missionBody(cartonLook.bg, current.done)
-              ),
-              clip(current.label, 80),
-            )}
-          </Box>
-        </Box>
-      )
-    }
-    // Les deux jauges (#291), de la même forme : sa tête et son compte, un segment par étape ou par tâche,
-    // dessous la ligne de gauche ; un clic sur un segment y met le sien, un second la rend.
-    const bodyWidth = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
-    // #341 (B1) : sous la barre, la liste des étapes, chacune avec sa durée ; elle remplace la ligne du segment.
-    const stepRows = (steps: readonly ChildStep[], times: readonly string[]) => (
-      <Box key="step-rows" flexDirection="column">
-        {steps.map((x, i) => {
-          const cur = x.status === 'in_progress' && !current.done
-          const ok = x.status === 'completed' || current.done
-          return (
-            <Box key={`step-row:${i}`} flexDirection="row" alignItems="center" gap={SPACE.row} minWidth={0}>
-              <Text size="caption" color={cur ? palette.liveOn : ok ? palette.ok : palette.text3}>{cur ? '●' : ok ? '✓' : '○'}</Text>
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text size="footnote" wrap="truncate-end" {...(cur ? { weight: 'semibold' as const } : { color: ok ? palette.text2 : palette.text3 })}>{x.content}</Text>
-              </Box>
-              {/* La durée ne se coupe jamais : c'est le nom qui cède sa place (fidélité de #341). */}
-              {times[i] !== '' && (
-                <Box key={`step-time:${i}`} flexShrink={0}>
-                  <Text size="caption" tabular wrap="truncate-end" color={cur ? palette.liveOn : palette.text2}>{times[i]}</Text>
-                </Box>
-              )}
-            </Box>
-          )
-        })}
+        )}
+        {/* En édition (#342), le texte s'ouvre en champ, le libellé de la ligne, tant qu'aucune session ne la tient. */}
+        {editSlot(
+          !shownState && !cloudState ? editSpecs.find(spec => spec.field === 'label') : undefined,
+          <Box key="fiche-lead" flexDirection="column" gap={SPACE.tight}>
+            {lead ? <Markdown text={codeKeptWhole(lead)} /> : bulleted ? missionList(bulleted) : <Text wrap="wrap">{shortLabel?.text ?? current.label}</Text>}
+            {wholeShown && noteShown && linked('note', noteShown, { color: palette.text2 })}
+          </Box>,
+          clip(current.label, 80),
+        )}
       </Box>
     )
-    const gaugeBlock = (kind: 'steps', g: Gauge | undefined, colors: Record<GaugeKind | 'ring', string>, list?: { steps: readonly ChildStep[]; times: readonly string[]; spent: string }) => {
-      if (!g) return null
-      const prefix = `${kind}:${taskKey(current)}:`
-      const pickN = gaugePick.startsWith(prefix) ? Number(gaugePick.slice(prefix.length)) : undefined
-      const line = gaugeLine(g, pickN)
-      const picked = pickN !== undefined && line !== g.line
-      const pickSeg = (i: number) => () => void setView($, v => ({ gaugePick: v.gaugePick === `${prefix}${i}` ? '' : `${prefix}${i}` }))
-      return (
-        <Box key={`gauge:${kind}`} flexDirection="column" paddingX={SPACE.indent}>
-          {/* Au retrait du carton (#352, maquette A3) : le compte sur le bord droit du carton et du bloc du bas. */}
-          <Box key={`gauge-inset:${kind}`} flexDirection="column" gap={SPACE.tight} paddingX="sm" minWidth={0}>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-            <Text size="footnote" weight="semibold" color={kind === 'steps' ? palette.text : palette.text2} wrap="truncate-end">{g.head}</Text>
-            <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" justifyContent="flex-end">
-              <Text size="caption" tabular color={palette.text2}>{list && list.spent !== '' ? `${g.count} · ${list.spent}` : g.count}</Text>
-            </Box>
+    const bodyWidth = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
+    // La tête d'une section de la fiche (RM-398), celle des sections de la liste : son nom, son compte, son trait.
+    const sectionTop = (id: string, name: string, count: string) => (
+      <Box key={`section:${id}`} flexDirection="column" paddingX={SPACE.indent}>
+        <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={SPACE.row}>
+          <Text size="heading" weight="semibold">{name}</Text>
+          <Text size="footnote" tabular color={palette.text2} wrap="truncate-end">{count}</Text>
+        </Box>
+        {strut(SIZE.headGap)}
+        {Svg && <Svg source={sectionRuleIcon(palette.text, palette.border, bodyWidth)} alt="trait" height={2} />}
+      </Box>
+    )
+    // Un repli de la fiche (RM-398), propre à cette task : ses étapes, ses lots livrés, ses lots à venir.
+    const unfoldKey = (id: string) => `${id}:${taskKey(current)}`
+    const unfolded = (id: string) => (view.unfolded ?? []).includes(unfoldKey(id))
+    const toggleUnfold = (id: string) => () =>
+      void setView($, v => {
+        const key = unfoldKey(id)
+        const list = v.unfolded ?? []
+        return { unfolded: list.includes(key) ? list.filter(k => k !== key) : [...list, key] }
+      })
+    // La marque d'un lot ou d'une étape, sur 16 px, haute comme sa ligne : elle la tient sans cale.
+    const progressMark = (mark: Mark | 'none', tall: number) => {
+      if (!Svg) return <Text color={mark === 'now' ? palette.live : palette.text2}>{{ ok: '✓', now: '●', next: '○', none: ' ' }[mark]}</Text>
+      const drawn = { ok: checkIcon(palette.finishedOn, SIZE.icon.md, STROKE.pill), now: discIcon(palette.live), next: ringIcon(palette.text3), none: '<svg xmlns="http://www.w3.org/2000/svg"/>' }[mark]
+      return <Svg source={rowMark(drawn, SIZE.icon.md, tall)} alt={{ ok: 'fait', now: 'en cours', next: 'à venir', none: 'espace' }[mark]} width={SIZE.icon.md} height={tall} />
+    }
+    const progressLine = (key: string, mark: Mark, text: string, o: { step?: boolean; side?: string; strong?: boolean } = {}) => (
+      <Box key={key} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
+        {progressMark(mark, o.step ? SIZE.strut.row : SIZE.strut.field)}
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end" {...(o.strong ? { weight: 'semibold' as const } : {})} color={mark === 'ok' || (o.step && mark === 'next') ? palette.text2 : palette.text}>{text}</Text>
+        </Box>
+        {o.side && (
+          <Box flexShrink={0}>
+            <Text size="caption" tabular color={mark === 'now' ? palette.liveOn : palette.text2}>{o.side}</Text>
           </Box>
-          {Svg ? (
-            <Box key={`gauge-bar:${kind}`} flexDirection="column">
-              <Svg source={gaugeIcon(g.segs.map(x => x.kind), colors, bodyWidth)} alt={`${g.head} · ${g.count}`} height={10} />
-              {graphic && Client && !list && (
-                <Box position="absolute" top={0} left={0} right={0} flexDirection="row">
-                  {g.segs.map((x, i) => (
-                    <Box key={`gauge-seg:${kind}:${i}`} flexGrow={1} flexShrink={1} minWidth={0}>
-                      {hit(`gauge:${kind}:${i}`, pickSeg(i), 1)}
-                    </Box>
-                  ))}
+        )}
+      </Box>
+    )
+    // Le lien d'un repli : son mot et sa flèche. `inset` : sous le nom des lots, pas sous leur marque.
+    const foldLink = (id: string, label: string, inset: boolean) => {
+      const opened = unfolded(id)
+      const word = opened ? 'Replier' : label
+      return (
+        <Box key={`fold:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+          {inset && progressMark('none', SIZE.strut.field)}
+          {graphic && Client && Svg ? (
+            <Box key={`hit:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
+              <Text size="footnote" color={palette.text2}>{word}</Text>
+              <Svg source={rowMark(chevronIcon(palette.text2, true, SIZE.icon.sm, opened), SIZE.icon.sm, SIZE.strut.row)} alt={opened ? 'déplié' : 'replié'} width={SIZE.icon.sm} height={SIZE.strut.row} />
+              {hit(id, toggleUnfold(id), 1)}
+            </Box>
+          ) : (
+            <Button key={id} plain dimColor label={word} onPress={toggleUnfold(id)} />
+          )}
+        </Box>
+      )
+    }
+    const stepsBar = (v: StepsView, inset: boolean) =>
+      Svg && (
+        <Box key="steps-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
+          {inset && progressMark('none', 10)}
+          <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
+            <Svg
+              source={gaugeIcon(v.rows.map(r => ({ ok: 'done', now: 'pre', next: 'open' } as const)[r.mark]), { done: palette.finished, here: palette.live, pre: palette.live, next: palette.live, open: palette.sel, none: palette.sel, cancelled: palette.sel, ring: palette.live }, bodyWidth, 10, true)}
+              alt={v.count}
+              height={10}
+            />
+          </Box>
+        </Box>
+      )
+    const stepLines = (v: StepsView) => v.rows.map((r, i) => progressLine(`step-row:${i}`, r.mark, r.text, { step: true, strong: r.mark === 'now', side: r.time }))
+    // « Avancement » (RM-398, maquette-fiche-finale.html) : les lots, et les étapes de la session dans le lot en cours.
+    const progress = avancementOf({
+      ...(ficheLots ? { lots: ficheLots.lots } : {}),
+      steps: stepsStatus?.steps ?? [],
+      times: stepsStatus ? stepTimes(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }) : [],
+      running: !stoppedLots && (shownState === 'live' || shownState === 'wait' || shownState === 'merge' || (inSession && !stepsDone) || (cloudNow !== undefined && cloudState?.state === 'live')),
+      closed: stepsDone,
+      now,
+    })
+    const progressBox = (): RenderElement | null => {
+      if (!progress && !ficheLots?.toi) return null
+      const cur = progress?.current
+      const opened = unfolded('steps-open')
+      const nextOpen = unfolded('lots-next')
+      return (
+        <Box key="progress" flexDirection="column" gap={SPACE.tight}>
+          {sectionTop('avancement', 'Avancement', progress?.count ?? '')}
+          <Box key="progress-body" flexDirection="column">
+            {ficheLots?.toi && (
+              <Box key="lots-toi-wrap" paddingX={SPACE.indent} paddingY="xs" minWidth={0}>
+                <Box key="lots-toi" flexDirection="row" paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.blockTint}>
+                  <Text size="footnote" color={palette.blockOn} wrap="wrap">
+                    <Text size="footnote" weight="semibold" color={palette.blockOn}>{`À toi · lot ${ficheLots.toi.letter} :`}</Text>
+                    {` ${ficheLots.toi.text}`}
+                  </Text>
                 </Box>
-              )}
-            </Box>
-          ) : (
-            <Box flexDirection="row" flexWrap="wrap" gap={SPACE.row}>
-              {g.segs.map((x, i) => (
-                <Button key={`gauge:${kind}:${i}`} plain dimColor label={x.kind === 'here' ? `[${i + 1}]` : `${i + 1}`} onPress={pickSeg(i)} />
-              ))}
-            </Box>
-          )}
-          {list ? (
-            stepRows(list.steps, list.times)
-          ) : (
-            <Box key={`gauge-line:${kind}`} flexDirection="column">
-              <Text size="footnote" weight="semibold" wrap="truncate-end" color={line.tone === 'live' ? palette.liveOn : line.tone === 'block' && picked ? palette.blockOn : palette.text}>{line.title}</Text>
-              <Text size="caption" wrap="truncate-end" color={line.tone === 'block' && !picked ? palette.blockOn : palette.text2}>{line.sub}</Text>
-            </Box>
-          )}
+              </Box>
+            )}
+            {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || cur !== undefined)}
+            {progress && [...progress.done.shown, ...(unfolded('lots-done') ? progress.done.hidden : [])].map((name, i) => progressLine(`lot-done:${i}`, 'ok', name))}
+            {cur && (
+              <Box key="lot-now" {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint}>
+                {corners(RADIUS.control, palette.bg)}
+                {progressLine('lot-now-name', 'now', cur.name, { strong: true, side: cur.side })}
+                {cur.steps && stepsBar(cur.steps, true)}
+                {cur.steps?.now && !opened && (
+                  <Box key="step-now" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
+                    {progressMark('none', SIZE.strut.row)}
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                      <Text wrap="truncate-end">{cur.steps.now.text}</Text>
+                    </Box>
+                    {cur.steps.now.since !== '' && <Text size="caption" tabular color={palette.liveOn}>{cur.steps.now.since}</Text>}
+                  </Box>
+                )}
+                {cur.steps && foldLink('steps-open', 'Voir les étapes', true)}
+                {cur.steps && opened && stepLines(cur.steps)}
+              </Box>
+            )}
+            {progress && [...progress.next.shown, ...(nextOpen ? progress.next.hidden : [])].map((name, i) => progressLine(`lot-next:${i}`, 'next', name))}
+            {progress && progress.next.label !== '' && foldLink('lots-next', progress.next.label, true)}
+            {progress?.steps && !progress.steps.folded && stepsBar(progress.steps, false)}
+            {progress?.steps?.folded && foldLink('steps-open', progress.steps.label, false)}
+            {progress?.steps && (!progress.steps.folded || opened) && stepLines(progress.steps)}
           </Box>
         </Box>
       )
     }
-    const stepsStatus = stepsNote ? shownStatus(stepsNote, stepsSession, stepsDone) : undefined
-    const stepsAge = stepsStatus ? stepsView(stepsStatus.steps, { now, at: stepsStatus.at, fold: Infinity, closed: stepsDone })?.age ?? '' : ''
-    const stepsGauge = stepsStatus ? stepGauge(stepsStatus.steps, { closed: stepsDone, age: stepsAge }) : undefined
-    const stepsColors = { done: stepsDone ? palette.finished : palette.live, here: palette.text, pre: palette.block, next: palette.live, open: palette.sel, none: palette.text3, cancelled: palette.sel, ring: palette.text }
+    // « Et après ? » (RM-398, maquettes maquette-fiche-finale.html et maquette-finale.html) : les tasks nées de la session de
+    // celle-ci, leur état à droite, qui laisse place au geste sous la souris. Celles d'un autre projet, à part.
+    const afterMine = afterRows({
+      own: current,
+      tasks: allTasks,
+      born: born.here,
+      // Un thème ne se lance pas : il attend ses tasks, sauf si l'une d'elles est en route.
+      stateOf: x => {
+        const kids = isMother(x, allTasks) ? allTasks.filter(k => k.parent === x.id) : []
+        return [x, ...kids].some(y => !y.done && (isLive(y) || y.branche !== undefined)) ? 'live' : kids.length > 0 || blockerFor(x) !== undefined ? 'blocked' : undefined
+      },
+    })
+    const afterLaunch = (x: Task) => () =>
+      void (isRoutine(x)
+        ? launchRoutine($, source, x, short(x).titre)
+        : launchTargetOf(source, x) === 'cloud'
+          ? launchCloud($, source, x, short(x).titre)
+          : launchSession($, source, x, short(x).titre, ''))
+    type AfterLine = { key: string; mark: string; name: string; number: string; word: string; tone: string; icon?: string; open?: () => void; act?: { word: string; press: () => void }; under?: RenderElement }
+    const afterLine = (l: AfterLine) => {
+      const row = `after:${l.key}`
+      const name = <Text wrap="truncate-end" {...(l.open ? { hover: { underline: true } } : {})}>{l.name}</Text>
+      const state = (
+        <Box key={`after-state:${l.key}`} flexDirection="row" alignItems="center" justifyContent="flex-end" gap={SPACE.row}>
+          {l.icon && Svg && <Svg source={l.icon} alt={l.word} width={SIZE.icon.sm} height={SIZE.icon.sm} />}
+          <Text size="footnote" color={l.tone} {...(l.act && graphic ? { hover: { color: CLEAR, scope: row } } : {})}>{l.word}</Text>
+          {l.act && graphic && (
+            <Box position="absolute" top={0} bottom={0} right={0} flexDirection="row" alignItems="center" display="none" hover={{ display: 'flex', scope: row }}>
+              <Text size="footnote" weight="semibold" color={l.tone}>{l.act.word}</Text>
+            </Box>
+          )}
+        </Box>
+      )
+      return (
+        <Box key={`after-block:${l.key}`} flexDirection="column">
+          <Box key={row} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0} {...(graphic ? { hover: { backgroundColor: palette.hover } } : {})}>
+            {/* La marque de 24 px d'une ligne de la liste, au milieu d'une ligne de 28. */}
+            {Svg ? <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="${SIZE.strut.field}">${l.mark.replace('<svg ', '<svg y="2" ')}</svg>`} alt="axe" width={16} height={SIZE.strut.field} /> : <Text color={palette.text2}>■</Text>}
+            {!narrow && <Box flexShrink={0}><Text size="footnote" tabular color={palette.text2}>{l.number}</Text></Box>}
+            <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row">
+              {!l.open ? name : graphic ? textZone(`after-open:${l.key}`, l.name, name, l.open) : <Button key={`after-open:${l.key}`} plain label={l.name} onPress={l.open} />}
+            </Box>
+            {!l.act ? state : graphic ? textZone(`after-act:${l.key}`, l.act.word, state, l.act.press, true) : (
+              <Box key={`after-end:${l.key}`} flexDirection="row" gap={SPACE.row} flexShrink={0}>
+                {state}
+                <Button key={`after-act:${l.key}`} plain label={l.act.word} onPress={l.act.press} />
+              </Box>
+            )}
+          </Box>
+          {l.under && (
+            <Box key={`after-under:${l.key}`} flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent}>
+              {progressMark('none', SIZE.icon.md)}
+              <Box flexDirection="column" gap={SPACE.tight} paddingBottom="xs" flexGrow={1} flexShrink={1} minWidth={0}>{l.under}</Box>
+            </Box>
+          )}
+        </Box>
+      )
+    }
+    const AFTER_WORDS: Record<AfterState, string> = { live: 'en cours', todo: 'à lancer', wait: 'en attente', try: 'à essayer', done: 'livrée' }
+    const afterTones: Record<AfterState, string> = { live: palette.liveOn, todo: palette.text, wait: palette.text2, try: palette.blockOn, done: palette.text2 }
+    const deliveredWord = (x: Task) => (x.fait ? `livrée ${shortDate(x.fait)}` : 'livrée')
+    // Chez un enfant de Maestro, un nom ne mène pas à une autre fiche et rien ne se lance (#233).
+    const afterFree = !(inSession && child)
+    const afterMineLine = ({ task: x, state }: (typeof afterMine)[number]): RenderElement => {
+      const open = afterFree ? select(selectionOf(x)) : undefined
+      const asked = state === 'todo' && launched.includes(taskKey(x))
+      const held = state === 'live' ? liveOf(x) : undefined
+      const tryOpen = unfolded(`try:${x.id}`)
+      const act = held
+        ? { word: 'Ouvrir', press: () => void openSession($, held.entry) }
+        : state === 'try'
+          ? { word: tryOpen ? 'Replier' : 'Essayer', press: toggleUnfold(`try:${x.id}`) }
+          : !open || asked || state === 'done'
+            ? undefined
+            : state === 'todo'
+              ? { word: 'Lancer', press: afterLaunch(x) }
+              : { word: 'Voir', press: open }
+      return afterLine({
+        key: x.key,
+        mark: x.done ? squareCheckRowIcon(axisHex(x.axis), palette.onAxis) : squareRowIcon(axisHex(x.axis)),
+        name: short(x).titre,
+        number: taskLabel(x.id as string, x.prefix),
+        word: asked ? 'demandée' : state === 'done' ? deliveredWord(x) : AFTER_WORDS[state],
+        tone: afterTones[state],
+        ...(state === 'todo' && !asked ? { icon: playIcon(palette.text, SIZE.icon.sm) } : state === 'try' ? { icon: handIcon(palette.blockOn, SIZE.icon.sm) } : {}),
+        ...(open ? { open } : {}),
+        ...(act ? { act } : {}),
+        ...(state === 'try' && tryOpen
+          ? {
+              under: (
+                <Box key={`try-body:${x.key}`} flexDirection="column" gap={SPACE.tight} minWidth={0}>
+                  <Text size="footnote" color={palette.text2} wrap="wrap">{x.essai}</Text>
+                  <Box flexDirection="row">
+                    {action(`verify:${x.id}`, checkIcon(palette.ok, SIZE.icon.sm), "C'est bon", markTried(x.id as string, true))}
+                  </Box>
+                </Box>
+              ),
+            }
+          : {}),
+      })
+    }
+    // Une task d'un autre projet : l'état lu dans sa roadmap ; « Voir » déplie son résumé sur place, le panneau d'une session
+    // ne montrant que son propre projet.
+    const afterAwayLine = (b: (typeof born.away)[number]): RenderElement => {
+      const key = `${keyPart(b.project)}:${b.id}`
+      const x = b.task
+      const seen = unfolded(`away:${key}`)
+      const more = b.resume ?? (x ? missionShort(x.label).text : b.name)
+      return afterLine({
+        key: `away:${key}`,
+        mark: x?.done ? squareCheckRowIcon(palette.text3, palette.onAxis) : squareRowIcon(palette.text3),
+        name: x ? x.nom ?? short(x).titre : b.name,
+        number: taskLabel(b.id, b.prefix),
+        word: !x ? '' : x.done ? deliveredWord(x) : x.branche !== undefined ? 'en cours' : x.attend !== undefined ? 'en attente' : 'pas commencée',
+        tone: x && !x.done && x.branche !== undefined ? palette.liveOn : palette.text2,
+        act: { word: seen ? 'Replier' : 'Voir', press: toggleUnfold(`away:${key}`) },
+        ...(seen ? { under: <Text key={`away-body:${key}`} size="footnote" color={palette.text2} wrap="wrap">{more}</Text> } : {}),
+      })
+    }
+    const afterBox = (): RenderElement | null => {
+      if (afterMine.length === 0 && born.away.length === 0) return null
+      const hidden = afterMine.length > AFTER_SHOWN + 1 ? afterMine.length - AFTER_SHOWN : 0
+      const shown = hidden > 0 && !unfolded('after-more') ? afterMine.slice(0, AFTER_SHOWN) : afterMine
+      const projects = [...new Set(born.away.map(b => b.project))]
+      const awayOpen = born.away.some(b => !b.task?.done)
+      const count = afterCount(afterMine.map(r => r.state))
+      // La zone du geste, plus haut, dit déjà ce qu'a donné un lancement ; sans elle, il se dit ici.
+      const noteHere = launchNote !== '' && (current.done || live !== undefined || prLink !== undefined || stoppedLots !== undefined)
+      return (
+        <Box key="after" flexDirection="column" gap={SPACE.tight}>
+          {sectionTop('apres', 'Et après ?', awayOpen && afterMine.every(r => r.state === 'done') ? '' : count)}
+          <Box key="after-body" flexDirection="column">
+            {shown.map(afterMineLine)}
+            {hidden > 0 && foldLink('after-more', `Voir les ${hidden} autres`, true)}
+            {projects.map(p => (
+              <Box key={`after-project:${keyPart(p)}`} flexDirection="column" {...(afterMine.length > 0 ? { paddingTop: 'xs' as const } : {})}>
+                <Box flexDirection="row" gap={SPACE.row} paddingX={SPACE.indent}>
+                  <Text size="footnote" color={palette.text2}>Dans un autre projet</Text>
+                  <Text size="footnote" weight="semibold">{p}</Text>
+                </Box>
+                {born.away.filter(b => b.project === p).map(afterAwayLine)}
+              </Box>
+            ))}
+            {noteHere && (
+              <Box key="after-note" paddingX={SPACE.indent}>
+                <Text size="caption" color={palette.text2} wrap="wrap">{launchNote}</Text>
+              </Box>
+            )}
+          </Box>
+        </Box>
+      )
+    }
     const axisInk = axisHex(current.axis)
     const chainColors = { done: axisInk, here: palette.text, pre: palette.block, next: axisInk, open: palette.sel, none: palette.text3, cancelled: palette.sel, ring: palette.text }
-    // La question de la session qui attend, sous la jauge des étapes, comme dans la carte Étapes (#214).
-    const stepsQuestion = stepsStatus?.question?.text
     // La carte Détails qui raconte la tâche (#291), repliée d'office ; ses rangées d'avant qui ne racontent rien
     // (Attend, Dossier, Spec, Fichiers) viennent après.
     const story = detailsStory(current, {
@@ -2858,34 +2921,102 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
-    // Une rangée de Détails : l'étiquette sur 10 unités, la valeur à côté ; sans filet (le filet sépare les groupes).
-    // Au retrait du carton (#352) ; la valeur et son appoint sur une seule ligne (« dans 7 j » à côté des dates),
-    // la rangée bornée à la largeur du cadre (`minWidth={0}`) : une source en prose passe à la ligne.
-    // #368 (retour de test de BBR, capture annotée) : la valeur tombe sur le guide des titres de la famille. Sa
-    // colonne a la largeur de la marque d'une fille (`TREE_CHILD_PX`), tenue par un dessin (une cellule n'a pas de
-    // largeur sûre en px, #282) ; l'étiquette s'y pose par-dessus, et la valeur suit à une cellule, comme un titre.
-    const detailColumn = `<svg xmlns="http://www.w3.org/2000/svg" width="${TREE_CHILD_PX}" height="${SIZE.strut.row}"/>`
+    // Une rangée de Détails (RM-398) : un filet au-dessus, l'étiquette entière sur une colonne de 96 px tenue par un dessin
+    // (une cellule n'a pas de largeur sûre en px, #282), la valeur à côté, sur la première ligne de l'étiquette ; la rangée
+    // est bornée à la largeur du cadre (`minWidth={0}`) : une source en prose passe à la ligne.
+    const detailColumn = `<svg xmlns="http://www.w3.org/2000/svg" width="${DETAIL_LABEL_PX}" height="${PX.line}"/>`
     const detailRow = (name: string, value: RenderElement, key: string) => (
-      <Box key={`detail:${key}`} flexDirection="row" alignItems="center" paddingX="sm" minWidth={0}>
-        {Svg ? (
-          <Box flexShrink={0} flexDirection="row" alignItems="center" alignSelf="flex-start">
-            <Svg source={detailColumn} alt="colonne des étiquettes" width={TREE_CHILD_PX} height={SIZE.strut.row} />
-            <Box position="absolute" top={0} left={0} bottom={0} flexDirection="row" alignItems="center">
-              <Text size="caption" color={palette.text3}>{columnLabel(name)}</Text>
+      <Box key={`detail:${key}`} flexDirection="column">
+        {ruleAbove}
+        <Box key={`detail-row:${key}`} flexDirection="row" alignItems="flex-start" paddingX="sm" paddingY="xs" minWidth={0}>
+          {Svg ? (
+            <Box flexShrink={0} flexDirection="row" alignItems="center">
+              <Svg source={detailColumn} alt="colonne des étiquettes" width={DETAIL_LABEL_PX} height={PX.line} />
+              <Box position="absolute" top={0} left={0} right={0} bottom={0} flexDirection="row" alignItems="center">
+                <Text size="footnote" color={palette.text2} wrap="truncate-end">{name}</Text>
+              </Box>
             </Box>
+          ) : (
+            <Box width={16} flexShrink={0}>
+              <Text color={palette.text2}>{name}</Text>
+            </Box>
+          )}
+          <Box key={`detail-value:${key}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={SPACE.row} paddingLeft={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0}>
+            {value}
           </Box>
-        ) : (
-          <Box width={10} flexShrink={0} flexDirection="row" alignItems="center">
-            <Text size="caption" color={palette.text3}>{name}</Text>
-          </Box>
-        )}
-        <Box key={`detail-value:${key}`} flexDirection="row" flexWrap="nowrap" alignItems="center" gap={SPACE.row} paddingLeft={SPACE.row} flexShrink={1} minWidth={0}>
-          {value}
         </Box>
       </Box>
     )
+    // Une autre task nommée dans Détails : son nom, un clic ouvre sa fiche (sauf chez un enfant de Maestro, #233), et ce qu'on
+    // en dit à côté.
+    const detailTask = (x: Task, said: string) => {
+      const name = <Text size="footnote" wrap="truncate-end">{short(x).titre}</Text>
+      return (
+        <Box key={`detail-task:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
+          {inSession && child ? name : graphic ? (
+            textZone(`link:${x.key}`, short(x).titre, name, select(selectionOf(x)))
+          ) : (
+            <Button key={`link:${x.key}`} plain label={short(x).titre} onPress={select(selectionOf(x))} />
+          )}
+          <Box flexShrink={0}>
+            <Text size="caption" color={palette.text2}>{said}</Text>
+          </Box>
+        </Box>
+      )
+    }
+    const saidOf = (x: Task) => (x.done ? (isAbandoned(x) ? 'annulée' : 'faite') : isLive(x) ? 'en session' : 'à faire')
+    const detailText = (key: string, text: string) => (
+      <Box key={key} flexShrink={1} minWidth={0}>
+        <Text size="footnote" wrap="wrap">{text}</Text>
+      </Box>
+    )
+    // Ce que la fiche ne montre plus en haut (RM-398) : le bilan, l'essai, le thème et ses voisines, les fichiers, les notes, le
+    // texte de la ligne, l'explication. Une rangée sans rien à dire ne paraît pas.
+    const ownRows = (): [string, RenderElement | false | undefined, string][] => {
+      const bilanLines = current.done && fin ? [...bilanRows(fin.rows, { done: true }), ...fin.more] : []
+      const worry = bilanLines.find(r => r.name === 'Souci')
+      const feeling = fin?.ressenti ? `${fin.ressenti.charAt(0).toUpperCase()}${fin.ressenti.slice(1)}` : ''
+      const verdict = [feeling, worry?.md].filter(Boolean).join(' : ')
+      const opened = missionOpen === current.key
+      const origin = missionShort(current.label)
+      const kin = sisters?.mother
+      return [
+        ['Bilan', current.done && (verdict !== '' ? <Box key="detail-bilan" flexShrink={1} minWidth={0}><Markdown text={codeKeptWhole(verdict)} /></Box> : fin?.missing && <Text size="footnote" color={palette.lateOn}>conclusion manquante</Text>), 'bilan'],
+        ...bilanLines
+          .filter(r => r !== worry)
+          .map((r): [string, RenderElement, string] => [r.name, <Box key={`detail-fin:${r.name}`} flexShrink={1} minWidth={0}>{finValue(r, r.md)}</Box>, `fin:${r.name}`]),
+        [
+          'Essayée',
+          tried?.ok && (
+            <Box key="detail-tried" flexDirection="row" alignItems="center" gap={SPACE.row}>
+              <Text size="footnote">{`le ${shortDate(current.verifie as string)}`}</Text>
+              {moreLink('unverify-task', 'Repasser à essayer', markTried(tried.id, false))}
+            </Box>
+          ),
+          'essai',
+        ],
+        ['Thème', kin && detailTask(kin, `${sisters.done} task${sisters.done > 1 ? 's' : ''} faite${sisters.done > 1 ? 's' : ''} sur ${sisters.total}`), 'theme'],
+        ...prereqsFor(current).map((x, i): [string, RenderElement, string] => [i === 0 ? 'Après' : '', detailTask(x, saidOf(x)), `apres:${x.key}`]),
+        ...unlocks.map((x, i): [string, RenderElement, string] => [i === 0 ? 'Débloque' : '', detailTask(x, saidOf(x)), `debloque:${x.key}`]),
+        ['Fichiers', changes && changesRow(changes), 'fichiers'],
+        ['Notes', ficheText?.notes !== undefined && ficheText.notes !== '' && detailText('fiche-notes', ficheText.notes), 'notes'],
+        [
+          "Texte d'origine",
+          !wholeShown && (
+            <Box key="origin" flexDirection="column" gap={SPACE.tight} flexShrink={1} minWidth={0}>
+              <Text key="origin-text" size="footnote" wrap="wrap">{opened ? current.label : origin.text}</Text>
+              {opened && noteShown && linked('note', noteShown, { color: palette.text2 })}
+              {(origin.cut || noteShown) && moreLink('mission-line', opened ? 'Replier' : 'Voir tout', toggleMission)}
+            </Box>
+          ),
+          'origine',
+        ],
+        ['Explication', whyRow(), 'explication'],
+      ]
+    }
     const detailsSection = () => {
       const closed = folded('details')
+      const own = ownRows()
       // Les rangées du récit, puis celles que le récit ne dit pas : prérequise introuvable, Attend, Dossier, Spec.
       const extras: [string, RenderElement | false | undefined, string][] = [
         ...missingPrereqs(current, allTasks).map((n, i): [string, RenderElement, string] => [i === 0 ? 'Avant' : '', <Text key={`missing:${n}`} size="footnote" wrap="truncate-end">{`${taskLabel(n, current.prefix)} introuvable`}</Text>, `missing:${n}`]),
@@ -2911,9 +3042,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ],
         ['Spec', current.spec !== undefined && mono(current.spec), 'spec'],
       ]
-      const tail = extras.filter(([, v]) => v)
-      const groups = [
-        ...story.groups.map((g, gi) =>
+      const told = story.groups.map((g, gi) =>
           g.map((r, ri) => {
             // La valeur et son appoint dans une rangée à eux : un `<>…</>` deviendrait une colonne au bureau (#391).
             const text = (
@@ -2959,75 +3088,28 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             )
             return detailRow(r.name, value, `${gi}:${ri}`)
           }),
-        ),
-        ...(tail.length > 0 ? [tail.map(([name, v, key]) => detailRow(name, v as RenderElement, key))] : []),
-      ]
+      )
       return (
         <Box key="details-section" flexDirection="column" paddingY="xs">
-          {sectionHead('details', 'Détails', story.summary)}
-          {!closed &&
-            groups.map((g, gi) => (
-              <Box key={`detail-group:${gi}`} flexDirection="column">
-                {gi > 0 && <Box key="detail-rule" paddingY="xs">{ruleAbove}</Box>}
-                {g}
-              </Box>
-            ))}
-        </Box>
-      )
-    }
-    // #774 (maquette validée) : les lots de la fiche. La carte « À toi · lot X : … » d'abord (le geste qui attend), puis
-    // « Lots » et son compte, une rangée par lot : la lettre, le nom, « ✓ fait », « en cours » (le premier non coché) ou « à venir ».
-    const lotsSection = (f: NonNullable<typeof ficheLots>) => {
-      const closed = folded('lots')
-      const total = f.lots.length
-      const faits = f.lots.filter(l => l.done).length
-      const cur = f.lots.findIndex(l => !l.done)
-      return (
-        <Box key="lots-section" flexDirection="column" paddingY="xs">
-          {f.toi && (
-            <Box key="lots-toi-wrap" paddingX="sm" paddingY="xs" minWidth={0}>
-              <Box key="lots-toi" flexDirection="row" paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.blockTint}>
-                <Text size="footnote" color={palette.blockOn} wrap="wrap">
-                  <Text size="footnote" weight="semibold" color={palette.blockOn}>{`À toi · lot ${f.toi.letter} :`}</Text>
-                  {` ${f.toi.text}`}
-                </Text>
-              </Box>
+          {sectionHead('details', 'Détails', '')}
+          {!closed && (
+            <Box key="details-rows" flexDirection="column">
+              {own.filter(([, v]) => v).map(([name, v, key]) => detailRow(name, v as RenderElement, key))}
+              {told.flat()}
+              {extras.filter(([, v]) => v).map(([name, v, key]) => detailRow(name, v as RenderElement, key))}
             </Box>
           )}
-          {sectionHead('lots', 'Lots', `${faits}/${total}`)}
-          {!closed &&
-            f.lots.map((l, i) => {
-              const state = l.done ? { text: '✓ fait', color: palette.ok } : i === cur ? { text: 'en cours', color: palette.live } : { text: 'à venir', color: palette.text3 }
-              return (
-                <Box key={`lot:${l.letter}`} flexDirection="row" alignItems="center" paddingX="sm" minWidth={0} gap={SPACE.row}>
-                  <Box key={`lot-letter:${l.letter}`} flexShrink={0} width={3}>
-                    <Text size="footnote" weight="semibold" color={palette.text2}>{l.letter}</Text>
-                  </Box>
-                  <Box key={`lot-name:${l.letter}`} flexGrow={1} flexShrink={1} minWidth={0}>
-                    <Text size="footnote" wrap="truncate-end" {...(l.done ? { color: palette.text2 } : {})}>{l.name}</Text>
-                  </Box>
-                  <Box key={`lot-state:${l.letter}`} flexShrink={0}>
-                    <Text size="caption" weight={i === cur ? 'semibold' : 'regular'} color={state.color}>{state.text}</Text>
-                  </Box>
-                </Box>
-              )
-            })}
         </Box>
       )
     }
-    const bottomBlock = (): RenderElement | null => {
-      // En édition (#342), les deux cartes qui portent les champs du pied prennent la place du bloc.
-      if (editing) return editFootCards()
-      const sections = [ficheLots && lotsSection(ficheLots), family && familySection(family), layout.cards.includes('details') && detailsSection()].filter((x): x is RenderElement => Boolean(x))
-      if (sections.length === 0) return null
-      return (
-        <Box key="bottom-block" paddingX={SPACE.indent}>
-          <Box key="bottom-frame" flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} paddingX={0} paddingY={0} borderStyle="round" borderColor={palette.border}>
-            {sections.map((x, i) => (i === 0 ? x : <Box key={`bottom-rule:${i}`} flexDirection="column">{ruleAbove}{x}</Box>))}
-          </Box>
+    // Un cadre du bas de la fiche : la famille d'un thème (c'est là que ses tasks se lisent, RM-398), puis Détails.
+    const framed = (id: string, body: RenderElement) => (
+      <Box key={`frame-row:${id}`} paddingX={SPACE.indent}>
+        <Box key={`frame:${id}`} flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0} paddingX={0} paddingY={0} borderStyle="round" borderColor={palette.border}>
+          {body}
         </Box>
-      )
-    }
+      </Box>
+    )
     // La confirmation d'une clôture (#73) : faite ou annulée, sa raison, ce qui pourrait la contredire.
     const closeAsk = () => (
       <Box key="cancel-box" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={palette.border}>
@@ -3180,7 +3262,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       avancement: () =>
         card(
           'avancement',
-          'Avancement',
+          // RM-398 : « Avancement » dit les lots et les étapes ; hors édition, cette carte n'a que ses livraisons (#480).
+          ficheLivraisons.length > 0 ? 'Livraisons' : 'Avancement',
           summaries.avancement,
           ficheLivraisons.length > 0 ? (
             livraisonRows
@@ -3816,8 +3899,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           )
         : undefined
     // La durée tout en haut à droite, au bout de la ligne du titre (retour de test de #341, BBR le 2026-11-08) :
-    // close, le donut et son total ; en cours, depuis quand elle tourne. En édition aussi : rien ne bouge (#342).
-    const timeTop = timeBox(liveTopOf())
+    // close, le donut et son total ; le temps d'une session qui tourne est dans la bande (RM-398).
+    const timeTop = timeBox()
     const titleParts = [priorityFlag, pencil, timeTop].filter((x): x is NonNullable<typeof x> => Boolean(x))
     const titleEnd =
       titleParts.length > 1 || timeTop ? (
@@ -3876,26 +3959,21 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             { ...(titleSlot ? { title: titleSlot } : {}), ...(pillsSlot ? { pills: pillsSlot } : {}) },
           )}
         </Box>
-        {/* La fiche finale (#291) : en session, la bande d'état se fond dans « Ouvrir la session ». */}
-        {(headState !== 'live' || !live || inSession) && stateBox()}
-        {verifyBox()}
+        {/* RM-398 (maquette-fiche-finale.html, validée d'un oui) : l'état, le geste, le texte, l'essai, l'avancement, puis le reste. */}
+        {stateBox()}
         {topAction()}
         {mockupBand()}
         {draftBlock()}
-        {cartonBox()}
-        {notesBox()}
-        {gaugeBlock('steps', stepsGauge, stepsColors, stepsStatus ? { steps: stepsStatus.steps, times: stepTimes(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }), spent: stepsSpent(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }) } : undefined)}
-        {/* La question en attente monte dans le carton d'une tâche en cours (#341, B1). */}
-        {stepsQuestion && !(live && !current.done) && (
-          <Box key="steps-question" paddingX={SPACE.indent}>
-            <Box paddingX="sm" minWidth={0}><Text size="caption" color={palette.blockOn} wrap="wrap">{stepsQuestion}</Text></Box>
-          </Box>
-        )}
+        {textBlock()}
+        {verifyBox()}
+        {progressBox()}
         {whyBox()}
         {finBox()}
-        {changesBox()}
         {layout.cards.filter(c => c !== 'details').map(c => cards[c]())}
-        {bottomBlock()}
+        {/* En édition (#342), les deux cartes qui portent les champs du pied prennent la place du bas de la fiche. */}
+        {editing ? editFootCards() : family && children.length > 0 && framed('famille', familySection(family))}
+        {!editing && afterBox()}
+        {!editing && framed('details', detailsSection())}
         {closeRow()}
         <Box flexDirection="column" gap={SPACE.block} paddingX={SPACE.indent}>
           {openNote !== '' && openAt === '' && <Text size="caption" color={palette.text2}>{openNote}</Text>}
@@ -4038,7 +4116,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       treeShown.length > 0 ? [aloneBlock('theme', atHome ? [...treeShown].sort(near) : sortTasks(treeShown, sortOrder))] : []
     : !showDone
     ? // Une mère close du jour (#163) passe le filtre de la vue, elle ou une de ses filles (#339).
-      byTree(sortTasks(treeShown, sortOrder), allTasks, t => short(t).titre, prereqsFor, today, true, viewKeeps({ axis, attend, who, when }, me, today, t => isLive(t) || blocked(t)))
+      byTree(sortTasks(treeShown, sortOrder), allTasks, t => short(t).titre, prereqsFor, today, true, viewKeeps({ axis, attend, who, when }, me, today, t => isLive(t) || blocked(t)), t => !narrowed && inBlock(t))
     : []
 
   const setAxis = (a: string) => () => pressAxis($, a)
@@ -4801,7 +4879,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
         {/* La mère (#168) : sa flèche suit son carré (#258) ; la marque la replie, par la zone de
             l'en-tête quand le dessin en a la place, sinon par un bouton en glyphe. */}
-        {head && !Svg ? (
+        {head && !Svg && !head.empty ? (
           <Button key={`group:${keyPart(head.id)}`} plain dimColor onPress={toggleGroup(head.id)}>
             {head.open ? '⌄' : '›'}
           </Button>
@@ -4823,8 +4901,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                   {squareHit}
                 </Box>
                 <Box flexDirection="row" alignItems="center" flexGrow={1} justifyContent="center">
-                  <Svg source={fade(treeFoldIcon(head.open, palette.text2), markFaded)} alt={head.open ? 'Replier' : 'Déplier'} width={TREE_FOLD_PX} height={24} />
-                  {foldHit(head.id, 'center')}
+                  {/* Rien à déplier (RM-867) : pas de flèche qui ouvrirait sur rien. */}
+                  {!head.empty && <Svg source={fade(treeFoldIcon(head.open, palette.text2), markFaded)} alt={head.open ? 'Replier' : 'Déplier'} width={TREE_FOLD_PX} height={24} />}
+                  {!head.empty && foldHit(head.id, 'center')}
                 </Box>
               </Box>
             ) : (
@@ -4838,7 +4917,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ) : (
           <Box flexShrink={0}>
             {mark}
-            {head && foldHit(head.id, 'left')}
+            {head && !head.empty && foldHit(head.id, 'left')}
             {squareHit}
           </Box>
         )}
@@ -4961,7 +5040,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const mark = [
       chain?.pos, chain?.step, tree?.kind, sectionOf.get(t), t.id !== undefined && numberZones.has(t.id),
       // Seule une tête a sa zone de repli (`foldHit`).
-      ...(tree?.kind === 'head' ? [headZones, tree.id, tree.open, tree.ghost] : tree?.kind === 'child' ? [tree.last, tree.parent && taskKey(tree.parent)] : []),
+      ...(tree?.kind === 'head' ? [headZones, tree.id, tree.open, tree.ghost, tree.empty] : tree?.kind === 'child' ? [tree.last, tree.parent && taskKey(tree.parent)] : []),
     ].join('|')
     const kept = builtRows.get(t)?.find(b => b.mark === mark && b.asks.every(([id, first]) => drawnZones.has(id) !== first))
     if (kept) {
@@ -5197,8 +5276,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Chaque clic compte : le premier prend le plafond du dessin, les suivants font glisser la section (`bandWindow`).
   const bandLink = (link: { band: string; back: boolean; label: string }) =>
     moreRow(link.band, link.label, () => void setView($, v => ({ moreGroups: link.back ? v.moreGroups.filter(m => m !== link.band) : [...v.moreGroups, link.band] })), link.back)
+  // Les tasks d'un thème faites avant aujourd'hui (RM-867, BBR) : une seule ligne qui les compte ; son clic les déplie sur
+  // place, un second les replie. Son état tient dans `moreGroups`, comme « Voir les N autres ».
+  const beforeKey = (id: string) => `faites:${id}`
+  const beforeOpen = (id: string) => moreGroups.includes(beforeKey(id))
+  const beforeRow = (id: string, n: number) =>
+    moreRow(beforeKey(id), doneBeforeLabel(n, beforeOpen(id)), () => void setView($, v => ({ moreGroups: toggleIn(v.moreGroups, beforeKey(id)) })))
   const showMore = (id: string) => () => void setView($, v => ({ moreGroups: v.moreGroups.includes(id) ? v.moreGroups : [...v.moreGroups, id] }))
-  const section = (id: string, name: string, tasks: Task[], shownRows: number, lead?: RenderElement, mark?: RenderElement, block?: TreeBlock, bare = false, focus?: Task, from = 0) => {
+  const section = (id: string, name: string, tasks: Task[], shownRows: number, lead?: RenderElement, mark?: RenderElement, block?: TreeBlock, bare = false, focus?: Task, from = 0, before: readonly Task[] = []) => {
     const isOpen = bare || isOpenGroup(id)
     const rest = tasks.length - shownRows
     // Une suite de tâches seules d'une section d'axe (#168) : sans en-tête, toujours dépliée. Son lien est celui de sa section.
@@ -5206,7 +5291,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box key={`section:${id}`} flexDirection="column">
           {/* À l'accueil, une ligne simple : ni place de flèche, ni arbre à dire. */}
+          {before.length > 0 && beforeRow(id, before.length)}
           {tasks.slice(from, from + shownRows).map(t => row(t, undefined, onHome ? undefined : { kind: 'alone' }))}
+          {before.length > 0 && rest > 0 && moreRow(id, moreLabel(rest, shownRows === 0), showMore(id))}
         </Box>
       )
     // Un bloc de l'arbre (#163 ; #168, maquettes de Bertrand) : la mère en tête, une seule fois, au
@@ -5215,6 +5302,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     if (block?.head) {
       const mother = block.head
       const shown = tasks.slice(0, shownRows)
+      const childRow = (t: Task, i: number) => row(t, undefined, { kind: 'child', last: i === shown.length - 1 && rest <= 0, parent: mother })
+      // La ligne qui compte les faites d'avant se tient au-dessus d'elles, dépliées ou non.
+      const beforeAt = beforeOpen(id) ? tasks.length - before.length : tasks.length
       // Par jour, la mère repliée garde sous elle son étape du jour (#189, maquette B) ; « + N étapes »,
       // ses autres étapes ouvertes, la déplie.
       const others = focus ? block.tasks.filter(t => t !== focus).length : 0
@@ -5224,7 +5314,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box key={`section:${id}`} flexDirection="column">
           <Box key={`hit:group:${id}`} flexDirection="column">
-            {row(mother, undefined, { kind: 'head', id, open: isOpen, ghost: block.ghost, block })}
+            {row(mother, undefined, { kind: 'head', id, open: isOpen, ghost: block.ghost, block, ...(tasks.length === 0 && before.length === 0 && !focus ? { empty: true } : {}) })}
           </Box>
           {!isOpen && focus && (
             <Box flexDirection="column" paddingBottom="sm">
@@ -5238,7 +5328,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           )}
           {isOpen && (
             <Box flexDirection="column" paddingBottom="sm">
-              {shown.map((t, i) => row(t, undefined, { kind: 'child', last: i === shown.length - 1 && rest <= 0, parent: mother }))}
+              {shown.slice(0, beforeAt).map(childRow)}
+              {before.length > 0 && beforeRow(id, before.length)}
+              {shown.slice(beforeAt).map((t, i) => childRow(t, beforeAt + i))}
               {rest > 0 && moreRow(id, moreLabel(rest, shownRows === 0), showMore(id))}
             </Box>
           )}
@@ -5342,9 +5434,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // bande par section ; par numéro (#192), une seule bande, « Récentes ». Dedans, les arbres entiers : les mères en blocs, chaque suite de tâches seules
   // en groupe sans en-tête (`bare`). Par jour, une mère porte la tâche du jour de son arbre (`focus`).
   type BandLookOf = ReturnType<typeof bandLook>
-  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf }; under?: string; bare?: boolean; note?: string; link?: { band: string; back: boolean; label: string } }
+  type ListGroup = { key?: string; name: string; tasks: Task[]; lead?: RenderElement; mark?: RenderElement; block?: TreeBlock; focus?: Task; band?: { count: number; lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf }; under?: string; bare?: boolean; note?: string; link?: { band: string; back: boolean; label: string }; before?: readonly Task[] }
   const bandValue = (t: Task) => (rangerPar ? t.extra?.[rangerPar]?.[0] : undefined)
   const lateLead = () => icon(discIcon(palette.late), 'en retard', 16, '●', 'error')
+  // Les lignes d'une mère : ses étapes, puis, dépliées, ses faites d'avant aujourd'hui (`before`, RM-867).
+  const withBefore = (id: string, tasks: Task[], before: readonly Task[] = []): Pick<ListGroup, 'tasks' | 'before'> => {
+    if (before.length === 0) return { tasks }
+    if (beforeOpen(id)) for (const t of before) doneRights.set(t, doneRight(t, 'subject', undefined, today, ''))
+    return { tasks: beforeOpen(id) ? [...tasks, ...before] : tasks, before }
+  }
+  const motherRows = (b: TreeBlock) => withBefore(b.key, treeSteps(b, isLive, stepLingers), b.doneBefore)
   // Une section de l'arbre en groupes : sa bande, puis ses mères et ses suites de tâches seules.
   const sectionGroups = (id: string, name: string, count: number, items: readonly AxisItem[], band: { lead?: RenderElement; axis?: string; hex?: string; look?: BandLookOf } = {}): ListGroup[] => {
     const out: ListGroup[] = [{ key: id, name, tasks: [], band: { count, ...band } }]
@@ -5359,7 +5458,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       if (it.kind === 'alone') run.push(it.task)
       else {
         flush()
-        out.push({ key: it.block.key, name: it.block.label, tasks: treeSteps(it.block, isLive, stepLingers), block: it.block, ...(it.focus ? { focus: it.focus } : {}), under: id })
+        out.push({ key: it.block.key, name: it.block.label, ...motherRows(it.block), block: it.block, ...(it.focus ? { focus: it.focus } : {}), under: id })
       }
     }
     flush()
@@ -5388,7 +5487,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         const count = band.items.reduce((n, u) => n + (u.block.head && !u.block.ghost ? 1 : 0) + u.block.tasks.length + (searching ? u.block.doneTasks.length : 0), 0)
         return [
           { key: id, name: band.label, tasks: [], band: { count } },
-          ...band.items.map(u => ({ key: u.block.key, name: u.block.label, tasks: u.block.head ? treeSteps(u.block, isLive, stepLingers) : u.block.tasks, block: u.block, under: id })),
+          ...band.items.map(u => ({ key: u.block.key, name: u.block.label, ...(u.block.head ? motherRows(u.block) : { tasks: u.block.tasks }), block: u.block, under: id })),
         ]
       })
   // Les bandes repliées d'office (#414) : passé le plafond de lignes, une bande attend qu'on l'ouvre ; ouverte
@@ -5519,7 +5618,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Les groupes de la liste : « En retard » d'abord, puis les sujets ; les faites par jour.
   // `key` suit l'état d'une section quand son libellé bouge (l'avancement d'un arbre) ; sans lui, son nom.
   // Une recherche (#318) : rangée comme la liste, sous ses sujets.
-  const allGroups: ListGroup[] = searching
+  const listGroups: ListGroup[] = searching
     ? treeGroups
     : showDone
     ? // Par jour, la tête des ouvertes (#353) ; par sujet, l'en-tête à chevron.
@@ -5537,6 +5636,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         }),
       ]
     : treeGroups
+  // La page d'un thème (RM-867) : ses tasks sont à plat, la ligne qui compte ses faites vient après elles.
+  const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t) && !lingering.includes(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
+  const allGroups: ListGroup[] =
+    theme && themeDone.length > 0 ? [...listGroups, { key: `theme-fait:${theme.id}`, name: '', bare: true, ...withBefore(`theme-fait:${theme.id}`, [], themeDone) }] : listGroups
   const idOf = (g: { key?: string; name: string }) => g.key ?? g.name
   // Le plan des lignes sous le plafond du moment. Un dessin refait plus léger le refait, lui seul avec l'assemblage (RM-847).
   const planRows = () => {
@@ -5565,8 +5668,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       lines += n
     }
     const openRows = (g: ListGroup) => g.bare || isOpenGroup(idOf(g))
+    // La ligne qui compte les faites d'avant (RM-867) est une ligne dessinée.
+    const beforeLine = (g: ListGroup) => (g.before && openRows(g) ? 1 : 0)
     // Les lignes d'un groupe sous sa tête : ses tasks s'il est ouvert, sinon l'étape du jour d'une mère repliée (#189).
-    const under = (g: ListGroup) => (openRows(g) ? g.tasks.length : g.focus ? 1 : 0)
+    const under = (g: ListGroup) => (openRows(g) ? g.tasks.length + beforeLine(g) : g.focus ? 1 : 0)
     const fit = (g: ListGroup, room: number) => {
       if (!openRows(g)) return under(g)
       // Une mère dépliée en entier (« Voir les N autres ») prend les siennes, dans la limite du plafond.
@@ -5600,7 +5705,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           rowsOf.set(idOf(g), mine.length)
           take(mine.length)
         } else {
-          take(1)
+          take(1 + beforeLine(g))
           take(fit(g, turns === 0 ? budget : lineCap - (lines - spent)))
         }
       }
@@ -5616,6 +5721,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       }
       if (g.under !== undefined) continue
       if (g.block?.head) lines += 1
+      take(beforeLine(g))
       take(fit(g, budget))
     }
     // Les groupes d'une bande repliée ne se dessinent pas, et ne prennent rien au budget.
@@ -6438,7 +6544,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
       {verifyView()}
       <Box flexDirection="column">
-        {plan.groups.map(g => (g.link ? bandLink(g.link) : g.note !== undefined ? <Box key={idOf(g)} paddingX={SPACE.indent}><Text color={palette.text2}>{g.note}</Text></Box> : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look, g.band.hex) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)))))}
+        {plan.groups.map(g => (g.link ? bandLink(g.link) : g.note !== undefined ? <Box key={idOf(g)} paddingX={SPACE.indent}><Text color={palette.text2}>{g.note}</Text></Box> : g.band ? bandRow(idOf(g), g.name, g.band.count, g.band.lead, g.band.axis, g.band.look, g.band.hex) : section(idOf(g), g.name, g.tasks, plan.rowsOf.get(idOf(g)) ?? 0, g.lead, g.mark, g.block, g.bare, g.focus, plan.fromOf.get(idOf(g)), g.before)))}
         {homeCards()}
       </Box>
 

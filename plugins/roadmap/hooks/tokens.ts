@@ -44,9 +44,6 @@ export type Palette = {
   /** Bouton Lancer. */
   pri: string
   priText: string
-  /** Le carton d'une tâche à faire (#291) : `pri` à 13 % sur `bg`, et son filet à 22 %. */
-  planTint: string
-  planEdge: string
   /** Le fond d'une ligne cochée pendant sa tenue (#351) : `ok` à 16 % sur `bg`. */
   doneTint: string
   /** La flèche posée dans un carré d'axe (#168) : blanche dans les deux thèmes. */
@@ -102,9 +99,6 @@ export const PALETTES: Record<ThemeName, Palette> = {
     done: '#5BAE6A',
     pri: '#ECEBE7',
     priText: '#1F1E1D',
-    // Le carton d'une tâche à faire (#291) : le blanc de Lancer à 13 % sur le fond, son filet à 22 %.
-    planTint: '#343434',
-    planEdge: '#474746',
     onAxis: '#FFFFFF',
     doneTint: '#243126',
     btn: '#2D2C29',
@@ -145,8 +139,6 @@ export const PALETTES: Record<ThemeName, Palette> = {
     done: '#2E8540',
     pri: '#1F1E1D',
     priText: '#FFFFFF',
-    planTint: '#E2E2E2',
-    planEdge: '#CECECD',
     onAxis: '#FFFFFF',
     doneTint: '#DEEBE0',
     btn: '#F1EFE9',
@@ -182,13 +174,13 @@ const veil = (hex: string, ratio: number): string => `${hex}${Math.round(ratio *
  */
 const VEILS = {
   dark: {
-    ink: { hover: 0.075, btn: 0.09, btnHover: 0.14, sel: 0.125, border: 0.15, text2: 0.66, text3: 0.57, note: 0.06, planTint: 0.13, planEdge: 0.22 },
+    ink: { hover: 0.075, btn: 0.09, btnHover: 0.14, sel: 0.125, border: 0.15, text2: 0.66, text3: 0.57, note: 0.06 },
     tint: 0.18,
     // La pastille rose et le vert d'une ligne cochée gardent leur teinte d'aujourd'hui sur un fond neutre.
     own: { recurTint: ['#E14B99', 0.18], doneTint: ['#5BAE6A', 0.16] },
   },
   light: {
-    ink: { hover: 0.058, btn: 0.077, btnHover: 0.13, sel: 0.105, border: 0.15, text2: 0.76, text3: 0.65, note: 0.058, planTint: 0.13, planEdge: 0.22 },
+    ink: { hover: 0.058, btn: 0.077, btnHover: 0.13, sel: 0.105, border: 0.15, text2: 0.76, text3: 0.65, note: 0.058 },
     tint: 0.09,
     own: { recurTint: ['#A63A72', 0.09], doneTint: ['#2E8540', 0.16], blockTint: ['#F08000', 0.12] },
   },
@@ -245,9 +237,6 @@ export const MIX = {
   ring: 0.55,
   /** Opacité d'un élément estompé. */
   faint: 0.4,
-  /** `bg` sur la teinte du carton : l'étiquette « ▸ Mission » de la fiche (#341), au repos et au survol. */
-  tag: 0.35,
-  tagHover: 0.6,
   /** Opacité de la barre vide et d'un segment estompé. */
   track: 0.3,
   /** Opacité du cercle de fond de la roue. */

@@ -2301,14 +2301,6 @@ export function recapOf(value: unknown): StoredRecap | undefined {
 }
 
 /**
- * Le cadre de la mission de la fiche de tâche (#150, maquette C) : la mission seule, celle qu'a écrite la
- * session dans sa fiche de fin (#144), sinon le libellé de la ligne. Le reste du récap va dans la carte Fin.
- */
-export function missionFrame(label: string, recap?: StoredRecap): { recap: boolean; text: string } {
-  return recap ? { recap: true, text: recap.mission } : { recap: false, text: label }
-}
-
-/**
  * Le cadre de la mission sans récap (#146, maquette B) : une ligne de 280 signes au plus, entière ;
  * plus longue, ses 160 premiers signes coupés au dernier mot, sans ponctuation pendante, et « … ».
  */
@@ -2322,7 +2314,7 @@ export function missionCut(label: string): { text: string; cut: boolean } {
 /**
  * Le libellé d'une ligne sans « Ce qu'on a fait » ni « Ce qu'on va lancer » (#341, retour de test, BBR le
  * 2026-11-08) : jusqu'à 180 signes, entier ; plus long, ses 160 premiers signes (trois lignes environ du volet),
- * coupés comme `missionCut` ; le reste se lit sous « ▸ Mission ».
+ * coupés comme `missionCut` ; le reste se lit dans Détails, « Texte d'origine ».
  */
 export function missionShort(label: string): { text: string; cut: boolean } {
   if (label.length <= 180) return { text: label, cut: false }
@@ -2532,7 +2524,7 @@ export type FinRow = { name: string; md: string; tone?: 'ok' | 'dim' }
  */
 /**
  * Les lignes de la carte Bilan (#341, maquette A2) : elle s'ouvre sur ce qui a accroché (le Souci), « À toi »
- * devient « À essayer » ; close, ni l'État (le carton le dit) ni le Fait (au carton, ou « Ce qu'on a fait »).
+ * devient « À essayer » ; close, ni l'État (la bande le dit) ni le Fait (« Ce qu'on a fait », en tête de la fiche).
  */
 /**
  * Le Souci (#341, A2, nommé « Accroché » jusqu'à la #368) : en texte normal, sauf « tout a roulé », qui reste vert.
@@ -2824,22 +2816,6 @@ export function changesOf(value: unknown): StoredChanges | undefined {
     zones.push({ name: r.name, files, ...(typeof r.why === 'string' && r.why !== '' ? { why: r.why } : {}) })
   }
   return zones.length > 0 ? { zones, commits: v.commits, at: v.at } : undefined
-}
-
-/**
- * Ce qu'on avait demandé (#269) : la dernière citation de `src:`, celle des mots de la personne, ses
- * guillemets intérieurs gardés (« le bouton « Tout voir » ») ; une capture citée avant ne compte pas.
- */
-export function askedOf(src: string | undefined): string | undefined {
-  if (!src) return undefined
-  const close = src.lastIndexOf('»')
-  if (close < 0) return undefined
-  let depth = 0
-  for (let i = close; i >= 0; i--) {
-    if (src[i] === '»') depth++
-    else if (src[i] === '«' && --depth === 0) return src.slice(i, close + 1)
-  }
-  return undefined
 }
 
 /** Le bloc « Ce qui a changé » (#269), tel que le disent la clause de Maestro, le réglage ADHD et le rappel. */
@@ -3151,15 +3127,13 @@ function blockNews(w: ChildWake): string[] {
 const CHANGES_SHOWN = 4
 
 /**
- * La carte « Ce qui a changé » (#269) : sa tête (« N zones » ; tant que la tâche est ouverte, « d'après la
- * branche · N commits »), les zones montrées et le nombre de celles derrière le lien. Sans relevé, rien.
+ * Ce qui a changé (#269), la rangée « Fichiers » de Détails (RM-398) : les zones montrées et le nombre de celles
+ * derrière le lien. Sans relevé, rien.
  */
-export function changesCard(stored: StoredChanges | undefined, o: { done: boolean; open: boolean }): { summary: string; shown: ChangeZone[]; more: number } | undefined {
+export function changesCard(stored: StoredChanges | undefined, o: { open: boolean }): { shown: ChangeZone[]; more: number } | undefined {
   if (!stored || stored.zones.length === 0) return undefined
-  const n = stored.zones.length
-  const summary = o.done ? `${n} zone${n > 1 ? 's' : ''}` : `d’après la branche · ${stored.commits} commit${stored.commits > 1 ? 's' : ''}`
   const shown = o.open ? stored.zones : stored.zones.slice(0, CHANGES_SHOWN)
-  return { summary, shown, more: n - shown.length }
+  return { shown, more: stored.zones.length - shown.length }
 }
 
 /**
@@ -3711,12 +3685,6 @@ export function shortDate(iso: string): string {
   return dateFormat === 'fr' || !month ? `${d}/${m}` : `${month} ${Number(d)}`
 }
 
-/** La pastille de la fiche d'une close (#635) : « non vérifiée » ou « ✓ vérifiée JJ/MM » ; rien sans `vérifié:`. */
-export function verifiedLabel(verifie: string | undefined): string {
-  if (verifie === undefined || verifie === '') return ''
-  return verifie === 'non' ? 'non vérifiée' : `✓ vérifiée ${shortDate(verifie)}`
-}
-
 const idOfLine = (line: string): string | undefined => /\bid:(?:[A-Z]{2,4}-)?(\d+)/.exec(line)?.[1]
 
 /** `vérifié:non` → `vérifié:<date>` sur les lignes dont l'`id:` est dans `ids` ; le reste du texte ne bouge pas (#635). */
@@ -3919,37 +3887,6 @@ export type GaugeKind = 'done' | 'here' | 'pre' | 'next' | 'open' | 'none' | 'ca
 export type GaugeSeg = { kind: GaugeKind; title: string; sub: string; tone: 'text' | 'live' | 'block' }
 /** Une jauge de la fiche (#291) : sa tête et son compte, ses segments, la ligne dessous quand rien n'est cliqué. */
 export type Gauge = { head: string; count: string; segs: GaugeSeg[]; line: { title: string; sub: string; tone: GaugeSeg['tone'] } }
-
-const STEP_STATE_WORDS: Record<ChildStep['status'], string> = { completed: 'faite', in_progress: 'en cours', pending: 'à faire' }
-
-/**
- * La jauge des étapes (#291) : un segment par étape, la faite, celle en cours (« ici »), les à faire ; dessous,
- * l'étape en cours et la suivante, ou, toutes faites, leur compte et la dernière. Sans étape : rien.
- */
-export function stepGauge(given: readonly ChildStep[], o: { closed: boolean; age: string }): Gauge | undefined {
-  if (given.length === 0) return undefined
-  // Close, toutes ses étapes sont faites, même celle restée « en cours » dans la note (#145, comme `stepsView`).
-  const steps = o.closed ? given.map(s => ({ ...s, status: 'completed' as const })) : given
-  const n = steps.length
-  const done = steps.filter(s => s.status === 'completed').length
-  const segs: GaugeSeg[] = steps.map((s, i) => ({
-    kind: s.status === 'completed' ? 'done' : s.status === 'in_progress' ? 'here' : 'open',
-    title: s.content,
-    sub: `étape ${i + 1} sur ${n} · ${STEP_STATE_WORDS[s.status]}`,
-    tone: s.status === 'in_progress' ? 'live' : 'text',
-  }))
-  const at = o.age ? ` · ${o.age}` : ''
-  const now = steps.findIndex(s => s.status === 'in_progress')
-  const next = steps.find((s, i) => i > now && s.status === 'pending')
-  const line: Gauge['line'] =
-    now >= 0 && !o.closed
-      ? { title: steps[now]!.content, sub: `étape ${now + 1} sur ${n}${next ? ` · puis ${next.content}` : ''}${at}`, tone: 'live' }
-      : done === n || o.closed
-        ? { title: `${n} étapes faites`, sub: `la dernière : ${steps[n - 1]!.content}${at}`, tone: 'text' }
-        : { title: `${done} faite${done > 1 ? 's' : ''} sur ${n}`, sub: `prochaine : ${steps.find(s => s.status === 'pending')?.content ?? ''}${at}`, tone: 'text' }
-  // L'étape en cours, comme « Étape 5/7 » du haut de la fiche, la ligne En cours et la bande (#385) ; toutes faites, « 7/7 ».
-  return { head: 'Étapes', count: now >= 0 && !o.closed ? `${now + 1}/${n}` : `${done}/${n}`, segs, line }
-}
 
 /**
  * La jauge de la chaîne (#291), au pied de la fiche : une fille montre la ligne de sa mère, une sœur par
@@ -4617,6 +4554,15 @@ export function conclusionOf(b: Bilan, abandoned = false): { emoji: string; fait
 /** Une tâche annulée : cochée, `annulée:oui` (#624), « (abandonné) » au bout du libellé (`cowork.py roadmap close --abandon`), ou une note qui commence par lui. */
 export function isAbandoned(t: Task): boolean {
   return t.done && (t.annulee === true || /\(abandonnée?\)$/.test(t.label.trim()) || /^\(?abandonné/.test(t.note ?? ''))
+}
+
+/**
+ * Une ligne close parce que son travail est passé sur une autre task (RM-867) : « (devenue le lot B de RM-411) » ou
+ * « (fusionnée dans RM-606 : raison) » au bout du libellé, les deux formes que pose `audit.py` (`_clore`). Elle porte
+ * `fait:`, mais rien n'y a été fait : son travail se lit sur la task qui le porte.
+ */
+export function isMovedElsewhere(t: Task): boolean {
+  return t.done && /\((?:devenue le lot \S+ de (?:#|[A-Z]+-)\d+|fusionnée dans (?:#|[A-Z]+-)\d+ : .+)\)$/.test(t.label.trim())
 }
 
 /** Une date AAAA-MM-JJ décalée de `n` jours, en UTC (une date du calendrier, sans heure). */

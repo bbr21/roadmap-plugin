@@ -372,6 +372,7 @@ import {
   rollDayStepsOnStart,
   runningBySession,
   saveChanges,
+  noteThread,
   saveEndFiche,
   noteAwaitsPerson,
   noteResumePoint,
@@ -1620,6 +1621,8 @@ export const register: Register = (on, options) => {
     if (!e.isAborted) await saveWhys($, e.answer)
     // Et ce que la session a changé, zone par zone (#269).
     if (!e.isAborted) await saveChanges($, e.answer)
+    // RM-398 : ce que la session d'une task a créé, clos ou enrichi, même dans un tour interrompu.
+    await noteThread($)
     // Et le temps du tour (#314), même interrompu.
     await noteTiming($, (t, now) => (t ? timingTurnEnd(t, now, { asked: timingAsked && !e.isAborted, ...(typeof e.answer === 'string' && !e.isAborted ? { answer: e.answer } : {}) }) : t))
     // Une session de Maestro prévient Maestro de l'état où elle s'arrête (#131) ; interrompue, la personne est là.

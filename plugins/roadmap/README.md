@@ -898,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.21 (2026-12-24)** : maestro : la fiche d'une task se lit d'un trait et dit ce qui en est né (RM-398), un thème déplié n'est jamais vide (RM-867)
 - **0.394.20 (2026-12-24)** : maestro : un contrôle à date reçoit sa tâche planifiée, et le mot de la personne suffit pour lancer une task (RM-873)
 - **0.394.19 (2026-12-24)** : maestro : l'email part et la task se ferme, la clôture se propose quand une personne est encore attendue (RM-873), et une suite lancée par un script prend sa place dans la file du Mac (RM-857)
 - **0.394.18 (2026-12-24)** : maestro : une carte cloud sans clic depuis dix minutes part au Mac, et trois refus d'une même commande réveillent Maestro (RM-857)

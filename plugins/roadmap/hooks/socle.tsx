@@ -29,7 +29,6 @@ import {
   appAppearance,
   fullWidth,
   stepIcon,
-  stepRailIcon,
   stepsBarIcon,
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
@@ -139,6 +138,8 @@ import {
   unresolvedReminder,
 } from './annuaire'
 import type { BoxItem, BoxOrigin, ProjectEntry } from './annuaire'
+import { bornInLedger, bornInRecord, bornInReplies, bornInSources, bornOfTurn, lineOfId, mergeRecord, onePerTask } from './et-apres'
+import type { Born, BornAway } from './et-apres'
 import { SHARED_KEY, freshRows, sharedRows } from './releve'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, lotsOverText, lotsPinKey, lotsPinOver, pinsLotsTask, readLotsPin, stayRefusal, unpinHint, type LotsPin, type PinState, type StayRole } from './epingle'
@@ -231,7 +232,6 @@ import {
   isLaunchAsk,
   launchInBox,
   launchBoxRefusal,
-  cardSummary,
   parseEndFiche,
   recapKey,
   pitchBlocks,
@@ -272,7 +272,6 @@ import {
   editRoute,
   fieldEdit,
   withParentDates,
-  STATE_WORDS,
   cachedTitle,
   fallbackTitle,
   shortDate,
@@ -613,7 +612,6 @@ import {
   STUCK_MS,
   stepsStamp,
   stateBand,
-  filRows,
   resumedAfterClose,
   stepsView,
   childAlertText,
@@ -1522,7 +1520,7 @@ export async function paletteOf($: EngineInterface): Promise<Palette> {
 // Une ligne de l'arbre par axe (#168) : la mère (sa flèche dans son carré, son bloc pour
 // l'avancement), une fille (son coude), une tâche seule ; leur carré coche, sauf celui de la mère, qui la replie (#198).
 export type TreeMark =
-  | { kind: 'head'; id: string; open: boolean; ghost: boolean; block: TreeBlock }
+  | { kind: 'head'; id: string; open: boolean; ghost: boolean; block: TreeBlock; /** Rien sous elle : pas de flèche (RM-867). */ empty?: boolean }
   | { kind: 'child'; last: boolean; parent?: Task }
   | { kind: 'alone' }
 
@@ -4840,6 +4838,130 @@ export async function receiveFindings($: EngineInterface, full: boolean): Promis
   const d = findingsDelta(mine, ledger.open, await read($, findingsGivenAtom), full, source?.prefix)
   await update($, findingsGivenAtom, () => d.next)
   return d.text
+}
+
+// --- « Et après ? » (RM-398) : les tasks nées de la session d'une task ; les règles sont dans `et-apres.ts`. -------
+
+/** La clé du relevé d'une task : le dossier principal de son projet, puis son numéro. */
+async function threadKey($: EngineInterface, source: Source, id: string): Promise<string> {
+  return `${projectKey(await mainDossierOf($, source))}:${id}`
+}
+
+/**
+ * La fin d'un tour du fil principal : ce que la session d'une task a créé, clos ou enrichi s'ajoute au relevé de
+ * cette task. Ni Maestro ni une session sans numéro ; un tour qui n'a rien écrit ne fait aucun appel ; ne lève jamais.
+ */
+export async function noteThread($: EngineInterface): Promise<void> {
+  if (reportTurn.changes.length === 0 || !capture) return
+  try {
+    const own = sessionTitleId((await readOwnSession($)).title)
+    if (own === undefined || (await maestroHere($))) return
+    const born = bornOfTurn(reportTurn.changes, own, localStamp(await clockOrDate($)).slice(0, 10))
+    if (born.length === 0) return
+    const key = await threadKey($, capture.source, own)
+    const kept = await stateRead($, 'thread', key)
+    await stateWrite($, 'thread', key, mergeRecord(kept.state === 'ok' ? kept.value : undefined, born))
+  } catch {
+    // fiche ou disque illisibles : ce tour manque au relevé, les autres sources le disent peut-être
+  }
+}
+
+/** Le registre déjà analysé, tant que son texte (`readKept`) et la task sont les mêmes. */
+let ledgerBorn: { text: string | undefined; id: string; born: Born[] } | undefined
+/** Les réponses classées dans `lus/` : un fichier classé ne change plus. */
+const filedReplies = new Map<string, BoxItem>()
+/** Les lignes déjà analysées de la roadmap d'un autre projet, tant que son texte est le même. */
+const awayLines = new Map<string, { text: string; tasks: Map<string, Task | null> }>()
+
+/** Les réponses des autres projets reçues ici : les `r-…` de la boîte d'arrivée, classés ou non. */
+async function repliesHere($: EngineInterface, source: Source): Promise<BoxItem[]> {
+  const root = await directoryDir($)
+  if (!root) return []
+  const box = `${root}/${projectKey(await mainDossierOf($, source))}`
+  const found = await Promise.all(
+    ['lus', 'boite'].map(async sub => {
+      const entries = await $.fs.list(`${box}/${sub}`).catch(() => [])
+      const names = entries.filter(d => d.kind === 'file' && d.name.startsWith('r-') && d.name.endsWith('.json'))
+      return Promise.all(
+        names.map(async d => {
+          const path = `${box}/${sub}/${d.name}`
+          const filed = filedReplies.get(path)
+          if (filed) return filed
+          const item = parseBoxItem(await readOr($, path))
+          if (item && sub === 'lus') filedReplies.set(path, item)
+          return item
+        }),
+      )
+    }),
+  )
+  // Pendant son classement, une réponse peut être vue des deux côtés.
+  return [...new Map(found.flat().flatMap(i => (i ? [[i.id, i] as const] : []))).values()]
+}
+
+/** La task d'un autre projet et le résumé de sa fiche, d'après sa roadmap ; seule sa ligne est analysée. */
+async function awayTask($: EngineInterface, born: BornAway): Promise<BornAway & { task?: Task; resume?: string }> {
+  const root = await directoryDir($)
+  // La clé vient d'un fichier : elle n'entre dans un chemin que telle que `projectKey` les écrit.
+  if (!root || !born.cle || !/^[A-Za-z0-9-]+$/.test(born.cle)) return born
+  const entry = parseEntry(await readOr($, `${root}/${born.cle}/projet.json`))
+  if (!entry) return born
+  let task: Task | undefined
+  for (const file of ['ROADMAP.md', 'ROADMAP-fait.md']) {
+    const path = `${entry.roadmap}/${file}`
+    const text = await readKept($, path)
+    if (text === undefined) continue
+    let kept = awayLines.get(path)
+    if (kept?.text !== text) awayLines.set(path, (kept = { text, tasks: new Map() }))
+    let found = kept.tasks.get(born.id)
+    if (found === undefined) {
+      const line = lineOfId(text, born.id)
+      found = (line === undefined ? undefined : parseRoadmap(line, file, born.prefix)[0]) ?? null
+      kept.tasks.set(born.id, found)
+    }
+    if (found) {
+      task = found
+      break
+    }
+  }
+  const fiche = await readKept($, `${entry.roadmap}/fiches/${born.id}.md`)
+  const resume = fiche === undefined ? '' : ficheResume(fiche).resume
+  return { ...born, ...(task ? { task } : {}), ...(resume !== '' ? { resume } : {}) }
+}
+
+/**
+ * Les tasks nées de la session d'une task : `here`, celles de ce projet (registre, `src:`, relevé), une par numéro ;
+ * `away`, celles d'un autre projet, d'après ses réponses. Une source illisible est absente ; sans `id`, rien ne se lit.
+ */
+export async function readBorn($: EngineInterface, source: Source, task: Task, all: readonly Task[]): Promise<{ here: Born[]; away: (BornAway & { task?: Task; resume?: string })[] }> {
+  const id = task.id
+  if (id === undefined) return { here: [], away: [] }
+  const prefix = task.prefix ?? prefixOf(source.prefix)
+  const [ledger, record, away] = await Promise.all([
+    readKept($, findingsPath(source))
+      .then(text => {
+        if (ledgerBorn?.text !== text || ledgerBorn?.id !== id) ledgerBorn = { text, id, born: bornInLedger(text, id) }
+        return ledgerBorn!.born
+      })
+      .catch((): Born[] => []),
+    threadKey($, source, id)
+      .then(key => stateRead($, 'thread', key))
+      .then(read => (read.state === 'ok' ? bornInRecord(read.value) : []))
+      .catch((): Born[] => []),
+    repliesHere($, source)
+      .then(items => Promise.all(bornInReplies(items, id, prefix).map(b => awayTask($, b).catch(() => b))))
+      .catch(() => []),
+  ])
+  return { here: onePerTask([...ledger, ...bornInSources(all, id, prefix), ...record]), away }
+}
+
+/** `readBorn` pour le dessin de la fiche ouverte : relu au plus toutes les 30 s, comme le reste de son dossier. */
+let bornKept: { key: string; at: number; value: Awaited<ReturnType<typeof readBorn>> } | undefined
+export async function readBornKept($: EngineInterface, source: Source, task: Task, all: readonly Task[], now: number): Promise<Awaited<ReturnType<typeof readBorn>>> {
+  const key = `${source.dir}|${task.id ?? ''}`
+  if (bornKept && bornKept.key === key && now - bornKept.at < FOCUS_FACTS_MS) return bornKept.value
+  const value = await readBorn($, source, task, all)
+  bornKept = { key, at: now, value }
+  return value
 }
 
 // --- Annuaire des projets (#683) ---------------------------------------------------------------------------------
@@ -16108,84 +16230,6 @@ async function thumbOf($: EngineInterface, path: string, mtime: number): Promise
   }
   thumbs.set(key, svg)
   return svg ?? undefined
-}
-
-/**
- * Le corps de la carte « Étapes » de la fiche (#142, #143 ; carte repliable #199 ; le fil #214, maquette
- * A) : un point par étape sur un fil vert jusqu'à l'étape en cours, gris ensuite ; l'étape en cours dans
- * une bande teintée, son mot à droite (« en cours », « t'attend » orange avec la question dessous,
- * « à fusionner » bleu-vert, #191). Le rail a une hauteur fixe : un libellé tient sur une ligne, pour que
- * le fil reste continu. Son résumé, le compte et l'âge de la note. Rien sans note lisible.
- */
-export function ficheSteps(
-  $: EngineInterface,
-  e: RenderInput<'Pane'>,
-  palette: Palette,
-  own: ChildStatus | undefined,
-  now: number,
-  closed = false,
-  // #191 : la session qui tient ces étapes, pour « Fusionner », et l'état de la bande, pour la couleur.
-  sessionId?: string,
-  state?: BrandTask['state'],
-): { summary: string; body: RenderElement } | null {
-  const status = own ? shownStatus(own, sessionId, closed) : undefined
-  const view = status ? stepsView(status.steps, { now, at: status.at, fold: Infinity, closed }) : undefined
-  if (!status || !view) return null
-  const { Box, Text } = $.ui.resolve(e)
-  const Svg = e.surface === 'terminal' ? undefined : $.ui.resolve(e).Svg
-  const question = status.question?.text
-  const tone =
-    question !== undefined
-      ? { line: palette.block, tint: palette.blockTint, on: palette.blockOn, word: "t'attend" }
-      : state === 'merge'
-        ? { line: palette.wait, tint: palette.waitTint, on: palette.waitOn, word: STATE_WORDS.ready }
-        : { line: palette.live, tint: palette.liveTint, on: palette.liveOn, word: STATE_WORDS.live }
-  const rail = (o: Parameters<typeof stepRailIcon>[1], alt: string) => {
-    if (!Svg) return null
-    const icon = stepRailIcon(palette, { ...o, tone: tone.line })
-    return <Svg source={icon.source} alt={alt} width={icon.width} height={icon.height} />
-  }
-  const follows = followsColor(e.surface)
-  const corners = Svg && !follows
-    ? CORNERS.map(([corner, at]) => (
-        <Box position="absolute" {...at}>
-          <Svg source={cornerIcon(corner, RADIUS.control, palette.bg)} alt="coin" width={RADIUS.control} height={RADIUS.control} />
-        </Box>
-      ))
-    : null
-  return {
-    summary: cardSummary('etapes', { steps: { count: view.count, age: view.age } }),
-    body: (
-      <Box key="fiche-steps" flexDirection="column">
-        {filRows(view, question).map((r, i) =>
-          r.kind === 'ask' ? (
-            <Box key="fiche-step-ask" flexDirection="row" alignItems="flex-start" gap={SPACE.row}>
-              {rail({ ...(r.line ? { top: r.line, bottom: r.line } : {}), height: 20 }, 'fil')}
-              <Text size="caption" color={palette.blockOn} wrap="wrap">{r.text}</Text>
-            </Box>
-          ) : (
-            <Box key={`fiche-step:${i}`} flexDirection="row" alignItems="center" gap={SPACE.row}>
-              {rail({ node: r.status, ...(r.top ? { top: r.top } : {}), ...(r.bottom ? { bottom: r.bottom } : {}) }, `étape ${STEP_WORDS[r.status]}`)}
-              {!Svg && <Text size="footnote" color={palette.text2}>{STEP_MARKS[r.status]}</Text>}
-              {r.status === 'now' ? (
-                <Box key="fiche-step-now" {...roundEdge(follows)} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} flexGrow={1} flexShrink={1} minWidth={0} backgroundColor={tone.tint}>
-                  {corners}
-                  <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                    <Text size="footnote" weight="semibold" color={palette.text} wrap="truncate-end">{r.content}</Text>
-                  </Box>
-                  <Text size="caption" weight="medium" color={tone.on}>{tone.word}</Text>
-                </Box>
-              ) : (
-                <Box flexGrow={1} flexShrink={1} minWidth={0} paddingX={SPACE.indent}>
-                  <Text size="footnote" color={palette.text2} wrap="truncate-end">{r.content}</Text>
-                </Box>
-              )}
-            </Box>
-          ),
-        )}
-      </Box>
-    ),
-  }
 }
 
 /**

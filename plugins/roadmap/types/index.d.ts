@@ -140,6 +140,8 @@ export type View = {
   gaugePick?: string
   /** Tâche dont le champ « message au brief » est ouvert sous Lancer (clé `taskKey`, #291) ; vide ou absente sinon. */
   briefOpen?: string
+  /** Les replis ouverts de la fiche (RM-398), `<repli>:<taskKey>` : ses étapes, ses lots livrés ou à venir, ses tasks nées ; absent : aucun. */
+  unfolded?: string[]
   /** Tâche dont la clôture (faite ou annulée, selon `closeKind`) attend sa confirmation (clé `taskKey`) ; vide sinon. */
   cancelAsk: string
   /** La clôture que confirme l'encart de `cancelAsk` : « Marquer faite » ou « Annuler la tâche » (#73). */

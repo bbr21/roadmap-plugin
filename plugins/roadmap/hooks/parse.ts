@@ -47,7 +47,6 @@ import {
   depotOf,
   depotsOf,
   designLead,
-  doneLabel,
   dueLabel,
   durationLabel,
   fidelityRule,
@@ -56,6 +55,7 @@ import {
   hasData,
   hashLabel,
   isAbandoned,
+  isMovedElsewhere,
   isDocumentPath,
   isMine,
   isOverdue,
@@ -68,7 +68,6 @@ import {
   livreOfNote,
   nextFreeId,
   normalizeTitle,
-  openedLabel,
   orderSteps,
   parseRoadmap,
   parseChangeBlock,
@@ -111,7 +110,6 @@ import type {
   Design,
   DesignEntry,
   Ecriture,
-  Gauge,
   Grouping,
   GroupingData,
   LintRules,
@@ -521,6 +519,10 @@ export type TreeBlock = {
   total: number
   /** Les filles faites de la mère, gardées barrées dans son bloc (#163). */
   doneTasks: Task[]
+  /** Ses filles que la liste laisse à un autre bloc (« En session », la file) : montrées sous elle, hors de ses comptes (RM-867). */
+  aside?: Task[]
+  /** Ses filles faites avant aujourd'hui, la plus récente d'abord : une seule ligne les compte (RM-867, `doneBeforeLabel`). */
+  doneBefore?: Task[]
   /** La fille ouverte à l'échéance la plus proche : la date de la mère (#163). */
   next?: Task
   /** La mère est faite (aujourd'hui) : son bloc reste, barré, le temps de la décocher (#163). */
@@ -534,13 +536,12 @@ export type TreeBlock = {
  * encore (`lingers`, #182) garde sa place d'échéance le temps de son mouvement.
  */
 export function treeSteps(block: TreeBlock, isLive: (t: Task) => boolean = () => false, lingers: (t: Task) => boolean = () => false): Task[] {
-  return orderSteps(block.tasks, block.doneTasks, isLive, lingers)
+  return orderSteps(block.aside ? [...block.tasks, ...block.aside] : block.tasks, block.doneTasks, isLive, lingers)
 }
 
-/** La ligne sous une jauge (#291) : celle du segment cliqué, ou, sans clic (ou un rang hors de la jauge), la ligne par défaut. */
-export function gaugeLine(g: Gauge, pick: number | undefined): Gauge['line'] {
-  const seg = pick === undefined ? undefined : g.segs[pick]
-  return seg ? { title: seg.title, sub: seg.sub, tone: seg.tone } : g.line
+/** La ligne qui compte les tasks faites avant aujourd'hui d'un thème déplié (RM-867, choix de BBR du 2026-12-24) ; son clic les déplie. */
+export function doneBeforeLabel(n: number, open: boolean): string {
+  return `${open ? '⌄' : '›'} ${n} déjà faite${n > 1 ? 's' : ''}`
 }
 
 /** La légende sous la jauge (#246) : « à faire » à gauche si elle commence à faire ou bloquée, « ici · 3e sur 6 », « faites » à droite si elle finit close. */
@@ -595,6 +596,7 @@ const ALONE_LABEL = 'Tasks seules'
  * Avec `today`, un bloc ne garde que les filles faites ce jour-là (#240), son compte les comptant
  * toutes ; `closedMothers` y ajoute les mères closes ce jour-là (#163), que « Ma journée » ne veut pas.
  * Sous un filtre, `keep` (#339) : une mère close ne paraît que si elle ou une de ses filles le passe.
+ * `isAside` (RM-867) : une ouverte absente de `tasks` parce qu'un autre bloc la montre ; sa mère la garde, à part.
  */
 export function byTree(
   tasks: readonly Task[],
@@ -604,10 +606,18 @@ export function byTree(
   today?: string,
   closedMothers = true,
   keep: (t: Task) => boolean = () => true,
+  isAside: (t: Task) => boolean = () => false,
 ): TreeBlock[] {
   const listed = new Set(tasks)
   // Les filles faites montrées sous leur mère : celles du jour seulement, quand on le sait (#240).
-  const shownDone = (kids: readonly Task[]) => kids.filter(x => x.done && !isAbandoned(x) && (today === undefined || x.fait?.startsWith(today)))
+  // Une ligne versée ailleurs n'est ni montrée ni comptée ici : elle n'a pas été faite (RM-867).
+  const isMade = (x: Task) => x.done && !isAbandoned(x) && !isMovedElsewhere(x)
+  const shownDone = (kids: readonly Task[]) => kids.filter(x => isMade(x) && (today === undefined || x.fait?.startsWith(today)))
+  // Celles d'avant (RM-867) : la ligne qui les compte.
+  const before = (kids: readonly Task[], shown: readonly Task[]) => {
+    const old = kids.filter(x => isMade(x) && !shown.includes(x)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? ''))
+    return old.length > 0 ? { doneBefore: old } : {}
+  }
   // Une table par numéro, la première tâche ouverte qui le porte : les parents possibles.
   const openById = new Map<string, Task>()
   for (const t of [...tasks, ...all]) if (!t.done && t.id !== undefined && !openById.has(t.id)) openById.set(t.id, t)
@@ -642,6 +652,9 @@ export function byTree(
     for (const r of rows) seen.add(r)
     const direct = head.id === undefined ? [] : (directOf.get(head.id) ?? []).filter(x => x !== head && !isAbandoned(x))
     const ghost = !listed.has(head)
+    const doneTasks = shownDone(direct)
+    // Une fille à part qui a son propre bloc, tête gardée pour les siennes, n'est pas redite.
+    const aside = direct.filter(x => !x.done && !listed.has(x) && !kids.has(x) && isAside(x))
     // Un grand-parent gardé sans ligne à lui ne paraît pas : son enfant-parent porte le contexte.
     if (!ghost || rows.length > 0) {
       blocks.push({
@@ -653,7 +666,9 @@ export function byTree(
         rank: siblingRanks(direct, prereqsOf),
         done: direct.filter(x => x.done).length,
         total: direct.length,
-        doneTasks: shownDone(direct),
+        doneTasks,
+        ...before(direct, doneTasks),
+        ...(aside.length > 0 ? { aside } : {}),
         ...nextOf(rows),
         closed: false,
       })
@@ -688,6 +703,7 @@ export function byTree(
       if (!m.done || !m.fait?.startsWith(today) || kids.length === 0 || kids.some(x => !x.done)) continue
       if (!keep(m) && !kids.some(keep)) continue
       if (blocks.some(b => b.head?.id === m.id)) continue
+      const doneTasks = shownDone(kids)
       blocks.push({
         key: `arbre:#${m.id}`,
         label: `${taskLabel(m.id as string, m.prefix)} ${titleOf(m)} · ${kids.length}/${kids.length}`,
@@ -697,7 +713,8 @@ export function byTree(
         rank: siblingRanks(kids, prereqsOf),
         done: kids.length,
         total: kids.length,
-        doneTasks: shownDone(kids),
+        doneTasks,
+        ...before(kids, doneTasks),
         closed: true,
       })
     }
@@ -3055,35 +3072,11 @@ export function stepTimes(steps: readonly ChildStep[], o: { now: number; closed?
 }
 
 /**
- * Le temps de toutes les étapes (#341), pour la tête de la jauge : la somme de leurs parts, soit, avec
- * `origin`, le temps depuis le lancement de la session, celui du haut de la fiche (#385) ; vide sans heure.
- */
-export function stepsSpent(steps: readonly ChildStep[], o: { now: number; closed?: boolean; at?: number; origin?: number }): string {
-  const spans = stepSpans(steps, o).filter((x): x is number => x !== undefined)
-  return spans.length > 0 ? durationLabel(spans.reduce((a, b) => a + b, 0)) : ''
-}
-
-/**
  * Depuis quand une session tourne (#341, retour de test) : sa date de création quand elle est connue et plus
  * ancienne ; une session repérée par son titre n'a sinon que sa dernière activité (« 1 min » sur des jours).
  */
 export function liveSince(startedAt: number, created: number | undefined): number {
   return created !== undefined && Number.isFinite(created) && created < startedAt ? created : startedAt
-}
-
-/** Le haut du carton d'une tâche en cours (#341, maquette B1) : depuis quand elle tourne, son étape, sa question. */
-export type LiveHead = { total: string; step?: string; ask?: string }
-
-export function liveHead(o: { startedAt: number; now: number; steps: readonly ChildStep[]; question?: { text: string; since: number } }): LiveHead {
-  const head: LiveHead = { total: durationLabel(o.now - o.startedAt) }
-  const at = o.steps.findIndex(s => s.status === 'in_progress')
-  if (at >= 0) {
-    const s = o.steps[at] as ChildStep
-    const { start } = stepStamps(s)
-    head.step = `Étape ${at + 1}/${o.steps.length} · ${s.content}${start !== undefined ? ` · depuis ${durationLabel(o.now - start)}` : ''}`
-  }
-  if (o.question && o.question.text.trim() !== '') head.ask = `T’attend depuis ${durationLabel(o.now - o.question.since)} : ${o.question.text.trim()}`
-  return head
 }
 
 /**
@@ -3223,29 +3216,6 @@ export function stepsView(steps: readonly ChildStep[], opts: { now: number; at: 
     rows,
     age: ms < 60_000 ? "à l'instant" : `il y a ${durationLabel(ms)}`,
   }
-}
-
-/** Une rangée du fil des étapes de la fiche (#214) : une étape, son demi-trait du haut (l'étape d'avant) et du bas (la sienne) ; ou la question d'une session qui attend. */
-export type FilRow = { kind: 'step'; status: StepSegment; content: string; top?: StepSegment; bottom?: StepSegment } | { kind: 'ask'; text: string; line?: StepSegment }
-
-/**
- * Les rangées du fil (#214, maquette A) : une par étape, le trait vert jusqu'à l'étape en cours, gris
- * ensuite ; la question d'une session qui attend juste sous l'étape en cours, le fil continu dessous.
- * `view` se tire dépliée (`fold: Infinity`) : une rangée repliée n'a pas de place sur le fil.
- */
-export function filRows(view: StepsView, question?: string): FilRow[] {
-  const all = view.rows.flatMap(r => (r.kind === 'step' ? [r] : []))
-  return all.flatMap((r, i): FilRow[] => {
-    const row: FilRow = {
-      kind: 'step',
-      status: r.status,
-      content: r.content,
-      ...(i > 0 ? { top: (all[i - 1] as typeof r).status } : {}),
-      ...(i < all.length - 1 ? { bottom: r.status } : {}),
-    }
-    if (question === undefined || r.status !== 'now') return [row]
-    return [row, { kind: 'ask', text: question, ...(i < all.length - 1 ? { line: r.status } : {}) }]
-  })
 }
 
 /** La note d'étapes avec le verdict et l'attente de fond du dernier tour (#384) ; la note elle-même si rien ne change. */
@@ -6135,14 +6105,6 @@ export function editPlace(field: EditField): EditPlace {
 /** L'écriture d'un seul champ validé par Entrée (#342) : vide quand la valeur ne change pas. */
 export function fieldEdit(spec: EditSpec, draft: string): TaskEdit {
   return draft.trim() === spec.value.trim() ? {} : { [spec.field]: draft }
-}
-
-/**
- * Le carton s'édite-t-il en place (#342) ? Seul « À lancer » : le texte de « Ce que fait la session » est à la
- * session, il ne s'édite pas, comme l'état (BBR au banc, 2026-11-08 : pas de surlignage gris).
- */
-export function missionEditable(tone: string): boolean {
-  return tone === 'plan'
 }
 
 /** Les champs tapés qui changent la ligne (#161), et leur nombre : « N changements ». */
@@ -10745,7 +10707,7 @@ export function relaunchOf(t: Pick<Task, 'label' | 'note' | 'done'>): string | u
  * La bande d'état de la fiche (#199, sous l'en-tête, hors de la ligne « Tâche lancée par Maestro ») : le
  * mot de la pastille de Maestro, pourquoi, l'icône devant et sa teinte. Une close dit « livrée », une annulée « annulée », sans icône.
  */
-export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; question?: string; current?: string; ahead?: number; fait?: string; abandoned?: boolean; merged?: boolean; relaunch?: string }): {
+export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; question?: string; ahead?: number; fait?: string; abandoned?: boolean; merged?: boolean; relaunch?: string }): {
   word: string
   why: string
   mark?: 'person' | 'spinner' | 'merge' | 'check' | 'bell'
@@ -10757,49 +10719,13 @@ export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; questi
   // #487 : close en partie, ce qui manque reste à faire : la teinte de « t'attend », une cloche.
   if (o.state === 'done' && o.relaunch) return { word: 'à relancer', why: o.relaunch, mark: 'bell', tone: 'wait' }
   if (o.state === 'wait') return { word: STATE_WORDS.wait, why: o.question ?? "la session s'est arrêtée", mark: 'person', tone: 'wait' }
-  if (o.state === 'live') return { word: STATE_WORDS.live, why: o.current ?? '', mark: 'spinner', tone: 'live' }
+  // L'étape en cours se lit dans « Avancement », une seule fois (RM-398).
+  if (o.state === 'live') return { word: STATE_WORDS.live, why: '', mark: 'spinner', tone: 'live' }
   if (o.state === 'merge') {
     const commits = o.ahead ? `${o.ahead} commit${o.ahead > 1 ? 's' : ''}, ` : ''
     return { word: STATE_WORDS.ready, why: `${commits}Maestro fusionne`, mark: 'merge', tone: 'merge' }
   }
   return { word: STATE_WORDS.done, why: o.fait ? `close le ${shortDate(o.fait)}` : '', mark: 'check', tone: 'done' }
-}
-
-/**
- * Le carton de la fiche (#291, fiche finale) : la mission dans une Box teintée de l'état, son titre à la couleur
- * de l'état et sa date à droite. À faire : « À lancer », l'échéance ou l'âge ; en session (et t'attend, à
- * fusionner) : « Ce que fait la session », le jour de la demande ; close : « Livré en » sa version ; annulée.
- */
-export function cartonOf(o: {
-  state?: 'wait' | 'live' | 'merge' | 'done'
-  done: boolean
-  abandoned: boolean
-  version?: string
-  due?: string
-  ouvert?: string
-  fait?: string
-  today: string
-  /** L'état de la PR d'une ligne cloud (#440) : fusionnée et pas encore close, « Fusionnée, en publication ». */
-  cloud?: CloudPr['state']
-  /** Ce qui manque à une close en partie (#487, `relaunchOf`) : « Livrée en partie », orange. */
-  relaunch?: string
-}): { tone: 'plan' | 'live' | 'wait' | 'merge' | 'done' | 'cancel'; title: string; meta: string } {
-  // #468 : fusionnée n'est pas faite ; la suite de main et la publication restent, le turquoise de la fusion.
-  if (!o.done && o.cloud === 'merged') return { tone: 'merge', title: 'Fusionnée, suite de main', meta: o.ouvert ? `demandée ${shortDate(o.ouvert)}` : '' }
-  if (o.done) {
-    const meta = o.fait ? doneLabel(o.fait) : ''
-    if (o.abandoned) return { tone: 'cancel', title: 'Annulée', meta }
-    if (o.relaunch) return { tone: 'wait', title: 'Livrée en partie', meta }
-    return { tone: 'done', title: o.version ? `Livré en ${o.version}` : 'Livrée', meta }
-  }
-  if (o.state === 'live' || o.state === 'wait' || o.state === 'merge')
-    return { tone: o.state, title: 'Ce que fait la session', meta: o.ouvert ? `demandée ${shortDate(o.ouvert)}` : '' }
-  const meta = o.due
-    ? `échéance${dueLabel(o.due, o.today).late ? ' :' : ''} ${dueLabel(o.due, o.today).text}`
-    : o.ouvert
-      ? `ouverte ${openedLabel(daysBetween(o.ouvert, o.today))}`
-      : ''
-  return { tone: 'plan', title: 'À lancer', meta }
 }
 
 /** Le verdict d'`openFile` sur un fichier cliqué (#349). */
@@ -10824,38 +10750,30 @@ export function openRefusal(verdict: Exclude<OpenVerdict, 'ok'>, written: string
   return `${verdict === 'outside' ? 'Fichier hors du projet' : verdict === 'missing' ? 'Fichier introuvable' : 'Pas un document'} : ${name}`
 }
 
-/** Les cartes repliées d'office (#210) : sur une tâche Done, ses étapes toutes cochées n'apprennent plus rien. */
-const FOLDED_WHEN_DONE = ['etapes']
 /** Les cartes repliées d'office pour toutes les tâches (#291) : Détails, qui raconte, se lit à la demande ; « Pourquoi » (#535), l'explication gardée de « why N ». */
 const FOLDED_ALWAYS = ['details', 'why']
 
 /**
  * Une carte de la fiche est-elle repliée (#199, #210, #291) : le choix fait à la main, par son nom et pour
- * toutes les tâches, l'emporte ; sinon, repliée d'office si elle est de `FOLDED_ALWAYS`, ou, sur une Done, de
- * `FOLDED_WHEN_DONE`.
+ * toutes les tâches, l'emporte ; sinon, repliée d'office si elle est de `FOLDED_ALWAYS`.
  */
-export function cardFolded(id: string, v: { foldedCards?: string[]; openedCards?: string[] }, done: boolean): boolean {
+export function cardFolded(id: string, v: { foldedCards?: string[]; openedCards?: string[] }): boolean {
   if (v.foldedCards?.includes(id)) return true
   if (v.openedCards?.includes(id)) return false
-  return FOLDED_ALWAYS.includes(id) || (done && FOLDED_WHEN_DONE.includes(id))
+  return FOLDED_ALWAYS.includes(id)
 }
 
 /** Le clic sur la tête d'une carte : il inverse ce qu'on voit et le retient, dans l'une des deux listes. */
-export function toggleFold(
-  id: string,
-  v: { foldedCards?: string[]; openedCards?: string[] },
-  done: boolean,
-): { foldedCards: string[]; openedCards: string[] } {
+export function toggleFold(id: string, v: { foldedCards?: string[]; openedCards?: string[] }): { foldedCards: string[]; openedCards: string[] } {
   const folded = (v.foldedCards ?? []).filter(x => x !== id)
   const opened = (v.openedCards ?? []).filter(x => x !== id)
-  return cardFolded(id, v, done) ? { foldedCards: folded, openedCards: [...opened, id] } : { foldedCards: [...folded, id], openedCards: opened }
+  return cardFolded(id, v) ? { foldedCards: folded, openedCards: [...opened, id] } : { foldedCards: [...folded, id], openedCards: opened }
 }
 
 /** Le résumé d'une ligne sur la tête d'une carte de la fiche (#199) : ce qu'elle garde, repliée. */
 export function cardSummary(
-  card: FicheCard | 'fin' | 'etapes',
+  card: FicheCard | 'fin',
   o: {
-    steps?: { count: string; age: string }
     branch?: string[]
     attend?: string
     after?: string[]
@@ -10874,7 +10792,6 @@ export function cardSummary(
   const files = (n?: number) => (n ? `${n} fichier${n > 1 ? 's' : ''}` : '')
   if (card === 'pj') return files(o.attachments)
   if (card === 'livrables') return files(o.deliverables)
-  if (card === 'etapes') return o.steps ? `${o.steps.count} · ${o.steps.age}` : ''
   if (card === 'avancement' && o.deliveries) return `${o.deliveries} livraisons`
   if (card === 'avancement') return o.branch?.[0] ?? (o.attend ? `attend ${o.attend}` : '')
   if (card === 'chaine') {

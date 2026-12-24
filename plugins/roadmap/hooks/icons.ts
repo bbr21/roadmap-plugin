@@ -1051,9 +1051,9 @@ export function sisterGaugeIcon(states: readonly SisterState[], index: number, c
  * Une jauge de la fiche (#291) : un segment de 6 px par entrée, celui de la fiche (`here`) à 10 px, la suivante
  * (`next`) et le vide (`none`) en contour. Écart de 3 px, de 1 px quand les segments passent sous 4 px ; un
  * segment garde au moins 1 px. Hauteur 10, ou `height` (#343 : la mini-jauge de la famille fait 56 × 6, ses
- * segments gardent 1 px de marge au lieu de 2).
+ * segments gardent 1 px de marge au lieu de 2). `stretch` (RM-398) : la barre des étapes prend toute la largeur.
  */
-export function gaugeIcon(kinds: readonly GaugeKind[], colors: Record<GaugeKind | 'ring', string>, width: number, height = 10): string {
+export function gaugeIcon(kinds: readonly GaugeKind[], colors: Record<GaugeKind | 'ring', string>, width: number, height = 10, stretch = false): string {
   const n = Math.max(1, kinds.length)
   const room = (gap: number) => (width - gap * (n - 1)) / n
   const gap = room(3) >= 4 ? 3 : 1
@@ -1070,7 +1070,7 @@ export function gaugeIcon(kinds: readonly GaugeKind[], colors: Record<GaugeKind 
       return `<rect x="${x(i)}" y="${pad}" width="${cell}" height="${seg}" rx="${rx}" fill="${colors[k]}"/>`
     })
     .join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${segs}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"${stretch ? ' preserveAspectRatio="none"' : ''}>${segs}</svg>`
 }
 
 // La famille au pied de la fiche (#343 ; #368, maquette A) : l'arbre de la liste, trait pour trait. La tête et la
@@ -1257,40 +1257,6 @@ export function stepsBarIcon(
     .join('')
   return {
     source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`,
-    width,
-    height,
-  }
-}
-
-/**
- * Le rail d'une rangée du fil des étapes de la fiche (#214, maquette A) : 16 px de large, le demi-trait
- * du haut et du bas (vert quand l'étape qu'il suit est faite, gris sinon, absent sans étape), puis le
- * point : disque vert coché, anneau et cœur à la couleur du ton (bleu en cours, orange t'attend,
- * bleu-vert à fusionner), cercle à faire. Sans `node`, le trait seul (la rangée de la question).
- */
-export function stepRailIcon(
-  palette: Palette,
-  o: { node?: StepSegment; top?: StepSegment; bottom?: StepSegment; tone?: string; height?: number },
-): { source: string; width: number; height: number } {
-  const width = 16
-  const height = o.height ?? 28
-  const mid = height / 2
-  const stroke = (s: StepSegment) => (s === 'done' ? palette.ok : palette.sel)
-  // Le trait s'arrête sous l'anneau d'un rond creux : il n'a plus de disque à la couleur du fond pour le cacher (RM-847).
-  const gap = o.node === 'now' ? 7 : o.node === 'todo' ? 5.5 : 0
-  const top = o.top ? `<rect x="7" y="0" width="2" height="${mid - gap}" fill="${stroke(o.top)}"/>` : ''
-  const bottom = o.bottom ? `<rect x="7" y="${mid + gap}" width="2" height="${height - mid - gap}" fill="${stroke(o.bottom)}"/>` : ''
-  const tone = o.tone ?? palette.live
-  const node =
-    o.node === 'done'
-      ? `<circle cx="8" cy="${mid}" r="7" fill="${palette.ok}"/><path d="M4.8 ${mid + 0.2}l2.1 2.1 4.3-4.4" fill="none" stroke="${palette.bg}" stroke-width="${STROKE.base}" stroke-linecap="round" stroke-linejoin="round"/>`
-      : o.node === 'now'
-        ? `<circle cx="8" cy="${mid}" r="7" fill="none" stroke="${tone}" stroke-width="2"/><circle cx="8" cy="${mid}" r="3" fill="${tone}"/>`
-        : o.node === 'todo'
-          ? `<circle cx="8" cy="${mid}" r="5.5" fill="none" stroke="${palette.text3}" stroke-width="1.4"/>`
-          : ''
-  return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${top}${bottom}${node}</svg>`,
     width,
     height,
   }
