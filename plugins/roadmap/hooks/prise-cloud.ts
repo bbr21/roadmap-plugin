@@ -5,6 +5,8 @@
 // qu'une carte attend, et prend la ligne dès qu'elle paraît. La prise de Maestro au message de l'app reste en filet :
 // les deux sont la même (`takeCloudLine`), et la seconde ne change rien. Fonctions pures : `register.tsx` les appelle.
 
+import { person, taskLabel } from './parse'
+
 /** Une carte cloud surveillée : sa tâche, la branche que son brief nomme, le dépôt où la chercher, et quand. */
 export type CloudWatch = {
   /** `<racine du projet>|<id>` : une carte par tâche. */
@@ -19,6 +21,10 @@ export type CloudWatch = {
   base: string
   at: number
   checkedAt: number
+  /** La session qui a demandé ce départ sans clic (`cloudRequested`) ; absente : une carte, qui attend un clic par nature. */
+  by?: string
+  /** Son silence est dit : une fois, jamais deux. */
+  told?: boolean
 }
 
 /** La clé du store des cartes surveillées d'une version d'avant ou d'une session sans HOME (RM-817 : sinon un fichier par projet). */
@@ -29,6 +35,9 @@ export const CLOUD_WATCH_EVERY_MS = 60_000
 
 /** Une carte jamais démarrée (ou démarrée sur le Mac) cesse d'être surveillée au bout de 12 h. */
 export const CLOUD_WATCH_TTL_MS = 12 * 3_600_000
+
+/** Une demande acceptée part en 6 s à 2 min quand sa conversation est ouverte (relevé du 2026-12-23) : au-delà, son silence se dit. */
+export const CLOUD_START_SILENT_MS = 3 * 60_000
 
 /** Au plus tant de cartes gardées : les plus récentes. */
 const CLOUD_WATCH_MAX = 20
@@ -62,6 +71,26 @@ export function addWatch(list: readonly CloudWatch[], entry: CloudWatch): CloudW
 export function dueWatches(list: readonly CloudWatch[], now: number): { due: CloudWatch[]; kept: CloudWatch[] } {
   const kept = list.filter(w => now - w.at < CLOUD_WATCH_TTL_MS)
   return { kept, due: kept.filter(w => now - w.checkedAt >= CLOUD_WATCH_EVERY_MS) }
+}
+
+/** L'app a pris une demande cloud sans clic : elle ouvrira la session plus tard, conversation à l'écran, ou jamais (RM-857). */
+export function cloudRequested(text: string | undefined): boolean {
+  return /\bRequested a cloud session\b/i.test(text ?? '')
+}
+
+/** Les demandes de la session `own` restées sans départ assez longtemps, pas encore dites. */
+export function silentStarts(list: readonly CloudWatch[], own: string | undefined, now: number): CloudWatch[] {
+  return own === undefined ? [] : list.filter(w => w.by === own && w.told !== true && now - w.at >= CLOUD_START_SILENT_MS)
+}
+
+/** Ce que Maestro reçoit d'un départ resté muet : le geste à dire, et de ne pas demander deux fois la même session. */
+export function silentStartText(watches: readonly Pick<CloudWatch, 'id'>[], prefix?: string): string {
+  const many = watches.length > 1
+  return [
+    `Départ cloud muet (message du plugin roadmap, pas de ${person()}) : ${watches.map(w => taskLabel(w.id, prefix)).join(', ')}, départ demandé il y a plus de trois minutes, et rien n’a démarré : aucune branche sur origin.`,
+    `L'app n'ouvre une session cloud que pendant que cette conversation est à l'écran, et laisse sinon la demande en carte, sans le dire. Dis à ${person()}, en une ligne : revenir ici, puis cliquer Start sur ${many ? 'leurs cartes' : 'sa carte'}, et te dire ce qu'elle affiche si elle refuse.`,
+    `Ne ${many ? 'les' : 'la'} redemande pas en plus de ${many ? 'leurs cartes' : 'sa carte'} : deux sessions partiraient sur la même ligne. ${many ? 'Des cartes disparues' : 'Une carte disparue'} : retire d'abord la demande (dismiss_task), puis redemande ; si l'app répond « Not withdrawn », la session est peut-être partie : ne redemande rien, lis la liste des sessions.`,
+  ].join('\n')
 }
 
 /** Les têtes de branche d'une sortie de `git ls-remote --heads` : branche → sha. */
@@ -136,8 +165,8 @@ export function addMissionStart(list: readonly MissionStart[], entry: MissionSta
 /**
  * Le départ a-t-il eu lieu à l'appel même (#510, cas AAFES #644) ? Un lancement direct (`initiation: user_asked`) démarre
  * la session sans carte : l'app n'enverra jamais « The user started your suggested background task », et la ligne se
- * prend tout de suite. Une carte proposée (« Proposed the session »), même retombée d'un user_asked, attend Start.
+ * prend tout de suite. Une carte proposée (« Proposed the session », « Proposed "<titre>" » depuis), même retombée d'un user_asked, attend Start.
  */
 export function startedAtCall(card: { initiation?: unknown }, text: string | undefined): boolean {
-  return card.initiation === 'user_asked' && !/\bProposed the session\b/i.test(text ?? '')
+  return card.initiation === 'user_asked' && !/\bProposed (?:the session\b|["“«])/i.test(text ?? '')
 }

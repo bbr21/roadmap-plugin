@@ -22,7 +22,7 @@ import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSes
 import { cardTargetOf } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
-import { startedAtCall } from './prise-cloud'
+import { cloudRequested, startedAtCall } from './prise-cloud'
 import {
   PREFS_START_KEY,
   prefsHash,
@@ -33,7 +33,7 @@ import {
   startSessionId,
 } from './reprise'
 import { awaitedQuestion } from './sommeil'
-import { launchAsked, launchAskedText, launchRefused, launchRefusedText, launchTakenBack } from './depart-seul'
+import { launchAsked, launchAskedText, launchNewAsked, launchNewText, launchRefused, launchRefusedText, launchTakenBack } from './depart-seul'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
@@ -469,10 +469,12 @@ import {
   selfLaunch,
   selfLaunchModel,
   closeAskedLaunch,
+  grantNewLaunch,
   launchBarred,
   launchStopped,
   launchStops,
   noteAskedLaunch,
+  noteNewLaunch,
   openAskedLaunch,
   closeSelfLaunch,
   unsentAsk,
@@ -940,6 +942,7 @@ export const register: Register = (on, options) => {
       const roadmap = typed && (maestroSeen || (call && (await maestroHere($)))) ? await sourceNow($) : undefined
       const asked = roadmap ? launchAsked(e.text, roadmap.prefix) : []
       if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix))
+      else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt)) texts.push(launchNewText())
       if (roadmap && refused.ids.length > 0) texts.push(launchRefusedText(refused.ids, roadmap.prefix))
     } catch {
       // roadmap illisible : la carte garde son clic
@@ -1023,6 +1026,7 @@ export const register: Register = (on, options) => {
     const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
     const stopsAt = launchStops()
     // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.
+    if (byModel) await grantNewLaunch($, sent)
     const briefed = byModel ? await selfBriefCard($, sent) : undefined
     if (briefed !== undefined && 'deny' in briefed) return { deny: briefed.deny }
     const raw = briefed === undefined ? sent : (briefed.card as typeof sent)
@@ -1108,7 +1112,7 @@ export const register: Register = (on, options) => {
     if (cloudAsked && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) pendingClouds.delete(cloudAsked.key)
     // #474 : la carte cloud de Maestro posée, le panneau guette sa branche sur origin pour prendre la ligne au départ.
     if (id !== undefined && next.origin.plugin === 'engine' && ran.deny === undefined && cardTargetOf(e as Record<string, unknown>) === 'cloud') {
-      await watchCloudCard($, id, (e as { prompt?: unknown }).prompt)
+      await watchCloudCard($, id, (e as { prompt?: unknown }).prompt, cloudRequested(ran.text))
     }
     // #512 : la carte de mission posée prend sa ligne, et sa réponse dit à Claude si elle est prise.
     if (mission && ran.deny === undefined && !ran.isError && !cardNotProposed(ran)) {

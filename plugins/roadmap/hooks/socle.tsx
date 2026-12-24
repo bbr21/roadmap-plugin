@@ -66,6 +66,8 @@ import {
   remoteHeads,
   startedCardTitles,
   watchList,
+  silentStarts,
+  silentStartText,
 } from './prise-cloud'
 import type { CloudWatch } from './prise-cloud'
 import {
@@ -7549,6 +7551,8 @@ export function closeSelfLaunch(): void {
 
 /** Les tasks que la personne a dit de lancer dans ce tour (`launchAsked`) : son mot vaut le clic. `last` : dans son dernier message. */
 let askedLaunch: { turn: ReadonlySet<string>; last: readonly string[] } = { turn: new Set(), last: [] }
+/** Elle a dit de lancer une task sans numéro (`launchNewAsked`) : `turn`, une carte de ce tour y a droit ; `last`, dit dans son dernier message. */
+let newLaunch = { turn: false, last: false }
 /** Combien de fois un mot tapé a repris l'ordre : un accord encore en lecture à ce moment ne s'écrit plus, une carte en route ne part plus. */
 let askedLaunchStops = 0
 /** Les tasks que la personne a dit de ne pas lancer (`launchRefused`) : hors du départ seul de cette conversation, jusqu'à son ordre. */
@@ -7570,6 +7574,7 @@ export function closeAskedLaunch(takenBack: boolean, refused: { ids: readonly st
     for (const id of [...refused.ids, ...(refused.all ? askedLaunch.turn : [])]) refusedLaunch.add(id)
   }
   askedLaunch = { turn: takenBack ? new Set() : askedLaunch.turn, last: [] }
+  newLaunch = { turn: !takenBack && newLaunch.turn, last: false }
   return askedLaunchStops
 }
 
@@ -7617,6 +7622,40 @@ export function noteAskedLaunch(ids: readonly string[], at: number): boolean {
 /** Un tour commence : seul vaut l'ordre du message qui l'ouvre, une seule fois (un tour peut s'ouvrir sans message). */
 export function openAskedLaunch(): void {
   askedLaunch = { turn: new Set(askedLaunch.last), last: [] }
+  newLaunch = { turn: newLaunch.last, last: false }
+}
+
+/** L'ordre sans numéro de ce message, sauf repris depuis (`at` : ce que `closeAskedLaunch` a rendu). */
+export function noteNewLaunch(at: number): boolean {
+  if (at !== askedLaunchStops) return false
+  launchPaused = undefined
+  newLaunch = { turn: true, last: true }
+  return true
+}
+
+/**
+ * L'ordre sans numéro va à la première carte sans clic que Maestro en tire, une seule. Une task prise, qui attend quelqu'un,
+ * ou qui porte un geste réservé garde son clic : la personne n'a pas nommé celle-là.
+ */
+export async function grantNewLaunch($: EngineInterface, e: unknown): Promise<void> {
+  const card = e as Record<string, unknown>
+  if (!newLaunch.turn || card.initiation !== 'user_asked' || card.proposal_id !== undefined || typeof card.title !== 'string') return
+  const id = sessionTitleId(card.title)
+  if (id === undefined || askedLaunch.turn.has(id) || selfLaunchIds.has(id) || refusedLaunch.has(id)) return
+  const at = askedLaunchStops
+  try {
+    const source = await sourceNow($)
+    const open = source ? await load($, files(source).open, 'ROADMAP.md') : undefined
+    if (!source || open === undefined || typeof open === 'string') return
+    const task = open.find(t => t.id === id && !t.done)
+    if (!task || task.attend !== undefined || task.branche !== undefined) return
+    const { reco, docs } = await cardReco($, source, task, await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot))
+    if (reservedFor(task, reco.besoins, docs) !== undefined || at !== askedLaunchStops || !newLaunch.turn) return
+    askedLaunch = { ...askedLaunch, turn: new Set([...askedLaunch.turn, id]) }
+    newLaunch = { turn: false, last: false }
+  } catch {
+    // ligne ou documents illisibles : la carte garde son clic
+  }
 }
 
 /** Au plus tant de tasks dont les documents sont lus pour un départ seul : le reste attend le message suivant. */
@@ -8437,7 +8476,8 @@ async function remoteHeadsOf($: EngineInterface, repo: string, branches: readonl
   return run && run.exitCode === 0 ? remoteHeads(run.stdout) : undefined
 }
 
-export async function watchCloudCard($: EngineInterface, id: string, prompt: unknown): Promise<void> {
+/** `asked` : l'app a pris une demande sans clic (`cloudRequested`), dont le silence se dit (`tellSilentStarts`). */
+export async function watchCloudCard($: EngineInterface, id: string, prompt: unknown, asked = false): Promise<void> {
   const branch = briefBranchOf(prompt)
   if (branch === undefined) return
   try {
@@ -8448,7 +8488,8 @@ export async function watchCloudCard($: EngineInterface, id: string, prompt: unk
     const repo = projectSettings(source).depot !== undefined ? await $.session.cwd() : root
     const heads = await remoteHeadsOf($, repo, [branch])
     const now = await $.clock.now()
-    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now }
+    const by = asked ? (await readOwnSession($)).id : undefined
+    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(by !== undefined ? { by } : {}) }
     const own = await fileWatches($, root)
     if (!own) await storeSet($, CLOUD_WATCH_KEY, addWatch(await storedWatches($), entry) as unknown as StoreValue)
     // Un fichier abîmé récent n'est pas écrasé : la prise de Maestro au message de l'app reste le filet.
@@ -8487,14 +8528,45 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
         if (await takeWatchedLine($, source, w)) done.add(w.key)
       }
     }
-    if (done.size === 0) return
-    cloudWatchArmed = (await dropWatches($, root, done)) > 0 || waiting
-    await update($, liveVersionAtom, v => v + 1)
+    if (done.size > 0) {
+      cloudWatchArmed = (await dropWatches($, root, done)) > 0 || waiting
+      await update($, liveVersionAtom, v => v + 1)
+    }
+    await tellSilentStarts($, source, root, now)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
     cloudWatching = false
   }
+}
+
+/**
+ * RM-857 : un départ sans clic que l'app a accepté et n'a jamais ouvert se dit une fois, à la session qui l'a demandé. Origin
+ * se relit ici : un regard en panne, ou celui d'un autre panneau, ne prouve pas l'absence. L'envoi attend une boîte libre.
+ */
+async function tellSilentStarts($: EngineInterface, source: Source, root: string, now: number): Promise<void> {
+  if (wakeInFlight || wakeOutbox !== undefined || launchOutbox !== undefined) return
+  const cards = (await fileWatches($, root))?.cards ?? (await storedWatches($)).filter(w => w.root === root)
+  if (!cards.some(w => w.by !== undefined && w.told !== true)) return
+  const due = silentStarts(cards, (await readOwnSession($)).id, now)
+  const silent: CloudWatch[] = []
+  for (const repo of new Set(due.map(w => w.repo))) {
+    const group = due.filter(w => w.repo === repo)
+    const heads = await remoteHeadsOf($, repo, group.map(w => w.branch))
+    if (heads) silent.push(...group.filter(w => !pushedSince(w, heads)))
+  }
+  if (silent.length === 0 || !(await markTold($, root, new Set(silent.map(w => w.key))))) return
+  queueWake($, silentStartText(silent, source.prefix))
+  await update($, liveVersionAtom, v => v + 1)
+}
+
+/** Note que le silence de ces cartes est dit, l'état relu juste avant ; faux si l'écriture n'a pas pris : rien ne se dit alors. */
+async function markTold($: EngineInterface, root: string, keys: ReadonlySet<string>): Promise<boolean> {
+  const mark = (list: readonly CloudWatch[]) => list.map(w => (keys.has(w.key) ? { ...w, told: true } : w))
+  const own = await fileWatches($, root)
+  if (own) return !own.held && (await stateWrite($, 'cloud-watch', root, { at: own.at, cartes: mark(own.cards) }))
+  await storeSet($, CLOUD_WATCH_KEY, mark(await storedWatches($)) as unknown as StoreValue)
+  return true
 }
 
 /** Les cartes gardées au store : la place d'une version d'avant, et des sessions sans HOME. */

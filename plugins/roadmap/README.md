@@ -265,7 +265,7 @@ roadmap et les docs restent en français.
 Maestro ne pose plus le menu « Je lance lesquelles ? ». Les tasks prêtes d'un projet de code partent
 seules (RM-857), dans la limite des places libres : sur un message que Bertrand tape dans Maestro, ou
 quand ses sessions ont fini (au Mac seulement). Sa session cadre d'abord : une question évidente ne se pose pas, un vrai choix
-structurel se pose dans la task, en un formulaire, et rien n'est écrit avant la réponse. Une session qui attend garde
+structurel se pose dans la task, en un formulaire, et rien n'est écrit avant la réponse. « On lance une task pour … », tapé dans Maestro, vaut aussi le clic, pour cette seule task. L'app n'ouvre une session cloud que pendant que la conversation de Maestro est à l'écran ; une demande restée sans départ après trois minutes se dit. Une session qui attend garde
 sa place. Une task qui touche à un geste trop cher en cas d'erreur (une dépense ou une campagne, un message en son nom, un secret, une suppression sans retour, les
 permissions de Claude), rangée en « Plus tard » ou que le modèle n'a pas jugée garde sa carte et son
 clic. Quand la roadmap vit hors du dépôt de code (adBricks), les tasks de code partent aussi, dès que Maestro
@@ -895,6 +895,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.8 (2026-12-23)** : roadmap-panel : un départ cloud muet se dit à Maestro, et « on lance une task pour … » vaut un clic (RM-857)
 - **0.394.7 (2026-12-23)** : roadmap-panel : les suites et les builds lancés par npx, --prefix, pnpm ou yarn passent par la file des tests lourds (RM-865)
 - **0.394.6 (2026-12-23)** : roadmap-panel : hors de l'écran, une session lit pour toutes (RM-843) ; un point de cadrage validé et daté ne force plus de question (RM-857) ; la recherche reste lisible avec des filtres (RM-864) ; contrôles de types et builds passent par la file (RM-839)
 - **0.394.5 (2026-12-23)** : roadmap-panel : le brief d'un départ sans clic dit « choisi par Maestro » quand c'est lui qui choisit le lieu (RM-857)

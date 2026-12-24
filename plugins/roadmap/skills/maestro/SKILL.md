@@ -257,7 +257,7 @@ to it.
   « Brief du plugin roadmap : #N », which the plugin replaces with the whole brief when the card is posted; a word of yours
   for the session goes in `prompt`, under that line. The line starts a session without a click only for a task of this
   turn's block, its documents read again, or for a task the person just told you to launch (« Lance 856 », alone or several;
-  the panel then says « Lancement demandé »; anything they type next, other than another order, takes it back; « ne lance pas 8 » keeps #8 out of the block and refuses its `user_asked` card until they launch it; « stop » does the same for every task until they type again); anywhere else it is refused, or serves an `own_initiative` card. A task already
+  the panel then says « Lancement demandé »; anything they type next, other than another order, takes it back; « ne lance pas 8 » keeps #8 out of the block and refuses its `user_asked` card until they launch it; « stop » does the same for every task until they type again; an order without a number, « on lance une task pour … », covers one card: open or complete its line first, then post it `user_asked` in the same turn); anywhere else it is refused, or serves an `own_initiative` card. A task already
   given comes back by its number only. A task stays out, and keeps its click, when it sits in « Plus tard »
   or « Attend BBR », waits for someone or for a prerequisite, is held, or when its line, its spec folder or its summary
   names a gesture that costs too much when wrong (a spend or a campaign, a message in their name, a secret, a deletion with no way back,
@@ -265,7 +265,9 @@ to it.
   repository (adBricks), what counts is where you run: in the repository its code tasks start on their own, and a task whose
   axis never delivered a branch keeps its click (`travail:code` or `travail:projet` on the line settles it). A visual choice or a point to settle does not hold it: its
   session starts and asks. A session that waits for an answer keeps its place. If the app
-  refuses, post the card: never retry, never work around it.
+  refuses, post the card: never retry, never work around it. The app opens a cloud session only while this conversation is on
+  screen: say in one line to stay here until it opens. When the plugin says « Départ cloud muet », nothing started: give the
+  person the gesture it names, and never ask for a second session while the first card stands.
 - **By hand** (`start_session`, `user_asked` when the person asked for it, otherwise an
   `own_initiative` card): a launch the person typed from the phone over Remote Control (« lance
   #N ») is `user_asked` too, never a card: the app accepts it on that turn, the card it holds back
