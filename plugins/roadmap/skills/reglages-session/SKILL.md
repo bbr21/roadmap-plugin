@@ -1,6 +1,6 @@
 ---
 name: reglages-session
-description: "Reads and changes the session settings the roadmap plugin injects at each session start: questions through the AskUserQuestion form, ADHD mode (an italic state line and a short glyph journal, then a separate conclusion at the end) and answers in French. Turns them on or off for the session's project, each project its own, in ~/.claude/reglages-session.json, and repairs that file when unreadable. Also opens the Réglages pane (/roadmap settings). Triggers on « mes réglages de session », « coupe le mode ADHD », « arrête les questions en formulaire », « réponds en anglais », « quels réglages sont allumés », « mes réglages sont illisibles ». Not for the panel options (me, autoOpen, theme, launchBypass…), changed in that pane or the plugin menu, nor for a project's rules, which live in its CLAUDE.md."
+description: "Reads and changes the session settings the roadmap plugin injects at each session start: questions through the AskUserQuestion form, ADHD mode (an italic state line and a short glyph journal, then a separate conclusion at the end) and answers in French. Turns them on or off for the session's project, each project its own, in ~/.claude/reglages-session.json, and repairs that file when unreadable. Also opens the Réglages pane (/roadmap settings). Triggers on « mes réglages de session », « coupe le mode ADHD », « arrête les questions en formulaire », « réponds en anglais », « quels réglages sont allumés », « mes réglages sont illisibles », « coupe le cloud », « autorise le cloud ». Not for the panel options (me, autoOpen, theme, launchBypass…), changed in that pane or the plugin menu, nor for a project's rules, which live in its CLAUDE.md."
 ---
 
 # Session settings
@@ -129,6 +129,14 @@ line, without running through the skill.
   project: only the top keys count, and they also apply to projects without a block.
 - Two blocks for the same folder (`~/…` and absolute): the last one wins; do not create a second.
 - Unreadable file (broken JSON): the defaults apply and the session says so.
+
+## The cloud switch
+
+« Autoriser le cloud » (RM-625) lives in the same file, as the key `cloud` at the top, never in a block of `projets`: it
+holds for the person, in all their projects. On by default; only `false` turns it off. Off, nothing of the cloud shows nor
+starts (no Cloud | Local switch in the task card, no recommendation, no cloud card); a task already in the cloud is followed to
+its end. « coupe le cloud », « autorise le cloud »: write that one key, keep the rest, and say that it applies right away.
+It is not a session setting: it never appears in the injected text, nor among the three lines below.
 
 ## Read
 

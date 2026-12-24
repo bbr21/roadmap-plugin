@@ -60,6 +60,7 @@ import {
   isOverdue,
   isPriority,
   isThirdParty,
+  waitedTasks,
   isToRelaunch,
   launchPrompt,
   lintRoadmap,
@@ -2610,7 +2611,8 @@ export function ledgerFindings(text: string | undefined): { open: LedgerFinding[
   for (const row of Array.isArray(rows) ? rows : []) {
     if (typeof row !== 'object' || row === null) continue
     const r = row as Record<string, unknown>
-    if (typeof r.brut === 'string') lines.add(r.brut)
+    // RM-871 : une ligne relevée en entier (depuis la PR) se rapproche aussi de la forme coupée que garde le panneau.
+    if (typeof r.brut === 'string') lines.add(r.brut).add(r.brut.slice(0, FINDING_LINE_MAX).trimEnd())
     if (typeof r.n !== 'number' || (r.sort !== null && r.sort !== undefined)) continue
     open.push({
       n: r.n,
@@ -2626,6 +2628,15 @@ export function ledgerFindings(text: string | undefined): { open: LedgerFinding[
 
 
 /**
+ * RM-871 (F277) : la ligne telle que `findings.py relever` l'accepte. Une ancienne « Hors de ma tâche : … » sans sorte
+ * ni lieu est gardée sous sa clé « finding · … », que le script dit illisible : elle se donne sous son en-tête
+ * d'origine, il la relève (sorte « autre ») sous la même clé, et elle ne revient plus.
+ */
+function ledgerInput(line: string): string {
+  return findingParts(line) === undefined ? line.replace(/^finding\s*·\s*/i, 'Hors de ma tâche : ') : line
+}
+
+/**
  * Ce que Maestro lit à chaque message tant qu'un finding n'a pas son sort (#531) : ceux que ses sessions ont
  * écrits et qui ne sont pas encore au registre, puis ceux du registre sans sort. Rien quand tout est traité.
  */
@@ -2638,7 +2649,7 @@ export function findingsText(pending: readonly { fromTitle: string; line: string
   if (pending.length > 0) {
     out.push(
       'À relever au registre (`ROADMAP-findings.json`, à côté de la roadmap) :',
-      ...pending.slice(0, FINDINGS_SHOWN).map(p => `- de « ${findingField(p.fromTitle, 80)} » : ${findingField(p.line, FINDING_LINE_MAX)}`),
+      ...pending.slice(0, FINDINGS_SHOWN).map(p => `- de « ${findingField(p.fromTitle, 80)} » : ${findingField(ledgerInput(p.line), FINDING_LINE_MAX + 20)}`),
       ...more(pending.length),
       'Relève-les, une session à la fois : écris ses lignes telles quelles dans un fichier de ton scratchpad par l\'outil Write (jamais dans une commande : leur texte ne passe ni par le shell ni par un heredoc), puis `python3 "<dossier de la skill maestro>/scripts/findings.py" relever <dépôt> --de <id de sa tâche> <ce fichier>`, et committe le registre sur `main`.',
     )
@@ -3499,6 +3510,9 @@ export function childAlerts(o: {
   me?: readonly string[]
   /** #678 : le point de reprise de chaque enfant qui en a un (`session` = lui), pour le mettre en sommeil à 1 h d'attente. */
   points?: Readonly<Record<string, { at: number; question: string } | undefined>>
+  /** RM-871 : les tasks ouvertes du projet ; un enfant qui dit attendre l'une d'elles se tait jusqu'à sa livraison. */
+  openIds?: ReadonlySet<string>
+  prefix?: string
 }): ChildAlert[] {
   const out: ChildAlert[] = []
   for (const child of o.children) {
@@ -3528,12 +3542,26 @@ export function childAlerts(o: {
       const open = o.lines?.[child.id]
       const tiers = open && isThirdParty(open.attend, o.me ?? []) ? attendWho(open.attend ?? '') : undefined
       const line = open ? { line: { id: open.id, ...(tiers ? { tiers } : {}) } } : {}
+      // RM-871 : sa cause est dite (`attend:#N` sur sa ligne, « attend #N » dans son récap) : rien à redire d'ici là.
+      if (waitsOpenTask(o, child, status)) continue
+      // Son travail de fond tourne encore : pas silencieux, une heure au plus (au-delà, il peut être figé).
+      if (!ready && status?.waits !== undefined && idle < SLEEP_AFTER_MS) continue
       // #245 : finie, sa ligne attend un tiers : la clôture partielle tout de suite, sans attendre 15 min.
       if (ready && tiers) out.push({ ...base, ...line, kind: 'partial', since: idle })
       else if (idle >= STUCK_MS) out.push(ready ? { ...base, ...line, kind: 'ready', since: idle, ...(finished?.why ? { why: finished.why } : {}) } : { ...base, kind: 'silent', since: idle })
     }
   }
   return out.sort((a, b) => ALERT_ORDER.indexOf(a.kind) - ALERT_ORDER.indexOf(b.kind) || b.since - a.since)
+}
+
+/** RM-871 : cet enfant attend-il une task encore ouverte, autre que la sienne, dite par sa ligne ou par la première phrase de son récap ? */
+function waitsOpenTask(o: { lines?: Readonly<Record<string, { id: string; attend?: string } | undefined>>; openIds?: ReadonlySet<string>; prefix?: string }, child: ChildRow, status: ChildStatus | undefined): boolean {
+  if (!o.openIds) return false
+  const own = o.lines?.[child.id]?.id ?? sessionTitleId(child.title)
+  const attend = o.lines?.[child.id]?.attend
+  const said = status?.recap && childWake({ recap: status.recap }).kind !== 'answer' ? firstSentence(status.recap) : ''
+  const waits = [...(attend ? waitedTasks(`attend ${attend}`, o.prefix) : []), ...waitedTasks(said, o.prefix)]
+  return waits.some(id => id !== own && o.openIds?.has(id))
 }
 
 /** « #76 · Mode Projet (local_…) » : le titre pour Bertrand, l'identifiant pour SendMessage et archive_session. */
@@ -8197,6 +8225,25 @@ export function setSessionPref(text: string | undefined, key: PrefKey, value: bo
     raw.projets = projets
   }
   return `${JSON.stringify(raw, null, 2)}\n`
+}
+
+/**
+ * « Autoriser le cloud » (RM-625), à la personne : la clé `cloud` en haut du fichier, jamais dans un bloc de
+ * `projets`. Seul `false` coupe ; `undefined` quand le fichier n'est pas du JSON lisible.
+ */
+export function cloudAllowedIn(text: string | undefined): boolean | undefined {
+  if (text === undefined) return true
+  try {
+    return objectOf(JSON.parse(text))?.cloud !== false
+  } catch {
+    return undefined
+  }
+}
+
+/** Le nouveau texte du fichier avec `cloud` à `value`, le reste tel quel ; lève comme `setSessionPref`. */
+export function setCloudAllowed(text: string | undefined, value: boolean): string {
+  const parsed: unknown = text === undefined || text.trim() === '' ? {} : JSON.parse(text)
+  return `${JSON.stringify({ ...(objectOf(parsed) ?? {}), cloud: value }, null, 2)}\n`
 }
 
 // --- Maestro ----------------------------------------------------------------

@@ -8,10 +8,12 @@ import {
   SESSION_PREFS_FILE,
   SESSION_PREF_INFO,
   baseName,
+  cloudAllowedIn,
   mainCheckout,
   ownOptions,
   projectKeyOf,
   sessionPrefsView,
+  setCloudAllowed,
   setProjectMission,
   setSessionPref,
   type MissionStyle,
@@ -40,6 +42,16 @@ export async function setCompactHere($: EngineInterface, value: boolean): Promis
   await update($, compactHereAtom, () => value)
   await update($, prefsStampAtom, v => v + 1)
 }
+
+/** Monte après un clic sur « Autoriser le cloud » (RM-625) : les dessins qui lisent le réglage se refont. */
+const cloudStampAtom = atom({ plugin: 'roadmap', key: 'cloudStamp' } as const, 0)
+
+/** La dernière valeur lue de « Autoriser le cloud » (RM-625), et la date et la taille du fichier d'alors. */
+let lastCloud = true
+let cloudSeen: { mtimeMs: number; size: number } | undefined
+
+/** Ce qu'a donné la dernière écriture de l'interrupteur quand elle a échoué ; vide sinon. */
+let cloudNote = ''
 
 /** L'explication ouverte (#118) : la clé de sa ligne (`pref:adhd`, `opt:theme`), vide sinon. */
 export const settingsInfoAtom = atom({ plugin: 'roadmap', key: 'settingsInfo' } as const, '')
@@ -104,6 +116,49 @@ async function prefsText($: EngineInterface, path: string): Promise<string | und
   return (await $.fs.exists(path)) ? await $.fs.read(path) : undefined
 }
 
+/** La dernière valeur lue de « Autoriser le cloud » (RM-625) ; On avant toute lecture. */
+export function cloudAllowed(): boolean {
+  return lastCloud
+}
+
+/**
+ * « Autoriser le cloud » à cet instant (RM-625) : le fichier n'est relu que si sa date ou sa taille a changé.
+ * Absent, On. En panne ou illisible (une autre session l'écrit), la dernière valeur reste et on relira.
+ */
+export async function cloudAllowedNow($: EngineInterface): Promise<boolean> {
+  try {
+    const file = await prefsFile($)
+    if (!file) return lastCloud
+    if (!(await $.fs.exists(file.path))) {
+      cloudSeen = undefined
+      lastCloud = true
+      return lastCloud
+    }
+    let seen: typeof cloudSeen
+    try {
+      const { mtimeMs, size } = await $.fs.stat(file.path)
+      if (typeof mtimeMs === 'number' && typeof size === 'number') seen = { mtimeMs, size }
+    } catch {
+      // sans date, le fichier se relit à chaque fois
+    }
+    if (seen && seen.mtimeMs === cloudSeen?.mtimeMs && seen.size === cloudSeen.size) return lastCloud
+    const value = cloudAllowedIn(await $.fs.read(file.path))
+    if (value !== undefined) {
+      lastCloud = value
+      cloudSeen = seen
+    }
+  } catch {
+    // la dernière valeur connue
+  }
+  return lastCloud
+}
+
+/** La même valeur pour un dessin (RM-625), qui se refait après un clic sur l'interrupteur. */
+export async function readCloudAllowed($: EngineInterface): Promise<boolean> {
+  await read($, cloudStampAtom)
+  return cloudAllowedNow($)
+}
+
 /** Redessine le volet : après un rechargement du module, ou quand le fichier change sans lui. */
 export async function redrawSettings($: EngineInterface): Promise<void> {
   await update($, prefsStampAtom, v => v + 1)
@@ -139,6 +194,7 @@ export async function watchSettings($: EngineInterface): Promise<void> {
         // Écrit ailleurs (la skill l'a réparé, une autre session l'a changé) : l'erreur d'une
         // écriture d'avant ne vaut plus.
         prefsNote = ''
+        cloudNote = ''
         await redrawSettings($)
       }
     })().catch(() => undefined)
@@ -168,6 +224,30 @@ function writePref($: EngineInterface, key: PrefKey, value: boolean, project: Se
     } catch (err) {
       prefsNote = `Rien d'écrit : ${err instanceof Error ? err.message : String(err)}`
     }
+    await update($, prefsStampAtom, v => v + 1)
+  })
+  return writing
+}
+
+/**
+ * Un clic sur « Autoriser le cloud » (RM-625) : écrit en haut du fichier, pour tous les projets. Repasser
+ * à On ouvre l'explication, passer à Off la referme.
+ */
+export function setCloudSwitch($: EngineInterface, value: boolean): Promise<void> {
+  writing = writing.then(async () => {
+    try {
+      const file = await prefsFile($)
+      if (!file) throw new Error('dossier personnel inconnu')
+      await $.fs.write(file.path, setCloudAllowed(await prefsText($, file.path), value))
+      lastCloud = value
+      // La prochaine lecture relit, la date n'eût-elle pas bougé.
+      cloudSeen = undefined
+      cloudNote = ''
+      await update($, settingsInfoAtom, v => (value ? 'cloud:allow' : v === 'cloud:allow' ? '' : v))
+    } catch (err) {
+      cloudNote = `Rien d'écrit : ${err instanceof Error ? err.message : String(err)}`
+    }
+    await update($, cloudStampAtom, v => v + 1)
     await update($, prefsStampAtom, v => v + 1)
   })
   return writing
@@ -308,7 +388,7 @@ async function manifestOptions($: EngineInterface): Promise<PluginOption[]> {
 type SectionOption = { field: string; name: string; def: string }
 
 /** Une section du volet : réglages de session, ou options du panneau. */
-type SettingsSection = { id: string; title: string; prefs?: readonly PrefKey[]; session?: boolean; options?: readonly SectionOption[] }
+type SettingsSection = { id: string; title: string; prefs?: readonly PrefKey[]; session?: boolean; cloud?: boolean; options?: readonly SectionOption[] }
 
 /**
  * Les sections du volet (#118, maquette A1 choisie par Bertrand le 2026-10-29), par sujet et dans cet
@@ -321,6 +401,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     id: 'launch',
     title: 'Sessions lancées',
+    cloud: true,
     options: [
       { field: 'launchEffort', name: 'Effort', def: 'high' },
       { field: 'launchModel', name: 'Modèle qui cadre', def: 'opus' },
@@ -603,6 +684,24 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
       },
     )
 
+  /** « Autoriser le cloud » (RM-625), en tête de « Sessions lancées » : la valeur du texte déjà lu. */
+  const cloudRow = () => {
+    const drawn = readError === undefined ? cloudAllowedIn(text) : undefined
+    if (drawn !== undefined) lastCloud = drawn
+    return line(
+      'cloud:allow',
+      'cloud-row:allow',
+      'Autoriser le cloud',
+      onOff('cloud:allow', drawn ?? cloudAllowed(), to => void setCloudSwitch($, to)),
+      {
+        text: 'Une task peut tourner dans le cloud, sur une machine d\'Anthropic : ton Mac reste léger. En échange, il faut de la rigueur : des allers-retours entre l\'app et la session, du copier-coller, et le risque de perdre une information en route.',
+        off: 'tout part sur ton Mac, dans tous tes projets. Ni choix Cloud dans la fiche, ni conseil, ni carte cloud de Maestro. Une task déjà partie dans le cloud reste suivie jusqu\'à sa fin.',
+        meta: `Par défaut : On · Prend effet : ${NOW}`,
+      },
+      [cloudNote !== '' && caption(cloudNote, palette.lateOn)],
+    )
+  }
+
   const sections: RenderElement[] = []
   for (const s of SETTINGS_SECTIONS) {
     if (s.prefs) {
@@ -638,6 +737,7 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
       sections.push(section(s.id, s.title, 'une session qui passe son seuil se compacte en fin de tour', [compactHereRow(), ...rows], sections.length === 0))
       continue
     }
+    if (s.cloud) rows.unshift(cloudRow())
     if (rows.length > 0) sections.push(section(s.id, s.title, OPTIONS_SCOPE, rows, sections.length === 0))
   }
   // Une option qu'aucune section ne range encore (ajoutée au plugin après le volet) : dans « Autres ».

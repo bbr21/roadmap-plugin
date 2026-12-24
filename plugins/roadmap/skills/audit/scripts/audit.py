@@ -945,6 +945,45 @@ def lots_attendus(taches, dossier, rdir):
     return sorted(pistes, key=lambda p: (int(p["task"]) if p["task"].isdigit() else 10 ** 9, p["task"], p["lettre"]))
 
 
+# RM-412, lot H : « lot A » dans un libellé, et ce qui en fait le lot d'une autre task : un complément (« du chat
+# unique », « de #774 »), un numéro entre parenthèses, ou devant lui une attente ou le numéro de l'autre.
+_MENTION_LOT = re.compile(r"(?i:\blot)\s+([A-Z])\b(?!['’])")
+_LOT_D_AILLEURS_APRES = re.compile(r"\s*,?\s*(?:(?:de|du|des)\b|d['’]|\(\s*(?:#|id\s*:\s*|[A-Z]{2,4}-)\s*[A-Z\d])")
+_LOT_D_AILLEURS_AVANT = re.compile(r"(?:(?i:attend\w*|après|depuis|dès|suite)\s+(?:du\s+|le\s+)?"
+                                   r"|(?:#|id\s*:\s*|\b[A-Z]{2,4}-)(?:[A-Z]{2,4}-)?\d+\s*[,:]?\s*(?:le\s+)?)$")
+_CITATION = re.compile(r"«[^»]*»|`[^`]*`")
+
+
+def lots_enumeres(libelle):
+    """Les lettres des lots qu'un libellé énumère pour sa propre task (« lot A … ; lot B … »), triées ; [] sous deux.
+    Le lot d'une autre task ne compte pas, ni sa lettre redite plus loin ; un texte entre guillemets non plus."""
+    texte = _CITATION.sub(" ", libelle or "")
+    siennes, ailleurs = set(), set()
+    for m in _MENTION_LOT.finditer(texte):
+        dehors = _LOT_D_AILLEURS_APRES.match(texte, m.end()) or _LOT_D_AILLEURS_AVANT.search(texte[:m.start()])
+        (ailleurs if dehors else siennes).add(m.group(1))
+    siennes -= ailleurs
+    return sorted(siennes) if len(siennes) > 1 else []
+
+
+def lots_montres(champs, texte):
+    """Vrai quand le panneau montre les lots d'une ligne : `fiche:`, `lots:` et une section « Lots » qui en a un.
+    `texte` None (fiche introuvable, peut-être encore sur sa branche) : le doute profite à la ligne."""
+    if not champs.get("fiche") or not champs.get("lots"):
+        return False
+    return texte is None or bool(_lots_de_fiche(texte))
+
+
+def lots_dans_le_libelle(taches, dossier, rdir):
+    """Les tasks ouvertes dont le libellé énumère des lots que le panneau ne montre pas (RM-412, lot H)."""
+    pistes = []
+    for t in taches:
+        lettres, c = lots_enumeres(t["libelle"]), t["champs"]
+        if lettres and not lots_montres(c, _fiche_du_projet(dossier, rdir, c.get("fiche"))):
+            pistes.append({"task": t["id"], "lettres": lettres, "prise": bool(c.get("qui") and c.get("branche"))})
+    return pistes
+
+
 def _sujets(ouvertes, closes):
     """Les sujets d'un projet sans code : chaque thème ouvert qui range une task ouverte, avec sa phrase."""
     lues = [(t, _dico(t), _num(im.champ(t, "parent"))) for t in ouvertes + closes]
@@ -1068,6 +1107,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         "conformite": conformite(ouvertes, closes, requis, requis_sur, ob._axes_declares(texte_o), grain, libres),
         "lots_possibles": lots_possibles(taches, closes),
         "lots_attendus": lots_attendus(taches, dossier, rdir),
+        "lots_dans_le_libelle": lots_dans_le_libelle(taches, dossier, rdir),
     })
 
 
@@ -1414,19 +1454,19 @@ SCHEMA = {
          "states"},
     "splits": {"id", "parent", "parent_fragments", "children"},
     "splits.parent": {"label", "note", "fields"},
-    "splits.children": {"key", "label", "note", "fragments", "fields"},
+    "splits.children": {"key", "label", "note", "fragments", "fields", "resume", "notes"},
     "groups": {"parent", "children", "state"},
     "states": {"id", "text"},
-    "groups.parent": {"key", "label", "note", "axis", "fields"},
+    "groups.parent": {"key", "label", "note", "axis", "fields", "resume", "notes"},
     "merges": {"keep", "drop", "label", "reason"},
     "closures": {"id"},
     "after": {"id", "after", "drop"},
     "values": {"id", "field", "value"},
     # #792 : des lignes deviennent les lots d'une task ; un lot redevient une task.
     "lots": {"task", "fiche", "lots"},
-    "lots.task": {"key", "label", "note", "axis", "fields"},
+    "lots.task": {"key", "label", "note", "axis", "fields", "resume", "notes"},
     "lots.lots": {"id", "name", "done_when"},
-    "unlots": {"task", "letter", "key", "label", "note", "fields"},
+    "unlots": {"task", "letter", "key", "label", "note", "fields", "resume", "notes"},
 }
 VALEURS_PERMISES = ("due", "resp", "relance", "attend", "prio", "ouvert", "parent")
 
@@ -1540,6 +1580,63 @@ def _bornes_lots(lignes):
     fin = next((i for i in range(debut + 1, len(lignes))
                 if _TITRE_MD.match(lignes[i]) and not _TITRE_LOTS.match(lignes[i])), len(lignes))
     return debut, fin
+
+
+# Le titre court tiré d'un libellé (#288) : ses premiers mots, comme `fallbackTitle` du panneau.
+NOM_MOTS = 5
+
+
+def titre_court(libelle):
+    """Le titre court proposé à une mère : ses cinq premiers mots, coupés au mot sous 40 caractères."""
+    mots, sortie = libelle.replace("`", "").split()[:NOM_MOTS], []
+    for m in mots:
+        if len(" ".join(sortie + [m])) > NOM_MAX:
+            break
+        sortie.append(m)
+    return " ".join(sortie) or libelle[:NOM_MAX]
+
+
+DOSSIER_FICHES = "fiches"
+_TITRE_FICHE = re.compile(r"^##\s+(.+?)\s*$")
+
+
+def chemin_fiche(dossier_roadmap, ident):
+    """La fiche d'une task (#790) : `fiches/<id>.md`, à côté de la roadmap."""
+    return os.path.join(dossier_roadmap, DOSSIER_FICHES, "%s.md" % _ref_locale(ident))
+
+
+def _sections_fiche(texte):
+    """L'en-tête et les sections `## Titre` d'une fiche, dans l'ordre : [(titre ou None, lignes)]."""
+    sections = [(None, [])]
+    for ligne in (texte or "").split("\n"):
+        m = _TITRE_FICHE.match(ligne)
+        if m:
+            sections.append((m.group(1), []))
+        else:
+            sections[-1][1].append(ligne)
+    return sections
+
+
+def lire_fiche(texte):
+    """Le résumé et les notes d'une fiche (#790) : le texte sous « ## Résumé » et sous « ## Notes », vides sinon."""
+    lu = {"resume": "", "notes": ""}
+    for titre, lignes in _sections_fiche(texte):
+        cle = {"résumé": "resume", "notes": "notes"}.get((titre or "").lower())
+        if cle and not lu[cle]:
+            lu[cle] = "\n".join(lignes).strip()
+    return lu
+
+
+def texte_fiche(ident, nom, resume, notes="", ancien=None):
+    """Le texte d'une fiche (#790) : son titre, « ## Résumé », puis « ## Notes » s'il y en a ; les autres sections
+    d'une fiche déjà écrite (`ancien`) sont gardées telles quelles, après."""
+    blocs = ["# %s · %s" % (etiquette(_ref_locale(ident), PREFIXE_COURANT), nom), "## Résumé\n\n" + resume.strip()]
+    if notes and notes.strip():
+        blocs.append("## Notes\n\n" + notes.strip())
+    for titre, lignes in _sections_fiche(ancien)[1:]:
+        if titre.lower() not in ("résumé", "notes"):
+            blocs.append(("## %s\n%s" % (titre, "\n".join(lignes))).rstrip())
+    return "\n\n".join(blocs) + "\n"
 
 
 _LOT_SORTI = re.compile(r"^\s*[-*]\s+Lot\s+([A-Z])\s+sorti\b")
@@ -1728,6 +1825,29 @@ class _Preparation:
                 raise Erreur("%s : champ exigé %s sans valeur (ni proposée ni à hériter)" % (quoi, k))
             champs[k] = v
 
+    def poser_resume(self, t, op, quoi, exige):
+        """#790 : écrit `fiches/<id>.md` avec le résumé (et les notes) de l'opération ; `exige` : un ajout sans
+        résumé est refusé dès que le projet tient ses fiches (le dossier `fiches/` existe à côté de la roadmap)."""
+        resume, notes = op.get("resume"), op.get("notes")
+        for cle, v in (("resume", resume), ("notes", notes)):
+            if v is not None and not isinstance(v, str):
+                raise Erreur("%s : %s est un texte" % (quoi, cle))
+        chemin = chemin_fiche(self.rdir, t.id)
+        if resume is None and notes is None:
+            if exige and os.path.isdir(os.path.dirname(chemin)):
+                raise Erreur("%s : resume manque : deux ou trois phrases simples qui disent ce qu'on veut faire et "
+                             "pourquoi, pour quelqu'un qui débarque (#790)" % quoi)
+            return
+        ancien = self.fiches_audit.get(chemin)
+        if ancien is None and os.path.isfile(chemin):
+            ancien = _lire_fichier(chemin)
+        lu = lire_fiche(ancien)
+        resume = lu["resume"] if resume is None else resume
+        if not resume.strip():
+            raise Erreur("%s : resume est vide : deux ou trois phrases simples (#790)" % quoi)
+        nom = _propre(t.get("nom")) or titre_court(t.libelle)
+        self.fiches_audit[chemin] = texte_fiche(t.id, nom, resume, lu["notes"] if notes is None else notes, ancien)
+
     # -- opérations
 
     def deux_niveaux(self, mere, quoi):
@@ -1769,6 +1889,7 @@ class _Preparation:
                             axe=mere.axe, champs=_ordonnes(champs))
             enfant.ancre = mere.ligne
             self.cles[e["key"]] = enfant
+            self.poser_resume(enfant, e, quoi, exige=True)
             enfants.append(enfant)
             for n in e.get("fragments") or []:
                 cibles.setdefault(n, []).append(enfant)
@@ -1820,6 +1941,7 @@ class _Preparation:
             mere = _Tache(id=champs["id"], libelle=_propre(m.get("label")), note=_propre(m.get("note")),
                           axe=_propre(m.get("axis")) or axe_du_theme(axes) or "dossier", champs=_ordonnes(champs))
             self.cles[m["key"]] = mere
+            self.poser_resume(mere, m, quoi, exige=True)
             ancre = min(t.ligne or t.ancre for t in enfants)
             self.avant_ligne.setdefault(ancre, []).append(mere)
             self.bilan["nouvelles_meres"] += 1
@@ -2032,6 +2154,7 @@ class _Preparation:
             task = _Tache(id=champs["id"], libelle=_propre(ref.get("label")), note=_propre(ref.get("note")),
                           axe=_propre(ref.get("axis")) or (axes[0] if axes else "dossier"), champs=_ordonnes(champs))
             self.cles[ref["key"]] = task
+            self.poser_resume(task, ref, quoi, exige=True)
             self.avant_ligne.setdefault(min(o.ligne for o in ouverts), []).append(task)
             self.bilan["taches_a_lots_neuves"] += 1
             quoi = "lots de %s" % nom_tache(task.id)
@@ -2133,6 +2256,7 @@ class _Preparation:
                           champs=_ordonnes(champs))
         nouvelle.ancre = task.ligne
         self.cles[u["key"]] = nouvelle
+        self.poser_resume(nouvelle, u, quoi, exige=True)
         self.apres_ligne.setdefault(task.ligne, []).append(nouvelle)
         self.liens.add(nouvelle.id)
         nouveau = _remplacer_lot(texte, lettre, "- Lot %s sorti en task %s : %s" % (lettre, nom_tache(nouvelle.id), lot["nom"]))

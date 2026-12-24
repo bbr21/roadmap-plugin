@@ -28,6 +28,9 @@ ne parle à aucun réseau, il prépare et il lit.
       Lit la sortie de `RemoteTrigger list` : le rappel « #ID · retour » et la session qui l'a posé, à relire par
       `RemoteTrigger get_run_log` puis `fin`.
 
+`carte` et `corps`, « Autoriser le cloud » sur Off (RM-625, `cloud_permis.py`) : rien sur la sortie standard, la raison et la voie
+du Mac sur l'erreur standard, code 4. Les autres commandes ne changent pas : une mission déjà partie se relit.
+
 L'analyse est pure (`corps`, `fin`, `trouver`) et se teste sur des sorties gardées. Python 3.9+, bibliothèque standard.
 """
 
@@ -41,6 +44,7 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeles  # noqa: E402
+import cloud_permis  # noqa: E402
 import numeros  # noqa: E402
 
 ENVIRONNEMENT = "env_011111111111111111111117"  # l'environnement cloud par défaut du compte (« Default »)
@@ -241,6 +245,8 @@ def main(argv=None):
     if a.cmd == "fin" and bool(a.ecrire) != bool(a.racine):
         print("mission_cloud : --ecrire et --racine vont ensemble", file=sys.stderr)
         return 2
+    if a.cmd in ("carte", "corps") and not cloud_permis.permis():
+        return cloud_permis.refuser("mission_cloud", "poser la carte sans `target`, en local")
     # #813 : « RM-694 » vaut « 694 » ; le préfixe d'un autre projet que celui du dossier, sinon de --prefixe, est refusé (RM-840).
     porte = None  # le préfixe que porte l'id donné : `trouver` et `retour` s'en tiennent à lui
     ident = a.ecrire if a.cmd == "fin" else a.id

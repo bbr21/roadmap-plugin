@@ -2,7 +2,7 @@
 // que dit la reco, cloud ou Mac ; le lieu que BBR choisit dans le panneau l'emporte (#479). Fonctions pures, sans
 // moteur : `register.tsx` les appelle.
 
-import { projectSettings, taskLabel, type Source } from './parse'
+import { person, projectSettings, taskLabel, withoutPlace, type Source } from './parse'
 
 /** Le lieu d'une session : le cloud (une VM claude.ai) ou le Mac. */
 export type Place = 'cloud' | 'mac'
@@ -18,6 +18,9 @@ export const CARD_LATE_WHY = `l'app n'a pas répondu en ${CARD_DEADLINE_MS / 100
 
 /** #614 : la raison d'une reco locale faute de dépôt que le cloud puisse cloner. */
 export const NO_REPO_WHY = 'aucun dépôt joignable (ni depot dans .claude/roadmap.json, ni remote GitHub) : le cloud ne peut pas prendre la tâche'
+
+/** RM-625 : la raison d'un départ local quand la personne a coupé le cloud ; le même texte que `RAISON` de `cloud_permis.py`. */
+export const CLOUD_OFF_WHY = 'le cloud est coupé (volet Réglages, « Autoriser le cloud ») : tout part en local'
 
 /** #614 : sans dépôt joignable (`repo` absent), la reco dit toujours le Mac, avec `NO_REPO_WHY` ; sinon elle reste telle quelle. */
 export function reachableReco<T extends { lieu: Place | string; why: string }>(reco: T, repo: string | undefined): T {
@@ -54,6 +57,12 @@ export function recoTargetRefusal(o: { id: string; prefix?: string; cardTarget: 
     return `${head} Repose-la avec start_session, target: "cloud", le titre « ${o.title} » et pour prompt la sortie de brief_cloud.py <dossier principal> ${o.id} --branche ${o.branch} (reco_cloud.py <dossier principal> ${o.id} --carte donne la même carte). La personne peut encore choisir le local au Start de la carte.`
   }
   return `${head} Repose-la sans target, en local, avec le titre « ${o.title} » et le brief d'une session du Mac. La personne peut encore choisir le cloud au Start de la carte.`
+}
+
+/** RM-625 : le refus d'une carte cible cloud quand la personne a coupé le cloud, avec l'appel juste. */
+export function cloudOffRefusal(title?: string): string {
+  const named = title ? `, avec le titre « ${withoutPlace(title)} »` : ''
+  return `Carte refusée (RM-625) : ${person()} a coupé le cloud dans le volet Réglages (« Autoriser le cloud »), pour tous ses projets. Repose-la avec start_session, sans target, en local${named}, avec le brief d'une session du Mac et non un brief cloud. Une suite de main se lance par la file du Mac. Ne propose pas de rallumer le cloud : c'est son choix.`
 }
 
 /**

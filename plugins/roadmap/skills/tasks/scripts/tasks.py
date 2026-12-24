@@ -62,8 +62,9 @@ POIDS_INCONNU = 1.0
 
 # Le contrat d'operations.json, en anglais comme la skill (#158) ; le code garde le vocabulaire de l'audit.
 OPS = {
-    "add": {"op", "key", "label", "axis", "section", "parent", "note", "fields", "distinct", "zone", "resume", "notes"},
-    "update": {"op", "id", "fields", "append", "resume", "notes"},
+    "add": {"op", "key", "label", "axis", "section", "parent", "note", "fields", "distinct", "zone", "resume", "notes",
+            "lots"},
+    "update": {"op", "id", "fields", "append", "resume", "notes", "lots"},
     "reschedule": {"op", "id", "due"},
     "done": {"op", "id", "date", "proof", "bilan", "version", "check"},
     "verify": {"op", "id", "date"},
@@ -71,7 +72,7 @@ OPS = {
     "drop": {"op", "id", "reason", "bilan"},
     "pause": {"op", "id", "until", "reason"},
     "handoff": {"op", "id", "date", "proof", "delivered", "key", "label", "waiting", "src", "fields", "bilan",
-                "missing", "version", "holds"},
+                "missing", "version", "holds", "resume", "notes"},
     "state": {"op", "id", "text"},
 }
 # Le bilan d'une clôture (#262), au contrat de `cowork.py roadmap close --bilan-b64` : ses colonnes, les
@@ -154,7 +155,6 @@ def _ref(x):
 A_PART = "tâche à part, choisie par la personne"
 # Le titre court proposé à une mère sans `nom:` (#288) : ses premiers mots, comme `fallbackTitle` du panneau.
 NOM_MAX = 40
-NOM_MOTS = 5
 # Le libellé d'une tâche dans le compte rendu : coupé au mot au-delà.
 LIBELLE_COURT = 60
 # Une communication (#242) : un segment du chemin qui la nomme (`emails/`, `message-martial.md`), ou des
@@ -1004,14 +1004,7 @@ def lots(ctx):
 # ---------------------------------------------------------------- un sujet, une tâche (#288)
 
 
-def titre_court(libelle):
-    """Le titre court proposé à une mère : ses cinq premiers mots, coupés au mot sous 40 caractères."""
-    mots, sortie = libelle.replace("`", "").split()[:NOM_MOTS], []
-    for m in mots:
-        if len(" ".join(sortie + [m])) > NOM_MAX:
-            break
-        sortie.append(m)
-    return " ".join(sortie) or libelle[:NOM_MAX]
+titre_court = audit.titre_court
 
 
 def _sans_ref(v):
@@ -2132,47 +2125,9 @@ def _etat_prise(dossier, branche):
 ETAT_PRISE = _etat_prise
 
 
-DOSSIER_FICHES = "fiches"
-_TITRE_FICHE = re.compile(r"^##\s+(.+?)\s*$")
-
-
-def chemin_fiche(dossier_roadmap, ident):
-    """La fiche d'une task (#790) : `fiches/<id>.md`, à côté de la roadmap."""
-    return os.path.join(dossier_roadmap, DOSSIER_FICHES, "%s.md" % _ref(ident))
-
-
-def _sections_fiche(texte):
-    """L'en-tête et les sections `## Titre` d'une fiche, dans l'ordre : [(titre ou None, lignes)]."""
-    sections = [(None, [])]
-    for ligne in (texte or "").split("\n"):
-        m = _TITRE_FICHE.match(ligne)
-        if m:
-            sections.append((m.group(1), []))
-        else:
-            sections[-1][1].append(ligne)
-    return sections
-
-
-def lire_fiche(texte):
-    """Le résumé et les notes d'une fiche (#790) : le texte sous « ## Résumé » et sous « ## Notes », vides sinon."""
-    lu = {"resume": "", "notes": ""}
-    for titre, lignes in _sections_fiche(texte):
-        cle = {"résumé": "resume", "notes": "notes"}.get((titre or "").lower())
-        if cle and not lu[cle]:
-            lu[cle] = "\n".join(lignes).strip()
-    return lu
-
-
-def texte_fiche(ident, nom, resume, notes="", ancien=None):
-    """Le texte d'une fiche (#790) : son titre, « ## Résumé », puis « ## Notes » s'il y en a ; les autres sections
-    d'une fiche déjà écrite (`ancien`) sont gardées telles quelles, après."""
-    blocs = ["# %s · %s" % (audit.etiquette(_ref(ident), audit.PREFIXE_COURANT), nom), "## Résumé\n\n" + resume.strip()]
-    if notes and notes.strip():
-        blocs.append("## Notes\n\n" + notes.strip())
-    for titre, lignes in _sections_fiche(ancien)[1:]:
-        if titre.lower() not in ("résumé", "notes"):
-            blocs.append(("## %s\n%s" % (titre, "\n".join(lignes))).rstrip())
-    return "\n\n".join(blocs) + "\n"
+# La fiche d'une task (#790) : son écriture vit dans audit, qui ouvre des lignes lui aussi (RM-412, lot A).
+DOSSIER_FICHES = audit.DOSSIER_FICHES
+chemin_fiche, lire_fiche, texte_fiche = audit.chemin_fiche, audit.lire_fiche, audit.texte_fiche
 
 
 class _Tenue(audit._Preparation):
@@ -2209,30 +2164,77 @@ class _Tenue(audit._Preparation):
         # `controler_noms`.
         self.filles_nommees, self.meres_nommees = [], []
         self.verifs = {}  # #634 : numéro de ligne de ROADMAP-fait.md -> date de vérification
-        self.fiches = {}  # #774 : chemin d'une fiche -> son texte, un lot coché ; #790 : le résumé d'une task
+        self.fiches = self.fiches_audit  # #774 : un lot coché ; #790 : le résumé d'une task, posé par `poser_resume`
 
-    def poser_resume(self, t, op, quoi, exige):
-        """#790 : écrit `fiches/<id>.md` avec le résumé (et les notes) de l'opération ; `exige` : un ajout sans
-        résumé est refusé dès que le projet tient ses fiches (le dossier `fiches/` existe à côté de la roadmap)."""
-        resume, notes = op.get("resume"), op.get("notes")
-        for cle, v in (("resume", resume), ("notes", notes)):
-            if v is not None and not isinstance(v, str):
-                raise Erreur("%s : %s est un texte" % (quoi, cle))
-        chemin = chemin_fiche(self.dossier_roadmap, t.id)
-        if resume is None and notes is None:
-            if exige and os.path.isdir(os.path.dirname(chemin)):
-                raise Erreur("%s : resume manque : deux ou trois phrases simples qui disent ce qu'on veut faire et "
-                             "pourquoi, pour quelqu'un qui débarque (#790)" % quoi)
+    def fiche_de(self, ref):
+        """(chemin, texte ou None) d'une `fiche:` : celle que ce lot d'opérations a déjà préparée, sinon le disque, dans
+        le dossier du projet puis dans celui de la roadmap ; absente, sa place dans le dossier du projet."""
+        for base in (self.dossier_projet, self.dossier_roadmap):
+            chemin = os.path.join(base, ref)
+            for connu, texte in self.fiches.items():
+                if os.path.realpath(connu) == os.path.realpath(chemin):
+                    return connu, texte
+            if os.path.isfile(chemin):
+                return chemin, audit._lire_fichier(chemin)
+        return os.path.join(self.dossier_projet, ref), None
+
+    def poser_lots(self, t, op, quoi):
+        """RM-412, lot H : `lots` ([{name, done_when}]) s'écrit dans la section « Lots » de la fiche de la task (sa
+        `fiche:`, sinon `fiches/<id>.md`), à la suite des lots déjà là, avec `fiche:` et `lots:<cochés>/<total>`."""
+        entrees = op.get("lots")
+        if entrees is None:
             return
-        ancien = self.fiches.get(chemin)
-        if ancien is None and os.path.isfile(chemin):
-            ancien = audit._lire_fichier(chemin)
-        lu = lire_fiche(ancien)
-        resume = lu["resume"] if resume is None else resume
-        if not resume.strip():
-            raise Erreur("%s : resume est vide : deux ou trois phrases simples (#790)" % quoi)
-        nom = audit._propre(t.get("nom")) or titre_court(t.libelle)
-        self.fiches[chemin] = texte_fiche(t.id, nom, resume, lu["notes"] if notes is None else notes, ancien)
+        if not isinstance(entrees, list) or not entrees:
+            raise Erreur("%s : lots est une liste de {\"name\", \"done_when\"}, un par lot" % quoi)
+        if "lots" in (op.get("fields") or {}):
+            raise Erreur("%s : lots: se compte tout seul quand l'opération porte lots ; ôte-le de fields" % quoi)
+        dits = []
+        for e in entrees:
+            if not isinstance(e, dict) or set(e) - {"name", "done_when"}:
+                raise Erreur("%s : un lot est {\"name\": …, \"done_when\": …}, pas %r" % (quoi, e))
+            for cle in ("name", "done_when"):
+                if not isinstance(e.get(cle), str) or not audit._propre(e[cle]):
+                    raise Erreur("%s : un lot sans %s : son nom et son « fini quand » sont exigés" % (quoi, cle))
+            dits.append([re.sub(r"\s*—\s*", " - ", audit._propre(e[cle])) for cle in ("name", "done_when")])
+        ref = audit._propre(t.get("fiche"))
+        if not ref:
+            ref = os.path.relpath(chemin_fiche(self.dossier_roadmap, t.id), self.dossier_projet)
+            if ref.startswith(".."):  # une roadmap hors du dossier du projet : le panneau lit aussi depuis elle
+                ref = "%s/%s.md" % (DOSSIER_FICHES, t.id)
+            ref = ref.replace(os.sep, "/")
+        if "://" in ref or os.path.isabs(ref) or ".." in ref.split("/") or not ref.lower().endswith((".md", ".markdown")):
+            raise Erreur("%s : la fiche %s ne peut pas recevoir de lots (un fichier Markdown du projet)" % (quoi, ref))
+        chemin, texte = self.fiche_de(ref)
+        if os.path.realpath(chemin) == os.path.realpath(chemin_fiche(self.dossier_roadmap, t.id)) \
+                and not lire_fiche(texte)["resume"]:
+            raise Erreur("%s : ses lots vont dans %s, qui n'a pas de résumé : ajoute resume à l'opération, deux ou trois "
+                         "phrases simples (#790)" % (quoi, ref))
+        depart = max([ord(x) - 64 for x in audit._lettres_prises(texte)] or [0])
+        if depart + len(dits) > 26:
+            raise Erreur("%s : plus de 26 lots" % quoi)
+        lignes = ["- [ ] %s · %s — fini quand : %s" % (chr(65 + depart + n), nom, fini) for n, (nom, fini) in enumerate(dits)]
+        nouveau = audit._inserer_lots(texte, audit._propre(t.get("nom")) or titre_court(t.libelle), lignes)
+        tous = lots_de_fiche(nouveau)["lots"]
+        if len(tous) < len(dits):
+            raise Erreur("%s : ses lots ne se relisent pas dans %s" % (quoi, ref))
+        self.fiches[chemin] = nouveau
+        t.set("fiche", ref)
+        t.set("lots", "%d/%d" % (sum(1 for x in tous if x["coche"]), len(tous)))
+
+    def refuser_lots_caches(self, t, quoi, avant=""):
+        """RM-412, lot H : un libellé qui énumère les lots de sa task sans que la fiche les porte est refusé : le panneau
+        ne lit que la fiche. `avant` : le libellé d'origine ; une ligne déjà dans ce cas se met à jour quand même."""
+        lettres = audit.lots_enumeres(t.libelle)
+        if not lettres or lettres == audit.lots_enumeres(avant):
+            return
+        ref = audit._propre(t.get("fiche"))
+        if audit.lots_montres({"fiche": ref, "lots": t.get("lots")}, self.fiche_de(ref)[1] if ref else None):
+            return
+        raise Erreur("%s : le libellé énumère les lots %s et %s, que personne ne verrait : le panneau les lit dans la "
+                     "fiche. Garde au libellé la mission entière et donne les lots à add ou update : \"lots\": "
+                     "[{\"name\": \"<le lot>\", \"done_when\": \"<fini quand>\"}, …] ; l'outil écrit la section « Lots », "
+                     "fiche: et lots:. Le lot d'une autre task se cite avec son numéro : « le lot A de %s »"
+                     % (quoi, ", ".join(lettres[:-1]), lettres[-1], _nom("12")))
 
     # -- règles
 
@@ -2282,7 +2284,8 @@ class _Tenue(audit._Preparation):
             e = {"etat": "inconnue", "raison": "état de la prise illisible : prise gardée"}
         raison = e.get("raison") or e["etat"]
         if e["etat"] != "morte":
-            raise Erreur("%s : %s est prise par une session (qui:%s) : on n'y touche pas (%s)"
+            raise Erreur("%s : %s est prise par une session (qui:%s) : on n'y touche pas (%s) ; seuls passent son "
+                         "ordre (update, fields.après et rien d'autre) et sa date (reschedule)"
                          % (quoi, _nom(t.id), t.get("qui"), raison))
         t.champs = [(k, v) for k, v in t.champs if k not in ("qui", "branche", "lieu")]
         t.touche = True
@@ -2342,6 +2345,8 @@ class _Tenue(audit._Preparation):
             self.poser_apres(t, apres, quoi)
         self.placer(t, mere, op.get("section"), quoi)
         self.poser_resume(t, op, quoi, exige=True)
+        self.poser_lots(t, op, quoi)
+        self.refuser_lots_caches(t, quoi)
         self.bilan["enfants"] += 1
         self.tenue["ajoutees"].append(t.id)
         ajoutee = {"id": t.id, "libelle": _court(libelle), "parent": mere.id if mere else None, "due": t.get("due")}
@@ -2380,8 +2385,11 @@ class _Tenue(audit._Preparation):
     def completer_tache(self, op):
         t = self.tache(op.get("id"), "complément")
         quoi = "complément de %s" % _nom(t.id)
-        self.libre(t, quoi)
+        # RM-412, lot B : l'ordre seul se change sur une ligne prise, comme sa date (`redater`) : sa prise reste.
+        if set(op) - {"op", "id"} != {"fields"} or set(op.get("fields") or {}) != {"après"}:
+            self.libre(t, quoi)
         self.poser_resume(t, op, quoi, exige=False)
+        libelle_avant = t.libelle
         if "append" in op:
             # #320 : une action versée dans la tâche, après « ; ».
             ajout = audit._propre(op.get("append"))
@@ -2416,6 +2424,8 @@ class _Tenue(audit._Preparation):
                     t.axe = mere.axe
         if apres is not None:
             self.poser_apres(t, apres, quoi)
+        self.poser_lots(t, op, quoi)
+        self.refuser_lots_caches(t, quoi, libelle_avant)
         # #598 : un nom posé ou une mère changée se contrôle ; une mère qui change de nom contrôle ses filles.
         if "nom" in brut or parent is not None:
             self.filles_nommees.append(t)
@@ -2423,7 +2433,7 @@ class _Tenue(audit._Preparation):
             self.meres_nommees.append(t)
         self.tenue["completees"].append(t.id)
         # #275 : les noms des clés, jamais leurs valeurs brutes (un src: de trois lignes dans le compte rendu).
-        dit = (["libellé"] if "append" in op else []) + [
+        dit = (["libellé"] if "append" in op else []) + (["lots"] if op.get("lots") else []) + [
             "%s retiré" % k if v is None else k for k, v in (op.get("fields") or {}).items()]
         if t.id in self.versees_maj:
             self.changer(t, "complétée d'office (%s)" % self.versees_maj[t.id], d_office=True)
@@ -2769,6 +2779,7 @@ class _Tenue(audit._Preparation):
         if trouve:
             partie = ("Clos en partie : {\"op\": \"handoff\", \"id\": \"%s\", \"missing\": \"<ce qui manque>\", "
                       "\"delivered\": \"<ce qui est fait>\", \"key\": \"r1\", \"label\": \"Relancer : <ce qui manque>\", "
+                      "\"resume\": \"<le reste, en deux phrases simples>\", "
                       "\"date\": ..., \"proof\": ...}" % t.id)
             if trouve[0] == "manque":
                 raise Erreur("%s : le bilan dit qu'une étape n'a pas pu se faire (« %s ») : ce n'est pas fait. %s, "
@@ -2871,6 +2882,8 @@ class _Tenue(audit._Preparation):
         champs["id"] = self.numero(op.get("key"))
         suite = audit._Tache(id=champs["id"], libelle=dits["label"], axe=t.axe, champs=audit._ordonnes(champs))
         self.cles[op["key"]] = suite
+        self.refuser_lots_caches(suite, quoi)
+        self.poser_resume(suite, op, quoi, exige=True)
         if t.ligne is not None:
             self.apres_ligne.setdefault(t.ligne, []).append(suite)
         else:
@@ -3080,6 +3093,26 @@ def _verifier_operation(op):
         raise Erreur("%s : fields est un objet" % nom)
 
 
+def porter_les_lots(operations, questions, a_la_place):
+    """RM-412, lot H : un ajout qui porte des `lots` les garde quand il est versé dans une autre task, d'office ou par la
+    réponse à une question (`<genre>-<clé de l'ajout>`), et quand l'action est relayée à la session qui la tient."""
+    par_cle = {op.get("key"): op["lots"] for op in operations if op.get("op") == "add" and op.get("lots")}
+    for cle, ops in a_la_place.items():
+        _donner_lots(ops, par_cle.get(cle))
+    for q in questions:
+        lots = par_cle.get(q["key"].partition("-")[2])
+        for o in q["options"]:
+            _donner_lots(o["operations"], lots)
+            if lots and o.get("relay"):
+                o["relay"]["lots"] = lots
+
+
+def _donner_lots(ops, lots):
+    for op in ops:
+        if lots and op["op"] == "update" and "append" in op:
+            op["lots"] = lots
+
+
 def preparer(ctx, props, maintenant=None):
     """Les fichiers préparés ({chemin: texte}) et le bilan ; `Erreur` au premier écart, rien d'écrit.
     `maintenant` donne l'heure d'une clôture du jour (`fait:AAAA-MM-JJ HH:MM`, #262)."""
@@ -3108,6 +3141,7 @@ def preparer(ctx, props, maintenant=None):
     a_verser_cles, a_verser_questions = un_lot(ctx, operations, retenues)
     retenues |= a_verser_cles
     du_lot += a_verser_questions
+    porter_les_lots(operations, du_lot, a_la_place)
     a_ecrire = []
     for op in operations:
         if op.get("op") == "add" and op.get("key") in a_la_place:

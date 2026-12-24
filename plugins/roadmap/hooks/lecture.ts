@@ -3282,14 +3282,27 @@ export function heldByOther(task: Task, me: readonly string[]): boolean {
 
 /**
  * Un tiers (#245) : `attend:` nomme une personne ou une organisation qui n'est ni un de mes noms, ni
- * une tâche (`id:N`, `#N`). `attend:BBR` n'est pas un tiers : la tâche est à nous.
+ * une tâche (`id:N`, `#N`, `RM-N`). `attend:BBR` n'est pas un tiers : la tâche est à nous.
  */
 export function isThirdParty(attend: string | undefined, me: readonly string[]): boolean {
   if (attend === undefined) return false
   const who = attendWho(attend)
-  if (who === '' || who === '-' || /^(?:id:|#)(?:[A-Z]{2,4}-)?\d+$/.test(who)) return false
+  if (who === '' || who === '-' || /^(?:(?:id:|#)(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+$/.test(who)) return false
   const fold = (x: string) => x.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   return !me.some(m => fold(m) === fold(who))
+}
+
+const TASK_REF = '(?:(?:id:|#)(?:[A-Z]{2,4}-)?|\\b[A-Z]{2,4}-)[1-9]\\d*\\b'
+const WAITED = new RegExp(`\\b[Aa]ttend(?:re)?\\b([^#.:;,\\n]{0,40}?)(${TASK_REF}(?:(?:\\s*,\\s*|\\s+et\\s+)${TASK_REF})*)`)
+
+/**
+ * Les tasks qu'un texte dit attendre (RM-871) : « attend #528 », « attend la livraison de RM-528 et #530 » → leurs
+ * numéros. Une PR citée ou une réponse attendue n'est pas une task ; `prefix` écarte celles d'un autre projet.
+ */
+export function waitedTasks(text: string, prefix?: string): string[] {
+  const m = WAITED.exec(text)
+  if (!m || /\bPR\s*$|r[ée]ponse/i.test(m[1] ?? '')) return []
+  return [...(m[2] ?? '').matchAll(/(?:([A-Z]{2,4})-)?(\d+)/g)].flatMap(r => (r[1] && prefix && r[1] !== prefix ? [] : [r[2] as string]))
 }
 
 /** Cette semaine (#99) : ouverte, pas en retard, l'échéance dans les 7 jours. */

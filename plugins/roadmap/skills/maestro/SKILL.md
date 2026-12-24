@@ -441,6 +441,13 @@ to it.
 
 ## 2 bis. Cloud mode (#408)
 
+**First, is the cloud allowed?** (RM-625) The person has one switch, « Autoriser le cloud » in the Réglages pane, on by
+default, the same for all their projects (`cloud: false` at the top of `~/.claude/reglages-session.json` turns it off).
+Off, everything starts on the Mac: `reco_cloud.py` always says « local » (`--carte`: `target` « mac »), `brief_cloud.py`,
+`mission_cloud.py carte` and `corps`, and `suite_cloud.py brief` print nothing and exit 4 with the reason, and the plugin refuses any
+card with `target: "cloud"`. Then post the card without `target`, and never propose the cloud nor ask to turn the switch
+back on: it is their choice. A task already in the cloud is followed to its end as below; to relaunch one, use `repli_mac.py`.
+
 A project whose roadmap lives outside its code repository (a Cowork folder without git) names that repository with
 `"depot": "owner/repo"` in `.claude/roadmap.json` (#444). The cloud card never carries `repository`: the app
 refuses an `own_initiative` card that does (« A proposal cannot carry a repository », #454), so the VM starts from
@@ -613,6 +620,8 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
 
 ## 2 ter. Cloud missions by card (#467, #473)
 
+With the cloud switched off by the person (RM-625, § 2 bis), a task of this kind runs as a session on the Mac instead.
+
 A task that needs **only connectors** (adBricks, Gmail, Sheets, Notion, monday…), no code and no file of the
 project, such as changing a budget or noting a campaign event, runs as a **mission**: a cloud card of the app
 (`start_session`, `target: "cloud"`), shown in the person's sidebar, where they can write, with no branch and no PR
@@ -664,7 +673,8 @@ otherwise they see an empty worktree.
   partial closure, § 6: the rest waits on a third party), add `livré:<YYYY-MM-DD>` to the line (`date +%F`), a date
   alone since a mission has no version (#509); the panel names that pass by its date.
 - **A routine** (`mission_cloud.py corps`, `RemoteTrigger create` then `run`) remains for a scheduled task; its run is
-  not in the sidebar, so it is no longer the way of a mission.
+  not in the sidebar, so it is no longer the way of a mission. With the cloud switched off by the person, `corps` exits 4
+  too (RM-625): create no routine, the task runs on the Mac.
 - **Not a mission**: a task that writes code, reads the project's files or needs a branch (that is § 2 bis), and
   one that needs the Mac (its files, its apps, a unique resource).
 
@@ -724,7 +734,10 @@ otherwise they see an empty worktree.
   its cloud wake-up, by fixed labels only: before the person acts, have the session fix the bullet
   (by message, or a PR comment in the cloud), and never pass that gesture on to the person in
   `> **À toi :** …`. A PR you or the gardien hold says so in a PR comment (« retenue : … »), which
-  the session rereads before any advice. Cloud PR titles read « #N · <nom> » (the brief says it).
+  the session rereads before any advice. The panel reads it too (RM-871): on a line of its own, « retenue : attend #N »
+  silences the « prête à fusionner depuis N h » reminder until #N is delivered, « retenue : <the cause> » until the
+  session's next « prête », « retenue levée » ends either. For a Mac session, `attend:#N` on its line (or « Attend #N »
+  as its first sentence) silences « prête » and « silencieuse » the same way: write the mark as soon as you know the cause. Cloud PR titles read « #N · <nom> » (the brief says it).
 - **The end block the person pastes (#559)**: a cloud report « prête », « bloquée » or « attend une
   réponse » ends with three lines, which the person pastes into Maestro as they are:
   `#N prête à fusionner, PR M` (or « bloquée », « attend une réponse »), the #496 line, unchanged
@@ -1124,7 +1137,8 @@ The merge itself:
   a green `rejouer_delais.py` on the Mac writes it too. Publishing without it takes `--sans-suite "<reason>"`, written
   in the version's history: only for an urgent fix, and say so to BBR. Red: the bisection above, `serie_main.py … --cloud`. Blocked
   (no `claude`, network, quota) or a card refused for want of a cloud target: run the suite on the Mac's queue as
-  before. The cloud session archives like any other; it has no PR and no line.
+  before; the same when `brief` exits 4 (cloud switched off by the person, RM-625). The cloud session archives like any
+  other; it has no PR and no line.
 - **How to publish** (#410, #446): the way the project's `CLAUDE.md` gives (« Finir un chantier »). In
   Roadmap, `python3 tools/release.py release patch|minor "<skill> : <ce qui change> (#N)"` from the main
   folder, in the background (`run_in_background`), on the Mac: checks, version, history, tag

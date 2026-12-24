@@ -8,6 +8,9 @@ marchent, ligne par ligne, OK, KO ou À voir, avec la commande qui corrige.
   python3 doctor.py [DOSSIER] --a-froid   contrôle aussi qu'une session sans mémoire trouve son chemin par l'entrée seule (#700)
   python3 doctor.py [DOSSIER] --jours 30 --seuil 10   la fenêtre et le seuil des hooks en échec (défaut 7 et 10, #660)
 
+« Autoriser le cloud » sur Off (RM-625, ~/.claude/reglages-session.json) : la ligne « Cloud » est OK et le dit, sans
+ligne « Permissions cloud ». Le code de retour ne change pas.
+
 Lecture seule : il ne change rien, ni au projet ni à la machine. Il lit sur le réseau les empreintes
 publiées du plugin roadmap (CHECKSUMS.txt du dépôt public, par curl, #274). Code de retour 1 s'il y a un KO.
 Ce qu'il exige (outils, skills de Superpowers, skill iOS) est dans references/requis.json : la liste
@@ -42,6 +45,10 @@ try:  # #683 : une copie du plugin sans annuaire.py ne casse pas le doctor, la l
     import annuaire  # noqa: E402
 except ImportError:
     annuaire = None
+try:  # RM-625 : une copie du plugin sans cloud_permis.py vaut un cloud permis
+    import cloud_permis  # noqa: E402
+except ImportError:
+    cloud_permis = None
 try:  # #746 : la copie unique du gardien, que la ligne « Copies hors de l'app » ne signale jamais
     import copie_gardien  # noqa: E402
 except ImportError:
@@ -2012,12 +2019,19 @@ def _cle(k, v):
     return "%s: %s" % (json.dumps(k), texte if len(texte) <= 60 else "…")
 
 
+def _cloud_permis(home):
+    """« Autoriser le cloud » (RM-625), lu dans le réglage de la personne sous `home`."""
+    return cloud_permis is None or cloud_permis.permis(os.path.join(home, ".claude", "reglages-session.json"))
+
+
 def cloud_du_projet(main, home):
     """Le cloud du projet (#453, #482, #508) : ouvert à tout projet, sans réglage ; la ligne dit ce qu'il y faut selon
     la nature (`travail`). Projet : le dépôt porte (`depot` ou origine git), sans lui « À voir » (le ▶ Cloud
     refusera). Code ou hybride : sans dépôt GitHub, local seulement ; avec lui, docs/session-cloud.md (« À voir »
     avec le geste de copie s'il manque ou si aucun clone local ne le montre). Une ligne, avec le geste, écrit là
-    où la session lit ses réglages."""
+    où la session lit ses réglages. Coupé par la personne (RM-625) : une seule ligne OK qui le dit."""
+    if not _cloud_permis(home):
+        return ligne(OK, "Cloud", "coupé par la personne (volet Réglages, « Autoriser le cloud ») : tout part en local")
     eff, ou, entree = reglages_effectifs(main, home)
     if eff is None:
         return None  # .claude/roadmap.json illisible : la ligne Réglages le dit déjà.
@@ -2078,7 +2092,9 @@ def depots_cloud(main, home):
 def permissions_cloud(main, home):
     """La ligne « Permissions cloud » (#758) : chaque dépôt des sessions cloud d'un projet de code ou hybride doit
     porter, dans son clone local, la liste allow du modèle de l'onboarding. Règle manquante ou clone absent :
-    « À voir ». Pas de ligne pour un projet sans code, sans dépôt, ou aux réglages illisibles."""
+    « À voir ». Pas de ligne pour un projet sans code, sans dépôt, aux réglages illisibles, ou cloud coupé (RM-625)."""
+    if not _cloud_permis(home):
+        return None
     eff, _, _ = reglages_effectifs(main, home)
     if eff is None:
         return None

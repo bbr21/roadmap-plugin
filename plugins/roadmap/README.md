@@ -827,6 +827,10 @@ la carte d'approbation de l'app ; il faut d'abord activer le bypass dans Réglag
 Depuis une session en mode auto, l'option ne vaut pas (#248) : le contrôle du mode auto refuse un agent
 qui doit se relever en bypass, la carte part donc sans le mode ni la consigne. Une carte cloud ne les porte
 jamais (#494) : l'outil qui relève une session n'existe pas dans la VM.
+« Autoriser le cloud » (défaut oui, RM-625), en tête de « Sessions lancées » dans le volet : propre à toi, le même pour tous
+tes projets, il ne vit pas dans les options du plugin mais dans `~/.claude/reglages-session.json` (clé `cloud`), que les scripts
+de Maestro lisent aussi. Éteint, plus rien du cloud ne se montre ni ne part : ni choix Cloud | Local ni conseil dans la fiche, ni
+carte cloud de Maestro, et la suite de `main` passe par la file du Mac. Une task déjà dans le cloud reste suivie jusqu'à sa fin.
 `pruneBranches` (« Branches nettoyées », défaut oui, #313) : dans un projet de code, les branches fusionnées sur main que rien ne tient (ni un worktree, ni une ligne ouverte, ni la pointe de main) partent, sur le Mac par `git branch -d` et sur GitHub par un seul `git push origin :refs/heads/…`, après l'archivage d'une session et au démarrage d'une session (au plus toutes les 10 minutes) ; « Rouvrir la session » recrée la branche depuis main.
 `launchQueue` (« File de lancement », défaut oui, #372) : chez Maestro, les lancements passent par la file commune au Mac de #345 (plafonds `projectSessions` et `macSessions`, sessions vivantes du Mac au plafond `macSessions`, mémoire tendue et charge, #403) ; éteint, plus de plafond ni d'attente, chaque carte et chaque ▶ partent tout de suite et les tâches déjà en file démarrent. Allumée, une entrée d'un autre Maestro qui peut partir et ne part pas en deux minutes ne retient plus la file, et le premier Maestro qui tourne la reprend et la lance (#374) ; une tâche en file part seule à son tour, qu'elle vienne d'un ▶ ou d'une carte de Maestro, et un départ refusé reste en file, avec son motif et son heure au centre de contrôle.
 
@@ -894,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.11 (2026-12-24)** : roadmap-panel : interrupteur « Autoriser le cloud » ; tasks et audit : lots toujours visibles, résumé exigé, ordre d'une ligne prise ; maestro : une PR retenue n'est plus rappelée (RM-625, RM-412, RM-871)
 - **0.394.10 (2026-12-24)** : maestro : une task sans numéro ne part sans clic que sur des documents lus et à la date non dépassée, le clic du cloud se dit d'avance, un numéro d'un autre projet est refusé (RM-857, RM-840)
 - **0.394.9 (2026-12-24)** : roadmap-panel : le numéro et le titre d'une ligne cliquent sur tout leur texte, le ▶ quitte la ligne (RM-599)
 - **0.394.8 (2026-12-23)** : roadmap-panel : un départ cloud muet se dit à Maestro, et « on lance une task pour … » vaut un clic (RM-857)

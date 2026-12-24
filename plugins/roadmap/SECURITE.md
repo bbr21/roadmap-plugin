@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.394.10
+Version décrite : roadmap 0.394.11
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -127,7 +127,7 @@ le moteur saute les hooks).
 | les vignettes des pièces jointes, dans un dossier privé de `$TMPDIR` | `hooks/socle.tsx` | quand une fiche montre une image |
 | `~/.claude/roadmap-annuaire/<projet>/` : l'annuaire des projets de ce Mac (`projet.json`, `maestro.json`, `boite/`, `lus/`, #683), hors de tout projet et de git | `hooks/socle.tsx` | au démarrage d'une session dans un projet à roadmap (son `projet.json`, s'il manque ou diffère ; ni une copie de travail ni un dossier temporaire) ; à la fin d'un tour où la session écrit `Cross-projet : <projet>` suivi d'un bloc de code (le finding, déposé dans la boîte du projet visé, seul, sans ton oui) ; chez un Maestro, la session qu'il a ouverte (`maestro.json`) |
 | `~/.claude/roadmap-annuaire/<projet>/` (la même) | `skills/maestro/scripts/annuaire.py` | `inscrire` : à l'onboarding, et au `doctor.py --reparer` (les projets branchés qui n'y sont pas) ; `sort` : quand Maestro range un finding reçu (il passe de `boite/` à `lus/`, et la réponse part dans la boîte du projet d'origine) |
-| `~/.claude/reglages-session.json` | `hooks/reglages.tsx` | quand tu changes un réglage de session dans le volet Réglages |
+| `~/.claude/reglages-session.json` | `hooks/reglages.tsx` | quand tu changes un réglage de session, ou « Autoriser le cloud », dans le volet Réglages |
 | `.claude/roadmap.json` du projet, sa clé `mission` seule | `hooks/reglages.tsx` | quand tu changes « Mission de la fiche » dans la section « Ce projet » du volet Réglages |
 | l'état du serveur de maquettes, dans `$TMPDIR/roadmap-maquettes/` (dossier privé en 0700, qui t'appartient ; dossier, port, PID, jeton, écrit en 0600) | `skills/mockups/scripts/serve.py` | quand une maquette est montrée en http, effacé à l'arrêt du serveur |
 | `~/.claude/locks/heavy-tests/` | `scripts/one-at-a-time.sh` | autour d'une suite de tests lourde, d'un contrôle de types ou d'un build complet ; `types-memory.tsv` y garde, pour chaque projet et dossier contrôlé, la mémoire la plus haute vue, en Mo (RM-839) |

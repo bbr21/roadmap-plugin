@@ -19,7 +19,7 @@ import {
 import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
-import { cardTargetOf } from './depart'
+import { cardTargetOf, cloudOffRefusal } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
 import { cloudRequested, startedAtCall } from './prise-cloud'
@@ -38,7 +38,7 @@ import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
 import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
-import { SETTINGS_PANE, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
+import { SETTINGS_PANE, cloudAllowedNow, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
 import {
   declaredAccount,
   briefTaskOf,
@@ -194,6 +194,7 @@ import {
   delivered,
   deliveredBy,
   doseLaunch,
+  dropPendingClouds,
   ensurePane,
   focusHeld,
   settingsFocusHeld,
@@ -942,8 +943,8 @@ export const register: Register = (on, options) => {
     try {
       const roadmap = typed && (maestroSeen || (call && (await maestroHere($)))) ? await sourceNow($) : undefined
       const asked = roadmap ? launchAsked(e.text, roadmap.prefix) : []
-      if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix))
-      else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt, await lineTexts($, roadmap))) texts.push(launchNewText())
+      if (asked.length > 0 && noteAskedLaunch(asked, askedAt)) texts.push(launchAskedText(asked, roadmap?.prefix, await cloudAllowedNow($)))
+      else if (roadmap && asked.length === 0 && launchNewAsked(e.text) && noteNewLaunch(askedAt, await lineTexts($, roadmap))) texts.push(launchNewText(await cloudAllowedNow($)))
       if (roadmap && refused.ids.length > 0) texts.push(launchRefusedText(refused.ids, roadmap.prefix))
     } catch {
       // roadmap illisible : la carte garde son clic
@@ -1024,6 +1025,18 @@ export const register: Register = (on, options) => {
   // Option « Lancer en bypass » : la carte qui reste ici demande le bypass (#87).
   on('tool.call', { tool: START_SESSION_TOOL }, async ($, sent, next) => {
     if (await inCloud($)) return next(sent)
+    // RM-625 : cloud coupé, les briefs cloud en attente s'oublient, et aucune carte de Claude n'y part, avec ou sans #N.
+    if (next.origin.plugin === 'engine' && !(await cloudAllowedNow($))) {
+      dropPendingClouds()
+      if (cardTargetOf(sent as Record<string, unknown>) === 'cloud') {
+        const title = (sent as { title?: unknown }).title
+        const deny = cloudOffRefusal(typeof title === 'string' ? title : undefined)
+        // #383 : la relève a été essayée ; son entrée se règle par `settleQueued` et repart en local, sans attendre un ▶.
+        if (releaseTurn && typeof title === 'string' && sessionTitleId(title) === releaseTurn.id) releaseTurn.tried = true
+        if (ownSession?.id && typeof title === 'string') await settleQueued($, ownSession.id, title, { deny }).catch(() => undefined)
+        return { deny }
+      }
+    }
     const byModel = next.origin.plugin === 'engine' && !fromAgent(sent)
     const stopsAt = launchStops()
     // RM-857 : une carte qui cite le brief du plugin (« Brief du plugin roadmap : #N ») le reçoit entier ici.

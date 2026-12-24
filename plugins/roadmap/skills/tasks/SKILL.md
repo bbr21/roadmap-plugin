@@ -384,11 +384,11 @@ Every operation, and a question (the keys of each are below):
     {"op": "done", "id": "12", "date": "2026-10-30", "proof": "email envoyé à Jason le 30/10 (40-deliverables/emails/…)", "bilan": {"fait": "Plan envoyé à Jason", "souci": "", "ressenti": "fluide", "cause": "aucune", "corrections": 0, "note": "Envoyé du premier coup."}},
     {"op": "drop", "id": "7", "reason": "remplacée par le vendor agreement"},
     {"op": "pause", "id": "22", "until": "2026-11-30", "reason": "budget gelé jusqu'à la clôture"},
-    {"op": "handoff", "id": "529", "date": "2026-11-02", "proof": "récap envoyé à DaVinci le 02/11 (40-deliverables/emails/…)", "delivered": "preview contrôlée, récap envoyé à DaVinci", "key": "s1", "label": "Recevoir de DaVinci l'activation du qualifier et la correction du 300x250", "waiting": "Navneet", "src": "40-deliverables/emails/2026-11-02-…-navneet.md", "fields": {"due": "2026-11-06"}},
+    {"op": "handoff", "id": "529", "date": "2026-11-02", "proof": "récap envoyé à DaVinci le 02/11 (40-deliverables/emails/…)", "delivered": "preview contrôlée, récap envoyé à DaVinci", "key": "s1", "label": "Recevoir de DaVinci l'activation du qualifier et la correction du 300x250", "waiting": "Navneet", "src": "40-deliverables/emails/2026-11-02-…-navneet.md", "resume": "DaVinci doit encore activer le ciblage et corriger une bannière. On attend sa réponse avant de lancer.", "fields": {"due": "2026-11-06"}},
     {"op": "verify", "id": "3", "date": "2026-11-10"},
     {"op": "lot-done", "id": "35", "letter": "A"},
     {"op": "state", "id": "20", "text": "Le devis est parti : on attend le client."},
-    {"op": "handoff", "id": "684", "date": "2026-11-11", "proof": "plan envoyé, interface TTD non ouverte", "delivered": "plan envoyé", "key": "r1", "missing": "ouvrir l'interface TTD (connexion)"}
+    {"op": "handoff", "id": "684", "date": "2026-11-11", "proof": "plan envoyé, interface TTD non ouverte", "delivered": "plan envoyé", "key": "r1", "missing": "ouvrir l'interface TTD (connexion)", "resume": "Le plan est parti. Il reste à se connecter à la plateforme pour vérifier que tout y est."}
   ],
   "questions": [
     {"key": "conflict-18", "task": "18", "kind": "conflict",
@@ -399,9 +399,10 @@ Every operation, and a question (the keys of each are below):
 }
 ```
 
-- **resume** and **notes** (#790, on `add` and `update`): the task's plain summary and its free notes, written to
+- **resume** and **notes** (#790, on `add`, `update` and `handoff`): the task's plain summary and its free notes, written to
   the task's own file, `fiches/<id>.md` next to the roadmap (`## Résumé`, then `## Notes`), which the panel shows
-  in the task's card instead of the long label. **Write `resume` on every `add`**: two or three everyday
+  in the task's card instead of the long label. **Write `resume` on every `add` and `handoff`** (RM-412: refused without it as soon as the project
+  has a `fiches/` folder; an `add` proposed by a question, such as a theme `mere-<key>`, gets its own before `write`): two or three everyday
   sentences, in the person's language, that say what we want to do and why, from the context the request came
   from, understood at once by someone who just arrived; said to the person (« ton clic », never « BBR cadre et
   valide »); no task number, file name, field, branch or house word left unexplained. The long label and the
@@ -410,6 +411,15 @@ Every operation, and a question (the keys of each are below):
   `add` without `resume`, and the project's `check.mjs` refuses an open task without one. `update` with `resume`
   or `notes` rewrites that part and keeps the other; `tasks.py commit --ids N` takes `fiches/N.md` along with
   the lines of #N.
+- **lots** (RM-412, on `add` and `update`): the lots of a task, never written in its label:
+  `"lots": [{"name": "Bouton qui dit vrai", "done_when": "le bouton dit ce qu'il fait"}, …]`, both keys required. `write`
+  puts them in the « Lots » section of the task's fiche, after the lots already there, and sets `fiche:` and
+  `lots:<ticked>/<total>` on the line; the panel shows lots from there only. The fiche is the line's `fiche:` (or
+  `fields.fiche`), else the task's own `fiches/<id>.md`, which needs its `resume` (given in the same operation when
+  missing) and leaves with `commit --ids`; another fiche is committed by its path. A label that lists at least two lots
+  of its own task (« lot A … ; lot B … ») that no fiche shows is refused, on `add`, `update` (`append`) and `handoff`. Another
+  task's lot passes: name it with its number (« attend le lot D de #774 »). An `add` poured into another task, or
+  relayed to its session (`relay.lots`), keeps its lots.
 - **questions** (#232, optional): every question of « What gets asked » below, in the audit's
   format (`ROADMAP-questions.json`, #159), so the report lists them under « T'attendent ».
   `key` (unique), `kind` (`conflict`, `undated`, `partial_proof`, `rhythm`, `reopen`, or one of
@@ -439,7 +449,8 @@ Every operation, and a question (the keys of each are below):
   taken, a session takes it by hand (`qui:<branch>` and `branche:<branch>`).
 - **update**: `fields` (never `id`, `qui`, `branche`, `verrou`, `fait`); `append` (#320: text
   added to the label after « ; », the action poured into the task; refused on a taken task like any
-  update, unless its take is dead, below); `parent` and `après` are
+  update, unless its take is dead, below; the one change a live take allows is `fields` with `après` and nothing else, RM-412,
+  made by the session that holds the line or by Maestro: the take stays, a loop is refused); `parent` and `après` are
   allowed, and checked; a task given a `parent` takes that theme's axis (it keeps its own without code, RM-833). `null` removes an optional key (a `prio:`, an `attend:` lifted); a required key
   is never removed.
   `pj` (attachments, #204) is a field like the others: project file paths (screenshots, PDFs,
@@ -545,7 +556,7 @@ Every operation, and a question (the keys of each are below):
   instead) or GitHub or origin unreachable: still refused, the reason in the message. `done` never asks.
 - **handoff** (#245, « Partial closure » below): `date`, `proof` and the optional `version` (closure signal on the PR, #588) as for `done`, `delivered`
   (what was delivered, added at the end of the closed label: « ; livré : … »), and the follow-up:
-  `key`, `label` (only what remains with the third party), `waiting` (the third party: its
+  `key`, `resume` (the plain summary of what remains), `label` (only what remains with the third party), `waiting` (the third party: its
   `attend:`), `src` (the message that asked the third party), `fields` (`due`, `nom`…; never
   `après`, `parent`, `attend`, `src`, `fiche`, which the operation sets). With **`missing`**
   (#487, what remains to be redone: the « à relancer » variant, no third party needed), `waiting`,
@@ -571,7 +582,7 @@ python3 "<skill folder>/scripts/tasks.py" write <project folder> --operations <s
 It shows the rendered lines, then the report (step 5), and writes nothing. A refusal (« Refusé : … ») leaves nothing written
 and names the problem: missing required field, undeclared key or value outside its list, unknown
 axis or section, a task's axis other than its theme's, wrong date, third level, `prio:` other than `oui`, `après:` to another theme's task
-or in a loop, a line taken by a session (`qui:` and `branche:`, which can only be rescheduled or
+or in a loop, a line taken by a session (`qui:` and `branche:`, which can only be rescheduled, reordered (`update`, `après` alone) or
 marked done while its take lives; a dead take is lifted, #750), a theme with an open task, a communication deliverable not sent yet (#242), the roadmap changed since the context (run `context`
 again). Fix the operations, or ask the missing question, and run it again.
 

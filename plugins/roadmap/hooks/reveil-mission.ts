@@ -90,6 +90,26 @@ export function missionWakes(
   return { ids, minutes, missions: kept }
 }
 
+/**
+ * RM-871 (finding F184) : les missions à écrire tant que le rappel de `ids` n'est pas remis. Le palier d'une mission
+ * rappelée reste celui d'avant (`before`) : un envoi refusé ou perdu la fait revenir à la garde suivante.
+ */
+export function missionsUndelivered(next: Record<string, MissionWakeEntry>, before: Record<string, MissionWakeEntry>, ids: readonly string[]): Record<string, MissionWakeEntry> {
+  const waiting = new Set(ids)
+  return Object.fromEntries(Object.entries(next).map(([id, w]) => [id, waiting.has(id) ? { ...w, sent: before[id]?.sent ?? 0 } : w]))
+}
+
+/** RM-871 : le rappel remis, les paliers de `ids` montent ; une mission retirée ou repartie entre-temps n'est pas touchée. */
+export function missionsDelivered(state: MissionWakeState, next: Record<string, MissionWakeEntry>, ids: readonly string[]): MissionWakeState {
+  const missions = { ...state.missions }
+  for (const id of ids) {
+    const now = missions[id]
+    const told = next[id]
+    if (now && told && now.since === told.since) missions[id] = { ...now, sent: Math.max(now.sent, told.sent) }
+  }
+  return { ...state, missions }
+}
+
 /** Le message à Maestro : une ligne par mission (numéro et minutes, rien venu du run ni de la roadmap), puis la consigne fixe. */
 export function missionWakePrompt(ids: readonly string[], minutes: Record<string, number>): string {
   const lines = ids.map(id => `#${id} mission cloud partie depuis ${minutes[id] ?? 0} min, fin pas encore lue`)

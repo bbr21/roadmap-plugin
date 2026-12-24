@@ -50,6 +50,9 @@ son cache dans DEPOT/.claude/roadmap-reco.json.
 jamais la reco cloud, le cloud ne pouvant pas prendre sa tâche : le lieu devient « mac », la raison `SANS_DEPOT`
 (le texte de NO_REPO_WHY du panneau), les besoins restent ceux lus ; vaut pour la sortie texte et pour `--carte`.
 
+RM-625 : « Autoriser le cloud » sur Off (`cloud_permis.py`), dépôt joignable ou non : lieu « mac », raison
+`cloud_permis.RAISON`, besoins gardés, `impose` vrai, sans interroger git.
+
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 
@@ -65,6 +68,7 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "onboarding", "scripts"))
 import onboarding  # noqa: E402
 
+import cloud_permis
 import modeles
 import numeros
 import prendre_cloud
@@ -268,7 +272,7 @@ def titre_carte(id_, nom, target, axe=None, projet=False, prefixe=None):
 
 def carte(depot, id_, ligne, r, par, juge, ok):
     """La carte de Maestro pour la ligne #id_ (#458) : cloud quand la reco le dit (ouvert à tout projet, #508).
-    `juge` : le modèle a jugé la ligne ; `ok` : le cloud peut joindre le dépôt. `impose` (RM-860) en vient : le hook du
+    `juge` : le modèle a jugé la ligne ; `ok` : le cloud peut prendre la task (permis, dépôt joignable). `impose` (RM-860) en vient : le hook du
     panneau refuse l'autre lieu, jamais pour une ligne de travail « projet » dont le dépôt est joignable."""
     nom = ligne["cles"].get("nom") or ligne["libelle"]
     target = "cloud" if r["lieu"] == "cloud" else "mac"
@@ -319,6 +323,11 @@ def joignable(r, ok):
     return dict(r, lieu="mac", why=SANS_DEPOT)
 
 
+def coupe(r):
+    """Une copie de `r` dite locale, le cloud étant coupé par la personne (RM-625)."""
+    return dict(r, lieu="mac", why=cloud_permis.RAISON)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="La cible recommandée d'une tâche : cloud ou local.")
     p.add_argument("depot")
@@ -347,9 +356,11 @@ def main(argv=None):
     juge = r is not None
     par = "jugée sur la tâche entière" if juge else "règle des mots : pas encore jugée"
     r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]))
-    r = joignable(r, r["lieu"] != "cloud" or depot_joignable(a.depot))
+    permis = cloud_permis.permis()
+    r = joignable(r, r["lieu"] != "cloud" or depot_joignable(a.depot)) if permis else coupe(r)
     if a.carte:
-        print(json.dumps(carte(a.depot, id_, ligne, r, par, juge, depot_joignable(a.depot)), ensure_ascii=False))
+        ok = permis and depot_joignable(a.depot)
+        print(json.dumps(carte(a.depot, id_, ligne, r, par, juge, ok), ensure_ascii=False))
         return 0
     print("%s · %s · %s (%s)" % (numeros.etiquette(id_, prefixe), "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
     return 0

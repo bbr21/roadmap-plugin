@@ -98,6 +98,8 @@ export type ControlDeps = {
   pressZone: (id: string, onPress: () => void) => Promise<string>
   /** #629 : les cartes retirées d'« En cours », par clé, avec la marque de la tâche au retrait. */
   retired: () => Promise<ControlRetired>
+  /** RM-625 : « Autoriser le cloud », lu pour le dessin. */
+  cloudAllowed: () => Promise<boolean>
   /** #629 : écrit les cartes retirées (vide : la clé du store s'efface). */
   writeRetired: (next: ControlRetired) => Promise<void>
   /** #629 : lève la prise d'une ligne cloud muette dans la roadmap de ce projet ; rend sa branche, qui reste sur GitHub. Lève avec un mot lisible si l'écriture est refusée. */
@@ -461,6 +463,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
   await read($, controlStampAtom)
   liveDeps = deps
   const d = await controlData(deps)
+  const cloudOn = await deps.cloudAllowed()
   lastSignature = signatureOf(d)
   watchControl($)
   const { running: allRunning, queued: allQueued } = d.view
@@ -792,7 +795,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
           {`File du Mac · ${queued.length}`}
         </Text>
         <Text size="caption" color={palette.blockOn}>
-          {queued.length > 0 ? "partent dans cet ordre quand une place se libère · une task cloud n'y passe jamais" : 'vide'}
+          {queued.length > 0 ? `partent dans cet ordre quand une place se libère${cloudOn ? " · une task cloud n'y passe jamais" : ''}` : 'vide'}
         </Text>
       </Box>
       <Box key="queue-zone" flexDirection="column" gap={SPACE.tight} paddingX="sm" paddingY="xs" backgroundColor={palette.note}>

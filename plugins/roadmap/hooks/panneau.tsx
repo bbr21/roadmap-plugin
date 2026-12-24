@@ -100,7 +100,7 @@ import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
 import { triDays, triQueue, triSay, withHeld } from './tri'
 import { openControl } from './controle'
-import { openSettings } from './reglages'
+import { cloudAllowedNow, openSettings, readCloudAllowed } from './reglages'
 import {
   APP_CELL_PX,
   paneRowPx,
@@ -626,7 +626,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   }
 
   // #622 : le dépôt joignable se lit dès le premier dessin, une fois par projet : la fiche ouverte ensuite le sait déjà.
-  void loadRepoReach($, source)
+  // RM-625 : cloud coupé, rien ne se lit du dépôt.
+  void cloudAllowedNow($).then(on => (on ? loadRepoReach($, source) : undefined))
 
   // Toutes les lectures d'état d'un coup : une à une, chacune attendait la précédente. Les quatre
   // premières ne servent qu'à redessiner (empreinte des fichiers, titres courts, thème, « Réessayer »,
@@ -2247,9 +2248,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const launchable = !current.done && !live && !launched.includes(taskKey(current)) && !isMother(current, allTasks)
     // #416 (maquette B) : une routine n'a pas de cible ; une autre tâche lance vers la cible de l'interrupteur.
     const targeted = !isRoutine(current)
-    if (targeted && launchable) {
+    // RM-625 : cloud coupé, ni interrupteur ni reco ; la valeur se lit avant `recoOf` et `launchTargetOf`.
+    const placed = targeted && launchable && (await readCloudAllowed($))
+    if (placed) {
       void loadRepoReach($, source)
       if (!repoReach.known) repoReach.redraw = true
+    }
+    if (targeted && launchable) {
       loadRecoDocs($, source, current)
       askJudge($, source, current)
     }
@@ -2399,7 +2404,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const briefShown = briefOpen === taskKey(current)
       return (
         <Box key="top-action" flexDirection="column" gap={SPACE.block} paddingX={SPACE.indent}>
-          {targeted && launchable && targetSwitch()}
+          {placed && targetSwitch()}
           <Box flexDirection="row" alignItems="stretch" gap={SPACE.row}>
             {launched.includes(taskKey(current)) && requested()}
             {/* Un clic lance : plus de confirmation (2026-10-25) ; une routine (#280) fait le geste de son ▶. */}
@@ -2411,7 +2416,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               </Box>
             )}
           </Box>
-          {targeted && launchable && recoLine()}
+          {placed && recoLine()}
           {/* Bloquée : une ligne, la jauge de chaîne au pied dit le reste ; « Lancer » reste possible. */}
           {holder && (
             <Text size="caption" color={palette.blockOn} wrap="wrap">

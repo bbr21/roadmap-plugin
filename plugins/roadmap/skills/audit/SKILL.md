@@ -77,7 +77,7 @@ threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
 (the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
 `frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
-(#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles` and `lots_attendus` (#792, step 3, « Lots »).
+(#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles`, `lots_attendus` (#792) and `lots_dans_le_libelle` (RM-412; step 3, « Lots »).
 
 **Rules and conformity** (#567):
 
@@ -148,9 +148,9 @@ Claude reads **all** the tasks of the survey, not only the computed pairs, and w
     "parent": {"label": "Vendor agreement de Little Zoo", "note": "(regroupement validé par Caroline, 27/10)", "fields": {}},
     "parent_fragments": [],
     "children": [
-      {"key": "n1", "label": "Plan envoyé à Jason", "fragments": [0]},
-      {"key": "n2", "label": "Attendre leur bid et les payment milestones", "fragments": [1], "fields": {"attend": "Little Zoo"}},
-      {"key": "n3", "label": "Puis envoyer la Deal Request à Linda et le vendor agreement", "fragments": [2]}
+      {"key": "n1", "label": "Plan envoyé à Jason", "fragments": [0], "resume": "Jason a besoin du plan pour chiffrer son offre."},
+      {"key": "n2", "label": "Attendre leur bid et les payment milestones", "fragments": [1], "resume": "On attend leur prix et leurs dates de paiement.", "fields": {"attend": "Little Zoo"}},
+      {"key": "n3", "label": "Puis envoyer la Deal Request à Linda et le vendor agreement", "fragments": [2], "resume": "Une fois le prix reçu, on envoie les deux papiers à signer."}
     ]
   }],
   "groups": [{"parent": "20", "children": ["21", "23"]}],
@@ -160,7 +160,7 @@ Claude reads **all** the tasks of the survey, not only the computed pairs, and w
   "values": [{"id": "18", "field": "resp", "value": "Caroline"}],
   "lots": [{"task": "50", "fiche": "fiches/50-chat-unique.md",
             "lots": [{"id": "49"}, {"id": "51", "name": "Écran du chat", "done_when": "le chat s'ouvre"}, {"id": "52"}]}],
-  "unlots": [{"task": "60", "letter": "D", "key": "n4", "fields": {"due": "2026-12-28"}}]
+  "unlots": [{"task": "60", "letter": "D", "key": "n4", "resume": "On relit la documentation du chat avant de l'ouvrir à tous.", "fields": {"due": "2026-12-28"}}]
 }
 ```
 
@@ -170,6 +170,10 @@ They are applied in this order: splits, groups, merges, closures, unlots, after,
 An existing task is named by its `id:`, a task created by the audit by its `key` (`n1`, `n2`…,
 unique in the file). An unknown key is refused, as is a wrong type (`"after": "12"` instead of
 `["12"]`). A task merged or closed by the audit can no longer be targeted: target the kept one.
+
+Every new line carries its `resume` (RM-412, optional `notes`): each child of `splits`, a new `groups.parent`, a new
+`lots.task`, each `unlots`. `apply` writes it to `fiches/<id>.md`, in the form the tasks skill gives, and refuses a new
+line without it as soon as the project has a `fiches/` folder.
 
 `fields` are checked as the panel checks them: dates as YYYY-MM-DD, `prio` oui, keys of the
 grammar or declared in `roadmap.json`. They never carry `id`, `qui`, `branche`, `verrou`, `fait`,
@@ -269,7 +273,7 @@ tasks whatever their axes, each task keeping its own, and says where it stands i
   is over 40 lines), then « Ranger ainsi (recommandé) », « Laisser tel quel ». What the person corrects in writing is
   fixed and shown again. On a yes, `apply`, the same file. From then on the `tasks` skill files each new task alone.
 
-**Lots** (#792): read every theme and every task that names a lot, starting from two leads.
+**Lots** (#792): read every theme and every task that names a lot, starting from three leads.
 
 - `lots_possibles`: one per open theme (not already carrying `lots:`) whose open, free tasks (`taches`, two at
   least) look like the steps of one result: chained by `après:` among themselves (`raisons`: `chaine`), or under one
@@ -280,6 +284,9 @@ tasks whatever their axes, each task keeping its own, and says where it stands i
   (« lot D de #774 », or « lot D » with `après:` on that task), read in that task's fiche (`attend`, `lettre`, `nom`,
   `fini_quand`). Propose `unlots`: the lot becomes a task of its own, and the waiting task waits on it (`after`, the new
   `key`, and `drop` of the task with lots).
+- `lots_dans_le_libelle` (RM-412): one per open task whose label lists its own lots (`lettres`) while no fiche shows them, so
+  the panel shows none. Propose to write them, from the label and nothing else: `tasks.py write`, op `update` with `lots`
+  (`name` and `done_when` of each, `resume` when the task has none). `prise: true`: a session holds the line, tell it.
 
 **`lots`**: `task` is an open line (a theme that becomes a task with lots, or a task) or a new task (`{"key",
 "label", "axis", "note", "fields"}`, as in `groups`); `lots` lists the lines that become its lots, in order: an open

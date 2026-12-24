@@ -27,6 +27,8 @@ declare module 'claude-code' {
       scanNote: string
       /** Monte après chaque écriture des réglages de session (par le volet Réglages ou ailleurs) : le volet se redessine. */
       prefsStamp: number
+      /** Monte après un clic sur « Autoriser le cloud » du volet Réglages (RM-625) : les dessins qui lisent ce réglage se refont. */
+      cloudStamp: number
       /**
        * Le bloc des réglages de session donné en dernier à la conversation (#116) : par le démarrage
        * classique, ou par un message quand sec-default saute ce démarrage. Vide après un `/clear` ou une

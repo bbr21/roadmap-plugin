@@ -45,6 +45,7 @@ import {
   FRESH_BACKGROUND_MIN,
   proposalIdIn,
   reachableReco,
+  CLOUD_OFF_WHY,
   taskCardBackground,
   recoTargetRefusal,
   withFreshBackground,
@@ -96,7 +97,7 @@ import {
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
-import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
+import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { withOutputs } from './livrables'
 import type { TypedFields } from './frappe'
@@ -133,7 +134,7 @@ import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
-import { openSettings, prefsFile, readCompactHere, sessionProject } from './reglages'
+import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
 import {
   CLASSIC_SKIPS_OFF,
@@ -584,6 +585,7 @@ import {
   stoppedState,
   mergeSteps,
   childAlerts,
+  STUCK_MS,
   stepsStamp,
   stateBand,
   filRows,
@@ -3772,6 +3774,12 @@ const pendingMissions = new Map<string, string>()
  */
 export const pendingClouds = new Map<string, string>()
 
+/** RM-625 : cloud coupé, les briefs et les consignes demandés à Claude ne se posent plus. */
+export function dropPendingClouds(): void {
+  pendingClouds.clear()
+  pendingMissions.clear()
+}
+
 /**
  * #515 : la carte que pose Claude pour un ▶ Cloud refusé au panneau : cible cloud, contexte neuf, et le brief que le
  * panneau a écrit (`cloudBriefText`) à la place du sien. Rien en attente pour ce #N : `undefined`, la carte suit le
@@ -3976,7 +3984,8 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   const docs: string[] = []
   const judged = briefDocs(source, task, found)
   for (const doc of judged) docs.push((await readOr($, doc)) ?? '')
-  const reco = reachableReco(maestroReco(task, cache, docs), repo)
+  const judgedPlace = maestroReco(task, cache, docs)
+  const reco = (await cloudAllowedNow($)) ? reachableReco(judgedPlace, repo) : cloudOffReco(judgedPlace)
   // Tout ce que le brief donne à lire, et le résumé de la task (#790) : un document absent, illisible, d'un autre format
   // que du texte, ou un dossier qui en contient un, laisse le doute.
   let whole = true
@@ -4040,6 +4049,8 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
   if (typeof card.title !== 'string' || card.proposal_id !== undefined) return undefined
   const id = sessionTitleId(card.title)
   if (id === undefined) return undefined
+  // RM-625 : cloud coupé, une carte du Mac n'a pas de lieu à contredire ; la carte cloud est déjà refusée.
+  if (!(await cloudAllowedNow($))) return undefined
   try {
     const source = await sourceNow($)
     if (!source) return undefined
@@ -4904,7 +4915,7 @@ export function fromAgent(e: unknown): boolean {
 }
 
 /** Ce que le parent lit de sa roadmap pour juger ses enfants : les numéros ouverts et clos, le `mode` qui force, ses dossiers. */
-type ParentLines = { open: Set<string>; done: Set<string>; fait?: Map<string, string | undefined>; occurrences?: Map<string, string[]>; mode?: Mode; match: string[]; attend: Map<string, string | undefined>; me: string[] }
+type ParentLines = { open: Set<string>; done: Set<string>; fait?: Map<string, string | undefined>; occurrences?: Map<string, string[]>; mode?: Mode; match: string[]; attend: Map<string, string | undefined>; me: string[]; prefix?: string }
 
 /** git lit le dossier d'un enfant en 5 s au plus : le message de Bertrand attend la réponse (#90). */
 const GIT_TIMEOUT_MS = 5_000
@@ -5071,7 +5082,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
       const fait = new Map(typeof done === 'string' ? [] : done.flatMap(t => (t.id ? [[t.id, t.fait] as const] : [])))
       // #602 : les `fait:` des occurrences closes de chaque récurrente, citée par `src:#N`.
       const occurrences = occurrencesBySrc(typeof done === 'string' ? [] : done)
-      return { open: ids(open), done: ids(done), fait, occurrences, ...(forcedWork(source) ? { mode: forcedWork(source) } : {}), match: source.match, attend, me: [...source.me] }
+      return { open: ids(open), done: ids(done), fait, occurrences, ...(forcedWork(source) ? { mode: forcedWork(source) } : {}), match: source.match, attend, me: [...source.me], ...(source.prefix ? { prefix: source.prefix } : {}) }
     })()
     return known
   }
@@ -5102,15 +5113,21 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
       if (typeof v === 'object' && v !== null && typeof (v as ChildRelaunch).at === 'number') alerted[k] = v as ChildRelaunch
     }
   }
-  // #245 : la ligne encore ouverte de chaque enfant au repos qui a fini ses étapes, pour la clôture partielle.
+  // #245 : la ligne encore ouverte de chaque enfant au repos qui a fini ses étapes, pour la clôture partielle. RM-871 : et
+  // de celui qui se tait depuis 15 min, dont la ligne ou le récap dit peut-être quelle task il attend.
   const openLines: Record<string, { id: string; attend?: string }> = {}
   let me: string[] = []
-  const resting = children.filter(c => !c.running && (statuses[c.id]?.steps.length ?? 0) > 0 && (statuses[c.id]?.steps ?? []).every(s => s.status === 'completed'))
+  let openIds: ReadonlySet<string> | undefined
+  let prefix: string | undefined
+  const now = await $.clock.now()
+  const resting = children.filter(c => !c.running && (now - c.lastActivityAt >= STUCK_MS || ((statuses[c.id]?.steps.length ?? 0) > 0 && (statuses[c.id]?.steps ?? []).every(s => s.status === 'completed'))))
   if (resting.length > 0) {
     try {
       const known = await lines()
       if (known) {
         me = known.me
+        openIds = new Set([...known.attend.keys()].filter(n => !known.done.has(n)))
+        prefix = known.prefix
         for (const c of resting) {
           const n = sessionTitleId(c.title)
           if (n && known.attend.has(n) && !known.done.has(n)) openLines[c.id] = { id: n, ...(known.attend.get(n) ? { attend: known.attend.get(n) as string } : {}) }
@@ -5123,7 +5140,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   // #678 : le point de reprise de chaque enfant au repos ou qui a posé une question, pour le mettre en sommeil à 1 h d'attente.
   const points = await restingPoints($, children, statuses)
   // #366 (reste) : une session « Tester #N » qui traîne ne fait pas de nouvelle « prête » ni « silencieuse ».
-  const alerts = withoutTests(childAlerts({ children: withoutGardien(children), statuses, finished, alerted, now: await $.clock.now(), lines: openLines, me, points: points.alive }), testsUnder(rows, publishedTests))
+  const alerts = withoutTests(childAlerts({ children: withoutGardien(children), statuses, finished, alerted, now, lines: openLines, me, points: points.alive, ...(openIds ? { openIds } : {}), ...(prefix ? { prefix } : {}) }), testsUnder(rows, publishedTests))
   // Les relances de cette fois s'ajoutent, avec l'étape de l'enfant ; un enfant qui n'est plus listé sort.
   const next: Record<string, ChildRelaunch> = {}
   for (const child of children) if (alerted[child.id] !== undefined) next[child.id] = alerted[child.id] as ChildRelaunch
@@ -6661,9 +6678,14 @@ function placesOf(state: DoseState, project: string, match: readonly string[]): 
   return projectTaken(state.cwds, match) + cards + cloud
 }
 
-/** Une entrée de la file qui part en cloud (#510) : un ▶ Cloud, ou la carte cible cloud d'un modèle, mission comprise. */
-function entryIsCloud(e: Pick<QueuedLaunch, 'launch' | 'card'>): boolean {
+/** La cible qu'une entrée de la file a gardée : un ▶ Cloud, ou la carte cible cloud d'un modèle, mission comprise. */
+function entryAskedCloud(e: Pick<QueuedLaunch, 'launch' | 'card'>): boolean {
   return e.launch?.target === 'cloud' || (e.card !== undefined && cardTargetOf(e.card) === 'cloud')
+}
+
+/** Une entrée de la file qui part en cloud (#510) ; cloud coupé (RM-625), elle repart en local. */
+function entryIsCloud(e: Pick<QueuedLaunch, 'launch' | 'card'>): boolean {
+  return cloudAllowed() && entryAskedCloud(e)
 }
 
 /**
@@ -6684,6 +6706,7 @@ function gateFor(state: DoseState, project: string, match: readonly string[], cl
  */
 export async function doseLaunch($: EngineInterface, id: string | undefined, entry: Omit<QueuedLaunch, 'at' | 'id'>): Promise<{ refusal?: string; ownId?: string }> {
   if (id === undefined || !settings.launchQueue) return {}
+  await cloudAllowedNow($)
   try {
     if (!(await maestroHere($))) return {}
     const own = await readOwnSession($)
@@ -6738,6 +6761,7 @@ async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Sour
   // Un ▶, et depuis #374 une carte en file, partent seuls : le brief se refait de la roadmap, jamais d'un texte gardé dans le store.
   const task = open?.find(t => t.id === head.id && !t.done)
   if ((!head.launch && !head.card) || !source || !task) return undefined
+  await cloudAllowedNow($)
   const shortTitle = head.launch?.shortTitle ?? bareTitle(head.title)
   const brief = await briefOf($, source, task, shortTitle, head.launch?.extra ?? '', head.launch?.kind ?? '', false, by)
   // #510 : un ▶ Cloud mis en file repart en cloud : sa carte (brief cloud ou mission) se refait par sa couche, et le
@@ -7030,6 +7054,7 @@ export function controlDeps($: EngineInterface): ControlDeps {
   const ownSource = async () => (knownSource !== undefined ? knownSource : await sourceNow($))
   return {
     rows: () => readListRows($),
+    cloudAllowed: () => readCloudAllowed($),
     pauses: () => readPauses($),
     writePause: (sessionId, p) => writePause($, sessionId, p),
     queue: () => readGlobalQueue($),
@@ -7351,10 +7376,17 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
     }
     // (d) et (e) : la tête, une entrée `resume` à reprendre ou une tâche à lancer ; un pas qui vient de poser ou lever une pause attend le suivant.
     // Une entrée en vol (#374) n'est plus une tête : elle attend sa session ; une entrée reprise à ce pas attend le suivant.
-    const head = changed ? undefined : queueHead(counted(queue).filter(q => !launchInFlight(q, now) && !queueRetained(q) && !prioHolds(q, holdActive) && q.taken?.at !== now), gateOf)
+    const headOf = () => changed ? undefined : queueHead(counted(queue).filter(q => !launchInFlight(q, now) && !queueRetained(q) && !prioHolds(q, holdActive) && q.taken?.at !== now), gateOf)
     // #382 : une entrée de ce Maestro retenue par Remote Control n'est relancée que par un mot de la personne (`typedRelease`) ; les reprises (`resume`) partent toujours.
     const remoteHeld = queue.some(q => q.maestro === ownId && q.kind !== 'resume' && q.failed?.remote)
-    if (head && head.maestro === ownId && now >= doseRetryAt && (head.kind === 'resume' || !remoteHeld)) {
+    const leaves = (e: GlobalQueued | undefined): e is GlobalQueued => e !== undefined && e.maestro === ownId && now >= doseRetryAt && (e.kind === 'resume' || !remoteHeld)
+    let head = headOf()
+    // RM-625 : le réglage se relit quand une entrée cloud va partir, jamais à chaque pas ; coupé, elle se rejuge comme une entrée du Mac.
+    if (leaves(head) && entryAskedCloud(head)) {
+      await cloudAllowedNow($)
+      head = headOf()
+    }
+    if (leaves(head)) {
       try {
         if (head.kind === 'resume') {
           const p = pauses[head.sessionId ?? '']
@@ -7435,7 +7467,9 @@ async function startEntry($: EngineInterface, ownId: string, head: GlobalQueued,
   // n'est pas dans cette conversation.
   const at = await entrySource($, head, ctx)
   if (!at) throw new Error(`projet introuvable : ${head.project}`)
-  const mineCard = head.card !== undefined && head.taken === undefined
+  // RM-625 : la carte cloud posée plus haut ne se relance pas quand le cloud est coupé : son brief ne vaut plus.
+  const cloudCut = head.card !== undefined && cardTargetOf(head.card) === 'cloud' && !(await cloudAllowedNow($))
+  const mineCard = head.card !== undefined && head.taken === undefined && !cloudCut
   const found = await releaseBrief($, head, at.source, at.open)
   const brief = found && at.away ? { ...found, cwd: head.project } : found
   // Relecture de sécurité (#374) : seule une tâche ouverte de la roadmap part seule, carte comprise.
@@ -7765,7 +7799,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     if (picked.length === 0) return undefined
     // Une task se donne une fois par conversation, la règle aussi (`blocksGivenAtom`, vidé à la compaction) : ensuite, une ligne.
     const bypass = wantsBypass(settings.launchBypass, await ownMode($))
-    const rule: OnceBlock = { key: 'depart-seul', full: 'à dire', short: '', same: 'règle' }
+    const rule: OnceBlock = { key: 'depart-seul', full: 'à dire', short: '', same: cloudAllowed() ? 'règle' : 'règle, cloud coupé' }
     const blockOf = (p: (typeof picked)[number]): OnceBlock => ({ key: `depart-seul:${p.task.id}`, full: 'à dire', short: '', same: `${p.task.label}|${p.point ?? ''}|${p.cloud}|${bypass}` })
     const [ruleSeen, ...seen] = onceBlocks(await read($, blocksGivenAtom), [rule, ...picked.map(blockOf)]).texts
     const fresh: SelfLaunch[] = []
@@ -7789,7 +7823,7 @@ export async function selfLaunch($: EngineInterface, woken: boolean, at: number)
     }
     if (told.length === 0 || at !== askedLaunchStops) return undefined
     selfLaunchIds = new Set(told.map(p => p.task.id!))
-    const text = selfLaunchText(fresh, { woken, waiting: woken ? 0 : free.length - told.length, given, rules: ruleSeen !== '' })
+    const text = selfLaunchText(fresh, { woken, waiting: woken ? 0 : free.length - told.length, given, rules: ruleSeen !== '', cloud: cloudAllowed() })
     return await onceGiven($, raw => ({ text, next: onceBlocks(raw, [rule, ...told.map(blockOf)]).next }))
   } catch {
     return undefined
@@ -8157,7 +8191,8 @@ async function briefOf($: EngineInterface, source: Source, task: Task, shortTitl
         ? routineBrief(source, task, shortTitle, { today: todayOf(await $.clock.now()), closed: routineClosed, found: await briefFound($, source, task) })
         : await workBrief($, source, task, shortTitle)
   // #416 : la carte d'une session du Mac dit la cible et la reco.
-  const noted = kind === '' ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task), by) } : base
+  // RM-625 : cloud coupé, le brief ne dit ni cible ni reco.
+  const noted = kind === '' && (await cloudAllowedNow($)) ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task), by) } : base
   return extra.trim() === '' ? noted : { ...noted, prompt: `${noted.prompt}\n\nMessage additionnel :\n${extra.trim()}` }
 }
 
@@ -8216,7 +8251,13 @@ export function recoOf(source: Source, task: Task): JudgedReco {
   const kept = recoDocs.get(taskKey(task))
   const docs = kept && kept.sig === recoSig(task) ? kept.docs : undefined
   const reco = judgedReco(task, recoCache.cache, docs)
+  if (!cloudAllowed()) return cloudOffReco(reco)
   return cloudReachable(source) ? reco : reachableReco(reco, undefined)
+}
+
+/** RM-625 : cloud coupé, la reco dit le Mac et pourquoi ; besoins, charge et `by` restent. */
+function cloudOffReco<T extends JudgedReco>(reco: T): T {
+  return { ...reco, lieu: 'mac', why: CLOUD_OFF_WHY }
 }
 
 // --- La reco jugée par le modèle (#430) ---------------------------------------------------------------
@@ -8359,7 +8400,8 @@ export function loadRecoDocs($: EngineInterface, source: Source, task: Task): vo
 /** La cible posée sur l'interrupteur d'une tâche, sinon sa reco. */
 export function launchTargetOf(source: Source, task: Task): Sessions {
   // #622 : sans dépôt joignable, le cloud n'est jamais la cible, même posé avant que le dépôt soit lu.
-  if (!cloudReachable(source)) return 'mac'
+  // RM-625 : coupé non plus, même posé sur l'interrupteur avant.
+  if (!cloudAllowed() || !cloudReachable(source)) return 'mac'
   return launchTargets.get(taskKey(task)) ?? recoOf(source, task).lieu
 }
 
@@ -8721,6 +8763,8 @@ async function takeWatchedLine($: EngineInterface, source: Source, w: CloudWatch
 
 let cloudWakeNextAt = 0
 /** #621 : l'instant (horloge du moteur) de la dernière lecture du rappel ; 0 avant la première depuis le chargement. */
+let remindLookAt = 0
+/** RM-871 (F184) : la dernière lecture dont le rappel a été remis, ou qui n'avait rien à dire : les paliers se comptent d'elle. */
 let remindReadAt = 0
 /** #621 : l'instant du premier passage de `checkCloudWake` dans ce chargement : le premier rappel attend 10 min depuis lui. */
 let remindLoadedAt = 0
@@ -9408,7 +9452,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // alors que pour le rappel (#621), toutes les 10 minutes au plus. RM-817 : la minute n'est à lire qu'avec son bail.
     const taken = cloudWakeDue(state, now, role) ? await leaseTake($, 'cloud-wake', root, lease, now) : undefined
     const due = taken !== undefined
-    const remind = role === 'maestro' && (due || now - (remindReadAt || remindLoadedAt) >= CLOUD_REMIND_EVERY_MS)
+    const remind = role === 'maestro' && (due || now - (remindLookAt || remindLoadedAt) >= CLOUD_REMIND_EVERY_MS)
     if (!due && !remind) return
     // #759 : `who` dit quelle session lisait, pour le prochain réveil manqué.
     const who = ownSession.id !== undefined ? { who: ownSession.id } : {}
@@ -9486,9 +9530,14 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
     const reminders = role === 'maestro' ? cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown) : []
-    if (role === 'maestro') {
+    // RM-871 (F184) : un rappel ne se note que remis ; refusé ou perdu, son palier revient à la lecture suivante.
+    const remindSaid = () => {
       remindReadAt = now
       remindKnown = readyPrs(tasks, prs, now, held)
+    }
+    if (role === 'maestro') {
+      remindLookAt = now
+      if (reminders.length === 0) remindSaid()
     }
     if (events.length === 0 && reminders.length === 0) return
     // #759 : un réveil est déjà parti et attend sa remise (formulaire, tour en cours) : un second ne ferait que se doubler.
@@ -9497,7 +9546,11 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // de la fusionner. La liste des sessions ne se lit qu'ici, quand un réveil part.
     const gardienOpen = await gardienOpenFor($, role)
     const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
-    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders, { prises, gardienOpen }), onSent)
+    const markWake = onSent
+    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders, { prises, gardienOpen }), async () => {
+      if (reminders.length > 0) remindSaid()
+      await markWake?.()
+    })
     // Le panneau se redessine et envoie le réveil.
     await update($, liveVersionAtom, v => v + 1)
   } catch {
@@ -9717,17 +9770,21 @@ async function checkMissionWake($: EngineInterface): Promise<void> {
     // Aucune lecture du store sans mission ouverte et numérotée : le budget de l'ouverture de Maestro tient.
     if (typeof tasks === 'string' || !tasks.some(t => !t.done && t.id && isMissionTask(t))) return
     // Un envoi attend déjà : rien n'est lu ni marqué, la minute suivante réessaie.
-    if (wakeOutbox !== undefined || launchOutbox !== undefined) return
+    if (wakeInFlight || wakeOutbox !== undefined || launchOutbox !== undefined) return
     const root = source.root ?? source.dir
     const lease = await leaseRead($, 'mission-wake', root)
     if (!missionWakeDue(missionWakeStateOf(leaseMap('mission-wake', root, lease), root), now)) return
     const taken = await leaseTake($, 'mission-wake', root, lease, now)
     if (!taken) return
     const missions = await loadMissions($, source)
-    const next = missionWakes(tasks, missions, missionWakeStateOf(leaseMap('mission-wake', root, taken), root), now)
-    if (!(await leaseCommit($, 'mission-wake', root, { at: now, missions: next.missions }, taken))) return
+    const state = missionWakeStateOf(leaseMap('mission-wake', root, taken), root)
+    const next = missionWakes(tasks, missions, state, now)
+    // RM-871 (F184) : le palier d'une mission rappelée ne se note qu'une fois le message remis.
+    if (!(await leaseCommit($, 'mission-wake', root, { at: now, missions: missionsUndelivered(next.missions, state.missions, next.ids) }, taken))) return
     if (next.ids.length === 0) return
-    queueWake($, missionWakePrompt(next.ids, next.minutes))
+    queueWake($, missionWakePrompt(next.ids, next.minutes), async () => {
+      await leaseAmend($, 'mission-wake', root, map => missionsDelivered(missionWakeStateOf(map, root), next.missions, next.ids))
+    })
     // Le panneau se redessine et envoie le rappel.
     await update($, liveVersionAtom, v => v + 1)
   } catch {
@@ -9783,6 +9840,8 @@ export async function resumeLotsTask($: EngineInterface, source: Source, task: T
  * (#452), puis la suite de la pose. La couche (`launchLayer`) ne choisit que la carte, son repli et cette suite.
  */
 async function launchTask($: EngineInterface, source: Source, task: Task, shortTitle: string, target: Sessions, extra = '', kind = '', routineClosed = false, resumeLots = false): Promise<void> {
+  // RM-625 : un ▶ Cloud dessiné avant la coupure part en local.
+  if (target === 'cloud' && !(await cloudAllowedNow($))) target = 'mac'
   // `check` : le bouton « Vérifier », une session qui contrôle la tâche sans la faire.
   const key = taskKey(task)
   if (task.id) clickedLaunch(task.id)

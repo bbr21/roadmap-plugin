@@ -19,6 +19,9 @@ dossier du plugin au sha testé (`roadmap-suite-verte`, #717 : release.py ne pub
 quel que soit HEAD ; puis, si l'arbre est celui de HEAD du DEPOT, worktree propre, `roadmap-check-vert`. Codes : 0 verte, 1 rouge, 2 dépôt ou commit
 introuvables, 3 aucun résultat lisible, 4 bloquée.
 
+`brief`, « Autoriser le cloud » sur Off (RM-625, `cloud_permis.py`) : rien sur la sortie standard, la raison et la voie
+du Mac sur l'erreur standard, code 4. `lancer` et `lire` ne changent pas : une suite déjà partie se relit.
+
 L'analyse (`corps`, `echecs_suite`, `echecs_check`, `lire_marqueur`, `dernier_resultat`) est pure : elle se teste
 sur des sorties gardées, les commandes sont injectées (`run=`).
 
@@ -35,6 +38,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cloud_permis  # noqa: E402
 import suivi_cloud  # noqa: E402
 
 TITRE_ISSUE = "Suite de main"
@@ -387,6 +391,9 @@ def main(argv=None, run=None):
     a = p.parse_args(argv)
 
     if a.cmd == "brief":
+        if not cloud_permis.permis():
+            return cloud_permis.refuser("suite_cloud", "lancer `python3 tools/rejouer_delais.py plugins/roadmap` puis "
+                                        "`python3 tools/release.py check` par la file du Mac")
         try:
             sha = git(a.depot, "rev-parse", (a.sha or "HEAD") + "^{commit}", run=run)
         except ErreurDepot as err:

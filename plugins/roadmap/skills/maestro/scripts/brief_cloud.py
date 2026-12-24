@@ -31,7 +31,8 @@ rappelle aussi, en une ligne (`REGLE_PLANCHE`), qu'une forme à trouver passe pa
 Lit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) et, pour le nom du projet, DEPOT/.claude/roadmap.json (clé
 « name », sinon le nom du dossier). Lecture seule. Code de retour 2 (message sur stderr) pour une ligne absente,
 close, non prise sans `--branche` (le message propose la branche du panneau), prise par une autre branche ou sans
-`lieu:cloud`, ou une roadmap introuvable.
+`lieu:cloud`, ou une roadmap introuvable. Code 4, « Autoriser le cloud » sur Off (RM-625, `cloud_permis.py`, lu dans
+FICHIER s'il est donné) : rien sur la sortie standard, la raison et la voie du Mac sur stderr.
 
 #490, #575 : la carte cloud porte `model` et `effort` (essai C du 2026-11-13, malgré la doc de start_session) : la ligne qui suit « Fini quand »
 dit ce que porte la carte (la charge et le modèle de `reco_cloud.py`), et un paragraphe
@@ -56,6 +57,7 @@ import os
 import re
 import sys
 
+import cloud_permis  # noqa: E402
 import lots_paralleles
 import modeles
 import numeros
@@ -763,6 +765,8 @@ def main(argv=None):
     p.add_argument("--reglages", help="fichier des réglages de session (défaut : %s)" % FICHIER_REGLAGES)
     p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
     a = p.parse_args(argv)
+    if not cloud_permis.permis(a.reglages):
+        return cloud_permis.refuser("brief_cloud", "poser la carte sans `target`, en local")
     try:
         ident = int(numeros.numero_du_projet(a.id.lstrip("#"), numeros.prefixe_du_projet(a.depot)))
     except numeros.NumeroEtranger as e:

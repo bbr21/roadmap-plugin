@@ -76,7 +76,8 @@ How sessions work and the roadmap's settings (#76, #176), optional too:
   no « commit sans test » reminder, a task done when its line is ticked, missions in the cloud from the
   gateway repo `depot`); `hybride` lets each line say its own work by the declared key `travail:` (a
   `travail:projet` line works as `projet`, the rest as `code`), which needs `"cles": {"travail": ["code", "projet"]}`.
-  The cloud is open to every project, with no setting. `mode`, `sessions: "cloud"` and `cloud: "missions"` are
+  The cloud is open to every project, with no project setting; the person can switch it off for all of them
+  (« Autoriser le cloud » in the Réglages pane, RM-625). `mode`, `sessions: "cloud"` and `cloud: "missions"` are
   older forms: still read when `travail` is missing (`cloud: "missions"` as `projet`, then `mode`, then the
   folder detection, which only proposes), to be removed.
 - `requis`: the required fields; the panel flags a line written without them, without refusing
