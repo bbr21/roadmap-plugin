@@ -490,7 +490,11 @@ Every operation, and a question (the keys of each are below):
   collected (#558)**: on a line that carries `lieu:cloud` and `branche:`, `done` and `handoff` are
   refused until the findings ledger (`ROADMAP-findings.json`, next to the roadmap) holds the trace
   that `findings.py relever <folder> --pr <n°>` of the `maestro` skill leaves, written with the PR
-  merged or closed; zero finding found counts as collected, and the refusal gives the command. A **routine**
+  merged or closed; zero finding found counts as collected, and the refusal gives the command. The same
+  holds for a line without `branche:` that a PR claims by its title (« #N · … », « N · … », « (id:N) »; not a fork's,
+  nor the branch of another line; open, or created within 7 days), searched with `gh` in the main repository
+  (`depot`, else `origin`), the one `findings.py relever` reads; if `gh` fails, the closure goes through and the output says the findings were not
+  checked. A **routine**
   (#280) is a recurring task that carries its instructions: `skill:<name>` (or `plugin:name`), the
   skill its session loads first, and/or `fiche:<path>`, the detail; the panel's blue ▶ ticks the
   occurrence, moves the line to its next date and launches the session. Never write « tick the

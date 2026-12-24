@@ -107,6 +107,9 @@ import {
   BOX_READ_MAX,
   boxItem,
   boxNotice,
+  mainFromGitFile,
+  ownContent,
+  ownProjectItems,
   boxText as arrivalText,
   crossProjectSends,
   directoryRoot,
@@ -121,7 +124,7 @@ import {
   sameEntry,
   unresolvedReminder,
 } from './annuaire'
-import type { BoxItem, ProjectEntry } from './annuaire'
+import type { BoxItem, BoxOrigin, ProjectEntry } from './annuaire'
 import { SHARED_KEY, freshRows, sharedRows } from './releve'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, lotsOverText, lotsPinKey, lotsPinOver, pinsLotsTask, readLotsPin, stayRefusal, unpinHint, type LotsPin, type PinState, type StayRole } from './epingle'
@@ -286,6 +289,8 @@ import {
   archiveVerdicts,
   cloudArchiveSessions,
   ledgerTraces,
+  unreadPrNote,
+  unreadPrOf,
   whyFiches,
   whyKey,
   whyContext,
@@ -4618,12 +4623,29 @@ async function readDirectory($: EngineInterface, root: string): Promise<ProjectE
   return out
 }
 
+/** Le dossier principal de chaque racine, lu une fois dans son `.git`. */
+const mainRoots = new Map<string, string>()
+
+/**
+ * Le dossier principal du projet d'une source (RM-551) : d'une copie de travail, celui que son fichier `.git` nomme.
+ * `.git` dossier (la lecture lève) ou absent : la racine elle-même.
+ */
+async function mainDossierOf($: EngineInterface, source: Source): Promise<string> {
+  const root = (source.root ?? source.dir).replace(/\/+$/, '')
+  let main = mainRoots.get(root)
+  if (main === undefined) {
+    main = mainFromGitFile(await $.fs.read(`${root}/.git`).catch(() => undefined)) ?? root
+    mainRoots.set(root, main)
+  }
+  return main
+}
+
 /** Le dossier principal du projet de cette session, et son dossier dans l'annuaire. */
 async function ownDirectoryOf($: EngineInterface): Promise<{ root: string; dossier: string; dir: string } | undefined> {
   const root = await directoryDir($)
   const source = await localSource($)
   if (!root || !source) return undefined
-  const dossier = (source.root ?? source.dir).replace(/\/+$/, '')
+  const dossier = await mainDossierOf($, source)
   if (dossier === '' || !registrable(dossier)) return undefined
   return { root, dossier, dir: `${root}/${projectKey(dossier)}` }
 }
@@ -4655,6 +4677,57 @@ function localStamp(ms: number): string {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
 
+/** D'où part un élément de boîte : le projet de cette session (celui de l'annuaire, s'il y est), sa tâche, sa session. */
+async function boxOrigin($: EngineInterface, entries: readonly ProjectEntry[]): Promise<{ currentKey: string | undefined; de: BoxOrigin }> {
+  const source = await localSource($)
+  const dossier = source ? await mainDossierOf($, source) : ''
+  const currentKey = dossier === '' ? undefined : projectKey(dossier)
+  const current = entries.find(e => projectKey(e.dossier) === currentKey) ?? entries.find(e => e.nom === source?.name)
+  const own = await readOwnSession($)
+  const tache = sessionTitleId(own.title)
+  const de = {
+    projet: current?.nom ?? source?.name ?? 'inconnu',
+    cle: current ? projectKey(current.dossier) : (currentKey ?? 'inconnu'),
+    ...(tache !== undefined ? { tache } : {}),
+    ...(tache !== undefined && source?.prefix ? { prefixe: source.prefix } : {}),
+    ...(own.id ? { session: own.id } : {}),
+    ...(own.title !== '' ? { titre: own.title } : {}),
+  }
+  return { currentKey, de }
+}
+
+/**
+ * La fin d'un tour d'une session que Maestro n'a pas lancée (RM-551) : ses findings et son compte rendu vont dans la
+ * boîte de son propre projet, un élément chacun, et son Maestro ouvert est prévenu une fois. Rien à déposer : aucun
+ * appel. Cloud, fille d'un Maestro, gardien et Maestro ont leur voie : rien.
+ */
+export async function tellOwnProject($: EngineInterface, answer: unknown): Promise<void> {
+  const text = typeof answer === 'string' ? answer : undefined
+  if (ownContent(text).length === 0) return
+  try {
+    if (await inCloud($)) return
+    if ((await parentIsMaestro($)) || (await isGardienHere($)) || (await maestroHere($))) return
+    const mine = await ownDirectoryOf($)
+    if (!mine) return
+    const { de: origin } = await boxOrigin($, await readDirectory($, mine.root))
+    const de = { ...origin, cle: projectKey(mine.dossier) }
+    const target: ProjectEntry = { nom: de.projet, dossier: mine.dossier, roadmap: mine.dossier, sujets: [] }
+    const sent: BoxItem[] = []
+    for (const item of ownProjectItems({ answer: text, target, de, le: localStamp(await clockOrDate($)) })) {
+      if ((await $.fs.exists(`${mine.dir}/boite/${item.id}.json`)) || (await $.fs.exists(`${mine.dir}/lus/${item.id}.json`))) continue
+      await $.fs.write(`${mine.dir}/boite/${item.id}.json`, JSON.stringify(item, null, 2) + '\n')
+      sent.push(item)
+    }
+    if (sent.length === 0) return
+    const notified = await noticeMaestro($, mine.dir, de.session, de, true)
+    const findings = sent.filter(i => i.sorte === 'finding').length
+    const what = [...(findings > 0 ? [`${findings} finding${findings > 1 ? 's' : ''}`] : []), ...(findings < sent.length ? ['compte rendu'] : [])].join(', ')
+    sayToast($, `Remonté à Maestro (${what} · ${notified ? 'Maestro prévenu' : "boîte d'arrivée"})`)
+  } catch {
+    // annuaire illisible ou disque refusé : le finding reste dans le message, la personne est devant
+  }
+}
+
 /**
  * La fin d'un tour : chaque « Cross-projet : X » suivi de son bloc de code est déposé dans la boîte de X, puis, si le
  * Maestro de X est ouvert, il en est prévenu par un message au texte fixe (rien du finding). Sans envoi dans la
@@ -4668,20 +4741,7 @@ export async function sendCrossProject($: EngineInterface, answer: unknown): Pro
     const root = await directoryDir($)
     if (!root) return
     const entries = await readDirectory($, root)
-    const source = await localSource($)
-    const dossier = source ? (source.root ?? source.dir).replace(/\/+$/, '') : ''
-    const currentKey = dossier === '' ? undefined : projectKey(dossier)
-    const current = entries.find(e => projectKey(e.dossier) === currentKey) ?? entries.find(e => e.nom === source?.name)
-    const own = await readOwnSession($)
-    const tache = sessionTitleId(own.title)
-    const de = {
-      projet: current?.nom ?? source?.name ?? 'inconnu',
-      cle: current ? projectKey(current.dossier) : (currentKey ?? 'inconnu'),
-      ...(tache !== undefined ? { tache } : {}),
-      ...(tache !== undefined && source?.prefix ? { prefixe: source.prefix } : {}),
-      ...(own.id ? { session: own.id } : {}),
-      ...(own.title !== '' ? { titre: own.title } : {}),
-    }
+    const { currentKey, de } = await boxOrigin($, entries)
     const le = localStamp(await clockOrDate($))
     for (const send of sends) {
       const target = resolveProject(send.target, entries, currentKey)
@@ -4690,7 +4750,7 @@ export async function sendCrossProject($: EngineInterface, answer: unknown): Pro
       const dir = `${root}/${projectKey(target.dossier)}`
       if ((await $.fs.exists(`${dir}/boite/${item.id}.json`)) || (await $.fs.exists(`${dir}/lus/${item.id}.json`))) continue
       await $.fs.write(`${dir}/boite/${item.id}.json`, JSON.stringify(item, null, 2) + '\n')
-      const notified = await noticeMaestro($, dir, own.id, de)
+      const notified = await noticeMaestro($, dir, de.session, de)
       sayToast($, `Finding envoyé à ${target.nom} (${notified ? 'Maestro prévenu' : "boîte d'arrivée"})`)
     }
   } catch {
@@ -4699,7 +4759,7 @@ export async function sendCrossProject($: EngineInterface, answer: unknown): Pro
 }
 
 /** Prévient le Maestro ouvert du projet cible ; faux si aucun, archivé, refusé ou en panne. */
-async function noticeMaestro($: EngineInterface, dir: string, ownId: string | undefined, de: BoxItem['de']): Promise<boolean> {
+async function noticeMaestro($: EngineInterface, dir: string, ownId: string | undefined, de: BoxItem['de'], own = false): Promise<boolean> {
   try {
     const maestro = parseMaestroEntry(await readOr($, `${dir}/maestro.json`))
     if (!maestro || maestro.session === ownId) return false
@@ -4707,7 +4767,7 @@ async function noticeMaestro($: EngineInterface, dir: string, ownId: string | un
     if (fiche.deny !== undefined || fiche.isError) return false
     if ((JSON.parse(fiche.text ?? '{}') as { isArchived?: unknown }).isArchived !== false) return false
     // #729 : l'avis se suit en silence (la boîte suffit) ; retenu par l'app, il ne compte pas comme prévenu.
-    const sent = await sendTracked($, maestro.session, boxNotice(de), { kind: 'box' })
+    const sent = await sendTracked($, maestro.session, boxNotice(de, own), { kind: 'box' })
     return sent.deny === undefined && !sent.isError && !heldByMode(sent.text ?? '')
   } catch {
     return false
@@ -6410,7 +6470,7 @@ export async function readQueue($: EngineInterface): Promise<HeavyQueue | undefi
     const dir = heavyQueueDir(locks)
     const text = (path: string) => $.fs.read(path).catch(() => undefined)
     const entries = await $.fs.list(dir).catch(() => [])
-    const places = entries.filter(e => e.kind === 'dir' && /^lock(?:-(?:\d+|types))?$/.test(e.name)).map(e => e.name).sort()
+    const places = entries.filter(e => e.kind === 'dir' && /^lock(?:-(?:\d+|types|release))?$/.test(e.name)).map(e => e.name).sort()
     const names = (await $.fs.list(`${dir}/queue`).catch(() => [])).filter(e => e.kind === 'file' && !e.name.startsWith('.')).map(e => e.name)
     const [slots, tickets] = await Promise.all([
       Promise.all(places.map(async place => {
@@ -12061,15 +12121,32 @@ async function closeTask(
   task: Task,
   kind: CloseKind,
   reason: string,
-): Promise<{ id?: string; note?: string } | { error: string }> {
+): Promise<{ id?: string; note?: string; unread?: string } | { error: string }> {
   await afterBackgroundWrites()
-  const now = new Date(await $.clock.now())
-  const day = todayOf(now.getTime())
-  const moment = `${day} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
   const abandon = kind === 'abandon'
   // #242 : pas de clôture tant qu'une communication de la tâche n'est pas partie.
   const unsent = abandon ? undefined : await unsentClose($, source, task)
   if (unsent !== undefined) return { error: unsent }
+  // RM-551 : ni tant que la PR cloud de la tâche n'est pas relevée au registre des findings.
+  const held = abandon ? {} : await unreadPrClose($, source, task)
+  if (held.refusal) return { error: held.refusal }
+  const out = await writeClose($, source, task, kind, reason)
+  if ('error' in out || !held.note) return out
+  return { ...out, note: [out.note, held.note].filter(Boolean).join(' ; '), unread: held.note }
+}
+
+/** L'écriture de `closeTask`, ses gardes passées. */
+async function writeClose(
+  $: EngineInterface,
+  source: Source,
+  task: Task,
+  kind: CloseKind,
+  reason: string,
+): Promise<{ id?: string; note?: string } | { error: string }> {
+  const now = new Date(await $.clock.now())
+  const day = todayOf(now.getTime())
+  const moment = `${day} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  const abandon = kind === 'abandon'
   const bilan = abandon ? abandonBilan(reason) : doneBilan()
   const closed = abandon ? 'Annulée' : 'Faite'
   if (await coworkPyFor($, source)) {
@@ -12182,6 +12259,9 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
     // #242 : la route par Claude aussi attend l'envoi.
     const unsent = kind === 'done' ? await unsentClose($, source, task) : undefined
     if (unsent !== undefined) return void (await setView($, () => ({ cancelNote: unsent })))
+    // RM-551 : de même pour les findings de sa PR, avant le sursis.
+    const held = kind === 'done' ? await unreadPrClose($, source, task) : {}
+    if (held.refusal) return void (await setView($, () => ({ cancelNote: held.refusal as string })))
     // #556 : « Marquer faite » ne s'écrit qu'à la fin du sursis de 10 s ; l'abandon reste immédiat.
     // `settled` : l'écriture du sursis (`flushUndo`, via `fiche`) ; elle ne rouvre pas la fiche.
     if (kind === 'done' && !settled) return void (await startUndo($, source, [taskKey(task)], 'fiche'))
@@ -12190,7 +12270,7 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
     if (route.via === 'claude') {
       cancelReason = ''
       queueSubmit($, route.text)
-      await setView($, () => ({ cancelAsk: '', cancelNote: `Demandé à Claude : ${route.text}` }))
+      await setView($, () => ({ cancelAsk: '', cancelNote: `Demandé à Claude : ${route.text}${held.note ? ` (${held.note})` : ''}` }))
       try {
         $.ui.toast(`Demandé à Claude : ${route.text}`)
       } catch {
@@ -12677,8 +12757,10 @@ export async function applyBatch($: EngineInterface, source: Source, change: Bat
     const outcomes: { task: Task; ok: boolean; why?: string }[] = []
     // Ce que le lot demande à Claude (`ecriture`, #555) : réuni ici, envoyé en un seul message.
     const asks: BatchAsk[] = []
+    // RM-551 : ce qui n'a pas pu se vérifier, dit une fois au bilan.
+    const notes = new Set<string>()
     for (const step of steps) {
-      const whys = await runBatchStep($, source, step, at, asks)
+      const whys = await runBatchStep($, source, step, at, asks, notes)
       outcomes.push({ task: step.task, ok: whys.length === 0, ...(whys.length > 0 ? { why: whys.join(' ; ') } : {}) })
     }
     const asked = batchAskText(asks)
@@ -12694,7 +12776,7 @@ export async function applyBatch($: EngineInterface, source: Source, change: Bat
     await update($, retryAtom, v => v + 1)
     // Une coche seule (#355) n'ouvre pas de sélection : ses refus se lisent au bilan.
     const kept = picked.length === 0 ? [] : keep
-    await setView($, () => ({ picked: kept, batchNote: batchSummary(outcomes, asked !== undefined ? `demandé à Claude (${what})` : what), ...(kept.length === 0 ? { batchMenu: '' } : {}) }))
+    await setView($, () => ({ picked: kept, batchNote: [batchSummary(outcomes, asked !== undefined ? `demandé à Claude (${what})` : what), ...[...notes].map(n => `${n}.`)].join(' '), ...(kept.length === 0 ? { batchMenu: '' } : {}) }))
   } finally {
     batching = false
     checking = false
@@ -12707,7 +12789,7 @@ export async function applyBatch($: EngineInterface, source: Source, change: Bat
  * la case joue son mouvement (#182). Rend ce qui ne s'est pas fait, vide quand tout a pris. Dans un lot,
  * ce qui part à Claude se range dans `asks` au lieu de partir (#555).
  */
-async function runBatchStep($: EngineInterface, source: Source, step: BatchStep, at: number, asks?: BatchAsk[]): Promise<string[]> {
+async function runBatchStep($: EngineInterface, source: Source, step: BatchStep, at: number, asks?: BatchAsk[], notes?: Set<string>): Promise<string[]> {
   const key = taskKey(step.task)
   const fresh = async () => (await batchTasks($, source)).find(t => taskKey(t) === key)
   const whys: string[] = step.refused ? [step.refused] : []
@@ -12718,7 +12800,10 @@ async function runBatchStep($: EngineInterface, source: Source, step: BatchStep,
   }
   if (step.close || step.reopen) {
     const task = await fresh()
+    const held = task !== undefined && step.close ? await claudeHeld($, source, [task]) : {}
+    if (held.note) notes?.add(held.note)
     if (task === undefined) whys.push('a quitté la roadmap')
+    else if (held.refusal) whys.push(held.refusal)
     else if (!(await checkByClaude($, source, task, step.close ? 'done' : 'reopen', 0, asks))) {
       // #556 : la case du sursis a déjà joué son mouvement ; à l'écriture, la ligne part sans le rejouer.
       if (!undoWriting.has(key)) checkMoves.set(key, { done: step.close, at })
@@ -12728,14 +12813,16 @@ async function runBatchStep($: EngineInterface, source: Source, step: BatchStep,
       if ('error' in out) {
         checkMoves.delete(key)
         whys.push(out.error)
-      }
+      } else if ('unread' in out && out.unread) notes?.add(out.unread)
     }
   }
   // Une mère qui attend sa dernière étape : fermée avec elle, ou encore ouverte si une étape a refusé.
   // Avec `ecriture` (#555), rien ne la ferme ici : elle part dans la demande à Claude, après ses étapes.
   if (step.motherWaits) {
     const task = await fresh()
-    if (task?.done === false && !(await checkByClaude($, source, task, 'done', 0, asks))) whys.push('se cochera avec sa dernière étape')
+    const held = task?.done === false ? await claudeHeld($, source, [task]) : {}
+    if (held.refusal) whys.push(held.refusal)
+    else if (task?.done === false && !(await checkByClaude($, source, task, 'done', 0, asks))) whys.push('se cochera avec sa dernière étape')
   }
   return whys
 }
@@ -12812,6 +12899,8 @@ async function closeFamily($: EngineInterface, source: Source, mother: Task): Pr
     // Chaque fille cochée joue son mouvement (#182), à son premier dessin faite.
     const at = await $.clock.now()
     for (const kid of openKids) if (!undoWriting.has(taskKey(kid))) checkMoves.set(taskKey(kid), { done: true, at })
+    const held = await claudeHeld($, source, [...openKids, mother])
+    if (held.refusal) return void (await afterCheck($, { error: held.refusal }, ''))
     if (await checkByClaude($, source, mother, 'family', open)) return
     const fresh = async (id: string | undefined) => {
       const tasks = await load($, files(source).open, 'ROADMAP.md')
@@ -15279,6 +15368,53 @@ async function unsentDeliverables($: EngineInterface, source: Source, task: Task
 export async function unsentClose($: EngineInterface, source: Source, task: Task): Promise<string | undefined> {
   const unsent = await unsentDeliverables($, source, task).catch(() => [])
   return unsent.length > 0 ? unsentNote(unsent) : undefined
+}
+
+/** La note d'une clôture passée sans pouvoir vérifier sa PR (RM-551) : le projet a un dépôt, GitHub ne se lit pas. */
+const UNREAD_PRS = 'PR illisibles sur GitHub, findings pas vérifiés'
+
+/**
+ * La garde des findings au panneau (RM-551) : `refusal` pour une tâche dont la PR cloud n'est pas relevée au registre
+ * (`unreadPrOf`), `note` quand GitHub ne se lit pas alors que le projet a un dépôt. La trace du registre passe sans lire
+ * GitHub, et une ligne du Mac qui a sa branche ne lit rien. Ne lève jamais.
+ */
+export async function unreadPrClose($: EngineInterface, source: Source, task: Task): Promise<{ refusal?: string; note?: string }> {
+  try {
+    if (task.id === undefined || (task.branche && task.lieu !== 'cloud')) return {}
+    const ledger = await readOr($, findingsPath(source))
+    if (ledgerTraces(ledger).has(task.id)) return {}
+    const root = source.root ?? source.dir
+    const depot = projectSettings(source).depot
+    const [listed, prs, now] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), readCloudPrs($, root, depot), $.clock.now()])
+    const open = typeof listed === 'string' ? [task] : listed
+    // #571 : l'index des sessions du Mac ne se lit que si une PR rattacherait la tâche.
+    const held = !task.branche && cloudAdopted(open, prs, now).has(task.id) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+    const hit = unreadPrOf({ task, open, ledger, prs, now, held })
+    if (hit) {
+      const command = `python3 "${$.plugin.root}/skills/maestro/scripts/findings.py" relever "${root}" --pr ${hit.pr ?? '<n>'}`
+      return { refusal: unreadPrNote({ task: taskLabel(task.id, source.prefix), ...hit, command }) }
+    }
+    if (prs === undefined && (await cloudRepoOf($, root, depot))) return { note: UNREAD_PRS }
+    return {}
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * La même garde pour une coche confiée à Claude (`ecriture`, #164), que `closeTask` ne voit pas : la première tâche
+ * retenue de `tasks` refuse. Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
+ */
+async function claudeHeld($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<{ refusal?: string; note?: string }> {
+  const cowork = await coworkPyFor($, source)
+  let note: string | undefined
+  for (const task of tasks) {
+    if (checkRoute({ ecriture: source.ecriture, cowork, task, action: 'done' }).via !== 'claude') continue
+    const held = await unreadPrClose($, source, task)
+    if (held.refusal) return held
+    note ??= held.note
+  }
+  return note ? { note } : {}
 }
 
 /** Les chemins de fichiers écrits dans les champs de la fiche (#234) et le fichier trouvé pour chacun, relus au plus toutes les 30 s. */

@@ -62,6 +62,10 @@
 # Mémoire apprise : pendant un `types`, un relevé en arrière-plan additionne toutes les ROADMAP_QUEUE_SIDE_POLL s (1)
 # la mémoire des descendants de <pid> dans <file>/peak-<pid> ; give garde le maximum jamais vu dans
 # <file>/types-memory.tsv (`clé<TAB>Mo`), rien sous 200 Mo.
+#
+# La publication (RM-857) : ROADMAP_QUEUE_KIND=release marque le ticket et l'owner `release=1`. En tête, elle prend une
+# place ordinaire libre, comme avant ; sinon, où qu'elle soit dans la file, sa place à elle, `lock-release`, à côté de la
+# suite en cours, que rien ne coupe. Deux publications ne tournent jamais ensemble. L'attente de calme vaut toujours.
 set -u
 
 usage() {
@@ -97,6 +101,9 @@ cmd_kind="${ROADMAP_QUEUE_KIND:-}"
 [[ "$cmd_kind" == types || "$cmd_kind" == build ]] || cmd_kind=""
 [[ -n "$cmd_kind" ]] && fast=0
 types_place="$dir/lock-types"
+release=0
+[[ "${ROADMAP_QUEUE_KIND:-}" == release ]] && release=1
+release_place="$dir/lock-release"
 sizes="$dir/types-memory.tsv"
 mkdir -p "$queue" || exit 0
 
@@ -321,6 +328,7 @@ write_ticket() {
     [[ "${ROADMAP_QUEUE_BY:-}" == maestro ]] && printf 'by=maestro\n'
     (( prio )) && printf 'prio=1\n'
     [[ "${ROADMAP_QUEUE_FAST:-}" == 0 ]] && printf 'fast=0\n'
+    (( release )) && printf 'release=1\n'
     [[ -n "$cmd_kind" ]] && printf 'kind=%s\n' "$cmd_kind"
     [[ -n "$size_key" ]] && printf 'key=%s\n' "$size_key"
   } > "$ticket_tmp"
@@ -435,10 +443,13 @@ load_max() {
 }
 
 # Une commande à sorte tourne-t-elle (RM-839), hors la place <$1> ?
-kind_running() {
+kind_running() { place_marked kind "${1:-}"; }
+
+# Une place vivante porte-t-elle le champ <$1>, hors la place <$2> ?
+place_marked() {
   local p o since
   for p in $(all_places); do
-    [[ "$p" != "${1:-}" && -n "$(field "$p/owner" kind)" ]] || continue
+    [[ "$p" != "${2:-}" && -n "$(field "$p/owner" "$1")" ]] || continue
     o="$(field "$p/owner" pid)"; since="$(field "$p/owner" since)"
     [[ -n "$o" ]] && alive "$o" && (( $(now) - ${since:-0} <= max_age )) && return 0
   done
@@ -627,11 +638,12 @@ take_place() {
   lock="$1"
   lift_stale "$lock"
   [[ -n "$cmd_kind" ]] && kind_running && { lock=""; return 1; }
+  (( release )) && place_marked release && { lock=""; return 1; }
   mkdir "$lock" 2>/dev/null || { lock=""; return 1; }
   sed "s/^since=.*/since=$(now)/" "$ticket" > "$lock/owner.tmp"
   mv "$lock/owner.tmp" "$lock/owner"
-  # Une autre commande à sorte arrivée en même temps : la place se rend, le ticket reste.
-  if [[ -n "$cmd_kind" ]] && kind_running "$lock"; then
+  # Une autre commande à sorte, ou une autre publication, arrivée en même temps : la place se rend, le ticket reste.
+  if { [[ -n "$cmd_kind" ]] && kind_running "$lock"; } || { (( release )) && place_marked release "$lock"; }; then
     rm -rf "$lock"
     lock=""
     return 1
@@ -714,6 +726,12 @@ while :; do
     take_place "$fast_place"
     lock=""
   fi
+  # La publication a sa place à elle, où qu'elle soit dans la file (RM-857).
+  if (( release )); then
+    candidate=1
+    take_place "$release_place"
+    lock=""
+  fi
   # Un contrôle de types guette aussi sa place à côté, où qu'il soit dans la file.
   if [[ "$cmd_kind" == types ]]; then
     candidate=1
@@ -723,7 +741,7 @@ while :; do
     ahead="$(ls "$queue" 2>/dev/null | sort | awk -v me="$ticket_name" '$0 < me' | wc -l | tr -d ' ')"
     # Le titulaire à nommer : la première place occupée, la place rapide d'abord pour un test ciblé (#521).
     obranch="" olabel="" osince="" oproject=""
-    for op in $( (( want_fast )) && echo "$fast_place"; for i in $(seq 1 "$slots"); do place_path "$i"; done; echo "$types_place" ); do
+    for op in $( (( want_fast )) && echo "$fast_place"; (( release )) && echo "$release_place"; for i in $(seq 1 "$slots"); do place_path "$i"; done; echo "$types_place"; echo "$release_place" ); do
       op="$op/owner"
       [[ -f "$op" ]] || continue
       obranch="$(field "$op" branch)"; olabel="$(field "$op" label)"

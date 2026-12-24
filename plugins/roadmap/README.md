@@ -898,6 +898,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.394.15 (2026-12-24)** : maestro : une publication a sa place dans la file, « Marquer faite » attend le relevé des findings, et les findings d'une session sans Maestro remontent chez lui (RM-857, RM-551)
 - **0.394.14 (2026-12-24)** : maestro : la cible d'un « Cross-projet » se lit juste, et un secret se lit comme un geste, plus comme un mot (RM-551, RM-857)
 - **0.394.13 (2026-12-24)** : tests, publication et maestro : moins de faux rouges à la suite et à la publication, et le départ seul tient compte du Remote Control (RM-872, RM-857)
 - **0.394.12 (2026-12-24)** : maestro, doctor, audit et tasks : Maestro et son gardien ne redisent ni ne redemandent plus, les outils de la roadmap ferment leurs trous, une task à lots part seule (RM-871, RM-412, RM-857)

@@ -255,6 +255,25 @@ def textes_pr(depot, numero, run):
     return vue.get("title"), textes, vue.get("state")
 
 
+def _ajouter_textes(registre, textes, de, source):
+    """Ajoute au registre ce que disent les textes d'une session ; rend `(vus, entres, illisibles)`."""
+    tous = [f for t in textes for f in lire(t)]
+    vus = [f for f in tous if f["lisible"]]
+    illisibles = list(dict.fromkeys(f["brut"] for f in tous if not f["lisible"]))
+    return vus, ajouter(registre, vus, de, source, datetime.date.today().isoformat()), illisibles
+
+
+def relever_textes(depot, de, textes, source):
+    """`relever` sans PR, pour un appelant Python (`mission_cloud.py fin`) : rend `(entres, illisibles)`, n'écrit que
+    s'il y a du neuf et ne trace rien."""
+    dossier = dossier_roadmap(depot)
+    registre = charger(dossier)
+    _, entres, illisibles = _ajouter_textes(registre, textes, de, source)
+    if entres:
+        ecrire(dossier, registre)
+    return entres, illisibles
+
+
 def relever(a, run):
     from suivi_cloud import titre_id
 
@@ -276,11 +295,8 @@ def relever(a, run):
         else:
             textes = [sys.stdin.read()]
         de, source = a.de, a.source or "session de #%d" % a.de
-    tous = [f for t in textes for f in lire(t)]
-    vus = [f for f in tous if f["lisible"]]
-    illisibles = list(dict.fromkeys(f["brut"] for f in tous if not f["lisible"]))
+    vus, entres, illisibles = _ajouter_textes(registre, textes, de, source)
     jour = datetime.date.today().isoformat()
-    entres = ajouter(registre, vus, de, source, jour)
     trace = a.pr is not None and tracer(registre, a.pr, de, etat, len({f["brut"] for f in vus}), jour)
     if entres or trace:
         ecrire(dossier, registre)

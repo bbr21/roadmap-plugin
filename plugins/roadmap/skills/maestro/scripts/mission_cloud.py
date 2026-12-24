@@ -19,6 +19,10 @@ ne parle à aucun réseau, il prépare et il lit.
       fichier fusionne avec l'existant, garde les 50 missions les plus récentes et s'écrit par un fichier temporaire
       renommé ; illisible, il est remplacé. Contrat : {"version": 1, "missions": {"<id>": {"etat": …, "phrase"?: …,
       "at": "<ISO UTC>"}}}. Maestro l'appelle ainsi à chaque relecture d'une mission.
+      Les lignes « Hors de ma tâche : … » de ses fins de tour (RM-551) partent alors au registre des findings du projet
+      (`findings.py`, source « mission #ID »), sans doublon d'une relecture à l'autre ; roadmap introuvable ou registre
+      illisible : l'état reste écrit, les lignes s'affichent avec la commande `findings.py relever`. Sans `--ecrire`,
+      elles s'affichent seulement.
   python3 mission_cloud.py trouver ID < liste
       Lit la sortie de `RemoteTrigger list` : les routines de mission de la tâche ID, leur dernière session.
   python3 mission_cloud.py carte ID < consigne
@@ -45,6 +49,7 @@ import uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeles  # noqa: E402
 import cloud_permis  # noqa: E402
+import findings  # noqa: E402
 import numeros  # noqa: E402
 
 ENVIRONNEMENT = "env_011111111111111111111117"  # l'environnement cloud par défaut du compte (« Default »)
@@ -56,6 +61,15 @@ FIN_CONSIGNE = ("\n\nCe run n'est pas surveillé : ne pose aucune question. Ta d
 REGLE_ARTIFACT_MISSION = ("\n\nNe publie un Artifact que si la consigne le demande : en cloud, la publication attend un clic de "
                           "la personne (essai #758). Alors `edit_version` pour retoucher, `publish_version` pour une page "
                           "d'un seul fichier, `publish_files` en dernier recours, une seule fois, la page prête.")
+# RM-551 : une mission sans PR n'a que son dernier message pour rendre ce qu'elle a vu hors de sa tâche.
+REGLE_FINDINGS_MISSION = ("\n\nCe que tu vois hors de ta mission (un gain, une panne, un piège, une dette, une idée) s'écrit "
+                          "dans ton dernier message, une ligne chacun, juste avant ta dernière ligne : « Hors de ma tâche : "
+                          "finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve> » (sorte : gain, panne, piège, dette ou "
+                          "idée). Maestro les relit avec ta fin ; rien vu, aucune de ces lignes.")
+# Le journal met un message à plat : un finding commence à « Hors de ma tâche : » (sa ligne canonique comprise, qui n'en
+# ouvre pas un second) ou à « finding · » seul.
+DEBUT_FINDING = re.compile(r"(?:\*\*)?(?:Hors de ma tâche(?:\*\*)?\s*:(?:\*\*)?(?:\s*(?:\*\*)?finding ·)?|\bfinding ·)", re.IGNORECASE)
+RESTES = re.compile(r"(?:\s+[>\-*]+)*\s*$")  # la mise en forme de la ligne suivante, restée au bout de la précédente
 RESULT = re.compile(r"^\[[^\]]*\] result: (\S+) is_error=(true|false)\b[^—]*(?:— (.*))?$")
 PHRASE = re.compile(r"(Fait|Échec) : ")
 EVENEMENT = re.compile(r"^\[[^\]]*\] ")
@@ -69,7 +83,7 @@ def corps(id_tache, nom, consigne, connecteurs, modele=MODELE, environnement=ENV
     """Le corps de `RemoteTrigger create` pour la mission de la tâche `id_tache` ; `prefixe` (#813) : « RM-467 · … » au lieu de « #467 · … »."""
     if not consigne or not consigne.strip():
         raise ValueError("consigne vide")
-    texte = consigne.strip() + FIN_CONSIGNE
+    texte = consigne.strip() + REGLE_FINDINGS_MISSION + FIN_CONSIGNE
     return {
         "name": "%s · %s · mission" % (_etiquette(id_tache, prefixe), nom),
         "cron_expression": "",
@@ -100,7 +114,7 @@ def consigne_carte(id_tache, consigne, prefixe=None):
               "« Retour de la mission %s : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui "
               "que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien."
               % (_etiquette(id_tache, prefixe), RAPPEL_MINUTES, _etiquette(id_tache, prefixe)))
-    return rappel + "\n\n" + consigne.strip() + REGLE_ARTIFACT_MISSION + FIN_CONSIGNE
+    return rappel + "\n\n" + consigne.strip() + REGLE_ARTIFACT_MISSION + REGLE_FINDINGS_MISSION + FIN_CONSIGNE
 
 
 def consigne_de_ligne(id_tache, projet, libelle, prefixe=None):
@@ -125,17 +139,40 @@ def _json_tete(sortie):
         return {}
 
 
+def findings_de(texte):
+    """Les lignes « Hors de ma tâche : … » d'un texte mis à plat, chacune coupée au début de la suivante, ou à la
+    dernière phrase de fin quand elle vient après (un « Échec : » cité plus tôt reste dans son finding). Seules celles
+    que `findings.lire` reconnaît, les illisibles comprises : le relevé les nomme."""
+    debuts = [m.start() for m in DEBUT_FINDING.finditer(texte)]
+    phrases = [m.start() for m in PHRASE.finditer(texte)]
+    lignes = []
+    for i, debut in enumerate(debuts):
+        bout = debuts[i + 1] if i + 1 < len(debuts) else len(texte)
+        if phrases and debut < phrases[-1] < bout:
+            bout = phrases[-1]
+        ligne = RESTES.sub("", texte[debut:bout])
+        if findings.lire(ligne):
+            lignes.append(ligne)
+    return lignes
+
+
 def fin(journal):
     """L'état d'une mission d'après son journal : sa dernière ligne `result:` et la dernière phrase « Fait : » ou
     « Échec : » de la session, cherchée dans les fins de tour de Claude (#581 : une question posée après la phrase,
-    et sa réponse, ne la font pas lire « sans phrase » ; cas de la mission AAFES #644)."""
+    et sa réponse, ne la font pas lire « sans phrase » ; cas de la mission AAFES #644). `findings` (RM-551) : les
+    lignes de `findings_de` de toutes les fins de tour, dans l'ordre, sans doublon, même tant qu'elle tourne."""
     session = _json_tete(journal).get("session_id")
     # Seule la dernière ligne d'événement dit si la mission tourne encore : une ligne « result: » plus haut finit un
     # tour, pas la session (la personne a pu relancer la mission).
     evenements = [l.strip() for l in journal.splitlines() if EVENEMENT.match(l.strip())]
     resultat = RESULT.match(evenements[-1]) if evenements else None
+    vus = {}  # la ligne canonique de `findings.lire` : la même, en gras ou non, ne compte qu'une fois
+    for tour in filter(None, map(RESULT.match, evenements)):
+        for ligne in findings_de(tour.group(3) or ""):
+            vus.setdefault(findings.lire(ligne)[0]["brut"], ligne)
+    lignes = list(vus.values())
     if resultat is None:
-        return {"etat": "en cours", "phrase": None, "session": session}
+        return {"etat": "en cours", "phrase": None, "session": session, "findings": lignes}
     phrase = None
     # Du tour le plus récent au plus ancien : seules les fins de tour (`result:`) parlent pour Claude, jamais un
     # message de la personne ni une sortie d'outil.
@@ -152,7 +189,7 @@ def fin(journal):
         etat = "sans phrase"
     else:
         etat = "fait" if phrase.startswith("Fait") else "echec"
-    return {"etat": etat, "phrase": phrase, "session": session}
+    return {"etat": etat, "phrase": phrase, "session": session, "findings": lignes}
 
 
 def ecrire_etat(racine, id_tache, etat, maintenant=None, session=None):
@@ -186,6 +223,32 @@ def ecrire_etat(racine, id_tache, etat, maintenant=None, session=None):
         json.dump({"version": 1, "missions": dict(recentes)}, f, ensure_ascii=False, indent=1)
     os.replace(temporaire, chemin)
     return chemin
+
+
+def rendre_findings(lignes, id_tache=None, racine=None):
+    """Ce que `fin` dit des findings d'une mission ; avec `racine` (`--ecrire`), ils partent d'abord au registre du
+    projet. Un registre hors d'atteinte ne change rien à la fin lue : les lignes et la commande s'affichent."""
+    if not lignes:
+        return
+    if racine:
+        try:
+            entres, illisibles = findings.relever_textes(racine, int(id_tache), lignes, "mission #%s" % id_tache)
+        except (findings.Erreur, OSError, ValueError) as e:
+            print("Findings non relevés (%s) :" % e)
+        else:
+            if entres:
+                print("%s au registre : %s. %s (findings.py sort)." % (
+                    "%d findings relevés" % len(entres) if len(entres) > 1 else "1 finding relevé",
+                    ", ".join("F%d" % e["n"] for e in entres),
+                    "Donne à chacun son sort" if len(entres) > 1 else "Donne-lui son sort"))
+            elif len(illisibles) < len(lignes):
+                print("Findings déjà au registre.")
+            for brut in illisibles:
+                print("Illisible, non relevé : %s" % brut)
+            return
+    print("\n".join(lignes))
+    if racine:
+        print("Mets ces lignes dans un fichier, puis : python3 findings.py relever %s --de %s <fichier>" % (racine, id_tache))
 
 
 def _tete(id_tache, prefixe=None):
@@ -292,6 +355,7 @@ def main(argv=None):
                 print("mission_cloud : %s" % e, file=sys.stderr)
                 return 2
         print("%s · « %s »" % (f["etat"], f["phrase"]) if f["phrase"] else f["etat"])
+        rendre_findings(f["findings"], a.ecrire, a.racine)
     elif a.cmd == "carte":
         try:
             print(consigne_carte(a.id, entree, a.prefixe))

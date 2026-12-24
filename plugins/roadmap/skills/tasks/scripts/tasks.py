@@ -107,6 +107,7 @@ CONCLUSION_MAX = 140
 # relevée une fois finie ; le contrat de sa trace est dans docs/decisions.md.
 REGISTRE_FINDINGS = "ROADMAP-findings.json"
 PR_FINIE = ("MERGED", "CLOSED")
+PR_RATTACHE_JOURS = 7  # RM-551 : au-delà, une PR close ne rattache plus une ligne (`CLOUD_ADOPT_MS`, hooks/parse.ts)
 # Un dossier Cowork dont `cowork.json` confie la roadmap au plugin (`"roadmap": "plugin-roadmap"`, #262).
 COWORK_PLUGIN = "plugin-roadmap"
 # La section où part une tâche en pause (#159) : sa date de reprise la range, aucune clé nouvelle.
@@ -2007,6 +2008,37 @@ def _titre_porte(titre, ident):
         r"\(id:(?:%s-)?%s\)\s*$" % (pre, n)))
 
 
+def _pr_du_titre(dossier, ident, maintenant, prises=()):
+    """RM-551 : la PR qu'une ligne sans `branche:` a sans doute ouverte, par la règle de `cloudAdopted` (hooks/parse.ts) :
+    titre au numéro, pas d'un fork ni d'une branche de `prises` (les autres lignes), ouverte ou créée depuis sept jours au
+    plus, l'ouverte d'abord puis la plus récente ; dans le seul dépôt principal, celui que lit `findings.py relever --pr`.
+    {"pr": N}, {} (aucune, ou pas de dépôt GitHub : `gh` n'est pas appelé) ou {"panne": raison}. Ne lève jamais."""
+    try:
+        depot = _depot_principal(dossier)
+        if not depot and not _depot_origin(dossier):
+            return {}
+        code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search", "%s in:title" % ident,
+                                          "--json", "number,title,createdAt,state,headRefName,isCrossRepository",
+                                          "--limit", "50"] + (["-R", depot] if depot else []))
+        if code != 0:
+            return {"panne": err or "gh pr list a échoué"}
+        limite = maintenant.astimezone() - datetime.timedelta(days=PR_RATTACHE_JOURS)
+        trouvees = []
+        for x in json.loads(sortie or "[]"):
+            if x.get("isCrossRepository") or x.get("headRefName") in prises or not _titre_porte(x.get("title"), ident):
+                continue
+            cree = datetime.datetime.fromisoformat(x["createdAt"].replace("Z", "+00:00"))
+            if x.get("state") == "OPEN" or cree >= limite:
+                trouvees.append((x.get("state") == "OPEN", cree, int(x["number"])))
+        return {"pr": max(trouvees)[2]} if trouvees else {}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError) as e:
+        return {"panne": "%s" % (e or type(e).__name__)}
+
+
+# Remplaçable en test : un essai ne parle jamais à GitHub.
+CHERCHER_PR = _pr_du_titre
+
+
 def _poster_signal(dossier, signal):
     """#588 : poste le signal de clôture sur la PR et rend {"etat": "poste"|"deja"|"echec"|"sans_pr", "pr", "raison"}.
     Sans `pr` connue, la PR de la branche se cherche sur le dépôt du dossier puis sur chaque dépôt de `depots` (#722) ;
@@ -2143,6 +2175,7 @@ class _Tenue(audit._Preparation):
         self.axes = ctx.get("axes") or []
         self.sections = ctx.get("sections") or []
         self.notes = []
+        self.avertissements = []  # RM-551 : ce qui n'a pas pu se vérifier sans bloquer, dit dans la sortie
         self.signaux = []  # #588 : les signaux de clôture à poster sur les PR après l'écriture
         self.conclusions = []  # #779 : la conclusion très simple de chaque clôture, que Maestro dit
         self.tenue = {"ajoutees": [], "completees": [], "redatees": [], "cochees": [], "abandonnees": [],
@@ -2567,21 +2600,39 @@ class _Tenue(audit._Preparation):
     def refuser_sans_releve(self, t, quoi, preuve):
         """#558 : une ligne à PR cloud (`lieu:cloud` et `branche:`) ne se clôt qu'une fois sa PR relevée au registre
         des findings, fusionnée ou fermée : la trace `{"pr", "de", "etat"}` qu'y laisse `findings.py relever --pr`
-        (skill maestro), zéro finding compris. Sans elle, les findings de la session se perdent (#549, PR 147)."""
-        if t.get("lieu") != "cloud" or not t.get("branche"):
+        (skill maestro), zéro finding compris. Sans elle, les findings de la session se perdent (#549, PR 147).
+        RM-551 : de même pour une ligne sans `branche:` qu'une PR rattache par son titre (`CHERCHER_PR`) ; GitHub en
+        panne, la clôture passe et la sortie le dit."""
+        cloud = t.get("lieu") == "cloud" and bool(t.get("branche"))
+        if not cloud and t.get("branche"):
             return
         chemin = os.path.join(self.dossier_roadmap, REGISTRE_FINDINGS)
+        illisible = False
         try:
             registre = json.loads(audit._lire_fichier(chemin) or "[]")
             traces = [e for e in registre if isinstance(e, dict) and "n" not in e and isinstance(e.get("pr"), int)
                       and str(e.get("de")) == t.id]
         except (ValueError, TypeError):
-            raise Erreur("%s : %s est illisible, rien ne dit que la PR de cette ligne cloud a été relevée : "
-                         "répare-le d'abord" % (quoi, chemin))
+            traces, illisible = [], True
         if any(e.get("etat") in PR_FINIE for e in traces):
             return
+        du_titre = None
+        if not cloud:
+            if not self.dossier_projet:
+                return
+            prises = tuple(x.get("branche") for x in self.ouvertes() if x.get("branche"))
+            trouvee = CHERCHER_PR(self.dossier_projet, t.id, self.maintenant or datetime.datetime.now(), prises)
+            if trouvee.get("panne"):
+                self.avertissements.append("PR de %s illisibles sur GitHub (%s), findings pas vérifiés"
+                                           % (_nom(t.id), trouvee["panne"]))
+            du_titre = trouvee.get("pr")
+            if not du_titre:
+                return
+        if illisible:
+            raise Erreur("%s : %s est illisible, rien ne dit que la PR de cette ligne cloud a été relevée : "
+                         "répare-le d'abord" % (quoi, chemin))
         dite = re.search(r"\bPR\s*(?:n°\s*)?#?(\d+)", preuve or "")
-        numero = str(traces[-1]["pr"]) if traces else dite.group(1) if dite else "<n>"
+        numero = str(du_titre or (traces[-1]["pr"] if traces else dite.group(1) if dite else "<n>"))
         commande = "python3 %s relever %s --pr %s" % (
             os.path.normpath(os.path.join(ICI, "..", "..", "maestro", "scripts", "findings.py")),
             self.dossier_projet, numero)
@@ -3194,7 +3245,7 @@ def preparer(ctx, props, maintenant=None):
     if bilans is not None:
         fichiers[chemin_bilans] = bilans
     fichiers = {p: t for p, t in fichiers.items() if audit._lire_fichier(p) != t}
-    bilan = dict(prep.tenue, ids_crees=prep.bilan["ids_crees"], notes=prep.notes, comptes=prep.bilan.get("comptes"),
+    bilan = dict(prep.tenue, ids_crees=prep.bilan["ids_crees"], notes=prep.notes, avertissements=prep.avertissements, comptes=prep.bilan.get("comptes"),
                  questions=du_lot, versees=versees, etats_a_ecrire=etats_a_ecrire,
                  signaux=[dict(x, etat="a_poster") for x in prep.signaux], conclusions=list(prep.conclusions),
                  compte_rendu=dict(prep.compte, grain=grain_de(ctx)["message"]) if grain_de(ctx)["erreurs"]
@@ -3380,6 +3431,8 @@ def afficher(bilan, decl, en_json=False):
               % (decl["ecriture"]["outil"], decl["ecriture"]["consigne"]))
     else:
         print("Essai à blanc : rien n'est écrit. Relance avec --apply pour écrire.")
+    for ligne in bilan.get("avertissements") or []:
+        print(ligne)
     for ligne in _lignes_signaux(bilan.get("signaux") or []):
         print(ligne)
     for ligne in _lignes_conclusions(bilan.get("conclusions") or [], bilan["ecrit"]):

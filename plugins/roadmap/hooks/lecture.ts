@@ -2883,9 +2883,9 @@ export function personBulletRule(who: string = person()): string {
 /** Une puce du bloc, lue : son libellé sans gras, son texte sur une ligne, ses sous-puces (#640). */
 export type ReportLine = { label: string; text: string; subs?: string[] }
 
-const REPORT_TITLE_RE = /^(?:#{1,4}\s+)?\*{0,2}compte rendu\*{0,2}\s*:?$/i
-const REPORT_ITEM_RE = /^[-*•]\s+\*\*([^*\n]+?)\s*:?\s*\*\*\s*:?\s*(.*)$/
-const REPORT_BULLET_RE = /^[-*•]\s+(.*)$/
+export const REPORT_TITLE_RE = /^(?:#{1,4}\s+)?\*{0,2}compte rendu\*{0,2}\s*:?$/i
+export const REPORT_ITEM_RE = /^[-*•]\s+\*\*([^*\n]+?)\s*:?\s*\*\*\s*:?\s*(.*)$/
+export const REPORT_BULLET_RE = /^[-*•]\s+(.*)$/
 /** Douze puces au plus, chacune de 1 500 caractères (sous-puces comprises) et de 20 sous-puces : un bloc sans fin ne gonfle pas la nouvelle. */
 const REPORT_MAX_LINES = 12
 const REPORT_MAX_TEXT = 1500
@@ -4614,7 +4614,7 @@ export type ProposeKind = 'maestro' | 'child' | 'solo'
 export function proposeHow(kind: ProposeKind): string {
   if (kind === 'child') return "Tu travailles pour Maestro : pose ta carte `own_initiative` dans le tour même et n'écris pas la ligne : le panneau la remonte à Maestro, qui ouvre la ligne et la repropose. Ce que tu trouves hors de ta tâche sans en faire une carte (#531) s'écrit dans ton compte rendu, une ligne par finding : `> **Hors de ma tâche :** finding · <sorte> · <fichier ou outil> · <ce qui a été vu, sa preuve>` (sorte : gain, panne, piège, dette ou idée ; « · geste de " + person() + " » en dernier champ si la suite demande son geste) ; le panneau le remonte à Maestro, qui lui donne son sort. Ta ligne est déjà close et " + person() + " te demande sa suite directe : fais-la ici, sans carte, et dis-la dans ton compte rendu (« suite faite dans #<id> : … ») ; Maestro l'ajoute au bilan de ta ligne."
   if (kind === 'maestro') return `Chez toi, Maestro : ouvre la ligne par la skill \`tasks\` (après rapprochement), en « Plus tard » tant que ${person()} n'a pas choisi l'idée, puis pose la carte \`own_initiative\`, titre \`#<id> · <nom>\`, tirés de la ligne écrite (son \`nom:\`), brief ouvert par Mission, Fichiers, Fini quand, avec la clause de Maestro ; un travail fait ailleurs (autre dépôt, autre personne) : la ligne seule, dite en une ligne. Une proposition d'une sous-session qui porte sur la suite directe de sa propre tâche (son résultat, un livrable qu'elle a déjà produit, un geste que ${person()} lui a demandé) ne s'ouvre pas : renvoie-la à cette session, et étoffe sa ligne, ou son bilan si elle est close.`
-  return 'Ouvre la ligne par la skill `tasks` (après rapprochement), puis pose la carte `own_initiative`, titre `#<id> · <nom>`, tirés de la ligne écrite (son `nom:`), brief complet.'
+  return 'Ouvre la ligne par la skill `tasks` (après rapprochement), puis pose la carte `own_initiative`, titre `#<id> · <nom>`, tirés de la ligne écrite (son `nom:`), brief complet. Ce que tu trouves hors de ta tâche sans en ouvrir la ligne s\'écrit dans ton message, une ligne par finding (RM-551) : `> **Hors de ma tâche :** finding · <sorte> · <fichier ou outil> · <ce qui a été vu, sa preuve>` (sorte : gain, panne, piège, dette ou idée) ; le panneau le remonte au Maestro du projet, comme ton compte rendu de fin.'
 }
 
 // --- Fil de Maestro (#133) -----------------------------------------------------------------------

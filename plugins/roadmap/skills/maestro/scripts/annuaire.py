@@ -17,7 +17,8 @@ module de hooks). `$ROADMAP_ANNUAIRE` remplace la racine `~/.claude/roadmap-annu
 
 `sort` déplace l'élément de `boite/` vers `lus/` avec `"sort": {"quoi", "valeur", "le"}`. Pour un finding dont le
 projet d'origine est inscrit, il dépose aussi une réponse (« #N ouverte chez X ») dans la boîte d'origine, que sa
-ligne `attend:` attend ; `--lu` ne répond jamais. Les identifiants et les clés se valident avant tout chemin.
+ligne `attend:` attend ; `--lu` ne répond jamais, ni un finding du projet lui-même (déposé par une de ses sessions
+que Maestro n'a pas lancée, RM-551). Les identifiants et les clés se valident avant tout chemin.
 Un JSON illisible est ignoré à la lecture et jamais écrasé. Écritures atomiques. Heure locale.
 
 Code de retour 2 : entrée refusée, élément introuvable ou illisible. Python 3.9 et plus, bibliothèque standard
@@ -297,7 +298,7 @@ def sort(dossier, id_, quoi, valeur=None, home=None):
     item["sort"] = {"quoi": quoi, "valeur": valeur, "le": _maintenant()}
     _ecrire(os.path.join(base, "lus", id_ + ".json"), item)
     os.remove(src)
-    if origine and quoi != "lu":
+    if origine and quoi != "lu" and origine != cle(dossier):
         _repondre(base, dossier, home, origine, id_, item, quoi, valeur)
     return item
 

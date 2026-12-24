@@ -366,6 +366,7 @@ import {
   savePitches,
   saveWhys,
   sendCrossProject,
+  tellOwnProject,
   sendLaunch,
   sendWake,
   noteLostMail,
@@ -1562,6 +1563,8 @@ export const register: Register = (on, options) => {
     if (!e.isAborted) await keepPersonNote($, e.answer)
     // #683 : un « Cross-projet : X » et son bloc arrivent seuls chez X ; sans envoi dans la réponse, aucun appel.
     if (!e.isAborted) await sendCrossProject($, e.answer)
+    // RM-551 : une session que Maestro n'a pas lancée dépose findings et compte rendu chez son propre projet.
+    if (!e.isAborted) await tellOwnProject($, e.answer)
     await settlePersonNotes($, e.answer, !!e.isAborted)
     if (!e.isAborted) await tellMaestro($, wakeNow)
     try {

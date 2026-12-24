@@ -8684,6 +8684,28 @@ export function ledgerTraces(text: string | undefined): Set<string> {
   return out
 }
 
+/**
+ * Ce qui retient la clôture d'une tâche dont la PR cloud n'est pas relevée (RM-551) ; rien : elle passe. Une trace finie
+ * au registre suffit. Une ligne `lieu:cloud` prise (`branche:`) est retenue même sans PR lue ; une ligne sans branche
+ * ne l'est que si une PR la rattache (`cloudAdopted`, `held` : les tâches d'une session du Mac). `pr` : son numéro connu.
+ */
+export function unreadPrOf(o: { task: Task; open: readonly Task[]; ledger: string | undefined; prs: unknown; now: number; held: ReadonlySet<string> }): { pr?: number } | undefined {
+  const { task } = o
+  if (task.done || task.id === undefined || ledgerTraces(o.ledger).has(task.id)) return undefined
+  if (task.branche && task.lieu !== 'cloud') return undefined
+  const branche = task.branche || cloudAdopted(o.open, o.prs, o.now, o.held).get(task.id)
+  if (!branche) return undefined
+  const pr = cloudPrOf(o.prs, branche).number
+  return pr === undefined ? {} : { pr }
+}
+
+/** Le refus de clôture de `unreadPrOf` (RM-551) : la PR, la phrase à dire à Claude et la commande du relevé. */
+export function unreadPrNote(o: { task: string; pr?: number; command: string }): string {
+  const named = o.pr === undefined ? `de la PR de ${o.task}` : `de la PR ${o.pr} de ${o.task}`
+  const asked = o.pr === undefined ? `la PR de ${o.task}` : `la PR ${o.pr}`
+  return `Pas encore : les findings ${named} ne sont pas relevés, ils se perdraient. Demande à Claude « relève ${asked} », puis marque-la faite. (\`${o.command}\`)`
+}
+
 /** Les mots d'état après « Maestro » (#250) : un scan, pas une demande de travail. */
 const MAESTRO_STATE = /^(?:tout\s+)?scan(?:ne|ner)?\b|^[ée]tat\b|^statut\b|^status\b|^(?:le\s+)?point\b|^o[uù]\s+en\b|^on\s+en\s+est\b|^quoi\s+de\s+neuf\b/i
 
@@ -9350,6 +9372,9 @@ const MISSION_END = '\n\nCe run n\'est pas surveillé : ne pose aucune question.
 /** #758, la règle des Artifacts d'une consigne de mission, celle de `REGLE_ARTIFACT_MISSION` de `mission_cloud.py`. */
 const MISSION_ARTIFACT = '\n\nNe publie un Artifact que si la consigne le demande : en cloud, la publication attend un clic de la personne (essai #758). Alors `edit_version` pour retoucher, `publish_version` pour une page d\'un seul fichier, `publish_files` en dernier recours, une seule fois, la page prête.'
 
+/** RM-551 : les findings d'une mission, celle de `REGLE_FINDINGS_MISSION` de `mission_cloud.py`. */
+const MISSION_FINDINGS = '\n\nCe que tu vois hors de ta mission (un gain, une panne, un piège, une dette, une idée) s\'écrit dans ton dernier message, une ligne chacun, juste avant ta dernière ligne : « Hors de ma tâche : finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve> » (sorte : gain, panne, piège, dette ou idée). Maestro les relit avec ta fin ; rien vu, aucune de ces lignes.'
+
 /**
  * La consigne d'une carte de mission cloud (#476), port de `consigne_carte` de `mission_cloud.py` : le rappel
  * « #N · retour » qui porte le numéro de session, la consigne tirée de la ligne (libellé aplati : accents graves en
@@ -9358,7 +9383,7 @@ const MISSION_ARTIFACT = '\n\nNe publie un Artifact que si la consigne le demand
 export function missionCardPrompt(o: { project: string; id: string; label: string; prefix?: string }): string {
   const reminder = `Avant tout, pose ton rappel de retour : appelle l'outil \`send_later\` du serveur claude-code-remote (charge-le par ToolSearch s'il est différé) avec name « ${taskLabel(o.id, o.prefix)} · retour », delay_minutes ${MISSION_REMINDER_MINUTES} et message « Retour de la mission ${taskLabel(o.id, o.prefix)} : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien.`
   const label = o.label.replace(/`/g, "'").replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
-  return `${reminder}\n\nMission ${taskLabel(o.id, o.prefix)} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_END}`
+  return `${reminder}\n\nMission ${taskLabel(o.id, o.prefix)} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_FINDINGS}${MISSION_END}`
 }
 
 /**
@@ -12626,16 +12651,21 @@ export function heavyTest(command: string): boolean {
   return heavySteps(steps, quotes).length > 0
 }
 
+/** L'étape qui publie. */
+const RELEASE_STEP = /release\.py\s+release(?=\s|$)/
+
 /**
  * La sorte d'une commande, que le script lit pour ne jamais lancer deux d'entre elles ensemble (RM-839) : `types`
  * quand sa seule étape lourde est un contrôle de types, qui peut partir à côté d'une suite ; `build` quand une étape
- * lourde est un contrôle de types, un build ou un rejeu ; sinon `undefined`.
+ * lourde est un contrôle de types, un build ou un rejeu ; `release` quand elle ne lance que la publication, qui a sa
+ * place à elle, `lock-release` (RM-857) ; sinon `undefined`.
  */
-export function queueKind(command: string): 'types' | 'build' | undefined {
+export function queueKind(command: string): 'types' | 'build' | 'release' | undefined {
   const { steps, quotes } = commandSteps(command)
   const heavy = heavySteps(steps, quotes)
   if (heavy.length === 1 && heavy[0]!.types !== undefined) return 'types'
-  return heavy.some(h => h.types !== undefined || BUILD_STEPS.some(re => re.test(h.start))) ? 'build' : undefined
+  if (heavy.some(h => h.types !== undefined || BUILD_STEPS.some(re => re.test(h.start)))) return 'build'
+  return heavy.length > 0 && heavy.every(h => RELEASE_STEP.test(h.start)) ? 'release' : undefined
 }
 
 /**
@@ -12646,7 +12676,7 @@ export function queueKind(command: string): 'types' | 'build' | undefined {
 export function queueLane(command: string): 0 | 1 | undefined {
   const { steps, quotes } = commandSteps(command)
   const heavy = heavySteps(steps, quotes)
-  if (heavy.some(h => /release\.py\s+release(?=\s|$)/.test(h.start))) return 0
+  if (heavy.some(h => RELEASE_STEP.test(h.start))) return 0
   const short = /un_test\.sh(?=\s|$)|release\.py\s+check(?:\s+[^\s|;&]+)*\s+--avant-prete(?=\s|$)/
   if (heavy.length > 0 && heavy.every(h => short.test(h.start))) return 1
   return undefined
@@ -12712,7 +12742,7 @@ function shellQuote(text: string): string {
  * Depuis #323 `take` reçoit, en affectations de son seul appel, les places réglées
  * (`slots`), la voie, `maestro` (la session qui fusionne), le dossier testé et la branche fusionnée ;
  * le libellé est la commande courte de la file. Sous Maestro une suite sans voie propre prend la voie 0.
- * Un contrôle de types, un build ou un rejeu dit sa sorte par `ROADMAP_QUEUE_KIND` (RM-839, `queueKind`).
+ * Un contrôle de types, un build, un rejeu ou une publication dit sa sorte par `ROADMAP_QUEUE_KIND` (RM-839, RM-857, `queueKind`).
  * `prio` (#536, la session porte une tâche prioritaire) : la suite se marque `ROADMAP_QUEUE_PRIO=1` et prend
  * la voie 0, même un `un_test.sh` qui irait sinon en voie 1.
  * Le code se garde par `set -- $?` puis `(exit $1)` (#630) : une affectation `rc=$?` se lit, pour le garde-fou du
@@ -12789,7 +12819,7 @@ function heavyEntry(text: string | undefined): HeavyEntry | undefined {
 }
 
 /**
- * La file lue des fichiers de one-at-a-time.sh (#321, #323) : pour chaque place (`lock`, `lock-2`…, `lock-types`) son
+ * La file lue des fichiers de one-at-a-time.sh (#321, #323) : pour chaque place (`lock`, `lock-2`…, `lock-types`, `lock-release`) son
  * `owner` et son `load`, et les tickets de `queue/` (nom et texte), rangés par nom comme le script les range.
  * Un verrou dont le PID est mort ou tenu depuis plus de 30 min ne compte pas, un ticket mort non plus ;
  * `alive` absent, tout PID vit. `undefined` quand rien ne tourne ni n'attend.
