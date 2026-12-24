@@ -497,7 +497,10 @@ target in the card's options. **The plugin enforces it** (#465): in any project,
 `start_session` card titled `#N · …` whose target contradicts the recommendation of line N (a Mac card, no `target`,
 for a task recommended in the cloud, or the reverse) is refused by the plugin's `start_session` hook, and the refusal
 gives the right call (`target`, title, branch and `brief_cloud.py`). Post it again that way, never on the other
-target. The recommendation reads the line's words: a leftover to do on the Mac says « au Mac » in its label (#772). A project with no reachable repository (no `depot`, no GitHub `origin`) never gets the cloud reco, in `reco_cloud.py` as in the panel's guard (#614). And when the person launches a task from the fiche on one target while a card of the same task still waits
+target. Only the model's verdict imposes a place (RM-860): while a task is « pas encore jugée » (`impose` false in the
+card's JSON), its card passes on either target, and you choose from the line. A task is refused once per session at most:
+if the verdict changes afterwards, its card is not refused the other way. A cloud card with no reachable repository is
+always refused. The recommendation reads the line's words: a leftover to do on the Mac says « au Mac » in its label (#772). A project with no reachable repository (no `depot`, no GitHub `origin`) never gets the cloud reco, in `reco_cloud.py` as in the panel's guard (#614). And when the person launches a task from the fiche on one target while a card of the same task still waits
 for Start on the other, the panel withdraws that card (`dismiss_task`) and launches anyway: an old card never holds a
 departure back. In the panel, the task's fiche carries a Local | Cloud switch set on the recommendation,
 then « Lancer »: on a cloud choice the panel itself posts the cloud card (the same brief as `brief_cloud.py`, twins

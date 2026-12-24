@@ -40,6 +40,8 @@ declare module 'claude-code' {
       findingsGiven: string
       /** Les blocs du contexte d'un message donnés en entier (#676), JSON `{clé: empreinte}` ; vide : tout se redonne. */
       blocksGiven: string
+      /** Les tasks dont une carte a été refusée pour son lieu (RM-860), JSON de clés `<racine>|<id>` ; vide : aucune. */
+      placeRefused: string
       /** Le contexte du message précédent, en jetons (#119) : 0 quand rien n'est mesuré depuis le dernier `/clear` ou la dernière compaction vue. */
       contextSeen: number
       /** Le plancher du compactage au-delà du seuil (#657) : -1 demandé et pas encore mesuré, 0 aucun, sinon le contexte mesuré juste après. */

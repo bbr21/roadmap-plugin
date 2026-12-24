@@ -1271,6 +1271,8 @@ export function updateFindingsGivenAtom($: EngineInterface, change: (value: Awai
 }
 /** Les blocs donnés en entier depuis le dernier vidage (#676), JSON `{clé: empreinte}` ; vide : tout se redonne. */
 const blocksGivenAtom = atom({ plugin: 'roadmap', key: 'blocksGiven' } as const, '')
+/** Les tasks dont une carte a été refusée pour son lieu (RM-860), JSON de clés `<racine>|<id>` : un seul refus par task et par session. */
+const placeRefusedAtom = atom({ plugin: 'roadmap', key: 'placeRefused' } as const, '')
 /** Un bloc du contexte d'un message, par `step` (`onceClock`, `onceWake`, `onceChildAlert`) : entier à son changement, sinon sa ligne (#676). */
 export async function onceGiven($: EngineInterface, step: (raw: string) => { text: string; next: string }): Promise<string> {
   const r = step(await read($, blocksGivenAtom))
@@ -3920,14 +3922,6 @@ async function dismissPendingCard($: EngineInterface, source: Source, id: string
 }
 
 /**
- * #465 : la carte que pose le modèle (Maestro) pour la ligne #N part au lieu de sa reco, la même que `reco_cloud.py
- * --carte` : dans un projet ouvert au cloud, une carte dont le lieu la contredit se refuse, avec l'appel juste. Sans
- * #N, sans roadmap, ligne absente ou close, projet fermé au cloud, démarrage d'une proposition : rien. Un projet
- * `cloud: missions` (#476) non plus : la reco d'un projet sans code dit toujours Mac, et Maestro y choisit la mission
- * ou le Mac par le § 2 ter de sa skill. #614 : le contrôle juge comme `reco_cloud.py` (cache relu du disque, verdict
- * pris au libellé, `maestroReco`), et un projet sans dépôt joignable reçoit la reco local (`reachableReco`).
- */
-/**
  * #575 : la carte cloud de la tâche #N (titre « #N · … ») reçoit le modèle et l'effort de sa charge (`taskLaunch`) ; une
  * carte du Mac, sans numéro, d'une tâche absente ou close, ou une panne de lecture : la carte telle quelle.
  */
@@ -4011,6 +4005,17 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   return { reco, docs: seen, sure }
 }
 
+/**
+ * #465 : la carte que pose le modèle (Maestro) pour la ligne #N part au lieu de sa reco, la même que `reco_cloud.py
+ * --carte` : dans un projet ouvert au cloud, une carte dont le lieu la contredit se refuse, avec l'appel juste. Sans
+ * #N, sans roadmap, ligne absente ou close, projet fermé au cloud, démarrage d'une proposition : rien. Un projet
+ * `cloud: missions` (#476) non plus : la reco d'un projet sans code dit toujours Mac, et Maestro y choisit la mission
+ * ou le Mac par le § 2 ter de sa skill. #614 : le contrôle juge comme `reco_cloud.py` (cache relu du disque, verdict
+ * pris au libellé, `maestroReco`), et un projet sans dépôt joignable reçoit la reco local (`reachableReco`).
+ * RM-860 (cas AB-880) : seul un verdict du modèle impose un lieu ; la règle des mots (`by: 'rule'`) laisse passer la carte,
+ * et une task ne se refuse qu'une fois, pour qu'un verdict qui change ne la refuse pas dans l'autre sens. Sans dépôt
+ * joignable, la carte cloud se refuse toujours, même dite choisie : rien ne pourrait la prendre.
+ */
 export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<string | undefined> {
   const card = e as Record<string, unknown>
   if (typeof card.title !== 'string' || card.proposal_id !== undefined) return undefined
@@ -4027,10 +4032,21 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
     // Une mission (tâche de projet) n'a pas de reco de lieu à contredire ; sans dépôt joignable, la règle du Mac vaut pour toute tâche.
     if (repo !== undefined && (isRoutine(task) || taskWork(source, task) === 'projet')) return undefined
     const { reco } = await cardReco($, source, task, repo)
+    if (repo !== undefined && reco.by === 'rule') return undefined
     const title = withoutPlace(card.title)
     // #479 : le lieu choisi dans le panneau, que dit le brief du ▶ passé par Claude, l'emporte sur la reco.
-    const chosen = panelChoiceIn(card.prompt)
-    return recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
+    const chosen = repo === undefined ? undefined : panelChoiceIn(card.prompt)
+    const refusal = recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
+    if (refusal === undefined) return undefined
+    const key = `${source.root ?? source.dir}|${id}`
+    const seen = await read($, placeRefusedAtom)
+    const refused = seen === '' ? [] : (JSON.parse(seen) as string[])
+    if (repo !== undefined && refused.includes(key)) return undefined
+    // Le brief cloud gardé pour cette task remettrait en cloud la carte reposée au Mac (`cloudCardOf`).
+    pendingClouds.delete(pendingKey(source, id))
+    if (repo === undefined) return refusal
+    await update($, placeRefusedAtom, () => JSON.stringify([...refused, key]))
+    return refusal
   } catch {
     return undefined
   }

@@ -30,8 +30,9 @@ règle que `nature_du_projet` d'onboarding.py) : « code » jamais, « hybride �
 `projet` ; « projet » : la clé de ligne `travail:code` ou `travail:projet` tranche, sans clé la mission ne vaut que
 si le dossier n'a pas de code (`detecter_travail`), un dossier de code donnant une carte à branche (#776). Le brief
 vient alors de `mission_cloud.py carte`, la ligne se prend en `qui` « mission » et `lieu:cloud`, sans branche, et
-`qui` le dit ; `reco`, `besoins`, `raison` et `par`. Le hook `start_session` du panneau refuse une carte de Maestro dont le lieu contredit cette reco
-(#465) : c'est cette carte qui passe.
+`qui` le dit ; `reco`, `besoins`, `raison` et `par` ; `impose` (RM-860), vrai quand le hook `start_session` du panneau
+refuse une carte de Maestro à l'autre lieu (#465), une seule fois par task : la task est jugée, ou aucun dépôt n'est
+joignable (le cloud se refuse alors toujours). Faux, « pas encore jugée » : `target` n'est qu'un conseil, les deux lieux passent.
 
 #490 : la reco rend aussi la charge de la tâche, lue sur son libellé (`charge`) : « retouche » (un gras, une croix,
 un libellé, une couleur), « lourde » (architecture, refonte, migration, contrat ; elle l'emporte), sinon « normale ».
@@ -265,8 +266,10 @@ def titre_carte(id_, nom, target, axe=None, projet=False, prefixe=None):
     return base if len(base) <= 58 else base[:57].rstrip() + "…"
 
 
-def carte(depot, id_, ligne, r, par):
-    """La carte de Maestro pour la ligne #id_ (#458) : cloud quand la reco le dit (ouvert à tout projet, #508)."""
+def carte(depot, id_, ligne, r, par, juge, ok):
+    """La carte de Maestro pour la ligne #id_ (#458) : cloud quand la reco le dit (ouvert à tout projet, #508).
+    `juge` : le modèle a jugé la ligne ; `ok` : le cloud peut joindre le dépôt. `impose` (RM-860) en vient : le hook du
+    panneau refuse l'autre lieu, jamais pour une ligne de travail « projet » dont le dépôt est joignable."""
     nom = ligne["cles"].get("nom") or ligne["libelle"]
     target = "cloud" if r["lieu"] == "cloud" else "mac"
     raison = r["why"]
@@ -283,6 +286,7 @@ def carte(depot, id_, ligne, r, par):
         "besoins": r.get("besoins", []),
         "raison": raison,
         "par": par,
+        "impose": not ok or (juge and not projet),
     }
     # #490 : le modèle et l'effort de la tâche ; en cloud, `options` dit ce qu'il faut choisir dans les Options.
     # #492 : la charge jugée par le modèle, sinon les mots du libellé.
@@ -340,11 +344,12 @@ def main(argv=None):
         print("reco_cloud : %s : ligne absente" % numeros.etiquette(id_, prefixe), file=sys.stderr)
         return 2
     r = verdict(a.depot, id_, ligne["libelle"])
-    par = "jugée sur la tâche entière" if r else "règle des mots : pas encore jugée"
+    juge = r is not None
+    par = "jugée sur la tâche entière" if juge else "règle des mots : pas encore jugée"
     r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]))
     r = joignable(r, r["lieu"] != "cloud" or depot_joignable(a.depot))
     if a.carte:
-        print(json.dumps(carte(a.depot, id_, ligne, r, par), ensure_ascii=False))
+        print(json.dumps(carte(a.depot, id_, ligne, r, par, juge, depot_joignable(a.depot)), ensure_ascii=False))
         return 0
     print("%s · %s · %s (%s)" % (numeros.etiquette(id_, prefixe), "cloud" if r["lieu"] == "cloud" else "local", r["why"], par))
     return 0
