@@ -105,9 +105,14 @@ import { compactArgs, compactDue, compactFloorAfter, compactLimits, compactThres
 import type { CompactRole } from './compactage'
 import {
   BOX_READ_MAX,
+  BOX_TEXT_MAX,
   boxItem,
   boxNotice,
   mainFromGitFile,
+  elsewhereNote,
+  elsewhereBrief,
+  openThere,
+  projectAt,
   ownContent,
   ownProjectItems,
   boxText as arrivalText,
@@ -277,6 +282,7 @@ import {
   forcedWork,
   natureOf,
   runsCode,
+  sessionWork,
   taskWork,
   workOf,
   unlockedBy,
@@ -342,6 +348,7 @@ import {
   baseName,
   clip,
   parseProjectConfig,
+  depotOf,
   isOverdue,
   newProblems,
   bilanConfigFor,
@@ -1841,7 +1848,7 @@ async function roadmapBlock($: EngineInterface, c: Capture): Promise<string | un
     // #617 : une session épinglée reste ouverte, l'archivage ne lui est pas rappelé.
     if ((await stayRole($)) !== undefined) return undefined
     c.archiveAsked.add(id)
-    return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($), c.source.prefix)
+    return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($), c.source.prefix, sessionWork(c.source))
   }
   const git = c.gitAtTurn === undefined ? undefined : await gitState($)
   const changed = c.wroteThisTurn || (git !== undefined && git !== c.gitAtTurn)
@@ -2159,7 +2166,8 @@ async function closingNote($: EngineInterface, last: string | undefined, rangeme
   if (!closingTurn.work) return undefined
   // Un réveil de Maestro n'écrit rien à la personne, sauf un besoin : pas de bloc (#133).
   if (closingTurn.wake) return undefined
-  if (!(await readSessionPrefs($)).prefs.adhd) return undefined
+  const { prefs, travail } = await readSessionPrefs($)
+  if (!prefs.adhd) return undefined
   // La ligne #N de la session (#124) : ouverte, l'archivage vient trop tôt ; close, l'État le dit.
   const line = await ownLine($).catch(() => undefined)
   // Maestro finit sur le tableau de ses tâches (#136).
@@ -2167,7 +2175,7 @@ async function closingNote($: EngineInterface, last: string | undefined, rangeme
   let gaps = closingBlockGaps(last, closingTurn.asked, line, maestro).filter(g => !(rangementPending && (g === 'archiver' || g === 'conclusion' || g === 'etat-close' || g === 'taches')))
   // #617 : une session qui reste ouverte (Maestro, gardien, épinglée) ne propose pas son archivage : pas de bouton à réclamer.
   if (gaps.includes('archiver') && (await stayRole($)) !== undefined) gaps = gaps.filter(g => g !== 'archiver')
-  return gaps.length === 0 ? undefined : closingBlockReminder(gaps, line, maestro)
+  return gaps.length === 0 ? undefined : closingBlockReminder(gaps, line, maestro, travail)
 }
 
 /**
@@ -2391,7 +2399,7 @@ export async function openLineAsk($: EngineInterface, ask: unknown): Promise<str
   if (typeof ask !== 'string' || !/archiver cette session/i.test(ask)) return undefined
   try {
     const line = await ownLine($)
-    return line?.state === 'open' ? lineOpenRefusal(line.id, line.file, line.maestro, line.prefix) : undefined
+    return line?.state === 'open' ? lineOpenRefusal(line.id, line.file, line.maestro, line.prefix, sessionWork(capture?.source)) : undefined
   } catch {
     return undefined
   }
@@ -2434,7 +2442,7 @@ function rangementNote(c: Capture | undefined, last: string | undefined, active:
   c.rangeSeen = true
   if (!active || waiting === undefined) return undefined
   c.archiveAsked.add(waiting)
-  return archiveReminder(waiting, undefined, false, c.source.prefix)
+  return archiveReminder(waiting, undefined, false, c.source.prefix, sessionWork(c.source))
 }
 
 /**
@@ -2802,7 +2810,7 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
   // ou une fusion faite par elle dans le tour ; avant `deliveryNote`, qui oublie les livraisons du tour.
   try {
     if (!isGardienSession(ownSession?.title ?? '') && (await parentIsMaestro($))) {
-      notes.push(localOffNewsReminder(localOffNewsGaps({ last, merged: delivered.kinds.includes('fusion') && !delivered.maestro })))
+      notes.push(localOffNewsReminder(localOffNewsGaps({ last, merged: delivered.kinds.includes('fusion') && !delivered.maestro }), sessionWork(c?.source)))
     }
   } catch {
     // fiche illisible : pas de rappel
@@ -2842,7 +2850,7 @@ async function reviewNote($: EngineInterface, last: string | undefined): Promise
     roots = typeof cwd === 'string' && cwd !== '' ? [cwd] : []
   }
   const gap = reviewLinkGap(last, { roots, relative: !child })
-  return gap === undefined ? undefined : reviewLinkReminder(gap, maestro ? 'maestro' : child ? 'child' : 'solo')
+  return gap === undefined ? undefined : reviewLinkReminder(gap, maestro ? 'maestro' : child ? 'child' : 'solo', sessionWork(capture?.source))
 }
 
 /**
@@ -4746,16 +4754,101 @@ export async function sendCrossProject($: EngineInterface, answer: unknown): Pro
     for (const send of sends) {
       const target = resolveProject(send.target, entries, currentKey)
       if (!target) continue
-      const item = boxItem({ target, prompt: send.prompt, de, le })
       const dir = `${root}/${projectKey(target.dossier)}`
-      if ((await $.fs.exists(`${dir}/boite/${item.id}.json`)) || (await $.fs.exists(`${dir}/lus/${item.id}.json`))) continue
-      await $.fs.write(`${dir}/boite/${item.id}.json`, JSON.stringify(item, null, 2) + '\n')
+      if (!(await depositBox($, dir, boxItem({ target, prompt: send.prompt, de, le })))) continue
       const notified = await noticeMaestro($, dir, de.session, de)
       sayToast($, `Finding envoyé à ${target.nom} (${notified ? 'Maestro prévenu' : "boîte d'arrivée"})`)
     }
   } catch {
     // annuaire illisible ou disque refusé : le prompt reste dans le message, à coller
   }
+}
+
+/** Dépose l'élément dans la boîte de `dir` ; faux s'il y est déjà, rangé ou non. Une écriture refusée lève. */
+async function depositBox($: EngineInterface, dir: string, item: BoxItem): Promise<boolean> {
+  if ((await $.fs.exists(`${dir}/boite/${item.id}.json`)) || (await $.fs.exists(`${dir}/lus/${item.id}.json`))) return false
+  await $.fs.write(`${dir}/boite/${item.id}.json`, JSON.stringify(item, null, 2) + '\n')
+  return true
+}
+
+// --- Noter chez l'autre, pas lancer (RM-551) ------------------------------------------------------------------------
+
+/** Le `.claude/roadmap.json` d'un autre projet ; absent ou illisible : rien. */
+async function otherConfig($: EngineInterface, entry: ProjectEntry): Promise<Source | undefined> {
+  return parseProjectConfigSafe(await readOr($, `${entry.dossier}/.claude/roadmap.json`), entry.dossier, { name: entry.nom, me: [] })
+}
+
+/** Le projet de l'annuaire que vise une carte, hors le projet courant : par son dossier, sinon par son dépôt. */
+async function elsewhereTarget($: EngineInterface, root: string, cwd: string, repo: string | undefined): Promise<ProjectEntry | undefined> {
+  const source = await localSource($)
+  const mine = source ? await mainDossierOf($, source) : ''
+  const same = (a: string | undefined, b: string) => a?.toLowerCase() === b.toLowerCase()
+  if (cwd === '') {
+    if (repo === undefined) return undefined
+    if (source) {
+      const settings = projectSettings(source)
+      const own = [settings.depot, ...(settings.depots ?? []), await cloudRepoOf($, source.root ?? source.dir)]
+      if (own.some(r => same(r, repo))) return undefined
+    }
+  }
+  const others = (await readDirectory($, root)).filter(e => projectKey(e.dossier) !== projectKey(mine))
+  if (cwd !== '') {
+    // Le projet courant reste dans la liste : imbriqué dans un autre inscrit, son dossier plus long l'emporte.
+    const all = mine === '' ? others : [...others, { nom: '', dossier: mine, roadmap: mine, sujets: [] }]
+    let found = projectAt(cwd, all)
+    if (!found) {
+      const main = mainFromGitFile(await readOr($, `${cwd.replace(/\/+$/, '')}/.git`))
+      if (main !== undefined) found = projectAt(main, all)
+    }
+    return found && found.dossier !== mine ? found : undefined
+  }
+  for (const e of others) if (same((await otherConfig($, e))?.depot, repo!)) return e
+  for (const e of others) if (same(await cloudRepoOf($, e.dossier), repo!)) return e
+  return undefined
+}
+
+/**
+ * Le refus d'une carte du modèle qui vise un autre projet de l'annuaire sans task ouverte là-bas : son brief va dans la
+ * boîte de ce projet, son Maestro ouvert est prévenu. Tout le reste passe (`undefined`), comme toute panne de l'annuaire ;
+ * seule une roadmap visée illisible refuse : on ne devine pas.
+ */
+export async function elsewhereRefusal($: EngineInterface, e: unknown): Promise<string | undefined> {
+  const card = e as Record<string, unknown>
+  const title = card.title
+  if (typeof title !== 'string' || title === '' || card.host !== undefined || card.proposal_id !== undefined) return undefined
+  const cwd = typeof card.cwd === 'string' ? card.cwd : ''
+  const repo = depotOf(card.repository)
+  if (cwd === '' && repo === undefined) return undefined
+  let found: { root: string; target: ProjectEntry }
+  try {
+    const root = await directoryDir($)
+    if (!root) return undefined
+    const target = await elsewhereTarget($, root, cwd, repo)
+    if (!target) return undefined
+    const text = await readOr($, `${target.roadmap}/ROADMAP.md`)
+    if (text !== undefined && openThere(title, parseRoadmap(text, 'ROADMAP.md', (await otherConfig($, target))?.prefix))) return undefined
+    found = { root, target }
+  } catch {
+    return undefined
+  }
+  const { root, target } = found
+  let box: 'depose' | 'deja' | 'panne' = 'panne'
+  let told = false
+  let cut = false
+  try {
+    const { de } = await boxOrigin($, await readDirectory($, root))
+    const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+    const background = str(card.background)
+    const prompt = str(card.prompt)
+    const brief = elsewhereBrief({ title, ...(background !== undefined ? { background } : {}), ...(prompt !== undefined ? { prompt } : {}) })
+    cut = brief.length > BOX_TEXT_MAX
+    const dir = `${root}/${projectKey(target.dossier)}`
+    box = (await depositBox($, dir, boxItem({ target, prompt: brief, de, le: localStamp(await clockOrDate($)) }))) ? 'depose' : 'deja'
+    if (box === 'depose') told = await noticeMaestro($, dir, de.session, de)
+  } catch {
+    // boîte impossible à écrire : la note demande de donner le brief à la personne
+  }
+  return elsewhereNote({ title, projet: target.nom, person: person(), box, told, cut })
 }
 
 /** Prévient le Maestro ouvert du projet cible ; faux si aucun, archivé, refusé ou en panne. */
@@ -4985,19 +5078,20 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     }
     // #528 : le gardien ne réveille pas Maestro à chaque fin de tour ; il lui écrit lui-même ses livraisons.
     if (isGardienSession(child.title)) return
+    const travail = sessionWork(await sourceNow($).catch(() => undefined))
     // #528 : une livraison à faire va au gardien ouvert de son Maestro, sinon à celui du projet (RM-871) ; aucun, ou
     // message refusé : à Maestro.
     if (goesToGardien(wake.kind)) {
       const gardien = gardienOf((await readListRows($)).rows, me.parent, (await sourceNow($).catch(() => undefined))?.match)
       if (gardien !== undefined && gardien !== me.id) {
-        const toGardien = await sendTracked($, gardien, childWakeText(wake, child, { maestro: me.parent }))
+        const toGardien = await sendTracked($, gardien, childWakeText(wake, child, { maestro: me.parent }, travail))
         if (toGardien.deny === undefined && !toGardien.isError) {
           toldMaestro = wake.key
           return
         }
       }
     }
-    const sent = await sendTracked($, me.parent, childWakeText(wake, child))
+    const sent = await sendTracked($, me.parent, childWakeText(wake, child, undefined, travail))
     if (sent.deny === undefined && !sent.isError) toldMaestro = wake.key
   } catch {
     // fiche illisible ou outil absent : Maestro l'apprendra par l'app ou au message suivant
@@ -5318,7 +5412,7 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
     await storeSet($, alertedKey, next)
   }
   const lost = await archivedOpen($, archived, lines, points.of).catch(() => [])
-  const text = [reopen, childAlertText(alerts), archivedOpenText(lost)].filter((t): t is string => t !== undefined).join('\n\n')
+  const text = [reopen, childAlertText(alerts, sessionWork(await sourceNow($).catch(() => undefined))), archivedOpenText(lost)].filter((t): t is string => t !== undefined).join('\n\n')
   return text === '' ? undefined : text
 }
 
@@ -12817,10 +12911,12 @@ async function runBatchStep($: EngineInterface, source: Source, step: BatchStep,
     }
   }
   // Une mère qui attend sa dernière étape : fermée avec elle, ou encore ouverte si une étape a refusé.
-  // Avec `ecriture` (#555), rien ne la ferme ici : elle part dans la demande à Claude, après ses étapes.
+  // Avec `ecriture` (#555), rien ne la ferme ici : elle part dans la demande à Claude, après ses étapes, sauf si
+  // l'une d'elles est retenue (F329).
   if (step.motherWaits) {
     const task = await fresh()
-    const held = task?.done === false ? await claudeHeld($, source, [task]) : {}
+    const openKids = task?.id === undefined ? [] : (await batchTasks($, source)).filter(t => !t.done && t.parent === task.id && t.id !== task.id)
+    const held = task?.done === false ? await claudeHeld($, source, [...openKids, task]) : {}
     if (held.refusal) whys.push(held.refusal)
     else if (task?.done === false && !(await checkByClaude($, source, task, 'done', 0, asks))) whys.push('se cochera avec sa dernière étape')
   }
@@ -14009,7 +14105,7 @@ async function readPerso($: EngineInterface): Promise<{ me: string[]; sources: S
  * Les réglages de session du projet de la session (#102), son nom pour le bloc du démarrage, et le
  * design system que déclare son `.claude/roadmap.json` (#129), que cite la règle des maquettes.
  */
-export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: SessionPrefs; error?: string; project?: string; design?: Design; roadmap: boolean; boite?: string }> {
+export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: SessionPrefs; error?: string; project?: string; design?: Design; roadmap: boolean; boite?: string; travail: Travail }> {
   await readPerso($)
   const file = await prefsFile($)
   const text = file && (await $.fs.exists(file.path)) ? await $.fs.read(file.path) : undefined
@@ -14017,15 +14113,15 @@ export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: Ses
   const source = await currentSource($)
   const design = source?.design
   // Un projet à roadmap reçoit la règle « Proposer une task » (#216).
-  const read = { ...sessionPrefs(text, project.key, project.home), ...(design ? { design } : {}), ...(source?.boite ? { boite: source.boite } : {}), roadmap: source !== undefined }
+  const read = { ...sessionPrefs(text, project.key, project.home), ...(design ? { design } : {}), ...(source?.boite ? { boite: source.boite } : {}), roadmap: source !== undefined, travail: sessionWork(source) }
   return project.name === undefined ? read : { ...read, project: project.name }
 }
 
 /** Le bloc des réglages de session complets ; une panne de lecture ne bloque jamais le démarrage ni le message. */
 export async function sessionPrefsBlock($: EngineInterface): Promise<string | undefined> {
   try {
-    const { prefs, error, project, design, roadmap } = await readSessionPrefs($)
-    return sessionPrefsText(prefs, error, project, design, roadmap)
+    const { prefs, error, project, design, roadmap, travail } = await readSessionPrefs($)
+    return sessionPrefsText(prefs, error, project, design, roadmap, false, travail)
   } catch {
     return undefined
   }
@@ -14034,8 +14130,8 @@ export async function sessionPrefsBlock($: EngineInterface): Promise<string | un
 /** Le bloc court des réglages, donné après une compaction (#665) ; une panne de lecture : rien, comme le bloc entier. */
 export async function sessionPrefsShortBlock($: EngineInterface): Promise<string | undefined> {
   try {
-    const { prefs, error, project, design, roadmap } = await readSessionPrefs($)
-    return sessionPrefsShortText(prefs, error, project, design, roadmap)
+    const { prefs, error, project, design, roadmap, travail } = await readSessionPrefs($)
+    return sessionPrefsShortText(prefs, error, project, design, roadmap, false, travail)
   } catch {
     return undefined
   }
@@ -15402,14 +15498,16 @@ export async function unreadPrClose($: EngineInterface, source: Source, task: Ta
 }
 
 /**
- * La même garde pour une coche confiée à Claude (`ecriture`, #164), que `closeTask` ne voit pas : la première tâche
- * retenue de `tasks` refuse. Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
+ * Les gardes de `closeTask` pour une coche confiée à Claude (`ecriture`, #164), qu'il ne voit pas : l'envoi pas parti
+ * (`unsentClose`, F329), puis les findings (`unreadPrClose`) ; la première tâche retenue de `tasks` refuse. Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
  */
 async function claudeHeld($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<{ refusal?: string; note?: string }> {
   const cowork = await coworkPyFor($, source)
   let note: string | undefined
   for (const task of tasks) {
     if (checkRoute({ ecriture: source.ecriture, cowork, task, action: 'done' }).via !== 'claude') continue
+    const unsent = await unsentClose($, source, task)
+    if (unsent) return { refusal: unsent }
     const held = await unreadPrClose($, source, task)
     if (held.refusal) return held
     note ??= held.note

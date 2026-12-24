@@ -212,6 +212,7 @@ import {
   onceGiven,
   forgetBlocks,
   forgetSessionReads,
+  elsewhereRefusal,
   forwardProposal,
   freshReport,
   fromAgent,
@@ -855,7 +856,7 @@ export const register: Register = (on, options) => {
     let wakeSeen = false
     try {
       const current = await readSessionPrefs($)
-      const block = sessionPrefsText(current.prefs, current.error, current.project, current.design, current.roadmap)
+      const block = sessionPrefsText(current.prefs, current.error, current.project, current.design, current.roadmap, false, current.travail)
       const given = await readPrefsGivenAtom($)
       if (block !== given) {
         texts.push(given === '' ? block : prefsChangeText(given, block))
@@ -868,7 +869,7 @@ export const register: Register = (on, options) => {
       wakeSeen = wake
       if (wake) {
         const pending = await readPendingAsksAtom($)
-        texts.push(await onceGiven($, raw => onceWake(raw, pending)))
+        texts.push(await onceGiven($, raw => onceWake(raw, pending, current.travail)))
       } else {
         const kind = maestro ? 'maestro' : current.roadmap && (await parentIsMaestro($)) ? 'child' : 'solo'
         const plan = rulesPlan(await readRulesGivenAtom($), `${kind}|${current.prefs.adhd}|${current.roadmap}`)
@@ -876,11 +877,11 @@ export const register: Register = (on, options) => {
         rulesFull = plan.full
         // #654 : règles en entier ou ligne courte (rulesPlan)
         if (plan.full) {
-          const reminder = maestro ? maestroPrefsReminder(current.prefs) : sessionPrefsReminder(current.prefs)
+          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : sessionPrefsReminder(current.prefs, current.travail)
           if (reminder !== undefined) texts.push(reminder)
           texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(current.boite), optimizationTableReminder(), blockingPlanReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
-        } else texts.push(...shortRules(maestro, current.prefs, current.roadmap))
+        } else texts.push(...shortRules(maestro, current.prefs, current.roadmap, false, current.travail))
       }
     } catch {
       // réglages ou état de session illisibles : le message passe sans eux
@@ -1088,7 +1089,15 @@ export const register: Register = (on, options) => {
       if (releaseTurn && typeof tried === 'string' && sessionTitleId(tried) === releaseTurn.id) releaseTurn.tried = true
       // RM-857 : « ne lance pas 8 » vaut pour toute carte sans clic de la 8, Mac, cloud ou mission : celle que Claude a demandée,
       // avant que la carte cloud ne passe en proposition.
-      const refusal = (byModel ? launchBarred(sent as Record<string, unknown>) : undefined) ?? (await launchRefusal($, e))
+      const barred = byModel ? launchBarred(sent as Record<string, unknown>) : undefined
+      // RM-551 : un autre projet sans task ouverte là-bas. La carte telle que demandée (les ajouts du plugin sont
+      // ceux de ce projet), et sans `settleQueued` : son #N n'est pas celui de la file d'ici.
+      const elsewhere = barred === undefined ? await elsewhereRefusal($, sent) : undefined
+      if (elsewhere !== undefined) {
+        titleRefused = true
+        return { deny: elsewhere }
+      }
+      const refusal = barred ?? (await launchRefusal($, e))
       if (refusal !== undefined) {
         titleRefused = true
         // #374 : une entrée en vol de ce Maestro refusée par le contrôle du titre garde sa trace et rend sa place.

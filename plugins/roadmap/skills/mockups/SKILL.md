@@ -74,7 +74,9 @@ it opens and clicks on the Mac and on the phone (trial #404). Publish each new v
 what `fidelite.py poser --maquette` takes later. Through the claude-artifacts server (#758): `edit_version` to
 change a published page, `publish_version` for a one-file page, `publish_files` only as a last resort (several
 files, an image). In the cloud each publish waits for one click of the person, whatever the repository's allow
-list says (trial #758): publish once the page is ready, not after every touch.
+list says (trial #758): publish once the page is ready, not after every touch. The call freezes the session until
+that click, so first comment on the PR, starting with « attend une réponse : accord pour publier <la page> », then
+« en cours : … » with the link once it is published (RM-857).
 
 ## 4. Critique, then review
 

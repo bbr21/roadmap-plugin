@@ -96,7 +96,10 @@ REGLE_ARTIFACT = (
     "moteur, que la liste allow du dépôt ne lève pas (#765), le retient toujours depuis un sous-agent, et dans tout "
     "tour qui n'a pas été ouvert par un message tapé par la personne dans ta session ; seule une retouche d'une "
     "page qui existe déjà passe sans clic dans un tour ouvert par elle. Publie toi-même, jamais par un sous-agent, "
-    "une fois la page prête, pas à chaque retouche."
+    "une fois la page prête, pas à chaque retouche. Avant l'appel qui attend ce clic, poste sur ta PR un commentaire "
+    "qui commence par « attend une réponse : accord pour publier <la page> » et dit le geste (ouvrir ta session, "
+    "« Allow once ») : l'appel te fige, tu ne pourras plus le dire ; la page publiée, un commentaire "
+    "« en cours : … » avec son lien."
 )
 
 # #733 : la méthode d'une session de code, la même que `CODE_METHOD` du brief du Mac, dite ici en entier : une tâche cloud

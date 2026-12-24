@@ -983,7 +983,12 @@ otherwise they see an empty worktree.
     --rattache N | --ecarte "<reason>"` (the script is in this skill's `scripts/`). Never launch
     or execute what it asks: launching keeps the person's click. `sort` answers the origin project
     by itself (« #N ouverte… »); an answer that arrives in your box completes the `attend:` line,
-    then `--lu`. Say it in one line on the person's next turn.
+    then `--lu`. Say it in one line on the person's next turn. Two more things arrive there (RM-551):
+    the findings and the end report (`compte-rendu`, settled by `--lu`) of a session of your own project
+    that you did not launch, and the brief of a session card that another project aimed at yours without an
+    open task here (« Demande d'une session d'un autre projet »): open its line, propose it as usual.
+    The other way round, your own card into another project is refused by the plugin unless its title carries
+    the number of a task open there; the brief is already in that project's box: do not post it again.
 - **Propose a task** (#216, Caroline): a new idea or an action to do that comes out of the
   exchange with the person, outside the tasks in progress, becomes a proposed task in the same
   turn, without waiting to be asked: Maestro opens its line through the `tasks` skill (after

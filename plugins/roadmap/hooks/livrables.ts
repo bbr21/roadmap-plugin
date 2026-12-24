@@ -228,10 +228,10 @@ export function unnamedOutputs(files: readonly string[], last: string | undefine
   return files.filter(f => places.includes(outputPlace(f)) && !lines.some(l => names(l, f)))
 }
 
-export function cloudOutputsReminder(paths: readonly string[]): string {
+export function cloudOutputsReminder(paths: readonly string[], code = true): string {
   const many = paths.length > 1
   return [
-    `Plugin roadmap (cloud) : ta branche ajoute ${many ? 'des documents' : 'un document'} que ton message ne nomme ni en \`livrable:\` ni en \`spec:\` :`,
+    `Plugin roadmap (cloud) : ${code ? 'ta branche ajoute' : 'tu as ajouté'} ${many ? 'des documents' : 'un document'} que ton message ne nomme ni en \`livrable:\` ni en \`spec:\` :`,
     ...bullets(paths),
     `Écris sous « Pour Maestro » : \`livrable:${paths.join(',')}\` (ou \`spec:<dossier>\` pour une spec) ; Maestro le pose sur la ligne de la task.`,
     `Un fichier qui n'est pas pour cette task : dis-le et termine.`,

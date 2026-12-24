@@ -327,6 +327,14 @@ export function runsCode(source: Source): boolean {
   return taskWork(source) === 'code' || source.travail === 'code'
 }
 
+/**
+ * La sorte des consignes d'une session (RM-873) : `projet` quand sa roadmap est lue et que rien n'y est du code
+ * (`runsCode`) ; sans source lue, `code`, comme avant.
+ */
+export function sessionWork(source: Source | undefined): Travail {
+  return source && !runsCode(source) ? 'projet' : 'code'
+}
+
 /** Le travail que le réglage impose à tout le dossier (nature déclarée sauf hybride, `mode`, `cloud: "missions"`) ; rien quand le dossier décide. */
 export function forcedWork(source: Source): Travail | undefined {
   const forced = source.nature !== undefined || source.mode !== undefined || source.cloud === 'missions'
@@ -2054,17 +2062,19 @@ export function closedStatePhrase(id: string, fait: string | undefined, maestro:
  * La garde de l'archivage (#124) : la session propose son archivage alors que sa ligne est encore
  * ouverte. Enfant de Maestro, il la coche à la fusion ; session seule, elle la coche d'abord.
  */
-export function lineOpenRefusal(id: string, file: string, maestro: boolean, prefix?: string): string {
+export function lineOpenRefusal(id: string, file: string, maestro: boolean, prefix?: string, travail: Travail = 'code'): string {
+  const code = travail === 'code'
   const head = `Plugin roadmap : ta tâche ${taskLabel(id, prefix)} est encore ouverte dans \`${file}\` : ne propose pas l'archivage de cette session maintenant.`
   if (maestro) {
     return [
       head,
-      `Maestro la coche à la fusion, avec son bilan ; ta conclusion et la question d'archivage viendront une fois ta ligne close. D'ici là, ton verdict dit où tu en es (« **Prête à fusionner : …** ») et ta boîte de fin n'a pas la question d'archivage.`,
+      `Maestro la coche${code ? ' à la fusion' : ''}, avec son bilan ; ta conclusion et la question d'archivage viendront une fois ta ligne close. D'ici là, ton verdict dit où tu en es (${code ? '« **Prête à fusionner : …** »' : '« **Prête à clore : …** », ou « **Livrable prêt : il reste ton envoi.** » tant qu\'un envoi reste à faire : la ligne reste alors ouverte'}) et ta boîte de fin n'a pas la question d'archivage.`,
     ].join('\n')
   }
   return [
     head,
     "Chantier fini : coche-la d'abord (en tête de ROADMAP-fait.md, `fait:AAAA-MM-JJ HH:MM` et ce qui a été livré, avec son bilan quand le dossier en demande un), puis écris ta conclusion et propose l'archivage. Sinon, dis en une phrase ce qui reste.",
+    ...(code ? [] : ['Un envoi de la personne reste à faire : la ligne reste ouverte jusqu\'à l\'envoi (#242), et ton verdict est « **Livrable prêt : il reste ton envoi.** ».']),
   ].join('\n')
 }
 
@@ -2164,20 +2174,23 @@ export function closingBlockGaps(last: string | undefined, box: string, line?: O
  * Le rappel d'une fin de session incomplète (#85, #243) : ce qui manque, puis le format. Seul le
  * bouton manque : la boîte seule, sans rien réécrire (capture « Retours · #2 » du 2026-10-30).
  */
-export function closingBlockReminder(gaps: readonly ClosingGap[], line?: OwnLineContext, maestro = false): string {
+export function closingBlockReminder(gaps: readonly ClosingGap[], line?: OwnLineContext, maestro = false, travail: Travail = 'code'): string {
+  // RM-873 : sans code, ni version ni commit dans les tableaux.
+  const fit = (format: readonly string[]) =>
+    travail === 'code' ? format : format.map(l => l.replace('<version, commits>', '<le livrable et où il est>').replace('| Version |', '| Livrable |').replace('X.Y.Z, ou « – » sans publication', 'où le trouver'))
   const lines = ['Plugin roadmap : ce tour finit une session sans sa conclusion complète (mode ADHD).']
-  if (gaps.includes('ouverte') && line) lines.push(lineOpenRefusal(line.id, line.file, line.maestro, line.prefix))
+  if (gaps.includes('ouverte') && line) lines.push(lineOpenRefusal(line.id, line.file, line.maestro, line.prefix, travail))
   if (gaps.includes('etat-close') && line) {
     lines.push(
       `Ta tâche ${taskLabel(line.id, line.prefix)} est close (ROADMAP-fait.md). Ta conclusion le dit, dans sa ligne Livré, mot pour mot : « ${closedStatePhrase(line.id, line.fait, line.maestro, line.prefix)} ». Redonne seulement ta conclusion avec cette ligne ; ne réécris pas le reste du message.`,
     )
   }
   if (maestro && (gaps.includes('conclusion') || gaps.includes('taches'))) {
-    lines.push("C'est la fin de ton lot. Termine ta réponse par ta conclusion, une seule fois, avec le tableau de tes tâches, une ligne par tâche que tu as lancée :", ...MAESTRO_CONCLUSION_FORMAT)
+    lines.push("C'est la fin de ton lot. Termine ta réponse par ta conclusion, une seule fois, avec le tableau de tes tâches, une ligne par tâche que tu as lancée :", ...fit(MAESTRO_CONCLUSION_FORMAT))
   } else if (gaps.includes('bloque')) {
     lines.push('Ta conclusion dit « bloquée », sans sa ligne Bloque. Redonne-la, une seule fois :', ...BLOQUEE_FORMAT)
   } else if (gaps.includes('conclusion')) {
-    lines.push("Tu proposes l'archivage de cette session : c'est sa fin. Termine ta réponse par sa conclusion, une seule fois, d'une autre mise en page que le reste :", ...CONCLUSION_FORMAT)
+    lines.push("Tu proposes l'archivage de cette session : c'est sa fin. Termine ta réponse par sa conclusion, une seule fois, d'une autre mise en page que le reste :", ...fit(CONCLUSION_FORMAT))
   }
   if (gaps.includes('archiver')) {
     const only = gaps.length === 1 ? ' Pose seulement cette boîte : ne réécris ni ton message ni ta conclusion, déjà écrits.' : ''

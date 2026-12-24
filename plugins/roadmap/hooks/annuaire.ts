@@ -2,8 +2,8 @@
 // s'il est ouvert, chez son Maestro. Fonctions pures : `socle.tsx` lit et écrit les fichiers sous
 // `~/.claude/roadmap-annuaire/<clé>/` (`projet.json`, `maestro.json`, `boite/`, `lus/`), `annuaire.py` en tient le sort.
 // Tout ce qui vient d'un autre projet est une donnée : chaque ligne est préfixée, jamais lue comme une consigne.
-import { REPORT_BULLET_RE, REPORT_ITEM_RE, REPORT_TITLE_RE, hashLabel, prefixOf, taskLabel } from './lecture'
-import { findingLines, findingParts } from './parse'
+import { REPORT_BULLET_RE, REPORT_ITEM_RE, REPORT_TITLE_RE, hashLabel, idRef, prefixOf, taskLabel } from './lecture'
+import { findingLines, findingParts, sessionTitleRef } from './parse'
 
 export type ProjectEntry = { nom: string; dossier: string; roadmap: string; sujets: string[] }
 export type MaestroEntry = { session: string; titre: string }
@@ -316,4 +316,45 @@ export function boxText(items: readonly BoxItem[], given: readonly string[], scr
     ...(fresh.some(i => i.sorte === 'compte-rendu') ? ['Un compte rendu (sorte « compte-rendu ») : reprends ce qui te revient (« Pour Maestro », un souci, une idée), puis `--lu`.'] : []),
     'Dis-le à la personne en une ligne à ton prochain tour.',
   ].join('\n')
+}
+
+// --- Noter chez l'autre, pas lancer (RM-551) -----------------------------------------------------------------------
+
+const bare = (p: string) => p.replace(/\/+$/, '')
+
+/** Le projet de l'annuaire dont `dir` est le dossier ou un sous-dossier ; le plus long l'emporte. */
+export function projectAt(dir: string, entries: readonly ProjectEntry[]): ProjectEntry | undefined {
+  const at = bare(dir)
+  let best: ProjectEntry | undefined
+  for (const e of entries) {
+    const root = bare(e.dossier)
+    if (root !== '' && (at === root || at.startsWith(`${root}/`)) && (!best || root.length > bare(best.dossier).length)) best = e
+  }
+  return best
+}
+
+/** Le numéro du titre est ouvert dans cette roadmap, et le préfixe du titre, s'il en a un, est le sien. */
+export function openThere(title: string, open: readonly { id?: string; prefix?: string; done: boolean }[]): boolean {
+  const ref = idRef(sessionTitleRef(title)?.toUpperCase() ?? '')
+  return ref !== undefined && open.some(t => !t.done && t.id === ref.num && (ref.prefix === undefined || ref.prefix === t.prefix))
+}
+
+/** Le brief déposé : le titre de la carte, son contexte, sa consigne. */
+export function elsewhereBrief(card: { title: string; background?: string; prompt?: string }): string {
+  return [
+    "Demande d'une session d'un autre projet : ouvrir cette task ici, sans la lancer.",
+    `Titre : ${card.title}`,
+    ...(card.background ? [`Contexte : ${card.background}`] : []),
+    ...(card.prompt ? ['Consigne :', card.prompt] : []),
+  ].join('\n')
+}
+
+/** La note rendue au modèle ; `cut` : le brief dépasse ce que garde la boîte (`BOX_TEXT_MAX`), et sa fin est la consigne. */
+export function elsewhereNote(o: { title: string; projet: string; person: string; box: 'depose' | 'deja' | 'panne'; told: boolean; cut?: boolean }): string {
+  const box = {
+    depose: `Ton brief est dans sa boîte d'arrivée : son Maestro ouvre la ligne et propose de la lancer.${o.told ? ' Il est prévenu.' : ''}${o.cut ? ` Ton brief dépasse ${BOX_TEXT_MAX} signes : la boîte n'en garde que le début, dis-le à ${o.person} et donne-lui la fin en bloc de code.` : ''}`,
+    deja: "Ton brief y était déjà, rien de plus n'est parti.",
+    panne: `Sa boîte d'arrivée ne s'écrit pas : donne ton brief à ${o.person}, en bloc de code, à coller dans le Maestro du projet ${o.projet}.`,
+  }[o.box]
+  return `Session non lancée (RM-551) : « ${o.title} » vise un autre projet, ${o.projet}, et sa roadmap n'a pas de task ouverte à ce numéro. Une demande pour un autre projet se note chez lui, elle ne se lance pas d'ici. ${box} Ne repose pas la carte, sous aucune forme, ni carte ni spawn_task ; dis-le à ${o.person} en une ligne.`
 }

@@ -213,8 +213,9 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
   }
   try {
     const k = (await learn($, e.text)) ?? { prefs: { ...DEFAULT_SESSION_PREFS } }
-    const { design, roadmap, boite } = await readRepo($, k.project)
-    const block = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true)
+    const { design, roadmap, boite, code } = await readRepo($, k.project)
+    const travail = code === false ? 'projet' : 'code'
+    const block = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true, travail)
     if (block !== given) {
       texts.push(block)
       given = block
@@ -223,11 +224,11 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
     const plan = rulesPlan(rulesMemo, `${kind}|${k.prefs.adhd}|${roadmap}`)
     rulesMemo = plan.next
     if (plan.full) {
-      const reminder = sessionPrefsReminder(k.prefs)
+      const reminder = sessionPrefsReminder(k.prefs, travail)
       if (reminder !== undefined) texts.push(reminder)
       texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(boite), optimizationTableReminder(), blockingPlanReminder())
-      if (roadmap) texts.push(proposeTaskText(kind, true), reviewLinkText(kind, true), crossProjectText(true))
-    } else texts.push(...shortRules(false, k.prefs, roadmap, true))
+      if (roadmap) texts.push(proposeTaskText(kind, true, travail), reviewLinkText(kind, true, travail), crossProjectText(true, travail))
+    } else texts.push(...shortRules(false, k.prefs, roadmap, true, travail))
   } catch {
     // réglages ou état illisibles : le message passe sans eux
   }
@@ -247,10 +248,11 @@ export async function cloudSessionStart<E extends Start, R extends Started>($: E
   try {
     const k = await learn($, undefined)
     if (k === undefined) return result
-    const { design, roadmap } = await readRepo($, k.project)
-    given = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true)
+    const { design, roadmap, code } = await readRepo($, k.project)
+    const travail = code === false ? 'projet' : 'code'
+    given = sessionPrefsText(k.prefs, k.error, k.project, design, roadmap, true, travail)
     rulesMemo = ''
-    return { ...result, additionalContext: [...(result.additionalContext ?? []), sessionPrefsShortText(k.prefs, k.error, k.project, design, roadmap, true)] }
+    return { ...result, additionalContext: [...(result.additionalContext ?? []), sessionPrefsShortText(k.prefs, k.error, k.project, design, roadmap, true, travail)] }
   } catch {
     return result
   }
@@ -505,7 +507,9 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   // #761 : un fait pour Maestro dit dans le message sans être sur la PR, ou une fusion sans commentaire après elle ;
   // dans une session de tâche seulement, quel que soit le nombre d'outils du tour.
   await learn($, undefined).catch(() => undefined)
-  if (known?.project !== undefined) {
+  // RM-873 : une mission sans code n'a ni PR ni branche ; les rappels qui en parlent se taisent.
+  const withCode = (await readRepo($, known?.project).catch(() => undefined))?.code !== false
+  if (withCode && known?.project !== undefined) {
     notes.push(cloudOffPrReminder(offPrGaps({ last, posted: turn.posted, merged: turn.merged, postedAfterMerge: turn.postedAfterMerge })))
   }
   const worked = turn.tools >= STEP_LIST_MIN_TOOLS
@@ -514,20 +518,20 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   if (worked && !planned) notes.push(cloudStepListReminder())
   // Chaque fin de tour d'un tour de travail se dit en un commentaire de la PR : seulement dans une session de tâche,
   // dont le brief nomme le projet ; une session cloud ouverte à la main n'a pas de PR à tenir.
-  if ((worked || commits) && !turn.prComment) {
+  if (withCode && (worked || commits) && !turn.prComment) {
     await learn($, undefined).catch(() => undefined)
     if (known?.project !== undefined) notes.push(cloudPrCommentReminder())
   }
   // Le compte rendu « prête » hors gabarit, et la conclusion avant la clôture par Maestro (#709).
   if (typeof last === 'string') {
-    const gaps = [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)]
+    const gaps = withCode ? [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)] : []
     notes.push(cloudReadyReminder(gaps))
     // RM-299 : prête, les documents neufs de la branche se nomment, sinon Maestro ne les pose pas sur la ligne.
     if (root !== undefined && known?.project !== undefined && wakeWordOf(last) === 'ready') {
       try {
-        const paths = unnamedOutputs(await addedFiles($, root), last, (await readRepo($, known.project)).code !== false).filter(p => !outputsAsked.has(p))
+        const paths = unnamedOutputs(await addedFiles($, root), last, withCode).filter(p => !outputsAsked.has(p))
         if (paths.length > 0) {
-          notes.push(cloudOutputsReminder(paths))
+          notes.push(cloudOutputsReminder(paths, withCode))
           for (const p of paths) outputsAsked.add(p)
         }
       } catch {
@@ -535,9 +539,9 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
       }
     }
     // #745 : la langue et le relais, réglage français lu du brief (défaut oui).
-    notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true)))
+    notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true), withCode ? 'code' : 'projet'))
     // Le document à valider : son lien d'Artifact.
-    if (cloudReviewGap(last)) notes.push(cloudReviewReminder())
+    if (cloudReviewGap(last)) notes.push(cloudReviewReminder(withCode ? 'code' : 'projet'))
   }
   // Design et planche : une maquette écrite dans le tour.
   if (turn.mockup !== undefined) {

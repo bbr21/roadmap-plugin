@@ -92,6 +92,7 @@ import {
   idRef,
   refIsLocal,
   runsCode,
+  sessionWork,
   taskWork,
   todaySections,
   unlocksOf,
@@ -2113,7 +2114,7 @@ export function maestroTasksNote(tasks: readonly Task[]): string {
  * le dit et le propose d'un bouton (#87 : un bouton de réponse) ; refusé, Maestro prend le relais (il
  * voit l'enfant « à archiver »).
  */
-const maestroClauseEnd = (): string => `Ta ligne close par Maestro (lue dans ROADMAP-fait, jamais supposée) et plus rien en attente (aucune question, aucune session à toi encore ouverte), ton dernier tour finit sur « fini, rien en attente », puis ta conclusion (son bloc « Ce qu'on a fait » en deux ou trois phrases simples, puis son tableau), dont la ligne Livré dit « fini : #<id> close par Maestro le AAAA-MM-JJ », avec ${ARCHIVE_BOX}, son recap sans redire « fini : … ». Ta ligne encore ouverte, ne propose pas l'archivage : Maestro la coche à la fusion. ${archiveThen()} Refusé, Maestro propose l'archivage à ${person()}.`
+const maestroClauseEnd = (travail: Travail = 'code'): string => `Ta ligne close par Maestro (lue dans ROADMAP-fait, jamais supposée) et plus rien en attente (aucune question, aucune session à toi encore ouverte), ton dernier tour finit sur « fini, rien en attente », puis ta conclusion (son bloc « Ce qu'on a fait » en deux ou trois phrases simples, puis son tableau), dont la ligne Livré dit « fini : #<id> close par Maestro le AAAA-MM-JJ », avec ${ARCHIVE_BOX}, son recap sans redire « fini : … ». Ta ligne encore ouverte, ne propose pas l'archivage : Maestro la coche${travail === 'code' ? ' à la fusion' : ''}. ${archiveThen()} Refusé, Maestro propose l'archivage à ${person()}.`
 
 /**
  * Un choix visuel sous un Maestro (#96) : la page des maquettes. Depuis #151 (Bertrand, 2026-10-31), la
@@ -2148,20 +2149,22 @@ const MAESTRO_CADRAGE =
   " Le formulaire est obligatoire sur un point ouvert. Sans l'un ni l'autre, le plugin refuse ton premier geste qui écrit. Ensuite, va seul jusqu'à la fin de ta tâche : une question technique se tranche et se dit en une ligne, un vrai choix structurel découvert en route se pose."
 
 /** La main de Maestro (#105, Bertrand, 2026-10-29) : il la donne seul, publication comprise. */
-const maestroHand = (): string =>
-  `Maestro te donne la main seul, sans attendre ${person()} : une fois la main reçue, fais le geste (la publication comprise) et publie sans redemander, puis dis en une ligne ce que tu as publié.`
+const maestroHand = (travail: Travail = 'code'): string =>
+  travail === 'code'
+    ? `Maestro te donne la main seul, sans attendre ${person()} : une fois la main reçue, fais le geste (la publication comprise) et publie sans redemander, puis dis en une ligne ce que tu as publié.`
+    : `Maestro te donne la main seul, sans attendre ${person()} : une fois la main reçue, fais le geste sans redemander, puis dis en une ligne ce que tu as fait.`
 
 /**
  * La clôture partielle (#245, Bertrand, 2026-11-02) : notre part d'une tâche faite, un tiers encore
  * attendu, la ligne ne reste pas ouverte. Une écriture de la skill `tasks` (opération `handoff`) clôt
  * #A et ouvre sa suite #B chez le tiers. `who` dit qui écrit : Maestro, une de ses sessions, une session seule.
  */
-export function partialCloseRule(who: 'maestro' | 'child' | 'solo'): string {
+export function partialCloseRule(who: 'maestro' | 'child' | 'solo', travail: Travail = 'code'): string {
   const rule =
     `Clôture partielle (#245) : quand notre part d'une tâche est faite mais que sa ligne attend encore un tiers (attend: vers une personne ou une organisation, ni ${person()} ni une tâche), elle ne reste pas ouverte. ` +
     "En une seule écriture (skill roadmap:tasks, opération handoff) : #A se clôt sur ce qui est fait (fait: à la date de la preuve, le livré en fin de libellé, son bilan) et sa suite #B s'ouvre chez le tiers (même thème, après:#A, attend:<tiers>, src: le message qui lui a fait la demande, même fiche:, et `resume` : deux ou trois phrases simples sur ce qui reste) ; les renvois des autres lignes ouvertes passent à #B, jamais ceux des closes. " +
     "La preuve est le message parti au tiers : pas de clôture partielle avant qu'il soit parti. Puis une ligne : « #A close, la suite chez <tiers> passe en #B »."
-  if (who === 'maestro') return `${rule} Chez toi, Maestro : écris les deux lignes toi-même, à la fusion de sa branche en mode Code, aussitôt en mode Projet.`
+  if (who === 'maestro') return `${rule} Chez toi, Maestro : écris les deux lignes toi-même, ${travail === 'code' ? 'à la fusion de sa branche en mode Code, aussitôt en mode Projet' : 'aussitôt'}.`
   if (who === 'child') return `${rule} ${PARTIAL_CLOSE_CHILD}`
   return `${rule} Fais-le toi-même, dans ce tour.`
 }
@@ -2397,16 +2400,16 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
       `Tu travailles pour Maestro : la session qui t'a lancée, « ${maestro} », coordonne ses tâches (skill \`roadmap:maestro\`).`,
       `- ${remoteControlClause()}`,
       '- Travaille dans le dossier du projet.',
-      '- Une ressource unique (compte, document partagé, envoi à un tiers, publication d\'un plugin) ne se prend qu\'avec la main de Maestro : dis-le en tête de ton compte rendu et termine ton tour ; il te la donne par message, et tu la rends dès que tu as fini.',
-      `- ${maestroHand()}`,
+      '- Une ressource unique (compte, document partagé, envoi à un tiers) ne se prend qu\'avec la main de Maestro : dis-le en tête de ton compte rendu et termine ton tour ; il te la donne par message, et tu la rends dès que tu as fini.',
+      `- ${maestroHand(travail)}`,
       `- ${MAESTRO_CADRAGE}`,
-      '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à clore », « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
+      '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à clore » (le document est livré), « Livrable prêt : il reste ton envoi » (un envoi de ' + person() + ' reste à faire : ta ligne reste ouverte jusque-là), « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
       '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : …`, `- Où : <dossier ou document>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
       `- ${maestroMockups('à côté du document')}`,
       `- ${reviewLinkChild()}`,
       '- Ne coche pas ta ligne : Maestro la coche, avec son bilan. Ton dernier compte rendu dit ce qui a été fait et le souci rencontré.',
       `- ${PARTIAL_CLOSE_CHILD}`,
-      `- ${maestroClauseEnd()}`,
+      `- ${maestroClauseEnd(travail)}`,
       `- ${STUDY_STEPS_CHILD}`,
       `- ${BLOCKING_PLAN_CHILD}`,
       "- Dès qu'une idée neuve ou une action hors de ta tâche apparaît (suite, idée, défaut), pose ta carte dans le tour même, sans attendre qu'on te la demande et sans écrire sa ligne (#216). Une tâche que tu proposes, ou un lancement que " + person() + " te demande, remonte à Maestro : pose ta carte comme d'habitude (ou lance comme demandé), le panneau Roadmap la lui transmet au lieu de la laisser dans ton transcript, que " + person() + " ne regarde pas, et pour que la session créée soit sa fille directe ; Maestro ouvre sa ligne et pose la carte.",
@@ -2775,15 +2778,18 @@ export function shellsAfterNotice(shells: ReadonlyMap<string, number>, text: str
 }
 
 /** Ce que Maestro fait de chaque état (skill roadmap:maestro, § 3 et § 5). */
-function wakeTodo(w: ChildWake, id: string | undefined): string {
+function wakeTodo(w: ChildWake, id: string | undefined, travail: Travail = 'code'): string {
   const after = id ? `après:${id}` : 'après: sur cette tâche'
+  // RM-873, #242 : un livrable dont l'envoi reste à faire garde sa ligne ouverte.
+  if (travail === 'projet' && /^\W*livrable pr[êe]t/iu.test(w.said)) return `ne clos pas sa ligne : laisse-la ouverte jusqu'à l'envoi (#242), et dis à ${person()} en une ligne ce qui reste à envoyer.`
   // #510 (C9) : une mission de projet n'a rien à fusionner ; Maestro relit ce qu'elle a fait et clôt sa ligne.
+  if (w.kind === 'ready' && travail === 'projet') return `relis ce qu'elle dit avoir fait ; un livrable à envoyer (email, message) doit être parti avant de clore, sinon la ligne reste ouverte (#242). Puis clos sa ligne avec son bilan (§ 6), et préviens aussitôt les sessions dont la ligne porte ${after}.`
   if (w.kind === 'ready' && closeVerdict(w.said)) return `relis ce qu'elle dit avoir fait, puis clos sa ligne avec son bilan (§ 6), sans fusion ni publication, et préviens aussitôt les sessions dont la ligne porte ${after}.`
   switch (w.kind) {
     case 'ready':
       return `relis son diff, puis fusionne-la si ses tests sont verts sur sa branche à jour de main, ou, pour une branche à PR, si sa dernière CI de PR est verte et qu'elle se fusionne dans main sans conflit, sans merge de main ni CI de PR rejoués (§ 5, #431), et préviens aussitôt les sessions dont la ligne porte ${after}. Si sa branche code un rendu d'après une maquette sans preuve de fidélité complète (#357, \`etat_maestro.py\` la dit « prête, capture après publication », ou \`fidelite.py verifier\` du chantier), la capture ne peut se faire que sur la version publiée (#396) : fusionne-la, publie-la aussitôt, sans attendre ${person()}, close sa ligne à la publication et ouvre sa preuve en tâche à part par la skill roadmap:tasks, « Prouver la fidélité de #N sur la X.Y.Z » (attend:${person()}, après:-, le parent: de #N, aucune ligne ne l'attend, #455), puis renvoie-lui la version et ce numéro par message (« #N publiée X.Y.Z, preuve en #M : demande la capture »).`
     case 'partial':
-      return `vérifie sa preuve (le message parti au tiers), puis écris les deux lignes par la skill roadmap:tasks, opération handoff : à la fusion de sa branche en mode Code (§ 5), aussitôt en mode Projet ; dis « #A close, la suite chez <tiers> passe en #B ». ${partialCloseRule('maestro')}`
+      return `vérifie sa preuve (le message parti au tiers), puis écris les deux lignes par la skill roadmap:tasks, opération handoff : ${travail === 'code' ? 'à la fusion de sa branche en mode Code (§ 5), aussitôt en mode Projet' : 'aussitôt'} ; dis « #A close, la suite chez <tiers> passe en #B ». ${partialCloseRule('maestro', travail)}`
     case 'blocked':
     case 'waiting':
       return `débloque-la d'abord (§ 3) : donne-lui la main sur la ressource si elle est libre, réponds-lui par message si le code, la roadmap ou les règles tranchent ; ce qui ne revient qu'à ${person()} (un secret, un accès), dis-le-lui en une ligne, avec son lien.`
@@ -2819,27 +2825,28 @@ const WAKE_STATE = (): Record<ChildWake['kind'], string> => ({
  * Le message qu'une session envoie à son Maestro à la fin d'un tour (#131). Il ne commence pas par
  * « Maestro » : `maestroCall` le prendrait pour l'appel de la personne.
  */
-export function childWakeText(w: ChildWake, child: { id: string; title: string; branch?: string }, gardien?: { maestro: string }): string {
+export function childWakeText(w: ChildWake, child: { id: string; title: string; branch?: string }, gardien?: { maestro: string }, travail: Travail = 'code'): string {
   const id = sessionTitleId(child.title)
-  const branch = child.branch ? `, branche ${child.branch}` : ''
+  const branch = child.branch && travail === 'code' ? `, branche ${child.branch}` : ''
   const quote = w.kind === 'question' ? `Sa question : « ${w.said} ».` : w.said !== '' ? `Son compte rendu : « ${w.said} ».` : 'Aucun compte rendu.'
-  const head = `Roadmap — nouvelle de ta session « ${child.title || child.id} » (${child.id}${branch}) : ${w.kind === 'background' && w.waits ? w.waits : w.kind === 'ready' && closeVerdict(w.said) ? 'prête à clore' : WAKE_STATE()[w.kind]}. ${quote}`
+  const head = `Roadmap — nouvelle de ta session « ${child.title || child.id} » (${child.id}${branch}) : ${w.kind === 'background' && w.waits ? w.waits : w.kind === 'ready' && (travail === 'projet' || closeVerdict(w.said)) ? 'prête à clore' : WAKE_STATE()[w.kind]}. ${quote}`
   // #528 : la livraison est au gardien de son Maestro ; le début reste le même, `wakeTurn` y reconnaît le panneau.
   if (gardien) {
-    const done = id ? `${sessionTitleRef(child.title)} livrée X.Y.Z` : '#N livrée X.Y.Z'
+    const version = travail === 'code' ? ' X.Y.Z' : ''
+    const done = id ? `${sessionTitleRef(child.title)} livrée${version}` : `#N livrée${version}`
     return [
       head,
       // #537 : le gardien fusionne, le bloc du compte rendu lui revient comme à Maestro.
-      ...reportBlockNews(w),
+      ...(travail === 'code' ? reportBlockNews(w) : []),
       `Ce message vient du panneau Roadmap, pas de ${person()} : tu es le gardien de son Maestro (#528), la session te prévient elle-même de ce qui est à livrer.`,
-      `À toi, gardien, dès maintenant (skill roadmap:maestro, « Le gardien ») : ${wakeTodo(w, id)} La ligne close, écris à Maestro (SendMessage, ${gardien.maestro}) une seule ligne : « ${done} : ce qui change » (sans publication, « fusionnée »). Puis mets ta liste d'étapes à jour.`,
+      `À toi, gardien, dès maintenant (skill roadmap:maestro, « Le gardien ») : ${wakeTodo(w, id, travail)} La ligne close, écris à Maestro (SendMessage, ${gardien.maestro}) une seule ligne : « ${done} : ce qui change »${travail === 'code' ? ' (sans publication, « fusionnée »)' : ''}. Puis mets ta liste d'étapes à jour.`,
     ].join('\n')
   }
   return [
     head,
-    ...reportBlockNews(w),
+    ...(travail === 'code' ? reportBlockNews(w) : []),
     `Ce message vient du panneau Roadmap, pas de ${person()} : la session te prévient elle-même, car l'app ne te réveille que quand toutes tes sessions sont au repos.`,
-    `À toi, dès maintenant (skill roadmap:maestro) : ${wakeTodo(w, id)} Puis mets ta liste d'étapes à jour.`,
+    `À toi, dès maintenant (skill roadmap:maestro) : ${wakeTodo(w, id, travail)} Puis mets ta liste d'étapes à jour.`,
   ].join('\n')
 }
 /**
@@ -3586,11 +3593,18 @@ function childShortList(children: readonly ChildRow[]): string {
 export const MAESTRO_STEP_LIST =
   "- Ta liste d'étapes (update_plan) suit tes sessions : une étape par tâche lancée, « #<id> <libellé court> · <état> » (en session : étape 3/7, t'attend, prête, fusionnée, livrée X.Y.Z), dans l'ordre de fusion ; la tâche livrée cochée (completed) ; une seule en cours (in_progress) : celle dont tu t'occupes, sinon la prochaine à fusionner. Renvoie la liste entière (items) dès qu'un état change (skill roadmap:maestro, § 3). Pas de carte show_widget."
 
+/** La liste d'étapes de Maestro selon la sorte de sa session (RM-873). */
+function maestroStepList(travail: Travail = 'code'): string {
+  return travail === 'code'
+    ? MAESTRO_STEP_LIST
+    : MAESTRO_STEP_LIST.replace('prête, fusionnée, livrée X.Y.Z), dans l\'ordre de fusion', 'prête, livrée), dans l\'ordre de clôture').replace('la prochaine à fusionner', 'la prochaine à clore')
+}
+
 /**
  * Ce que lit le parent à chaque message de Bertrand (#84) : les enfants à archiver sur une ligne,
  * une ligne par autre enfant qui coince, puis la consigne de chaque genre présent, une seule fois.
  */
-export function childAlertText(alerts: readonly ChildAlert[]): string | undefined {
+export function childAlertText(alerts: readonly ChildAlert[], travail: Travail = 'code'): string | undefined {
   if (alerts.length === 0) return undefined
   const archive = alerts.filter(a => a.kind === 'archive')
   const rest = alerts.filter(a => a.kind !== 'archive')
@@ -3609,7 +3623,7 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
     }),
     '',
     'Ce que tu fais :',
-    MAESTRO_STEP_LIST,
+    maestroStepList(travail),
   ]
   if (archive.length > 0) {
     lines.push(
@@ -3625,9 +3639,9 @@ export function childAlertText(alerts: readonly ChildAlert[]): string | undefine
   }
   // #151 : la réponse a pu arriver dans la session depuis la note ; un rappel, jamais la question reposée.
   if (rest.some(a => a.kind === 'question')) lines.push('- Une question attend ' + person() + ', qui y répond dans la session elle-même : relis d\'abord qu\'elle attend encore (get_session : isRunning ; list_events : son dernier message) ; elle tourne, ou la réponse est déjà là : rien à dire. Sinon rappelle-la-lui en une ligne, avec le lien, sans reposer la question ; ne relance pas la session.')
-  if (rest.some(a => a.kind === 'ready')) lines.push('- Prête : lis son dernier compte rendu, puis fusionne ou clos (skill roadmap:maestro, § 5 et 6).')
+  if (rest.some(a => a.kind === 'ready')) lines.push(`- Prête : lis son dernier compte rendu, puis ${travail === 'code' ? 'fusionne ou clos' : 'clos'} (skill roadmap:maestro, ${travail === 'code' ? '§ 5 et 6' : '§ 6'}).${travail === 'code' ? '' : ' Un livrable à envoyer doit être parti avant de clore, sinon la ligne reste ouverte (#242).'}`)
   // #245 : une session finie dont la ligne reste ouverte (15 min), ou dont la ligne attend un tiers.
-  if (rest.some(a => a.kind === 'partial' || (a.kind === 'ready' && a.line !== undefined))) lines.push(`- ${partialCloseRule('maestro')}`)
+  if (rest.some(a => a.kind === 'partial' || (a.kind === 'ready' && a.line !== undefined))) lines.push(`- ${partialCloseRule('maestro', travail)}`)
   if (rest.some(a => a.kind === 'silent' && !a.relaunched)) {
     lines.push(
       "- Silencieuse, pas encore relancée. Écris-lui une fois (SendMessage à son identifiant) : « Où en es-tu, qu'est-ce qui te bloque, de quoi as-tu besoin ? », puis dis à " + person() + " en une ligne que tu l'as relancée : sa réponse t'arrivera à la fin de son tour, ne l'attends pas.",
@@ -4569,7 +4583,7 @@ export function launchBrief(
     ? maestroClause(maestro, travail)
     : [
         'À la fin, mets à jour la ligne de la roadmap selon les règles du dossier : cochée et déplacée si elle est finie, réécrite si elle avance seulement.',
-        ...(travail === 'projet' ? ["Il n'y a ni branche ni worktree : la task se ferme par sa ligne cochée et son bilan."] : []),
+        ...(travail === 'projet' ? ["La task se ferme par sa ligne cochée et son bilan."] : []),
         `Une ligne cochée écrit son bilan dans \`${source.dir}/${bilanLog}\`, avant de proposer l'archivage : il fait la boîte « Conclusion » du panneau, \`fait\` (une ligne sur ce qui a été fait) et \`souci\` (une ligne sur le souci rencontré, vide si tout a roulé), puis ressenti, cause, corrections et une phrase de note.`,
       ]
   const prompt = [
@@ -5905,7 +5919,8 @@ export type BatchStep = { task: Task; edit: TaskEdit; close: boolean; reopen: bo
  * session (`qui:` et `branche:`) ne change que de date ; une faite ne prend ni date ni récurrence,
  * « Ouverte » la rouvre ; une mère dont toutes les étapes ouvertes ferment avec le lot attend la
  * dernière, une mère dont une étape ouverte n'est pas choisie reste ouverte. Les étapes passent avant
- * leur mère. La communication pas partie (#242) se garde à l'écriture, par `closeTask`.
+ * leur mère. La communication pas partie (#242) se garde à l'écriture, par `closeTask`, ou avant la demande à
+ * Claude (`ecriture`), par `claudeHeld` (F329).
  */
 export function batchPlan(tasks: readonly Task[], picked: readonly string[], change: BatchChange): BatchStep[] {
   const chosen = new Set(picked)
@@ -6311,11 +6326,11 @@ export function bilanReminder(source: Source, config: BilanConfig, tasks: readon
  * Chantier fini, session à archiver (règle de Bertrand du 2026-10-23) : la tâche que porte la
  * session vient d'être cochée. Le modèle propose, seul le clic de Bertrand archive.
  */
-export function archiveReminder(id: string, fait?: string, maestro = false, prefix?: string): string {
+export function archiveReminder(id: string, fait?: string, maestro = false, prefix?: string, travail: Travail = 'code'): string {
   return [
     `Plugin roadmap : la tâche ${taskLabel(id, prefix)}, celle que porte cette session, vient d'être cochée.`,
     `Ta conclusion le dit, dans sa ligne Livré, lu dans ROADMAP-fait.md : « ${closedStatePhrase(id, fait, maestro, prefix)} ».`,
-    `Règle du plugin roadmap : chantier fini, la session se propose à l'archivage. Si plus rien n'est en attente (mergé ou publié, bilan écrit), termine ce tour par ${ARCHIVE_BOX}. La question seule, sans bouton, ne suffit pas. ${archiveThen()}`,
+    `Règle du plugin roadmap : chantier fini, la session se propose à l'archivage. Si plus rien n'est en attente (${travail === 'code' ? 'mergé ou publié' : 'livré'}, bilan écrit), termine ce tour par ${ARCHIVE_BOX}. La question seule, sans bouton, ne suffit pas. ${archiveThen()}`,
     "N'archive jamais sans ce clic de " + person() + ". S'il reste quelque chose à faire, dis ce qui reste au lieu de proposer l'archivage.",
   ].join('\n')
 }
@@ -6728,8 +6743,8 @@ function gesturesText(): string {
 // « horrible », refait sur maquettes (#91). Pas un réglage : dite à toute session, dans les deux modes.
 // Toute maquette s'appuie sur le design system que le projet déclare (#129, après celui du plugin, #108),
 // ou propose d'en poser un : la cohérence d'un projet ne tient plus à la mémoire de la session.
-function mockupText(design?: Design): string {
-  return "- **Maquettes avant un choix visuel** (avec ou sans code) : tout choix dont le résultat se voit (dans un projet de code : un écran, une vue, un panneau, un volet, un composant, une mise en page, un graphique ; sans code : la mise en page d'un document, d'un tableau ou d'une présentation) passe par 2 ou 3 maquettes simples, jamais par une description seule. Chacune a un parti net et son compromis, ta recommandation en premier ; " + person() + " choisit, et alors seulement tu codes ou tu décides. Tu ne codes que la version exacte qu'il a vue et validée d'un oui : une correction de sa part (« plutôt X », « plus petit ») n'est pas un oui, elle donne une nouvelle maquette, montrée, puis la question « Je code cette version ? » ; le plugin rappelle une édition d'un fichier de rendu faite sans oui depuis la dernière maquette dessinée (#322). Prends le support le plus léger qui permet de décider : l'aperçu de chaque option du formulaire à choix (champ `preview`) pour un petit choix (une disposition, un ordre, un libellé), jamais un texte à relire ; sinon une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), posée dans le dossier du projet (dans un projet de code : `docs/plans/<type>-<slug>/maquettes.html`), servie par `python3 <skill mockups>/scripts/serve.py <page>` (le `serve.py` du plugin roadmap, skill `mockups`, dossier `scripts/`) et ouverte dans le volet navigateur par l'url `http://127.0.0.1:…` qu'il écrit (`preview_start`), jamais par le chemin du fichier (le volet n'y montre qu'une copie figée : aucun fichier lié, aucun rechargement). **Une forme à trouver passe par une planche** (#671) : quand la forme elle-même est ouverte (un graphique, une carte, un composant, la mise en page d'un bloc), pas 2 ou 3 maquettes mais une planche : une seule page, tout visible sans cliquer, 8 à 20 versions. Chaque version porte un numéro et un titre, pour que " + person() + " réponde « la 4 » ou « la 11 avec les points de la 2 ». Toutes montrent les mêmes données, une seule chose change de l'une à l'autre, et elles sont rangées par familles nommées. Une phrase sous chacune dit ce qu'elle apporte et ce qu'elle coûte. Avant de dessiner, reformule le cahier des charges en trois lignes (ce que la forme doit dire, ce qui est interdit, la référence qui plaît) et fais-le confirmer. Jamais d'essai une version à la fois dans l'écran final : il ne reçoit que la version retenue, après un oui explicite. Après un refus, ne corrige pas de détails : demande ce qui déplaît, puis élargis la planche. Après deux refus sur le même sujet, arrête-toi et demande une capture de référence, ou repars d'une planche large. La planche se publie, son lien se donne dans le message qui demande le choix, et elle reste dans le dépôt (`docs/plans/<type>-<slug>/planche-<sujet>.html`) comme trace du choix. Le plugin rappelle en fin de tour un choix demandé sur une page sans lien ou sans versions numérotées. Les 2 ou 3 maquettes restent pour un écran entier ou un parcours ; la version retenue d'une planche entre ensuite dans la maquette finale cliquable (#369). Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : " + person() + " l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. " + designSkillText(design) + " " + designText(design) + " Dans un projet de code, le rendu codé se compare à la maquette validée (#357), sur la version publiée, la seule que le panneau montre (#396) : prête, demande toi-même la fusion et la publication (sous Maestro, « fusionne et publie #N » par message), jamais à " + person() + " de tester un rendu non publié ; après la publication, la capture du vrai rendu, prise par " + person() + " sur ta consigne exacte (la version que doit afficher le pied du panneau, fenêtre, onglet, état, zone) et collée dans le chat, posée à côté d'elle par `fidelite.py poser --capture` (skill `roadmap:maestro`, dossier du chantier, #377), les écarts listés, chacun ouvrant sa tâche de correctif, `fidelite.py verifier` vert ; la tâche se clôt à sa publication et sa preuve se fait dans une tâche à part, « Prouver la fidélité de #N » (attend:" + person() + ", après:-), qui ne retient aucune autre tâche (#455). Un choix visuel revient toujours à " + person() + ". Sans personne pour répondre, garde les maquettes dans le dossier du chantier, suis ta recommandation et dis-le. Pas pour un choix sans rendu (une règle, un format, un correctif de logique), ni pour un rendu déjà choisi sur maquette."
+function mockupText(design?: Design, travail: Travail = 'code'): string {
+  return "- **Maquettes avant un choix visuel** (avec ou sans code) : tout choix dont le résultat se voit (dans un projet de code : un écran, une vue, un panneau, un volet, un composant, une mise en page, un graphique ; sans code : la mise en page d'un document, d'un tableau ou d'une présentation) passe par 2 ou 3 maquettes simples, jamais par une description seule. Chacune a un parti net et son compromis, ta recommandation en premier ; " + person() + " choisit, et alors seulement tu codes ou tu décides. Tu ne codes que la version exacte qu'il a vue et validée d'un oui : une correction de sa part (« plutôt X », « plus petit ») n'est pas un oui, elle donne une nouvelle maquette, montrée, puis la question « Je code cette version ? » ; le plugin rappelle une édition d'un fichier de rendu faite sans oui depuis la dernière maquette dessinée (#322). Prends le support le plus léger qui permet de décider : l'aperçu de chaque option du formulaire à choix (champ `preview`) pour un petit choix (une disposition, un ordre, un libellé), jamais un texte à relire ; sinon une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), posée dans le dossier du projet (dans un projet de code : `docs/plans/<type>-<slug>/maquettes.html`), servie par `python3 <skill mockups>/scripts/serve.py <page>` (le `serve.py` du plugin roadmap, skill `mockups`, dossier `scripts/`) et ouverte dans le volet navigateur par l'url `http://127.0.0.1:…` qu'il écrit (`preview_start`), jamais par le chemin du fichier (le volet n'y montre qu'une copie figée : aucun fichier lié, aucun rechargement). **Une forme à trouver passe par une planche** (#671) : quand la forme elle-même est ouverte (un graphique, une carte, un composant, la mise en page d'un bloc), pas 2 ou 3 maquettes mais une planche : une seule page, tout visible sans cliquer, 8 à 20 versions. Chaque version porte un numéro et un titre, pour que " + person() + " réponde « la 4 » ou « la 11 avec les points de la 2 ». Toutes montrent les mêmes données, une seule chose change de l'une à l'autre, et elles sont rangées par familles nommées. Une phrase sous chacune dit ce qu'elle apporte et ce qu'elle coûte. Avant de dessiner, reformule le cahier des charges en trois lignes (ce que la forme doit dire, ce qui est interdit, la référence qui plaît) et fais-le confirmer. Jamais d'essai une version à la fois dans l'écran final : il ne reçoit que la version retenue, après un oui explicite. Après un refus, ne corrige pas de détails : demande ce qui déplaît, puis élargis la planche. Après deux refus sur le même sujet, arrête-toi et demande une capture de référence, ou repars d'une planche large. La planche se publie, son lien se donne dans le message qui demande le choix, et elle reste dans le dépôt (`docs/plans/<type>-<slug>/planche-<sujet>.html`) comme trace du choix. Le plugin rappelle en fin de tour un choix demandé sur une page sans lien ou sans versions numérotées. Les 2 ou 3 maquettes restent pour un écran entier ou un parcours ; la version retenue d'une planche entre ensuite dans la maquette finale cliquable (#369). Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : " + person() + " l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. " + designSkillText(design) + " " + designText(design) + "" + (travail === 'code' ? " Dans un projet de code, le rendu codé se compare à la maquette validée (#357), sur la version publiée, la seule que le panneau montre (#396) : prête, demande toi-même la fusion et la publication (sous Maestro, « fusionne et publie #N » par message), jamais à " + person() + " de tester un rendu non publié ; après la publication, la capture du vrai rendu, prise par " + person() + " sur ta consigne exacte (la version que doit afficher le pied du panneau, fenêtre, onglet, état, zone) et collée dans le chat, posée à côté d'elle par `fidelite.py poser --capture` (skill `roadmap:maestro`, dossier du chantier, #377), les écarts listés, chacun ouvrant sa tâche de correctif, `fidelite.py verifier` vert ; la tâche se clôt à sa publication et sa preuve se fait dans une tâche à part, « Prouver la fidélité de #N » (attend:" + person() + ", après:-), qui ne retient aucune autre tâche (#455)." : "") + " Un choix visuel revient toujours à " + person() + ". Sans personne pour répondre, garde les maquettes dans le dossier du chantier, suis ta recommandation et dis-le. Pas pour un choix sans rendu (une règle, un format, un correctif de logique), ni pour un rendu déjà choisi sur maquette."
 }
 
 /** La skill de design dans la règle des maquettes (#292) : avant la première maquette, puis la relecture. */
@@ -6750,8 +6765,8 @@ function designText(design?: Design): string {
   return `Toute maquette de ce projet s'appuie sur son design system, déclaré dans \`.claude/roadmap.json\` (\`design\`) : ${listFr(entries)}. Lis-le avant de dessiner (son README, ses composants, ses variables, son modèle ; s'il est publié par \`/design-sync\`, le projet claude.ai que nomme sa configuration \`.design-sync/config.json\`), et n'invente ni couleur, ni police, ni composant qu'il a déjà ; ce qui lui manque se propose comme un ajout au design system.`
 }
 
-function proposeRule(cloud = false): string {
-  if (cloud) return proposeRuleCloud()
+function proposeRule(cloud = false, travail: Travail = 'code'): string {
+  if (cloud) return proposeRuleCloud(travail)
   return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${person()} ou de toi, devient une task proposée dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours : transmettre son résultat à qui il revient (l'email qui annonce le résultat d'un contrôle, le récap au client) et tout ce que ${person()} y demande pour finir se font dans la session, même ligne déjà close ; ni pour une décision sans action (elle va dans la mémoire du projet) ; un sujet qui a déjà sa task : étoffe-la et dis-le en une ligne. Les règles du projet (\`ROADMAP-REGLES.md\`, ou le fichier \`regles\` de \`.claude/roadmap.json\`) passent en premier. Une carte par idée, sans doublon : relis la roadmap et les sessions liées (\`list_sessions\` avec \`linked: true\`) avant. Lancer une idée garde le clic de ${person()} sur Start.`
 }
 
@@ -6759,14 +6774,14 @@ function proposeRule(cloud = false): string {
  * La règle « Proposer une task » dans une VM cloud (#484) : la même détection, mais la proposition est la ligne de
  * finding du commentaire de PR (Maestro la relève, #531) ; ni ligne de roadmap ni fichier d'idées, que la VM n'écrit pas.
  */
-function proposeRuleCloud(): string {
+function proposeRuleCloud(travail: Travail = 'code'): string {
   const p = person()
-  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ton commentaire de PR, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Jamais de carte de lancement (#757) : ni \`spawn_task\` ni \`start_session\`, même à la demande de ${p} ; Maestro ouvre la ligne et pose la carte, pour que la nouvelle session soit sa fille directe. Une demande « lance … » de ${p} s'écrit en finding et, dans le même commentaire, en \`Pour Maestro : lancement demandé par ${p} : <l'idée>\`.`
+  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ${travail === 'code' ? 'ton commentaire de PR' : 'ton compte rendu'}, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Jamais de carte de lancement (#757) : ni \`spawn_task\` ni \`start_session\`, même à la demande de ${p} ; Maestro ouvre la ligne et pose la carte, pour que la nouvelle session soit sa fille directe. Une demande « lance … » de ${p} s'écrit en finding et, dans le même ${travail === 'code' ? 'commentaire' : 'compte rendu'}, en \`Pour Maestro : lancement demandé par ${p} : <l'idée>\`.`
 }
 
 /** La règle entière, avec la variante de la session, jointe à chaque message d'un projet à roadmap (#216). `cloud` : sa version de la VM (#484). */
-export function proposeTaskText(kind: ProposeKind, cloud = false): string {
-  if (cloud) return `Proposer une task (plugin roadmap, règle fixe, version cloud) : ${proposeRuleCloud()}`
+export function proposeTaskText(kind: ProposeKind, cloud = false, travail: Travail = 'code'): string {
+  if (cloud) return `Proposer une task (plugin roadmap, règle fixe, version cloud) : ${proposeRuleCloud(travail)}`
   return `Proposer une task (plugin roadmap, règle fixe) : ${proposeRule()} ${proposeHow(kind)}`
 }
 
@@ -6786,18 +6801,18 @@ function reviewWhere(kind: ProposeKind): string {
 }
 
 /** La règle du document à valider dans une VM cloud (#484, `docs/session-cloud.md`, « Un document à valider »). */
-function reviewLinkCloud(): string {
+function reviewLinkCloud(travail: Travail = 'code'): string {
   const p = person()
   return [
     `Document à valider (plugin roadmap, règle fixe, #587, version cloud) : tout ce que tu demandes à ${p} de lire ou de valider (note, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien qui s'ouvre d'un clic : jamais un chemin de ta VM, que le Mac n'a pas, ni un lien GitHub (dépôt privé : le navigateur de l'app répond 404).`,
-    "Publie-le en Artifact privé (`publish_version` pour une page, `edit_version` pour la retoucher sans changer son lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien `[le nom du document](https://claude.ai/artifact/…)`, dans ton message et dans ton commentaire de PR.",
+    `Publie-le en Artifact privé (\`publish_version\` pour une page, \`edit_version\` pour la retoucher sans changer son lien ; une page HTML qui reprend un Markdown, un classeur ou un PDF) et donne son lien \`[le nom du document](https://claude.ai/artifact/…)\`, dans ton message${travail === 'code' ? ' et dans ton commentaire de PR' : ''}.`,
     "Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756) : un email ou un plan court en entier (une ligne « À : … », un trait, puis le texte exact tel qu'il partira), un document long, une maquette ou une planche par son lien d'Artifact ; le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (`preview`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.",
   ].join(' ')
 }
 
 /** La règle fixe du document à lire ou à valider (#587), variante selon la session, en une ligne. `cloud` : sa version de la VM (#484). */
-export function reviewLinkText(kind: ProposeKind, cloud = false): string {
-  if (cloud) return reviewLinkCloud()
+export function reviewLinkText(kind: ProposeKind, cloud = false, travail: Travail = 'code'): string {
+  if (cloud) return reviewLinkCloud(travail)
   return [
     `Document à valider (plugin roadmap, règle fixe, #587) : tout ce que tu demandes à ${person()} de lire ou de valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive avec un lien cliquable qui l'ouvre à côté du chat, dans la session où ${person()} lit : jamais à chercher. Le texte à relire et son lien vont dans ton message, juste au-dessus du formulaire (#756, qui retourne #681) : un email ou un plan court en entier, présenté ainsi : une ligne d'en-tête qui dit à qui et où il part (« À : … »), un trait, puis le texte exact tel qu'il partira, ses paragraphes gardés, rien de coupé ni résumé ; un document long (plan, arbre, tableau), une maquette ou une planche s'ouvre à côté du chat, ouvert par toi, et son lien cliquable s'écrit dans ce même message. Le formulaire ne porte que le choix (oui, non, ou les noms des versions), jamais dans l'aperçu (\`preview\`) un texte à relire. Sans le lien (ou le texte) écrit juste avant, le plugin refuse le formulaire de choix ou de validation, avant qu'il s'affiche.`,
     "Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`, `side-session-notes` ni « Claude outputs/ » ; le lien se donne par son nom, en Markdown, `[le nom du document](chemin depuis la racine du projet)`.",
@@ -6810,19 +6825,19 @@ export function reviewLinkText(kind: ProposeKind, cloud = false): string {
 // autre projet arrivait en une ligne `attend:<projet>` chez la session, sans rien chez le projet cible, et BBR
 // devait demander lui-même où lancer, puis le prompt. Règle fixe : le prompt prêt à coller arrive dans le même message.
 
-function crossProjectRule(cloud = false): string {
-  if (cloud) return crossProjectRuleCloud()
+function crossProjectRule(cloud = false, travail: Travail = 'code'): string {
+  if (cloud) return crossProjectRuleCloud(travail)
   return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt pour la session Maestro cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans sa roadmap, ouvertes et closes (dossier et roadmap : l'annuaire des projets, \`~/.claude/roadmap-annuaire/<clé>/projet.json\`) ; cite la plus proche et ce qui la distingue. Le plugin envoie seul ce bloc à la cible (boîte d'arrivée, message à son Maestro ouvert, #683) : ne l'envoie pas toi-même. Jamais d'écriture dans une autre roadmap ; chez toi une ligne \`attend:<projet cible>\`, avec le numéro cible quand ${person()} le donne.`
 }
 
 /** Le finding cross-projet dans une VM cloud (#484, `docs/session-cloud.md`, « Ce qui reste au Mac ») : la VM ne voit ni l'annuaire ni les dossiers du Mac. */
-function crossProjectRuleCloud(): string {
-  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; la voie est le Maestro de ta session (\`send_message\`) ou ton commentaire de PR. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
+function crossProjectRuleCloud(travail: Travail = 'code'): string {
+  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; la voie est le Maestro de ta session (\`send_message\`) ou ${travail === 'code' ? 'ton commentaire de PR' : 'ton compte rendu'}. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
 }
 
 /** La règle fixe du finding cross-projet (#670), jointe à chaque message dû d'un projet à roadmap. `cloud` : sa version de la VM (#484). */
-export function crossProjectText(cloud = false): string {
-  return `Finding cross-projet (plugin roadmap, règle fixe, #670${cloud ? ', version cloud' : ''}) : ${crossProjectRule(cloud)}`
+export function crossProjectText(cloud = false, travail: Travail = 'code'): string {
+  return `Finding cross-projet (plugin roadmap, règle fixe, #670${cloud ? ', version cloud' : ''}) : ${crossProjectRule(cloud, travail)}`
 }
 
 /** Les noms des projets connus : le dernier segment du dossier de chaque clé de `projets`, sans doublon, dans l'ordre. */
@@ -7261,10 +7276,10 @@ export function reviewLinkGap(text: string | undefined, o: { roots: readonly str
 }
 
 /** Le rappel de fin de tour d'une demande de validation sans lien ouvrable (#587). */
-export function reviewLinkReminder(gap: ReviewLinkGap, kind: ProposeKind): string {
+export function reviewLinkReminder(gap: ReviewLinkGap, kind: ProposeKind, travail: Travail = 'code'): string {
   const what =
     gap === 'cache'
-      ? "Plugin roadmap (#587) : ton message demande une lecture ou une validation, et son lien vise un dossier que la session où la personne lit n'ouvre pas (scratchpad, `/tmp`, `side-session-notes`, « Claude outputs/ », un autre dossier, ton worktree sous Maestro, ou GitHub, en 404 dans le navigateur de l'app pour un dépôt privé)."
+      ? "Plugin roadmap (#587) : ton message demande une lecture ou une validation, et son lien vise un dossier que la session où la personne lit n'ouvre pas (scratchpad, `/tmp`, `side-session-notes`, « Claude outputs/ », un autre dossier, " + (travail === 'code' ? 'ton worktree sous Maestro, ' : '') + "ou GitHub, en 404 dans le navigateur de l'app pour un dépôt privé)."
       : "Plugin roadmap (#587) : ton message demande une lecture ou une validation sans lien cliquable vers le document."
   return `${what} Redonne en une ligne le lien \`[le nom du document](chemin)\`, sans réécrire ton message. ${reviewWhere(kind)}`
 }
@@ -7376,8 +7391,8 @@ export function onceClock(raw: string, ms: number, timeZone?: string): { text: s
 }
 
 /** Le rappel d'un réveil de Maestro : entier à sa première fois et quand les questions en attente changent. */
-export function onceWake(raw: string, pending: readonly string[]): { text: string; next: string } {
-  const r = onceBlocks(raw, [{ key: 'wake', full: maestroWakeReminder(pending), short: `Maestro, tour réveillé par une de tes sessions (#133) : la consigne donnée plus haut vaut, inchangée.` }])
+export function onceWake(raw: string, pending: readonly string[], travail: Travail = 'code'): { text: string; next: string } {
+  const r = onceBlocks(raw, [{ key: 'wake', full: maestroWakeReminder(pending, travail), short: `Maestro, tour réveillé par une de tes sessions (#133) : la consigne donnée plus haut vaut, inchangée.` }])
   return { text: r.texts[0], next: r.next }
 }
 
@@ -7800,8 +7815,27 @@ export function voiceRepeatReminder(said: readonly string[], last: string | unde
   return `Plugin roadmap (RM-822) : ton message reprend un fait de l'appel vocal, « ${clip(heard, 160)} », et aucun outil n'a lu la source dans ce tour. La voix est un autre agent, qui a pu chercher dans une autre boîte ou lire un état ancien : relis la source et contredis-la s'il le faut, ou écris « pas vérifié » à côté, sans réécrire tout le message.`
 }
 
-export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
+/** Sans code (RM-873), le verdict « prête » : le livrable est là, et ce qui attend la personne. */
+const PROJECT_READY = '`**Prête à clore : le document est livré.**` quand rien ne reste à faire, ou `**Livrable prêt : il reste ton envoi.**` quand un envoi de la personne reste à faire, et la ligne reste ouverte jusqu\'à l\'envoi (ce qui est livré, puis ce qui attend la personne)'
+
+/** « Après le cadrage » d'un projet de code : jusqu'à la publication, fusion comprise (RM-857). */
+function afterFramingText(): string {
+  return "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi. Un choix d'architecture sans effet sur ce qui a été cadré (un contrat entre composants, le format d'un fichier, une dépendance) se tranche aussi, et s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par décision dans `docs/decisions/`, ou une entrée datée). Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + " ; " + APPROVED_RENDER + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
+}
+
+/** Sans code (RM-873) : jusqu'au livrable ; rien à fusionner, et Maestro clôt sur preuve. */
+function projectAfterFramingText(): string {
+  return "- **Après le cadrage** (RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'au livrable, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi ; un choix qui engage la suite s'écrit aussi dans la fiche ou le journal du projet. Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + ". Ne lui demande pas de valider un geste que le cadrage couvre : fais-le, puis dis-le en une ligne. Maestro clôt la task d'une de ses sessions sur preuve du livrable, et donne seul la main sur une ressource unique, à une session à la fois. Tout lancement qu'une session propose et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
+}
+
+/** La dernière ligne du bloc en VM, sans code (RM-873). */
+const PROJECT_CLOUD_NOTE =
+  "- **En VM cloud** (claude.ai) : les gestes propres au Mac ne s'y font pas. La liste d'étapes passe par `TaskCreate` et `TaskUpdate` (pas d'`update_plan`) ; ni boîte de fin ni bouton d'archivage : ton dernier message est ton compte rendu. Pas d'écriture dans `roadmap/` : c'est Maestro."
+
+export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false, travail: Travail = 'code'): string {
   const lines: string[] = []
+  // RM-873 : sans code (`sessionWork`), ni branche, ni PR, ni fusion, ni publication ; le code garde son texte à la lettre.
+  const code = travail === 'code'
   if (prefs.questions) {
     lines.push(
       "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Un formulaire qui fait choisir entre des versions ou valider un texte suit, dans ton message juste au-dessus, le texte à relire ou son lien cliquable ; l'aperçu (`preview`) d'une option ne porte jamais un texte à relire, et le plugin refuse le formulaire sinon (#756). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
@@ -7809,7 +7843,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   }
   if (prefs.adhd) {
     lines.push(
-      "- **Mode ADHD** (#275, parti A : le verdict, puis la preuve) : un message de tâche s'ouvre sur son verdict, une phrase en gras, sans emoji, qui dit l'état et ce qui en sort : `**Tout concorde : les budgets baissés de 15 % sont en place chez Meta et Google.**`, `**C'est en place, il reste ton envoi : l'annonce basculera seule le 28/11.**`. En cours, `**En cours, étape 4/6 : je relis les budgets chez Google.**` ; détour (erreur, retour en arrière), `**Détour : un test casse sur le compte de la mère.**` ; question, `**J'ai besoin de toi : la vue des faites.**`, puis le formulaire ; prête, `**Prête à fusionner : tests verts (…), branche poussée.**`. Un seul verdict par message, hors la réponse du récap simple (plus bas). Puis la preuve, dans la forme de ce qu'elle est : un fait sûr, une puce de mots, une ligne, sans chiffre ni identifiant, sans glyphe ni gras en tête ; ce qui a été vérifié et chiffré, un petit tableau, une ligne par objet, trois colonnes au plus (l'objet, l'attendu, le vu), seul endroit du message où vont les chiffres (les montants intermédiaires et les conversions ne s'écrivent pas). Ce qui revient à " + person() + " sort du fil, en fin de message, chacun sa citation : `> **À toi :** …` pour une action ou une décision qui lui revient (et seulement elle, avec où et comment), jamais un geste qu'un outil fait à ta place ; `> **Une question :** …` (puis le formulaire) ; `> **Hors de ma tâche :** …` pour un doute ou une idée hors du périmètre (avec sa carte). Un lien se donne par son nom (`[le brouillon à Rong](…)`), jamais par son adresse. Cinq puces au plus, sans sous-puce, hors les trois du récap : ni titre, ni rubrique, ni paragraphe (trois exceptions : le bloc fixe `**Compte rendu**` qui ouvre le compte rendu « prête à fusionner » sous son verdict, ses six puces et leurs comptes, #537 ; son bloc « Ce qui a changé », #269 ; et la consigne de capture, sa liste numérotée au gabarit, #406). Rien de répété d'un message à l'autre : un fait, une question ou un « À toi » déjà dit ne revient pas. Les étapes restent dans la liste d'étapes de l'app (`update_plan`) : la preuve ne la recopie pas, l'étape se dit dans le verdict, sous le nom de la liste. Une question ou une réponse courte hors tâche : pas de verdict imposé. Une explication que " + person() + " demande prend la place qu'il faut pour être comprise, avec un exemple concret. Un long message (une dizaine de lignes et plus) finit par un récap simple (#778), la dernière chose du message, rien après lui : une réponse en gras, en mots de tous les jours (`**Oui, on est good : rien à faire de ton côté.**`), puis trois puces de faits, sans numéro ni jargon, puis une phrase qui dit ce qui reste ; il ne recopie pas le verdict du haut : il répond à la question de fond. Les citations (`> **À toi :**`, `> **Une question :**`, `> **Hors de ma tâche :**`), les lignes « Pour Maestro » et les relances passent au-dessus de lui. Une réponse courte reste courte, sans récap ; la conclusion de fin de session garde sa forme et tient lieu de récap. À la fin de la session, une seule fois, la conclusion, d'une autre mise en page : au dernier tour (ta ligne close, lue dans ROADMAP-fait), ou au tour où la session s'arrête bloquée. Un `---`, puis un titre `### ✅ #<id> · <la tâche> : c'est livré`, puis le bloc `**Ce qu'on a fait.**` suivi de deux ou trois phrases simples, en mots de tous les jours : le problème de départ, ce qu'on a construit, ce que ça change pour " + person() + " (#307) ; puis un tableau de deux colonnes, `| Livré | <version>, close le AAAA-MM-JJ |` (« close par Maestro le » pour une session qu'il a lancée ; sans version, le livrable et où il est), `|---|---|`, `| À essayer | où et quoi |`, et `| En route | le souci rencontré |` s'il y en a eu un ; puis la boîte de fin « Archiver cette session ? » avec le bouton de réponse « Oui, archiver », son recap en quelques mots, sans redire « fini : … » ni la conclusion. Bloquée : `### ⛔ #<id> · <la tâche> : bloquée`, la phrase, puis `| Fait | … |`, `|---|---|`, `| Bloque | ce qui bloque, qui débloque, ce qui suit |`, `| À toi | … |`, sans question d'archivage. Un tour qui attend une réponse de " + person() + " n'est pas bloqué. Ta ligne #<id> encore ouverte, pas de conclusion ni d'archivage. Maestro : son verdict compte sa liste d'étapes (`**Maestro · 2 en session · 1 t'attend**`, `**Maestro · tout est livré**` quand rien ne reste), et ne s'écrit que quand il a changé depuis son message d'avant ; sa conclusion, `### ✅ Maestro · <le lot> : tout est livré`, une phrase, le tableau `| Tâche | Ce qui change | Version |`, une ligne par tâche lancée (`| #<id> <nom court> | … | X.Y.Z |`), puis `**À essayer :** …` ; à chaque tâche livrée, l'étape de sa liste dit `· livrée <version>` et sa preuve `- #<id> livrée <version> : ce qui change`. Maestro et son gardien ne proposent jamais leur archivage (#617). Si un rappel ne réclame que le bouton de la boîte, pose la boîte seule, sans réécrire le message.",
+      "- **Mode ADHD** (#275, parti A : le verdict, puis la preuve) : un message de tâche s'ouvre sur son verdict, une phrase en gras, sans emoji, qui dit l'état et ce qui en sort : `**Tout concorde : les budgets baissés de 15 % sont en place chez Meta et Google.**`, `**C'est en place, il reste ton envoi : l'annonce basculera seule le 28/11.**`. En cours, `**En cours, étape 4/6 : je relis les budgets chez Google.**` ; détour (erreur, retour en arrière), `**Détour : un test casse sur le compte de la mère.**` ; question, `**J'ai besoin de toi : la vue des faites.**`, puis le formulaire ; prête, " + (code ? '`**Prête à fusionner : tests verts (…), branche poussée.**`' : PROJECT_READY) + ". Un seul verdict par message, hors la réponse du récap simple (plus bas). Puis la preuve, dans la forme de ce qu'elle est : un fait sûr, une puce de mots, une ligne, sans chiffre ni identifiant, sans glyphe ni gras en tête ; ce qui a été vérifié et chiffré, un petit tableau, une ligne par objet, trois colonnes au plus (l'objet, l'attendu, le vu), seul endroit du message où vont les chiffres (les montants intermédiaires et les conversions ne s'écrivent pas). Ce qui revient à " + person() + " sort du fil, en fin de message, chacun sa citation : `> **À toi :** …` pour une action ou une décision qui lui revient (et seulement elle, avec où et comment), jamais un geste qu'un outil fait à ta place ; `> **Une question :** …` (puis le formulaire) ; `> **Hors de ma tâche :** …` pour un doute ou une idée hors du périmètre (avec sa carte). Un lien se donne par son nom (`[le brouillon à Rong](…)`), jamais par son adresse. Cinq puces au plus, sans sous-puce, hors les trois du récap : ni titre, ni rubrique, ni paragraphe" + (code ? ' (trois exceptions : le bloc fixe `**Compte rendu**` qui ouvre le compte rendu « prête à fusionner » sous son verdict, ses six puces et leurs comptes, #537 ; son bloc « Ce qui a changé », #269 ; et la consigne de capture, sa liste numérotée au gabarit, #406)' : '') + ". Rien de répété d'un message à l'autre : un fait, une question ou un « À toi » déjà dit ne revient pas. Les étapes restent dans la liste d'étapes de l'app (`update_plan`) : la preuve ne la recopie pas, l'étape se dit dans le verdict, sous le nom de la liste. Une question ou une réponse courte hors tâche : pas de verdict imposé. Une explication que " + person() + " demande prend la place qu'il faut pour être comprise, avec un exemple concret. Un long message (une dizaine de lignes et plus) finit par un récap simple (#778), la dernière chose du message, rien après lui : une réponse en gras, en mots de tous les jours (`**Oui, on est good : rien à faire de ton côté.**`), puis trois puces de faits, sans numéro ni jargon, puis une phrase qui dit ce qui reste ; il ne recopie pas le verdict du haut : il répond à la question de fond. Les citations (`> **À toi :**`, `> **Une question :**`, `> **Hors de ma tâche :**`), les lignes « Pour Maestro » et les relances passent au-dessus de lui. Une réponse courte reste courte, sans récap ; la conclusion de fin de session garde sa forme et tient lieu de récap. À la fin de la session, une seule fois, la conclusion, d'une autre mise en page : au dernier tour (ta ligne close, lue dans ROADMAP-fait), ou au tour où la session s'arrête bloquée. Un `---`, puis un titre `### ✅ #<id> · <la tâche> : c'est livré`, puis le bloc `**Ce qu'on a fait.**` suivi de deux ou trois phrases simples, en mots de tous les jours : le problème de départ, ce qu'on a construit, ce que ça change pour " + person() + " (#307) ; puis un tableau de deux colonnes, " + (code ? '`| Livré | <version>, close le AAAA-MM-JJ |` (« close par Maestro le » pour une session qu\'il a lancée ; sans version, le livrable et où il est)' : '`| Livré | le livrable et où il est, close le AAAA-MM-JJ |` (« close par Maestro le » pour une session qu\'il a lancée)') + ", `|---|---|`, `| À essayer | où et quoi |`, et `| En route | le souci rencontré |` s'il y en a eu un ; puis la boîte de fin « Archiver cette session ? » avec le bouton de réponse « Oui, archiver », son recap en quelques mots, sans redire « fini : … » ni la conclusion. Bloquée : `### ⛔ #<id> · <la tâche> : bloquée`, la phrase, puis `| Fait | … |`, `|---|---|`, `| Bloque | ce qui bloque, qui débloque, ce qui suit |`, `| À toi | … |`, sans question d'archivage. Un tour qui attend une réponse de " + person() + " n'est pas bloqué. Ta ligne #<id> encore ouverte, pas de conclusion ni d'archivage. Maestro : son verdict compte sa liste d'étapes (`**Maestro · 2 en session · 1 t'attend**`, `**Maestro · tout est livré**` quand rien ne reste), et ne s'écrit que quand il a changé depuis son message d'avant ; sa conclusion, `### ✅ Maestro · <le lot> : tout est livré`, une phrase, " + (code ? 'le tableau `| Tâche | Ce qui change | Version |`, une ligne par tâche lancée (`| #<id> <nom court> | … | X.Y.Z |`), puis `**À essayer :** …` ; à chaque tâche livrée, l\'étape de sa liste dit `· livrée <version>` et sa preuve `- #<id> livrée <version> : ce qui change`.' : 'le tableau `| Tâche | Ce qui change | Livrable |`, une ligne par tâche lancée, puis `**À essayer :** …` ; à chaque tâche livrée, l\'étape de sa liste dit `· livrée` et sa preuve `- #<id> livrée : ce qui change`.') + " Maestro et son gardien ne proposent jamais leur archivage (#617). Si un rappel ne réclame que le bouton de la boîte, pose la boîte seule, sans réécrire le message.",
     )
   }
   if (prefs.francais) lines.push('- **Langue** : réponds en français, comptes rendus, récaps et boîte de fin compris.')
@@ -7820,21 +7854,19 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   lines.push(voiceCallText())
   lines.push(optimizationTableText())
   lines.push(blockingPlanText())
-  lines.push(
-    "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi. Un choix d'architecture sans effet sur ce qui a été cadré (un contrat entre composants, le format d'un fichier, une dépendance) se tranche aussi, et s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par décision dans `docs/decisions/`, ou une entrée datée). Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + " ; " + APPROVED_RENDER + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours.",
-  )
+  lines.push(code ? afterFramingText() : projectAfterFramingText())
   // La liste d'étapes (#84) : dite à toute session, comme les gestes ; le parent la lit pour prendre des nouvelles.
   lines.push(
     "- **Liste d'étapes** (avec ou sans code) : une tâche de plus d'un geste tient sa liste d'étapes (`update_plan` dans l'app), posée dès le premier geste. C'est le seul affichage des étapes : jamais recopiée dans le message, ni en liste ni en widget. Elle se lit d'un coup d'œil : trois à sept étapes, chacune nommée par un verbe et son objet, 2 à 4 mots qui disent le geste (« Écrire le plan », pas « Plan » ni une phrase), les mêmes noms que le verdict du mode ADHD quand il dit l'étape, jamais renommées (une étape nouvelle s'ajoute) ; mise à jour à chaque changement, une étape cochée dès qu'elle finit, une seule en cours. C'est par elle que la session qui t'a lancée voit où tu en es, sans ouvrir ta conversation. Maestro tient la sienne pour ses sessions : une étape par tâche lancée, son état en mots.",
   )
   lines.push(gesturesText())
-  lines.push(mockupText(design))
+  lines.push(mockupText(design, travail))
   // Proposer une task (#216) : dite dans tout projet à roadmap ; la variante de la session vient avec chaque message.
   if (roadmap) {
-    lines.push(`- **Proposer une task** (règle fixe, projet à roadmap) : ${proposeRule(cloud)}`)
-    lines.push(`- **Finding cross-projet** (règle fixe, projet à roadmap, #670) : ${crossProjectRule(cloud)}`)
+    lines.push(`- **Proposer une task** (règle fixe, projet à roadmap) : ${proposeRule(cloud, travail)}`)
+    lines.push(`- **Finding cross-projet** (règle fixe, projet à roadmap, #670) : ${crossProjectRule(cloud, travail)}`)
   }
-  if (cloud) lines.push(CLOUD_NOTE)
+  if (cloud) lines.push(code ? CLOUD_NOTE : PROJECT_CLOUD_NOTE)
   const broken = error === undefined ? [] : [`- Le fichier ${SESSION_PREFS_FILE} est illisible (${error}) : réglages par défaut. La skill reglages-session le répare.`]
   return [
     `Réglages de session de ${person()}${project === undefined ? '' : ` pour le projet ${project}`} (plugin roadmap, ${SESSION_PREFS_FILE} ; la skill reglages-session les lit et les change). Ils valent pour toute la session, en plus des règles du projet ; une consigne de ${person()} dans la conversation l'emporte.`,
@@ -7853,15 +7885,18 @@ const CLOUD_NOTE =
  * dix, essai de #665). La règle, pas son mode d'emploi : le texte entier revient au vrai démarrage, ou par la skill
  * reglages-session. Les règles redites à chaque message (ADHD, modèle simple, task) y gardent aussi leur ligne.
  */
-export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false): string {
+export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false, travail: Travail = 'code'): string {
   const p = person()
+  const code = travail === 'code'
   const lines: string[] = []
   if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; le texte à relire et son lien dans ton message au-dessus, jamais dans l'aperçu (#756) ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
   if (prefs.adhd) {
-    const end = cloud
+    const end = cloud && !code
+      ? "pas de boîte de fin en cloud : ton dernier message est ton compte rendu"
+      : cloud
       ? "pas de boîte de fin en cloud : la conclusion `### ✅ #<id> · … : c'est livré` ne vient qu'après ton commentaire de PR « ligne close par Maestro » (#709), la dernière chose du tour, et `archive_session` au tour suivant, sur un rappel d'une minute (#779)"
       : "à la ligne close, la conclusion `### ✅ #<id> · … : c'est livré` et « Archiver cette session ? »"
-    lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; un long message (une dizaine de lignes et plus) finit par un récap simple, rien après lui (réponse en gras, trois puces de mots, ce qui reste ; citations et « Pour Maestro » au-dessus, #778) ; rien de répété ; « prête » : le bloc \`**Compte rendu**\` ; ${end}.`)
+    lines.push(`- **Mode ADHD** : un verdict en gras qui ouvre le message, puis la preuve (puces de mots, chiffres dans un petit tableau), \`> **À toi :**\`, \`> **Une question :**\`, \`> **Hors de ma tâche :**\` en fin ; un long message (une dizaine de lignes et plus) finit par un récap simple, rien après lui (réponse en gras, trois puces de mots, ce qui reste ; citations et « Pour Maestro » au-dessus, #778) ; rien de répété ; « prête » : ${code ? 'le bloc `**Compte rendu**`' : '« prête à clore », ou « Livrable prêt : il reste ton envoi » (la ligne reste ouverte jusqu\'à l\'envoi) : ce qui est livré, puis ce qui attend la personne'} ; ${end}.`)
   }
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
   if (prefs.francais) lines.push('- **Mots** : dans ce que la personne lit, écris « task », jamais « tâche » ; « thème » pour une task qui en range d’autres, « lot » pour un morceau d’une task (#774).')
@@ -7872,12 +7907,14 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Le tableau avant/après** : une optimisation se propose en tableau, une ligne par plateforme et Total, l'actuel puis la reco (budget, par jour, livraison, KPI), une ligne « Hypothèse » dessous.`)
   lines.push(`- **Un défaut bloquant livre son plan** : un défaut bloquant, ou une fin sur « ne marche pas », écrit son plan dans le même tour (maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), son lien dans le message, et \`Pour Maestro : lance #N, plan ici\` (#811).`)
   lines.push(
-    `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la fusion et la publication ; ne demande ni de fusionner ni de publier ; un choix d'architecture s'écrit au journal des décisions, comme le dit la tête de \`docs/decisions.md\` (un fichier par décision dans \`docs/decisions/\`, ou une entrée datée) ; un vrai choix structurel découvert en route se pose. Une task prête part seule par la consigne « Départ seul ». Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro. Mais ${APPROVED_RENDER}.`,
+    code
+      ? `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la fusion et la publication ; ne demande ni de fusionner ni de publier ; un choix d'architecture s'écrit au journal des décisions, comme le dit la tête de \`docs/decisions.md\` (un fichier par décision dans \`docs/decisions/\`, ou une entrée datée) ; un vrai choix structurel découvert en route se pose. Une task prête part seule par la consigne « Départ seul ». Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro. Mais ${APPROVED_RENDER}.`
+      : `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'au livrable ; un geste que le cadrage couvre se fait sans redemander ; un vrai choix structurel découvert en route se pose. Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro.`,
   )
   lines.push(`- **Liste d'étapes** : une tâche de plus d'un geste tient sa liste (${cloud ? '`TaskCreate`, puis `TaskUpdate` pour cocher' : '`update_plan`'}), trois à sept étapes de 2 à 4 mots, jamais renommées, jamais recopiée dans le message.`)
   lines.push(`- **Gestes hors du code** : un geste hors du dépôt se fait par toi (connecteur, API, volet navigateur), jamais par un texte que ${p} recopie ; sans demander ; tes règles de sécurité restent au-dessus : envoyer un message en son nom, payer, valider un formulaire que son message ne demandait pas se demandent quand même.`)
   const ds = Array.isArray(design) ? ` ; design system : ${design.map(e => `\`${e.chemin}\``).join(', ')}` : ''
-  lines.push(`- **Maquettes avant un choix visuel** : 2 ou 3 maquettes pour un écran entier ou un parcours, une planche de 8 à 20 versions numérotées et titrées pour une forme à trouver (graphique, carte, composant), son lien donné (skill \`roadmap:mockups\`, servies par \`serve.py\`), ta recommandation en premier ; seule la version validée d'un oui se code${ds} ; jamais à ${p} de tester un rendu non publié.`)
+  lines.push(`- **Maquettes avant un choix visuel** : 2 ou 3 maquettes pour un écran entier ou un parcours, une planche de 8 à 20 versions numérotées et titrées pour une forme à trouver (graphique, carte, composant), son lien donné (skill \`roadmap:mockups\`, servies par \`serve.py\`), ta recommandation en premier ; seule la version validée d'un oui se code${ds}${code ? ` ; jamais à ${p} de tester un rendu non publié` : ''}.`)
   if (roadmap) {
     lines.push(`- **Proposer une task** : une idée neuve ou une action hors de la tâche en cours devient une task proposée dans le tour, sans doublon (skill \`tasks\`, puis la carte) ; Lancer une idée garde le clic de ${p} sur Start.`)
     lines.push('- **Finding cross-projet** : dis « Cross-projet : <cible> », cherche la task voisine en lecture seule, donne dans le même message le prompt prêt à coller pour le Maestro cible (bloc de code) ; jamais d\'écriture chez l\'autre, `attend:<cible>` chez toi.')
@@ -7988,12 +8025,16 @@ export function cloudLanguageRelayGaps(last: string | undefined, francais: boole
 }
 
 /** Le rappel de la langue et du relais d'une VM cloud (#745) ; rien sans manque. */
-export function cloudLanguageRelayReminder(gaps: readonly string[]): string | undefined {
+export function cloudLanguageRelayReminder(gaps: readonly string[], travail: Travail = 'code'): string | undefined {
   if (gaps.length === 0) return undefined
   return [
     `Plugin roadmap (cloud, #745) : ${gaps.join(' ; ')}.`,
-    "Réécris ton message en français, sans demande de relais : ce que Maestro ou le gardien doit faire va dans un commentaire de ta PR (« attend une réponse : … » si tu ne peux pas avancer sans eux, sinon « Pour Maestro » de ton compte rendu) ; une erreur en anglais se cite dans un bloc de code. Puis finis ton tour.",
-    "Si ta PR vit vraiment dans un autre dépôt que celui de ton brief, dis-le en une ligne et termine.",
+    ...(travail === 'code'
+      ? [
+          "Réécris ton message en français, sans demande de relais : ce que Maestro ou le gardien doit faire va dans un commentaire de ta PR (« attend une réponse : … » si tu ne peux pas avancer sans eux, sinon « Pour Maestro » de ton compte rendu) ; une erreur en anglais se cite dans un bloc de code. Puis finis ton tour.",
+          "Si ta PR vit vraiment dans un autre dépôt que celui de ton brief, dis-le en une ligne et termine.",
+        ]
+      : ['Réécris ton message en français, puis finis ton tour.']),
   ].join('\n')
 }
 
@@ -8013,8 +8054,8 @@ export function cloudReviewGap(text: string): boolean {
 }
 
 /** Le rappel du document à valider d'une VM cloud (#484, #587) : une demande de lecture sans lien d'Artifact. */
-export function cloudReviewReminder(): string {
-  return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (\`publish_version\`, puis \`edit_version\` pour le retoucher sans changer son lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message et dans ton commentaire de PR : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
+export function cloudReviewReminder(travail: Travail = 'code'): string {
+  return `Plugin roadmap (#587, cloud) : ton message demande à ${person()} de lire ou de valider un document, et il ne donne aucun lien d'Artifact. Publie-le en Artifact privé (\`publish_version\`, puis \`edit_version\` pour le retoucher sans changer son lien) et donne son lien \`https://claude.ai/artifact/…\` dans ton message${travail === 'code' ? ' et dans ton commentaire de PR' : ''} : un chemin de la VM ou un lien GitHub du dépôt privé ne s'ouvre pas (404 dans le navigateur de l'app). Si ton message ne demandait aucune lecture, dis-le en une ligne et termine.`
 }
 
 /** Les mots d'un fait pour Maestro (#761), dans un rappel. */
@@ -8050,11 +8091,11 @@ export function cloudOffPrReminder(gaps: readonly MaestroFact[]): string | undef
  * Le rappel du Mac (#761), chez une fille de Maestro : sa fin de tour dit des faits pour Maestro que la nouvelle du
  * panneau ne lui porte pas (elle n'a que la première phrase, le bloc « Compte rendu » et les lignes « Pour Maestro »).
  */
-export function localOffNewsReminder(gaps: readonly MaestroFact[]): string | undefined {
+export function localOffNewsReminder(gaps: readonly MaestroFact[], travail: Travail = 'code'): string | undefined {
   if (gaps.length === 0) return undefined
   return [
     `Plugin roadmap (#761) : ton message dit des faits pour Maestro qu'il ne recevra pas : ${maestroFactWords(gaps)}. Le panneau ne lui porte que ta première phrase, ton bloc \`**Compte rendu**\` et tes lignes \`Pour Maestro : …\` ; le reste de ton message, il ne le lit pas.`,
-    "Ajoute à la fin de ton message une ligne `Pour Maestro : …` qui les dit (fusion faite par toi, ligne à clore, mise en ligne, suite), puis finis ton tour.",
+    "Ajoute à la fin de ton message une ligne `Pour Maestro : …` qui les dit (" + (travail === 'code' ? 'fusion faite par toi, ' : '') + "ligne à clore, mise en ligne, suite), puis finis ton tour.",
     "Si ces faits ne concernent pas Maestro (un fait d'une autre tâche cité en passant), dis-le en une ligne et termine.",
   ].join('\n')
 }
@@ -8184,9 +8225,9 @@ export function prefsChangeText(before: string, after: string): string {
 
 // Le rappel d'un message (2026-10-24) : donnée seulement au démarrage, la consigne du mode ADHD
 // s'effaçait au fil d'une longue session (fil absent 3 messages sur 4). Une ligne la redit à chaque message.
-export function sessionPrefsReminder(prefs: SessionPrefs): string | undefined {
+export function sessionPrefsReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
   if (!prefs.adhd) return undefined
-  return "Mode ADHD : ouvre un message de tâche par son verdict, une phrase en gras qui dit l'état et ce qui en sort (« **Tout concorde : …** », « **En cours, étape 4/6 : …** », « **J'ai besoin de toi : …** », « **Prête à fusionner : tests verts, branche poussée.** »), puis la preuve : un fait sûr en une puce de mots, sans chiffre, identifiant ni glyphe ; ce qui a été vérifié et chiffré en petit tableau (l'objet, l'attendu, le vu) ; en fin de message, chacun sa citation, `> **À toi :** …` (une action ou une décision qui revient à " + person() + "), `> **Une question :** …`, `> **Hors de ma tâche :** …`. Un lien par son nom ; ni titre, ni rubrique, ni sous-puce, et rien de répété d'un message à l'autre. Sous le verdict « prête à fusionner », le bloc fixe `**Compte rendu**` et ses six puces (#537). Un long message (une dizaine de lignes et plus) finit par un récap simple (#778), rien après lui : une réponse en gras en mots de tous les jours (« **Oui, on est good : rien à faire de ton côté.** »), trois puces de faits sans numéro ni jargon, une phrase sur ce qui reste ; il ne recopie pas le verdict du haut ; citations, lignes « Pour Maestro » et relances passent au-dessus ; une réponse courte reste courte. En fin de session (ligne close, ou bloquée), la conclusion à part : `---`, `### ✅ #<id> · <la tâche> : c'est livré`, `**Ce qu'on a fait.**` et deux ou trois phrases simples (le problème de départ, ce qu'on a construit, ce que ça change), puis le tableau Livré, À essayer, En route (bloquée : `### ⛔ … : bloquée`, une phrase, puis Fait, Bloque, À toi) ; la boîte de fin ne redit pas « fini : … »."
+  return "Mode ADHD : ouvre un message de tâche par son verdict, une phrase en gras qui dit l'état et ce qui en sort (« **Tout concorde : …** », « **En cours, étape 4/6 : …** », « **J'ai besoin de toi : …** », " + (travail === 'code' ? '« **Prête à fusionner : tests verts, branche poussée.** »' : '« **Prête à clore : le document est livré.** », ou « **Livrable prêt : il reste ton envoi.** » (la ligne reste ouverte jusqu\'à l\'envoi)') + "), puis la preuve : un fait sûr en une puce de mots, sans chiffre, identifiant ni glyphe ; ce qui a été vérifié et chiffré en petit tableau (l'objet, l'attendu, le vu) ; en fin de message, chacun sa citation, `> **À toi :** …` (une action ou une décision qui revient à " + person() + "), `> **Une question :** …`, `> **Hors de ma tâche :** …`. Un lien par son nom ; ni titre, ni rubrique, ni sous-puce, et rien de répété d'un message à l'autre. " + (travail === 'code' ? 'Sous le verdict « prête à fusionner », le bloc fixe `**Compte rendu**` et ses six puces (#537). ' : '') + "Un long message (une dizaine de lignes et plus) finit par un récap simple (#778), rien après lui : une réponse en gras en mots de tous les jours (« **Oui, on est good : rien à faire de ton côté.** »), trois puces de faits sans numéro ni jargon, une phrase sur ce qui reste ; il ne recopie pas le verdict du haut ; citations, lignes « Pour Maestro » et relances passent au-dessus ; une réponse courte reste courte. En fin de session (ligne close, ou bloquée), la conclusion à part : `---`, `### ✅ #<id> · <la tâche> : c'est livré`, `**Ce qu'on a fait.**` et deux ou trois phrases simples (le problème de départ, ce qu'on a construit, ce que ça change), puis le tableau Livré, À essayer, En route (bloquée : `### ⛔ … : bloquée`, une phrase, puis Fait, Bloque, À toi) ; la boîte de fin ne redit pas « fini : … »."
 }
 
 // Le rappel allégé (#654, levier 4 du plan #656) : les quatre règles fixes se donnent en entier au premier
@@ -8219,15 +8260,15 @@ export function rulesPlan(raw: string, kind: string): { full: boolean; next: str
 }
 
 /** Les lignes courtes d'un message sans règles en entier : le mode ADHD (s'il est allumé), puis les règles fixes. */
-export function shortRules(maestro: boolean, prefs: SessionPrefs, roadmap: boolean, cloud = false): string[] {
-  const adhd = maestro ? maestroPrefsShortReminder(prefs) : sessionPrefsShortReminder(prefs)
+export function shortRules(maestro: boolean, prefs: SessionPrefs, roadmap: boolean, cloud = false, travail: Travail = 'code'): string[] {
+  const adhd = maestro ? maestroPrefsShortReminder(prefs) : sessionPrefsShortReminder(prefs, travail)
   return adhd === undefined ? [fixedRulesLine(roadmap, cloud)] : [adhd, fixedRulesLine(roadmap, cloud)]
 }
 
 /** La ligne du mode ADHD des messages où les règles ne se redonnent pas en entier. */
-export function sessionPrefsShortReminder(prefs: SessionPrefs): string | undefined {
+export function sessionPrefsShortReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
   if (!prefs.adhd) return undefined
-  return `Mode ADHD : verdict en gras en tête, puis la preuve en puces de mots (chiffres en petit tableau), \`> **À toi :** …\` en fin de message, rien de répété ; un long message finit par un récap simple, rien après lui (réponse en gras, trois puces de mots, ce qui reste, #778) ; « prête à fusionner » : le bloc fixe **Compte rendu**.`
+  return `Mode ADHD : verdict en gras en tête, puis la preuve en puces de mots (chiffres en petit tableau), \`> **À toi :** …\` en fin de message, rien de répété ; un long message finit par un récap simple, rien après lui (réponse en gras, trois puces de mots, ce qui reste, #778) ; ${travail === 'code' ? '« prête à fusionner » : le bloc fixe **Compte rendu**' : '« prête à clore » (rien ne reste) ou « Livrable prêt : il reste ton envoi » (la ligne reste ouverte) : ce qui est livré, puis ce qui attend la personne'}.`
 }
 
 /** La ligne du mode ADHD de Maestro, aux tours de la personne où les règles ne se redonnent pas en entier. */
@@ -8266,15 +8307,16 @@ const NEEDS = 'une question que lui seul tranche, un geste à lui (envoyer, un s
 const quoted = (asks: readonly string[]) => asks.map(a => `« ${a} »`).join(', ')
 
 /** Le rappel d'un tour de Maestro réveillé par une de ses sessions, à la place du rappel du mode ADHD. */
-export function maestroWakeReminder(pending: readonly string[]): string {
+export function maestroWakeReminder(pending: readonly string[], travail: Travail = 'code'): string {
   const ask = pending.length === 0 ? '' : ` ${pending.length > 1 ? 'Ces questions attendent' : 'La question'} ${quoted(pending)} ${pending.length > 1 ? 'déjà sa réponse : ne les repose pas' : 'attend déjà sa réponse : ne la repose pas'}, même reformulée.`
-  return `Maestro, tour réveillé par une de tes sessions, pas par ${person()} (#133). Fais avancer : lis, débloque, relance, fusionne, tiens ta liste d'étapes. N'écris rien à ${person()}, même quand une note de l'app te dit de le lui dire en une ligne, sauf un besoin de lui : ${NEEDS}. Alors une ligne par besoin, sans en-tête ni bloc de fin. Rien pour lui : ni texte ni boîte de fin (pas de wrap_up : il cocherait toute ta liste d'étapes, qui suit des sessions encore en cours).${ask}`
+  return `Maestro, tour réveillé par une de tes sessions, pas par ${person()} (#133). Fais avancer : lis, débloque, relance, ${travail === 'code' ? 'fusionne' : 'clos ce qui est prouvé'}, tiens ta liste d'étapes. N'écris rien à ${person()}, même quand une note de l'app te dit de le lui dire en une ligne, sauf un besoin de lui : ${NEEDS}. Alors une ligne par besoin, sans en-tête ni bloc de fin. Rien pour lui : ni texte ni boîte de fin (pas de wrap_up : il cocherait toute ta liste d'étapes, qui suit des sessions encore en cours).${ask}`
 }
 
 /** Le rappel du mode ADHD chez Maestro, aux tours que lance la personne : un en-tête stable. */
-export function maestroPrefsReminder(prefs: SessionPrefs): string | undefined {
+export function maestroPrefsReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
+  const code = travail === 'code'
   if (!prefs.adhd) return undefined
-  return `Mode ADHD, chez Maestro (#275, parti A) : ton verdict en tête, en gras, sans emoji, compté sur ta liste d'étapes, **Maestro · 2 en session · 1 t'attend · 1 prête** (« t'attend » : une question pour ${person()} ; « prête » : une branche finie qui attend ta fusion ; **Maestro · tout est livré** quand rien ne reste), seulement quand il a changé depuis ton message d'avant, jamais l'étape d'une tâche. Puis la preuve, une puce de mots par fait, sans glyphe, et « > **À toi :** … », en citation à la fin, pour un besoin de ${person()} (${NEEDS}), une seule fois : un besoin déjà dit ne revient pas, même reformulé. Le détail reste chez les sessions enfants ; ni titre, ni tableau, ni bloc de fin. Ta conclusion, au tour où tout ton lot est livré, sans jamais proposer ton archivage (#617) : \`---\`, \`### ✅ Maestro · <le lot> : tout est livré\`, une phrase, puis \`| Tâche | Ce qui change | Version |\`, une ligne par tâche lancée, et « **À essayer :** ». Pas de boîte de fin sans question tant qu'une étape de ta liste reste ouverte : l'app cocherait toute la liste, le seul repère de ${person()} sur ses sessions ; après une boîte avec question, repose ta liste entière (items) au tour suivant.`
+  return `Mode ADHD, chez Maestro (#275, parti A) : ton verdict en tête, en gras, sans emoji, compté sur ta liste d'étapes, **Maestro · 2 en session · 1 t'attend · 1 prête** (« t'attend » : une question pour ${person()} ; « prête » : ${code ? 'une branche finie qui attend ta fusion' : 'un livrable fini qui attend ta clôture'} ; **Maestro · tout est livré** quand rien ne reste), seulement quand il a changé depuis ton message d'avant, jamais l'étape d'une tâche. Puis la preuve, une puce de mots par fait, sans glyphe, et « > **À toi :** … », en citation à la fin, pour un besoin de ${person()} (${NEEDS}), une seule fois : un besoin déjà dit ne revient pas, même reformulé. Le détail reste chez les sessions enfants ; ni titre, ni tableau, ni bloc de fin. Ta conclusion, au tour où tout ton lot est livré, sans jamais proposer ton archivage (#617) : \`---\`, \`### ✅ Maestro · <le lot> : tout est livré\`, une phrase, puis \`| Tâche | Ce qui change | ${code ? 'Version' : 'Livrable'} |\`, une ligne par tâche lancée, et « **À essayer :** ». Pas de boîte de fin sans question tant qu'une étape de ta liste reste ouverte : l'app cocherait toute la liste, le seul repère de ${person()} sur ses sessions ; après une boîte avec question, repose ta liste entière (items) au tour suivant.`
 }
 
 /**
@@ -8871,7 +8913,7 @@ export function maestroIntro(o: { source: Source; welcome: Welcome; cardShown?: 
   const typed = w.actions.map(a => `« ${a.message} »`).join(', ')
   if (o.cardShown === false) {
     return [
-      `${Person()} a dit « Maestro » : le panneau de la roadmap ${o.source.name} vient de s'ouvrir, mais la carte d'accueil ne paraît pas dans son app (elle n'y a jamais été dessinée). Tu es Maestro, l'orchestrateur : tu lances les tâches de la roadmap, une session par tâche, tu les suis et tu fusionnes pour elles (skill roadmap:maestro).`,
+      `${Person()} a dit « Maestro » : le panneau de la roadmap ${o.source.name} vient de s'ouvrir, mais la carte d'accueil ne paraît pas dans son app (elle n'y a jamais été dessinée). Tu es Maestro, l'orchestrateur : tu lances les tâches de la roadmap, une session par tâche, tu les suis et tu ${runsCode(o.source) ? 'fusionnes pour elles' : 'les clos sur preuve'} (skill roadmap:maestro).`,
       '',
       `Rien n'est scanné : avant le choix de ${person()}, ne lis ni la roadmap ni tes sessions (pas de list_sessions, pas de lecture de ROADMAP.md) ; les chiffres ci-dessous sont comptés par le plugin.`,
       "- Si le bloc « Roadmap — nouvelles de tes sessions enfants » est là, dis d'abord ces nouvelles et suis leurs consignes.",
@@ -8883,7 +8925,7 @@ export function maestroIntro(o: { source: Source; welcome: Welcome; cardShown?: 
     ].join('\n')
   }
   return [
-    `${Person()} a dit « Maestro » : le panneau de la roadmap ${o.source.name} vient de s'ouvrir, et la carte d'accueil s'affiche à la place de son message : « ${w.hello} », ${w.counts}${w.week ? ` (${w.week})` : ''}, aujourd'hui : ${w.pills.map(p => p.text).join(', ')}${w.activity ? ', la grille d’un an des faites ou des ajoutées' : ''}, et ses boutons ${w.actions.map(a => `« ${a.label} »`).join(', ')}. Tu es Maestro, l'orchestrateur : tu lances les tâches de la roadmap, une session par tâche, tu les suis et tu fusionnes pour elles (skill roadmap:maestro).`,
+    `${Person()} a dit « Maestro » : le panneau de la roadmap ${o.source.name} vient de s'ouvrir, et la carte d'accueil s'affiche à la place de son message : « ${w.hello} », ${w.counts}${w.week ? ` (${w.week})` : ''}, aujourd'hui : ${w.pills.map(p => p.text).join(', ')}${w.activity ? ', la grille d’un an des faites ou des ajoutées' : ''}, et ses boutons ${w.actions.map(a => `« ${a.label} »`).join(', ')}. Tu es Maestro, l'orchestrateur : tu lances les tâches de la roadmap, une session par tâche, tu les suis et tu ${runsCode(o.source) ? 'fusionnes pour elles' : 'les clos sur preuve'} (skill roadmap:maestro).`,
     '',
     `Rien n'est scanné : avant le clic de ${person()} sur un bouton, ne lis ni la roadmap ni tes sessions (pas de list_sessions, pas de lecture de ROADMAP.md) ; la carte dit déjà les chiffres.`,
     "- Si le bloc « Roadmap — nouvelles de tes sessions enfants » est là, dis d'abord ces nouvelles et suis leurs consignes.",
@@ -9578,7 +9620,7 @@ export const CLOUD_PLANCHE_RULE =
 
 // #758, le même texte que brief_cloud.py (REGLE_ARTIFACT) : en cloud, publier un Artifact attend un clic de la personne.
 export const CLOUD_ARTIFACT_RULE =
-  "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs fichiers, une image). En cloud, chacun attend un clic de la personne (« Allow once » seul) : une garde du moteur, que la liste allow du dépôt ne lève pas (#765), le retient toujours depuis un sous-agent, et dans tout tour qui n'a pas été ouvert par un message tapé par la personne dans ta session ; seule une retouche d'une page qui existe déjà passe sans clic dans un tour ouvert par elle. Publie toi-même, jamais par un sous-agent, une fois la page prête, pas à chaque retouche."
+  "Publier un Artifact (#758) : `edit_version` pour retoucher une page (le serveur remplace le texte, rien ne se renvoie), `publish_version` pour une page d'un seul fichier, `publish_files` en dernier recours (plusieurs fichiers, une image). En cloud, chacun attend un clic de la personne (« Allow once » seul) : une garde du moteur, que la liste allow du dépôt ne lève pas (#765), le retient toujours depuis un sous-agent, et dans tout tour qui n'a pas été ouvert par un message tapé par la personne dans ta session ; seule une retouche d'une page qui existe déjà passe sans clic dans un tour ouvert par elle. Publie toi-même, jamais par un sous-agent, une fois la page prête, pas à chaque retouche. Avant l'appel qui attend ce clic, poste sur ta PR un commentaire qui commence par « attend une réponse : accord pour publier <la page> » et dit le geste (ouvrir ta session, « Allow once ») : l'appel te fige, tu ne pourras plus le dire ; la page publiée, un commentaire « en cours : … » avec son lien."
 
 /** Le numéro de la tâche dont une ligne « Prouver la fidélité de #N » prouve le rendu (#455), sinon rien. */
 export function proofOf(label: string): string | undefined {
@@ -11983,14 +12025,14 @@ const MAESTRO_CARD_IS_QUESTION =
  * propose la session fille ; il n'exécute rien lui-même, même hors code. Le Maestro d'Adbricks Cowork, le
  * 2026-11-02, avait cherché « najeu » sans « Najeau », puis connecté le client lui-même dans le navigateur.
  */
-function maestroRequestLines(request: string, card: string): string[] {
+function maestroRequestLines(request: string, card: string, travail: Travail = 'code'): string[] {
   return [
     '',
     `Le message de ${person()} porte une demande : « ${request} ». Une demande de travail neuve (pas une question d'état ni de lancement) ne se fait pas ici : tu la cadres puis tu la délègues (skill roadmap:maestro, § 1).`,
     `1. Comprends d'abord : cherche dans le dossier, graphies voisines comprises (faute de frappe, accent, lettre en trop ou en moins : « Najeu » pour « Najeau ») ; ne demande ici que ce sans quoi tu ne peux pas écrire sa ligne (AskUserQuestion, une à deux questions). Un vrai choix structurel ne se tranche pas ici : écris-le dans la ligne (« À trancher avec ${person()} : … »), et la session de la task le pose, dans sa session (RM-857). Pas de menu de lancement mêlé.`,
     `2. Ouvre sa ligne par la skill roadmap:tasks, avec ce que le cadrage a appris.`,
     `3. Propose la session fille : sa carte (${card}), titre « #<id> · <nom> », tirés de la ligne écrite (son nom:), brief ouvert par Mission, Fichiers, Fini quand, avec ce que tu as appris et la clause de Maestro ; en user_asked si ${person()} t'a dit de la faire.`,
-    `4. N'exécute rien dans Maestro, code ou non : ni volet navigateur (clic, saisie, page de réglages d'un compte), ni écriture MCP sur une plateforme, ni fiche ou fichier du projet hors roadmap, ni configuration d'un compte. Restent à toi : répondre, expliquer, lire pour cadrer, ouvrir et cocher les lignes, poser les cartes, fusionner, donner les ressources uniques.`,
+    `4. N'exécute rien dans Maestro, code ou non : ni volet navigateur (clic, saisie, page de réglages d'un compte), ni écriture MCP sur une plateforme, ni fiche ou fichier du projet hors roadmap, ni configuration d'un compte. Restent à toi : répondre, expliquer, lire pour cadrer, ouvrir et cocher les lignes, poser les cartes, ${travail === 'code' ? 'fusionner, ' : ''}donner les ressources uniques.`,
     `- Ta carte refusée par le contrôle du mode auto (« Create Unsafe Agents », agent non sûr) : ne réessaie pas et ne fais pas la tâche toi-même ; dis à ${person()} en une ligne de cliquer « Lancer » dans la fiche de la tâche au panneau, ou de quitter le mode auto.`,
     `- Si le message n'est qu'une question d'état ou de lancement, réponds-y avec l'état ci-dessous.`,
   ]
@@ -12143,7 +12185,7 @@ export function maestroContext(o: {
   const lines: string[] = [
     header,
     // Une demande neuve passe avant l'état (#250) : cadrer puis déléguer.
-    ...(o.request === undefined ? [] : maestroRequestLines(o.request, cardTool(o.launchEffort, taskWork(o.source), o.launchModel))),
+    ...(o.request === undefined ? [] : maestroRequestLines(o.request, cardTool(o.launchEffort, taskWork(o.source), o.launchModel), alone ? 'code' : 'projet')),
     // Une action de l'accueil (#141) ne montre que sa part : les sessions, ou ce qu'on peut lancer.
     ...(o.only === 'launch' ? [] : sessionLines),
     ...(o.only === 'sessions' ? [] : launchLines),
@@ -12156,7 +12198,7 @@ export function maestroContext(o: {
     `- Ne relaie pas à ${person()} la question d'une de tes sessions (formulaire, choix de maquette, boîte de fin) : ${person()} y répond dans la session elle-même. Celle qui attend depuis 15 min, relis d'abord son état : get_session (isRunning) et list_events (son dernier message) ; elle tourne, ou la réponse est déjà là : n'en dis rien. Sinon rappelle-la en une ligne, avec son lien, sans reposer la question (skill roadmap:maestro, § 3). S'il te donne sa réponse ici, transmets-la à la session mot pour mot (RM-857).`,
   )
   // Maestro suit ses sessions par sa liste d'étapes (#104), dans les deux modes.
-  lines.push(MAESTRO_STEP_LIST)
+  lines.push(maestroStepList(alone ? 'code' : 'projet'))
   const card = `pose sa carte de session (${cardTool(o.launchEffort, taskWork(o.source), o.launchModel)}) avec le titre et le brief donnés ci-dessous, sans la lancer toi-même`
   if (o.request !== undefined) {
     lines.push(`- Pas de menu de lancement ni de carte des tâches à lancer dans ce tour : la demande d'abord ; elles restent au panneau (« Lancer » dans la fiche de chaque tâche).`)
