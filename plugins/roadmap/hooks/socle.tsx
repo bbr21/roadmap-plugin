@@ -9,6 +9,7 @@ import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
 import { CAPTURE_WAIT_MS, WRITE_PICTURE, captureName, captureRel, pastedPaths, pictureType, readPasted } from './capture-jointe'
 import type { Pasted } from './capture-jointe'
 import { THUMB } from './fichiers'
+import { citedDocs, isSendable, unseenDocs, unseenDocsNote, type UnseenDoc } from './documents-cloud'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
 import { lessonGap, lessonReminder } from './lecon'
 import { asleepIn, namedIds, touchedIds, withTouches } from './endormies'
@@ -9653,6 +9654,9 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
   const take = (text: string, today: string) => (mission ? takeMissionLine(text, id, today, source.prefix) : takeCloudLine(text, id, branch, today, source.prefix))
   let card: Record<string, unknown> = {}
   let launch: { modelId?: string; effort?: string } = {}
+  // RM-870 : ce que la ligne cite et que GitHub n'a pas, dit dans la note et joint à la consigne.
+  let unseen: UnseenDoc[] = []
+  const withUnseen = (note: string) => (unseen.length > 0 ? `${note} ${unseenDocsNote(unseen)}` : note)
   return {
     prepare: async () => {
       const depot = projectSettings(source).depot
@@ -9670,6 +9674,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       if (startRefused !== undefined) return { why: startRefused }
       const taken = take(await $.fs.read(open), todayOf(await $.clock.now()))
       if ('error' in taken) return { why: taken.error }
+      unseen = await unseenDocsOf($, source, task, { branch, mission, ...(depot !== undefined ? { depot } : {}) }).catch(() => [])
       if (mission) {
         card = {
           tool: START_SESSION_TOOL,
@@ -9677,7 +9682,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
           context: 'fresh',
           target: 'cloud',
           title,
-          prompt: missionCardPrompt({ project: source.name, id, label: task.label, ...(task.prefix ? { prefix: task.prefix } : {}) }),
+          prompt: missionCardPrompt({ project: source.name, id, label: task.label, ...(task.prefix ? { prefix: task.prefix } : {}), unseen }),
           background: missionCardBackground(source, id),
         }
         return { card, optional: [] }
@@ -9695,7 +9700,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       const root = source.root ?? source.dir
       const rel = open.startsWith(`${root}/`) ? open.slice(root.length + 1) : 'ROADMAP.md'
       const plan = task.spec ? await readInside($, source, `${root}/${task.spec.replace(/\/+$/, '')}/plan.md`) : undefined
-      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs })
+      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs, unseen })
       card = {
         tool: START_SESSION_TOOL,
         initiation: 'own_initiative',
@@ -9721,21 +9726,21 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       if (mission) {
         pendingMissions.set(pendingKey(source, id), prompt)
         queueSubmit($, missionAskText({ title: targetTitle(title, 'cloud'), id, ...(task.prefix ? { prefix: task.prefix } : {}), prompt, background }))
-        await setView($, () => ({ launchNote: missionViaClaudeNote(refusals.length > 0) }))
+        await setView($, () => ({ launchNote: withUnseen(missionViaClaudeNote(refusals.length > 0)) }))
         return
       }
       // Le brief imposé mot pour mot, avec la cible choisie (la reco ne la retient pas, #479).
       const asked = withTargetNote(prompt, 'cloud', recoOf(source, task))
       pendingClouds.set(pendingKey(source, id), asked)
       queueSubmit($, cloudAskText({ title: targetTitle(title, 'cloud'), id, ...(task.prefix ? { prefix: task.prefix } : {}), branch, prompt: asked, background, ...launch }))
-      await setView($, () => ({ launchNote: cloudViaClaudeNote() }))
+      await setView($, () => ({ launchNote: withUnseen(cloudViaClaudeNote()) }))
     },
     // #510 (C4) : la carte posée ne prend rien ; la ligne se prend au départ de la session : sa branche poussée (#474)
     // ou le message de départ de l'app pour une session de code, ce message seul pour une mission.
     posted: async () => {
       if (mission) await rememberMissionStart($, source, id)
       else await watchCloudCard($, id, card.prompt)
-      await setView($, () => ({ launchNote: mission ? MISSION_PROPOSED : CLOUD_PROPOSED }))
+      await setView($, () => ({ launchNote: withUnseen(mission ? MISSION_PROPOSED : CLOUD_PROPOSED) }))
     },
   }
 }
@@ -14941,6 +14946,33 @@ async function readInside($: EngineInterface, source: Source, path: string): Pro
   const { verdict, real } = await resolveInside($, source, path)
   // `notDocument` ne dit que l'extension, que `open` lancerait : le fichier est du projet, et une lecture ne lance rien.
   return real !== undefined && (verdict === 'ok' || verdict === 'notDocument') ? readOr($, real) : undefined
+}
+
+/**
+ * RM-870 : les documents que cite la ligne et qu'une session cloud ne verra pas (`unseenDocs`). Une mission ne lit aucun
+ * dépôt ; un `depot` déclaré qui n'est pas l'origine du dossier ne porte rien de ce dossier.
+ */
+async function unseenDocsOf($: EngineInterface, source: Source, task: Task, o: { branch: string; mission: boolean; depot?: string }): Promise<UnseenDoc[]> {
+  const paths = citedDocs(task)
+  if (paths.length === 0) return []
+  const root = source.root ?? source.dir
+  const realRoots = (await Promise.all([...new Set([root, source.dir])].map(async p => (await $.fs.stat(p, { resolve: true }).catch(() => undefined))?.realPath))).filter(p => p !== undefined)
+  const elsewhere = o.mission || (o.depot !== undefined && (await cloudRepoOf($, root))?.toLowerCase() !== o.depot.toLowerCase())
+  return unseenDocs(
+    {
+      git: (...args) => $.process.run(['git', '-C', root, ...args], { timeoutMs: 30_000 }),
+      open: async written => {
+        for (const path of pathCandidates(source, written)) {
+          const { verdict, real } = await resolveInside($, source, path)
+          if (real === undefined || (verdict !== 'ok' && verdict !== 'notDocument')) continue
+          const text = realRoots.some(r => isSendable(real, r)) ? await readOr($, real) : undefined
+          return { ...(path.startsWith(`${root}/`) ? { rel: path.slice(root.length + 1) } : {}), ...(text !== undefined ? { text } : {}) }
+        }
+        return undefined
+      },
+    },
+    { paths, branch: o.branch, elsewhere },
+  )
 }
 
 /** Le chemin réel d'un email tel qu'écrit sur la ligne, parmi ses candidats ; `undefined` : hors du projet ou absent. */

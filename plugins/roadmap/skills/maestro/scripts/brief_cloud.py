@@ -58,6 +58,7 @@ import re
 import sys
 
 import cloud_permis  # noqa: E402
+import documents_cloud
 import lots_paralleles
 import modeles
 import numeros
@@ -424,6 +425,12 @@ def nom_projet(depot):
     return os.path.basename(os.path.abspath(depot))
 
 
+def origine_github(depot):
+    """`owner/repo` de l'origine git du dossier ; vide sans origine GitHub."""
+    m = suivi_cloud.ADRESSE_GITHUB.match(documents_cloud._git(depot, "remote", "get-url", "origin"))
+    return "%s/%s" % (m.group(1), m.group(2)) if m else ""
+
+
 def ligne_de(depot, ident):
     """La ligne ouverte #ident de DEPOT, lue (ErreurLigne si absente ou close), sans rien exiger de sa prise."""
     for rel in ("roadmap/ROADMAP.md", "ROADMAP.md"):
@@ -622,6 +629,14 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
     repo = suivi_cloud.depot_github(depot)
     if repo:
         entree["depot"] = repo
+    # RM-870 : ce que cite la ligne et que GitHub n'a pas part avec son texte. La VM d'une roadmap rangée hors du dépôt
+    # de code (`depot`) n'en voit aucun, sauf si le dossier est lui-même ce dépôt.
+    ailleurs = bool(repo) and repo.lower() != origine_github(depot).lower()
+    non_vus = documents_cloud.documents_non_vus(
+        depot, documents_cloud.documents_cites(c, ligne["libelle"]), entree["branch"], ailleurs,
+        [depot, os.path.join(depot, os.path.dirname(rel))])
+    if non_vus:
+        entree["unseen"] = non_vus
     preuve = PREUVE.match(ligne["libelle"])
     chantier = chantier_de(depot, rel, preuve.group(1)) if preuve else None
     if chantier:
@@ -782,6 +797,8 @@ def texte_brief(e):
         sortie += ["", REGLE_PLANCHE, "", REGLE_ARTIFACT]
     if spec:
         sortie += ["", "Ta spec et ton plan : `%s`" % spec]
+    if e.get("unseen"):
+        sortie += ["", documents_cloud.bloc_documents(e["unseen"])]
     return "\n".join(sortie) + "\n"
 
 
@@ -804,10 +821,13 @@ def main(argv=None):
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2
     try:
-        brief = construire(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot)
+        entree = entree_brief(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot)
+        brief = texte_brief(entree)
     except (ErreurLigne, suivi_cloud.ErreurDepot) as e:
         print("brief_cloud : %s" % e, file=sys.stderr)
         return 2
+    if entree.get("unseen"):
+        print("brief_cloud : " + documents_cloud.note_documents(entree["unseen"]), file=sys.stderr)
     sys.stdout.write(brief)
     return 0
 

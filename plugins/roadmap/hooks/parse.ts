@@ -2,6 +2,7 @@
 // dans lecture.ts (#646), réexporté ici : un import depuis './parse' trouve les deux.
 
 import { PX } from './tokens'
+import { unseenDocsBlock, type UnseenDoc } from './documents-cloud'
 import { isWordsRefusal } from './tour-accepte'
 import {
   ALL_DATA,
@@ -9566,10 +9567,11 @@ const MISSION_FINDINGS = '\n\nCe que tu vois hors de ta mission (un gain, une pa
  * « #N · retour » qui porte le numéro de session, la consigne tirée de la ligne (libellé aplati : accents graves en
  * apostrophes, blancs en un espace), puis la phrase de fin.
  */
-export function missionCardPrompt(o: { project: string; id: string; label: string; prefix?: string }): string {
+export function missionCardPrompt(o: { project: string; id: string; label: string; prefix?: string; unseen?: readonly UnseenDoc[] }): string {
+  const docs = unseenDocsBlock(o.unseen ?? [])
   const reminder = `Avant tout, pose ton rappel de retour : appelle l'outil \`send_later\` du serveur claude-code-remote (charge-le par ToolSearch s'il est différé) avec name « ${taskLabel(o.id, o.prefix)} · retour », delay_minutes ${MISSION_REMINDER_MINUTES} et message « Retour de la mission ${taskLabel(o.id, o.prefix)} : rien à faire, termine. ». Il porte le numéro de ta session : c'est par lui que Maestro relit ta fin. Le dépôt cloné ne sert pas : ne lis aucun de ses fichiers, n'y écris rien.`
   const label = o.label.replace(/`/g, "'").replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
-  return `${reminder}\n\nMission ${taskLabel(o.id, o.prefix)} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${MISSION_ARTIFACT}${MISSION_FINDINGS}${MISSION_END}`
+  return `${reminder}\n\nMission ${taskLabel(o.id, o.prefix)} du projet ${o.project} : ${label}. Fais exactement ce que dit cette ligne, rien d'autre : une écriture qu'elle ne nomme pas ne se fait pas.${docs ? `\n\n${docs}` : ''}${MISSION_ARTIFACT}${MISSION_FINDINGS}${MISSION_END}`
 }
 
 /**
@@ -9824,7 +9826,7 @@ export function cloudPrTitleRule(id: string, nom: string, prefix?: string): stri
  * `rel` : le chemin de la roadmap dans le projet ; `taken` : la ligne est déjà prise (sinon elle le sera au départ de
  * la session, #474) ; `files` : les fichiers que cite le plan de la spec (#194).
  */
-export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string } }): string {
+export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string }; unseen?: readonly UnseenDoc[] }): string {
   // #490, #575 : la carte porte le modèle et l'effort de la tâche ; le brief les redit, et comment s'y tenir.
   const modelLines = o.launch ? cloudModelLines(o.launch) : undefined
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
@@ -9905,6 +9907,8 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
       : CLOUD_RENDER_RULE,
     ...(proved ? [] : ['', CLOUD_PLANCHE_RULE, '', CLOUD_ARTIFACT_RULE]),
     ...(o.spec ? ['', `Ta spec et ton plan : \`${o.spec}\``] : []),
+    // RM-870 : ce que cite la ligne et que GitHub n'a pas, mot pour mot comme brief_cloud.py.
+    ...(o.unseen && o.unseen.length > 0 ? ['', unseenDocsBlock(o.unseen)] : []),
   ].join('\n') + '\n'
 }
 

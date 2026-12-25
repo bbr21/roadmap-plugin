@@ -109,5 +109,6 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
   lines and points to `docs/session-cloud.md`. No Maestro clause, no tree context: none of the plugin's rules reach
   the VM. The brief carries the person's session settings for the project instead (#449: one line of yes / no
   values, read from `~/.claude/reglages-session.json`; their rules for the VM are in `docs/session-cloud.md`,
-  section « La méthode et les réglages »). A card refused because no cloud target is on screen (`not_on_screen`) is posted again with the person at
+  section « La méthode et les réglages »). A document the line cites that GitHub lacks, or holds older than the Mac, goes
+  in at the end of the brief, bounded (RM-870); `brief_cloud.py` names it on stderr: repeat it with the card in a few words. A card refused because no cloud target is on screen (`not_on_screen`) is posted again with the person at
   the screen; launching keeps their click on Start.

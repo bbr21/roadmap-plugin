@@ -905,6 +905,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.398.0 (2026-12-25)** : maestro : une session cloud reçoit les documents de sa task qu'elle ne verrait pas (RM-870)
 - **0.397.0 (2026-12-25)** : maestro : fiche d'une task revue, écran de la file, file des tests sans bouchon, task prête qui part seule, suivi des sessions, règles allégées, règles du cloud partout (RM-411, RM-874, RM-878, RM-857, RM-732, RM-879, RM-870)
 - **0.396.2 (2026-12-25)** : maestro : la fiche d'une task, étapes, lettres et échéance justes, sans les trois points blancs (RM-411, lot G)
 - **0.396.1 (2026-12-24)** : maestro : un arrêt de session est dit une seule fois, avec sa vraie durée (RM-857)

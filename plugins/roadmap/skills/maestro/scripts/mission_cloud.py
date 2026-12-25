@@ -49,6 +49,7 @@ import uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeles  # noqa: E402
 import cloud_permis  # noqa: E402
+import documents_cloud  # noqa: E402
 import findings  # noqa: E402
 import numeros  # noqa: E402
 
@@ -117,14 +118,16 @@ def consigne_carte(id_tache, consigne, prefixe=None):
     return rappel + "\n\n" + consigne.strip() + REGLE_ARTIFACT_MISSION + REGLE_FINDINGS_MISSION + FIN_CONSIGNE
 
 
-def consigne_de_ligne(id_tache, projet, libelle, prefixe=None):
+def consigne_de_ligne(id_tache, projet, libelle, prefixe=None, documents=()):
     """La consigne d'une carte de mission tirée de sa ligne (#510), celle que pose le ▶ Cloud du panneau
     (`missionCardPrompt`) : le libellé aplati (accents graves en apostrophes, blancs en un espace), puis l'ordre de
-    ne faire que lui."""
+    ne faire que lui ; `documents` (RM-870) : ceux que la VM ne voit pas, avec leur texte."""
+    bloc = documents_cloud.bloc_documents(list(documents))
     plat = " ".join(libelle.replace("`", "'").split()).rstrip(".")
     return consigne_carte(id_tache, "Mission %s du projet %s : %s. Fais exactement ce que dit cette ligne, rien "
                                     "d'autre : une écriture qu'elle ne nomme pas ne se fait pas."
-                                    % (_etiquette(id_tache, prefixe), projet, plat), prefixe)
+                                    % (_etiquette(id_tache, prefixe), projet, plat)
+                          + ("\n\n" + bloc if bloc else ""), prefixe)
 
 
 def _json_tete(sortie):
