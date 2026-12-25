@@ -44,6 +44,10 @@ check refuses a task whose axis differs from its theme's; a theme whose axis cha
 open tasks with it. **In a project without code** (`mode` « projet » in the context, RM-833), a theme is a
 subject that may span several axes: each task keeps its own.
 
+**Sleeping tasks** (RM-873, project without code only). The panel tucks away an open task that nothing has
+moved for 30 days; it wakes when its line changes. When an email speaks of one, append what it says, with
+its date, to that line.
+
 **A subject and its state sentence** (RM-833, project without code only). Each open theme says in one
 sentence where its subject stands, on its own line: `état:AAAA-MM-JJ HH:MM <sentence>`.
 - **File a new task in its subject yourself**: give the `add` its `parent` when an open theme covers its

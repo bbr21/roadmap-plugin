@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.395.1
+Version décrite : roadmap 0.396.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -67,7 +67,8 @@ réserve (`session.*`, `turn.*`, `skill.prompt`) ; le plugin a alors un secours 
 | `find` | `hooks/socle.tsx` | une fois par chargement, au premier message : retirer les notes d'étapes de plus de 7 jours, `find ~/.claude/roadmap-etat/child-status -name '*.json' -mtime +7 -delete`, ce seul dossier, sans shell (RM-817) |
 | `node` | `skills/doctor/scripts/doctor.py` | lancer le contrôle du projet lui-même, `scripts/check.mjs` |
 | `rm` | `scripts/one-at-a-time.sh` | rendre la place dans la file des tests lourds |
-| `ps` | `hooks/socle.tsx` | dans le panneau de Maestro, quand la file des tests lourds n'est pas vide, au plus toutes les 30 s : savoir si les suites qui la tiennent vivent encore, pour ne pas montrer un verrou mort (#321) |
+| `ps` | `hooks/socle.tsx` | dans le panneau de Maestro, quand la file des tests lourds n'est pas vide, au plus toutes les 30 s : savoir si les suites qui la tiennent vivent encore, pour ne pas montrer un verrou mort (#321) ; et dans l'écran « Ordinateur », seulement tant qu'il est ouvert, au plus toutes les 5 s : `ps -Ao pid=,ppid=,rss=,pcpu=,comm=`, en lecture seule, pour dire ce que chaque session et chaque test prend au Mac (RM-874) |
+| `vm_stat`, `sysctl` | `hooks/socle.tsx` | avec ce `ps`, dans l'écran « Ordinateur » ouvert : la mémoire prise, la mémoire totale et le nombre de cœurs (`sysctl -n hw.ncpu hw.memsize`), en lecture seule ; rien n'est gardé ni envoyé (RM-874) |
 | `plutil` | `hooks/socle.tsx` | quand le thème du panneau est « auto », et seulement quand la date ou la taille du fichier a changé : `plutil -extract userThemeMode raw -o - ~/Library/Application Support/Claude/config.json`, en lecture seule, pour savoir si l'app de bureau est en clair, en sombre ou suit le Mac, et choisir la palette du panneau (#417). Le fichier porte aussi le cache de jetons de l'app : il n'est jamais lu en entier ; `plutil -extract userThemeMode raw -o - <fichier>` n'en rend que la clé `userThemeMode`, la seule lue. |
 | `defaults` | `hooks/socle.tsx` | seulement quand l'app de bureau suit l'apparence du Mac et que le thème du panneau est « auto », au plus toutes les 30 s : `defaults read -g AppleInterfaceStyle`, en lecture seule, pour savoir si le Mac est en clair ou en sombre (#417) |
 | `sysctl`, `memory_pressure`, `pgrep` | `hooks/socle.tsx` | dans le panneau de Maestro, quand une tâche attend sa place ou va partir, au plus toutes les 30 s : lire la charge du Mac et ses cœurs (`vm.loadavg`, `hw.ncpu`), son swap (`vm.swapusage`), sa mémoire libre (`memory_pressure -Q`, en lecture seule) et le nombre de sessions `claude` vivantes (`pgrep -x claude`, des numéros de processus seulement), pour différer un lancement quand la charge dépasse 2 × cœurs, que la mémoire est tendue ou que le Mac porte trop de sessions (#324, #403) |
@@ -108,6 +109,7 @@ pour s'épingler, comme son gardien :
 | le dépôt distant de ton projet | quand tu coches, rouvres ou édites une tâche dans le panneau | un commit des seuls fichiers de la roadmap, poussé par `git push` vers le `origin` que ton projet a déjà |
 | le dépôt distant de ton projet | après l'archivage d'une session, et au démarrage d'une session au plus toutes les 10 minutes, l'option « Branches nettoyées » allumée (#313) | la suppression des branches déjà fusionnées sur main que plus rien ne tient (`git push origin :refs/heads/…`), après un `git fetch --prune` |
 | `$.model.complete` | une fois par tâche nouvelle | le libellé de la tâche part à Claude, sur ton compte et par l'app, pour en tirer un titre court ; modèle réglable (« Modèle des titres courts ») |
+| `$.model.complete` | une fois par tâche ouverte, puis quand sa ligne ou ses documents changent | sa ligne, avec le début de sa spec et de sa fiche, part à Claude, sur ton compte et par l'app, pour conseiller « Cloud » ou « Local » et dire sa charge ; un document rangé hors de ton projet (chemin réel, liens résolus) n'est ni lu ni envoyé (F354) |
 | `127.0.0.1` | quand une maquette est montrée dans le volet navigateur (#369), et à ton clic sur le bouton des maquettes (#401) | rien ne sort : le petit serveur de `serve.py` n'écoute que sur cette adresse locale, sert le dossier de ton projet et ne répond qu'à un en-tête Host local ; au clic, `serve.py --url` vérifie qu'il détient son jeton avant d'en donner l'adresse |
 | `claude.ai` | jamais par le plugin | une adresse affichée dans un message (la page des plugins), que tu ouvres si tu veux |
 | `github.com` | jamais par le plugin | le doctor lit l'adresse du dépôt de ton projet pour l'afficher sans `https://github.com/` |

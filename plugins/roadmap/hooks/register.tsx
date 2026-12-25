@@ -470,6 +470,7 @@ import {
   shownTitle,
   skillPaneNote,
   catchUpContext,
+  noteSaid,
   skillPrompted,
   sourceNow,
   sourceTitle,
@@ -858,6 +859,8 @@ export const register: Register = (on, options) => {
       typed = typeof e.text === 'string' && typedOrigin(origin) && !launch && !wakeTurn(e.text) && !e.text.includes('<task-notification>')
       // RM-873 : le filet du catch-up, une fois par message, par lui ou par la skill qu'il lance.
       if (typed) {
+        // RM-873, lot E : la task nommée, ou celle de la session, se réveille.
+        await noteSaid($, e.text!).catch(() => undefined)
         catchUpGiven = false
         if (isCatchUp({ text: e.text })) {
           const net = await catchUpContext($).catch(() => undefined)

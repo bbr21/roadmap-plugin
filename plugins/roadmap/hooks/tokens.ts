@@ -48,6 +48,8 @@ export type Palette = {
   doneTint: string
   /** La flèche posée dans un carré d'axe (#168) : blanche dans les deux thèmes. */
   onAxis: string
+  /** La coche d'une task faite, dans son carré d'axe (RM-867) : foncée en sombre, où le blanc se perdait. */
+  checkInk: string
   /** Boutons icône. */
   btn: string
   btnHover: string
@@ -102,6 +104,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     pri: '#ECEBE7',
     priText: '#1F1E1D',
     onAxis: '#FFFFFF',
+    checkInk: '#0B1524',
     doneTint: '#243126',
     btn: '#2D2C29',
     btnHover: '#383633',
@@ -143,6 +146,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     pri: '#1F1E1D',
     priText: '#FFFFFF',
     onAxis: '#FFFFFF',
+    checkInk: '#FFFFFF',
     doneTint: '#DEEBE0',
     btn: '#F1EFE9',
     btnHover: '#E7E4DB',
@@ -276,7 +280,7 @@ export const SPACE = { row: 1, indent: 1, screen: 2, textButtons: 2, nest: 4, ti
  * publiés nulle part : valeurs retenues, à recaler sur capture.
  */
 export const PX = {
-  cell: 9,
+  cell: 8.4,
   line: 20,
   space: { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 },
   text: { caption: 12, footnote: 13, body: 14, heading: 16, title: 22 },

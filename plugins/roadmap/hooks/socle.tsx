@@ -7,6 +7,8 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput, ToolCallResult } from 'claude-code'
 import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
+import { asleepIn, namedIds, touchedIds, withTouches } from './endormies'
+import type { Touches } from './endormies'
 import { checkAsk, checkPrompt, checkReminder, checkTaskId, fireAt, newChecks } from './controle-a-date'
 import type { Proposal } from './cloture'
 import { catchUpText, clickedSentStatus, reopenAskText, sentByClickNote, sentNext, withSentStatus } from './envoi'
@@ -154,6 +156,7 @@ import { openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
+import { parseMachine, type Machine } from './ordinateur'
 import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
 import {
@@ -3133,10 +3136,62 @@ async function checkRoadmap($: EngineInterface, c: Capture, before?: { open?: st
       if (unsent.length > 0) notes.push(unsentRefusal(t.id, unsent, 'close', t.prefix))
     }
   }
+  // RM-873, lot E : seules les lignes changées par cet outil-ci la réveillent.
+  if (now.open !== undefined) await noteTouched($, live, touchedIds(before?.open, now.open))
   // RM-873 : seules les clôtures de cet outil-ci (`before`, relu juste avant lui).
   await noteSentClose($, c.source, before ?? c.seen, now).catch(() => undefined)
   c.seen = now
   return notes
+}
+
+/** Les touches qui réveillent une task (RM-873, lot E) : une clé du store par projet, numéro → jour. */
+const touchesKey = (source: Source) => `task-touches:${source.dir}`
+
+export async function readTouches($: EngineInterface, source: Source): Promise<Touches> {
+  try {
+    const was = await storeGetKept($, touchesKey(source))
+    return withTouches(was, [], todayOf(await $.clock.now())) ?? (was as Touches | undefined) ?? {}
+  } catch {
+    // store illisible : les dates de la ligne décident
+    return {}
+  }
+}
+
+/** Garde la touche du jour de ces tasks ; sans code seulement, jamais au cloud. */
+export async function noteTouched($: EngineInterface, source: Source, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0 || natureOf(source) !== 'projet' || (await inCloud($))) return
+  try {
+    const next = withTouches(await storeGet($, touchesKey(source)), ids, todayOf(await $.clock.now()))
+    if (next) await storeSet($, touchesKey(source), next)
+  } catch {
+    // store illisible ou verrouillé : la touche est perdue, rien d'autre
+  }
+}
+
+/** Un message de la personne : la task de la session, et celles qu'il nomme. */
+export async function noteSaid($: EngineInterface, text: string): Promise<void> {
+  const source = await sourceNow($)
+  if (!source || natureOf(source) !== 'projet') return
+  const title = (await readOwnSession($)).title
+  const own = typeof title === 'string' ? sessionTitleId(title) : undefined
+  // Une note de l'app jointe au message n'est pas un mot de la personne.
+  const said = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+  await noteTouched($, source, [...(own === undefined ? [] : [own]), ...namedIds(said, projectSettings(source).prefix)])
+}
+
+/** La phrase du catch-up quand une task dort : le plugin ne lit pas les emails lui-même. */
+async function asleepNote($: EngineInterface, source: Source): Promise<string | undefined> {
+  if (natureOf(source) !== 'projet') return undefined
+  try {
+    const now = await roadmapNow($, source)
+    const { prefix } = projectSettings(source)
+    const open = parseRoadmap(now.open ?? '', 'ROADMAP.md', prefix).filter(t => !t.done)
+    const closed = parseRoadmap(now.done ?? '', 'ROADMAP-fait.md', prefix)
+    const asleep = asleepIn(open, { today: todayOf(await $.clock.now()), touches: await readTouches($, source), closed, busy: () => false })
+    return asleep.size === 0 ? undefined : 'Des tasks de ce projet sont en sommeil (rien depuis 30 jours) : un email qui reparle de l’une d’elles s’écrit sur sa ligne, avec sa date, ce qui la réveille.'
+  } catch {
+    return undefined
+  }
 }
 
 /** Les tasks cochées au clic de la personne et confiées à Claude : leur clôture ne pose pas l'encart (RM-873). */
@@ -4343,15 +4398,15 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   const found: Record<string, 'file' | 'dir'> = { ...(await briefFound($, source, task)) }
   const docs: string[] = []
   const judged = briefDocs(source, task, found)
-  for (const doc of judged) docs.push((await readOr($, doc)) ?? '')
+  for (const doc of judged) docs.push((await readInside($, source, doc)) ?? '')
   const judgedPlace = maestroReco(task, cache, docs)
   const reco = (await cloudAllowedNow($)) ? reachableReco(judgedPlace, repo) : cloudOffReco(judgedPlace)
-  // Tout ce que le brief donne à lire, et le résumé de la task (#790) : un document absent, illisible, d'un autre format
-  // que du texte, ou un dossier qui en contient un, laisse le doute.
+  // Tout ce que le brief donne à lire, et le résumé de la task (#790) : un document absent, illisible, hors du projet
+  // (F355), d'un autre format que du texte, ou un dossier qui en contient un, laisse le doute.
   let whole = true
   const seen: string[] = []
   const scan = async (path: string): Promise<void> => {
-    const text = /\.(?:md|txt|csv|json|ya?ml|html)$/i.test(path) ? await readOr($, path) : undefined
+    const text = /\.(?:md|txt|csv|json|ya?ml|html)$/i.test(path) ? await readInside($, source, path) : undefined
     if (text === undefined) whole = false
     else seen.push(text)
   }
@@ -7785,13 +7840,11 @@ export function controlDeps($: EngineInterface): ControlDeps {
   const ownSource = async () => (knownSource !== undefined ? knownSource : await sourceNow($))
   return {
     rows: () => readListRows($),
-    cloudAllowed: () => readCloudAllowed($),
     pauses: () => readPauses($),
     writePause: (sessionId, p) => writePause($, sessionId, p),
     queue: () => readGlobalQueue($),
     writeQueue: next => storeSet($, LAUNCH_QUEUE_KEY, next as unknown as StoreValue),
     marks: async () => prioMarksOf(await storeGet($, PRIO_MARKS_KEY).catch(() => undefined)),
-    writeMarks: next => (next.length === 0 ? storeDelete($, PRIO_MARKS_KEY) : storeSet($, PRIO_MARKS_KEY, next)),
     ownPrio: async () => {
       const source = await ownSource()
       if (!source) return undefined
@@ -7799,19 +7852,15 @@ export function controlDeps($: EngineInterface): ControlDeps {
       if (typeof tasks === 'string') return undefined
       return { project: source.root ?? source.dir, ids: new Set(tasks.flatMap(t => (!t.done && t.id && isPriority(t) ? [t.id] : []))) }
     },
-    togglePriority: async id => {
-      const source = await ownSource()
-      if (!source) return
-      const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
-      const task = typeof tasks === 'string' ? undefined : tasks.find(t => !t.done && t.id === id)
-      if (task) await togglePriority($, source, task)
-    },
     statusOf: sessionId => readSteps($, sessionId),
     learnCreated: async ids => learnCreated($, ids, await $.clock.now()),
     createdOf: sessionId => createdBySession.get(sessionId),
-    heavyBranches: async () => {
-      const queue = await readQueue($)
-      return new Set([...(queue?.owners.map(o => o.branch) ?? []), ...(queue?.waiting.map(w => w.branch) ?? [])])
+    suites: () => readQueue($),
+    machine: () => readMachine($),
+    now: async () => $.clock.now(),
+    own: async () => {
+      const own = await readOwnSession($)
+      return own.id ? { sessionId: own.id, title: own.title, cwd: await $.session.cwd(), isRunning: ownRunningEvent?.running === true, isArchived: false } : undefined
     },
     maestros: async rows => maestroSessionIds(rows, new Set(Object.keys(await loadMaestros($)))),
     places: async (rows, statusOf, pauses) => {
@@ -7846,11 +7895,14 @@ export function controlDeps($: EngineInterface): ControlDeps {
       if (via === 'note') throw new Error(`Session « ${title} » : ouvre-la depuis la barre latérale.`)
     },
     closed: async () => {
-      const source = await ownSource()
-      if (!source) return new Set<string>()
-      const tasks = await loadParsed($, files(source).done, 'ROADMAP-fait.md')
-      if (typeof tasks === 'string') return new Set<string>()
-      return new Set(tasks.flatMap(t => (t.done && t.id ? [`${source.root ?? source.dir}#${t.id}`] : [])))
+      const own = await ownSource().catch(() => undefined)
+      const out = new Set<string>()
+      // RM-874 : les roadmaps de tous les projets connus : une session finie d'un autre projet se compte finie aussi.
+      for (const source of [...(own ? [own] : []), ...(await otherSources($, own).catch(() => [] as Source[]))]) {
+        const tasks = await loadParsed($, files(source).done, 'ROADMAP-fait.md').catch(() => '')
+        if (typeof tasks !== 'string') for (const t of tasks) if (t.done && t.id) out.add(`${source.root ?? source.dir}#${t.id}`)
+      }
+      return out
     },
     archive: async sessionId => {
       const ran = await $.tool.call({ tool: ARCHIVE_SESSION_TOOL, session_id: sessionId })
@@ -7858,18 +7910,18 @@ export function controlDeps($: EngineInterface): ControlDeps {
       archivedSessionIds.add(sessionId)
       sweepAfterArchive($, await sourceNow($).catch(() => undefined))
     },
-    // #386 : le clic sur le titre d'une carte, le geste d'un clic sur sa ligne
-    openFiche: async id => {
-      const source = await ownSource()
-      if (!source) throw new Error('cette session n\'a pas de roadmap à ouvrir.')
-      await openTaskFiche($, source, id)
-    },
-    pressZone: async (id, onPress) => {
-      pressHandlers.set(id, onPress)
-      zoneDrawn(zones, 'press-hit', await $.clock.now())
-      return zoneKeyOf(zones, pressKey(id), await read($, zoneGenAtom))
-    },
     cloud: () => readControlCloud($, ownSource),
+    cloudAllowed: () => readCloudAllowed($),
+    rowZones: async () => {
+      const gen = await read($, zoneGenAtom)
+      let drawnCount = 0
+      return (id, onPress) => {
+        if (drawnCount >= ROW_ZONE_LIMIT) return undefined
+        drawnCount += 1
+        pressHandlers.set(id, onPress)
+        return zoneKeyOf(zones, pressKey(id), gen)
+      }
+    },
     openUrl: url => openHttpsUrl($, url),
     retired: async () => retiredMarks(await storeGet($, CONTROL_RETIRED_KEY).catch(() => undefined)),
     writeRetired: async next => {
@@ -7883,7 +7935,29 @@ export function controlDeps($: EngineInterface): ControlDeps {
       for (const root of new Set(roots)) if (root !== '') await projectNameOf($, root)
       return root => projectPrefixes.get(root)
     },
+    nameOf: root => projectNames.get(root) ?? baseName(root),
   }
+}
+
+/** Le dernier relevé du Mac (RM-874), gardé 5 s : seul l'écran « Ordinateur » ouvert le demande. */
+const MACHINE_MS = 5_000
+let machineMem: { at: number; run: Promise<Machine | undefined> } | undefined
+
+/** Le relevé du Mac pour l'écran « Ordinateur » : `ps`, `vm_stat`, `sysctl`, en lecture seule ; illisible : rien, l'écran le dit. */
+async function readMachine($: EngineInterface): Promise<Machine | undefined> {
+  const now = await $.clock.now()
+  if (machineMem && now >= machineMem.at && now - machineMem.at < MACHINE_MS) return machineMem.run
+  // Chaque programme en toutes lettres à son appel : la page de sécurité (`tools/securite.py`) les y lit.
+  const out = (ran: { exitCode: number | null; stdout: string }) => (ran.exitCode === 0 ? ran.stdout : '')
+  const run = Promise.all([
+    $.process.run(['ps', '-Ao', 'pid=,ppid=,rss=,pcpu=,comm='], { timeoutMs: 5_000 }).then(out),
+    $.process.run(['vm_stat'], { timeoutMs: 5_000 }).then(out),
+    $.process.run(['sysctl', '-n', 'hw.ncpu', 'hw.memsize'], { timeoutMs: 5_000 }).then(out),
+  ])
+    .then(([ps, vm, sys]) => parseMachine(ps, vm, sys))
+    .catch(() => undefined)
+  machineMem = { at: now, run }
+  return run
 }
 
 /**
@@ -9091,7 +9165,7 @@ async function recoDocsNow($: EngineInterface, source: Source, task: Task): Prom
   if (!task.spec && !task.fiche) return []
   const found = await briefFound($, source, task)
   const docs: string[] = []
-  for (const doc of briefDocs(source, task, found)) docs.push((await readOr($, doc)) ?? '')
+  for (const doc of briefDocs(source, task, found)) docs.push((await readInside($, source, doc)) ?? '')
   recoDocs.set(key, { sig, docs })
   return docs
 }
@@ -9171,7 +9245,7 @@ export function loadRecoDocs($: EngineInterface, source: Source, task: Task): vo
     try {
       const found = await briefFound($, source, task)
       const docs: string[] = []
-      for (const doc of briefDocs(source, task, found)) docs.push((await readOr($, doc)) ?? '')
+      for (const doc of briefDocs(source, task, found)) docs.push((await readInside($, source, doc)) ?? '')
       recoDocs.set(key, { sig, docs })
       await update($, recoStampAtom, v => v + 1)
       // Une spec ou une fiche changée depuis le verdict : le modèle la rejuge (#430).
@@ -9270,7 +9344,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       // #510 : le brief est la jumelle de `brief_cloud.py` : le chemin de la roadmap et les fichiers que cite le plan.
       const root = source.root ?? source.dir
       const rel = open.startsWith(`${root}/`) ? open.slice(root.length + 1) : 'ROADMAP.md'
-      const plan = task.spec ? await readOr($, `${root}/${task.spec.replace(/\/+$/, '')}/plan.md`) : undefined
+      const plan = task.spec ? await readInside($, source, `${root}/${task.spec.replace(/\/+$/, '')}/plan.md`) : undefined
       const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs })
       card = {
         tool: START_SESSION_TOOL,
@@ -11055,7 +11129,7 @@ async function workBrief($: EngineInterface, source: Source, task: Task, shortTi
   const found = await briefFound($, source, task)
   // #194 : les fichiers que nomment la spec et la fiche ouvrent le brief, sous la mission.
   const named: string[] = []
-  for (const doc of briefDocs(source, task, found)) for (const f of namedFiles((await readOr($, doc)) ?? '')) if (!named.includes(f)) named.push(f)
+  for (const doc of briefDocs(source, task, found)) for (const f of namedFiles((await readInside($, source, doc)) ?? '')) if (!named.includes(f)) named.push(f)
   return launchBrief(source, task, shortTitle, bilanLog, maestro, found, named, await treeFor($, source, task), await folderFor($, source), codeModelOf(settings.codeModel, launchModelOf(settings.launchModel)))
 }
 
@@ -11353,7 +11427,7 @@ export async function whyText($: EngineInterface, id: string): Promise<string> {
   const task = data?.tasks.find(t => t.id === id)
   if (!data || !task) return whyContext({ ...base, tasks: data?.tasks })
   const { source } = data
-  const fiche = srcFile(task.fiche) ? await $.fs.read(`${source.dir}/${task.fiche!.trim()}`).catch(() => undefined) : undefined
+  const fiche = srcFile(task.fiche) ? await readInside($, source, `${source.dir}/${task.fiche!.trim()}`) : undefined
   const prs = !task.done && task.branche ? await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined) : undefined
   const pr = prs !== undefined && task.branche ? cloudPrOf(prs, task.branche).state : undefined
   return whyContext({
@@ -14379,6 +14453,16 @@ export async function realInside($: EngineInterface, source: Source, path: strin
   return verdict === 'ok' ? real : undefined
 }
 
+/**
+ * Le texte d'un fichier du projet, par son chemin réel ; `undefined` : absent, illisible, ou hors du projet (chemin absolu,
+ * `..`, lien). Ce qui part au modèle ou dans un brief se lit par ici (F354, F355).
+ */
+async function readInside($: EngineInterface, source: Source, path: string): Promise<string | undefined> {
+  const { verdict, real } = await resolveInside($, source, path)
+  // `notDocument` ne dit que l'extension, que `open` lancerait : le fichier est du projet, et une lecture ne lance rien.
+  return real !== undefined && (verdict === 'ok' || verdict === 'notDocument') ? readOr($, real) : undefined
+}
+
 /** Le chemin réel d'un email tel qu'écrit sur la ligne, parmi ses candidats ; `undefined` : hors du projet ou absent. */
 export async function realMail($: EngineInterface, source: Source, written: string): Promise<string | undefined> {
   for (const path of pathCandidates(source, written)) {
@@ -15991,7 +16075,7 @@ async function stepsMoved($: EngineInterface): Promise<boolean> {
  * Un document du dossier d'une task (#144). `from` (#790) : il vient de la branche de la task, son fichier dans le
  * worktree de la branche (`path` absolu), ou, avec `ref`, lu par git (`path` relatif au dépôt).
  */
-export type FicheDoc = { label: string; path: string; from?: { branch: string; ref?: string } }
+export type FicheDoc = { label: string; path: string; from?: { branch: string; ref?: string; tree?: string } }
 
 /** Le dossier de la tâche (`spec:`) : Spec, Plan et Maquettes (#144), dans sa session comme au clic ; relu au plus toutes les 30 s. */
 let ficheDocs: { key: string; at: number; docs: FicheDoc[] } | undefined
@@ -16028,13 +16112,22 @@ export async function openDoc($: EngineInterface, source: Source, task: Task, do
     }
   }
   const cwd = (await $.session.cwd()).replace(/\/+$/, '')
-  if (!doc.from.ref && doc.path.startsWith(`${cwd}/`) && (await show(doc.path))) return
+  // F356 : un `spec:` avec `..`, ou un lien, ne sort pas du worktree de la branche : rien n'est lu, montré ni copié
+  // avant que le chemin réel y soit ; c'est lui qui sert ensuite.
+  let real = doc.path
+  if (!doc.from.ref) {
+    const tree = doc.from.tree ?? ''
+    const found = await resolveInside($, { ...source, root: tree, dir: tree }, doc.path)
+    if (found.verdict !== 'ok') return void (await say(found.verdict === 'missing' ? `Document introuvable sur la branche ${doc.from.branch}.` : openRefusal(found.verdict, doc.path)))
+    real = found.real!
+    if (doc.path.startsWith(`${cwd}/`) && (await show(real))) return
+  }
   let text: string | undefined
   try {
     if (doc.from.ref) {
       const ran = await $.process.run(['git', '--no-optional-locks', '-C', source.root ?? source.dir, 'show', `${doc.from.ref}:${doc.path}`], { timeoutMs: GIT_TIMEOUT_MS })
       text = ran.exitCode === 0 ? ran.stdout : undefined
-    } else text = await $.fs.read(doc.path)
+    } else text = await $.fs.read(real)
   } catch {
     text = undefined
   }
@@ -16072,7 +16165,7 @@ export async function readFicheDocs($: EngineInterface, source: Source, task: Ta
     const tree = parseWorktreePaths((await git(['worktree', 'list', '--porcelain'])) ?? '').get(task.branche)
     if (tree && tree !== base) {
       const found = await Promise.all(ficheDocNames(['spec.md', 'plan.md', 'maquettes.html']).map(async d => ((await $.fs.stat(`${tree}/${rel}/${d.name}`).then(st => st.kind === 'file', () => false)) ? d : undefined)))
-      for (const d of found) if (d) docs.push({ label: d.label, path: `${tree}/${rel}/${d.name}`, from: { branch: task.branche } })
+      for (const d of found) if (d) docs.push({ label: d.label, path: `${tree}/${rel}/${d.name}`, from: { branch: task.branche, tree } })
     } else if (!tree) {
       for (const ref of [task.branche, `origin/${task.branche}`]) {
         const listed = await git(['ls-tree', '--name-only', ref, `${rel}/`])
@@ -16106,7 +16199,9 @@ export async function readFicheLots($: EngineInterface, source: Source, task: Ta
   if (ficheLots && ficheLots.key === key && now - ficheLots.at < FOCUS_FACTS_MS) return ficheLots.lots
   let lots: ReturnType<typeof parseLots>
   for (const path of pathCandidates(source, task.fiche)) {
-    const text = await $.fs.read(path).catch(() => undefined)
+    // Hors du projet (chemin absolu, `..`, lien) : la fiche s'affiche sans ses lots (F345).
+    const real = await realInside($, source, path)
+    const text = real === undefined ? undefined : await $.fs.read(real).catch(() => undefined)
     if (text === undefined) continue
     lots = parseLots(text)
     if (lots) break
@@ -16161,7 +16256,9 @@ export async function readAttachments($: EngineInterface, source: Source, task: 
       }
     }
     const kind = attachmentKind(written)
-    const thumb = found && kind === 'image' ? await thumbOf($, found.path, found.mtime) : undefined
+    // Hors du projet (chemin absolu, `..`, lien) : la ligne reste, l'image ne se lit pas (F345).
+    const real = found && kind === 'image' ? await realInside($, source, found.path) : undefined
+    const thumb = found && real !== undefined ? await thumbOf($, real, found.mtime) : undefined
     list.push({ name: written.split('/').pop() || written, written, kind, ...(found ? { path: found.path } : {}), ...(thumb ? { thumb } : {}) })
   }
   attachmentsRead.set(which, { key, at: now, list })
@@ -16207,7 +16304,7 @@ async function readText($: EngineInterface, path: string, mtime: number): Promis
   return text
 }
 
-export async function readDraft($: EngineInterface, list: readonly Attachment[]): Promise<DraftRead | undefined> {
+export async function readDraft($: EngineInterface, source: Source, list: readonly Attachment[]): Promise<DraftRead | undefined> {
   let best: { path: string; name: string; mtime: number; size: number } | undefined
   for (const a of list) {
     if (a.path === undefined || !isPreviewable(a.path)) continue
@@ -16225,7 +16322,9 @@ export async function readDraft($: EngineInterface, list: readonly Attachment[])
   const key = `${best.path}|${best.mtime}`
   if (draftRead?.key !== key) {
     try {
-      draftRead = { key, preview: draftPreview(await readText($, best.path, best.mtime)) }
+      const real = await realInside($, source, best.path)
+      if (real === undefined) return head
+      draftRead = { key, preview: draftPreview(await readText($, real, best.mtime)) }
     } catch {
       return head
     }
@@ -16236,7 +16335,7 @@ export async function readDraft($: EngineInterface, list: readonly Attachment[])
 /** Les documents de la page d'un sujet (RM-834) : un seul sujet gardé, 30 s ; le texte d'un fichier inchangé ne se relit pas (`readText`). */
 let subjectRead: { key: string; at: number; docs: { written: string; path: string; text?: string }[] } | undefined
 
-/** Ceux de `paths` qui existent, dans leur ordre, 40 au plus ; `text` pour les `shown` premiers qui se lisent. */
+/** Ceux de `paths` qui existent, dans leur ordre, 40 au plus ; `text` pour les `shown` premiers qui se lisent. Hors du projet, un document garde sa rangée, sans lecture (F345). */
 export async function readSubjectDocs($: EngineInterface, source: Source, paths: readonly string[], shown: number, now: number): Promise<{ written: string; path: string; text?: string }[]> {
   if (paths.length === 0) return []
   const key = `${source.dir}|${shown}|${paths.join(',')}`
@@ -16260,7 +16359,8 @@ export async function readSubjectDocs($: EngineInterface, source: Source, paths:
     files.map(async ({ written, path, mtime, size }, i) => {
       if (i >= shown || !isPreviewable(path) || size > PREVIEW.bytes) return { written, path }
       try {
-        return { written, path, text: await readText($, path, mtime) }
+        const real = await realInside($, source, path)
+        return real === undefined ? { written, path } : { written, path, text: await readText($, real, mtime) }
       } catch {
         return { written, path }
       }
@@ -16301,7 +16401,8 @@ export async function catchUpContext($: EngineInterface): Promise<string | undef
       if ((await realMail($, source, written)) !== undefined) mails.push({ task: task.id ? taskLabel(task.id, source.prefix) : 'une task sans numéro', path: written })
     }
   }
-  return catchUpText({ mails, boite: source.boite })
+  const said = [catchUpText({ mails, boite: source.boite }), await asleepNote($, source)].filter(x => x !== undefined)
+  return said.length > 0 ? said.join('\n\n') : undefined
 }
 
 /** Ce que la fiche dit d'une task dont une communication n'est pas partie (RM-873) : « Marquer faite » vaudra envoi. */

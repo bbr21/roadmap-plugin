@@ -1,6 +1,7 @@
 // Le haut de parse.ts : les arbres, les briefs, Maestro, le cloud, la file et le Centre de contrôle. Son bas est
 // dans lecture.ts (#646), réexporté ici : un import depuis './parse' trouve les deux.
 
+import { PX } from './tokens'
 import { isWordsRefusal } from './tour-accepte'
 import {
   ALL_DATA,
@@ -358,20 +359,23 @@ export function axisPillText(task: Task, o: { enabled: boolean; axisFilter: stri
   return axisLabel(task.axis)
 }
 
-/** Une cellule du kit sur le bureau, en px (~7,8 ; #172) : un dessin en px s'y compte arrondi au-dessus. */
-export const CELL_PX = 7.8
+/**
+ * Une colonne du panneau dans l'app, en px, relevée sur les captures de BBR (RM-864) : la seule du code (RM-867), que
+ * l'échelle du design system (`PX.cell`) reprend. Un dessin en px s'y compte arrondi au-dessus.
+ */
+export const CELL_PX = PX.cell
 
-/** Une largeur en px, en cellules du kit, arrondie au-dessus : ce qui est compté entre toujours. */
+/** Les colonnes comptées quand l'app ne dit pas la largeur du panneau : assez pour ne rien cacher d'une ligne (RM-867). */
+export const UNKNOWN_COLUMNS = 76
+
+/** Une largeur en px, en colonnes du panneau, arrondie au-dessus : ce qui est compté entre toujours. */
 export function pxCells(px: number): number {
   return Math.ceil(px / CELL_PX)
 }
 
-/** Une colonne du panneau dans l'app, en px, relevée sur les captures de BBR (RM-864). */
-export const APP_CELL_PX = 8.4
-
 /** La place d'une rangée du panneau, en px : sa largeur moins deux colonnes de chaque côté (RM-864). */
 export function paneRowPx(columns: number): number {
-  return Math.max(0, columns - 4) * APP_CELL_PX
+  return Math.max(0, columns - 4) * CELL_PX
 }
 
 /** La case où l'on écrit la recherche, au moins (RM-864). */
@@ -610,7 +614,7 @@ export function byTree(
 ): TreeBlock[] {
   const listed = new Set(tasks)
   // Les filles faites montrées sous leur mère : celles du jour seulement, quand on le sait (#240).
-  // Une ligne versée ailleurs n'est ni montrée ni comptée ici : elle n'a pas été faite (RM-867).
+  // Une ligne versée ailleurs n'est ni montrée ni comptée, ici comme dans « x/y » : elle n'a pas été faite (RM-867).
   const isMade = (x: Task) => x.done && !isAbandoned(x) && !isMovedElsewhere(x)
   const shownDone = (kids: readonly Task[]) => kids.filter(x => isMade(x) && (today === undefined || x.fait?.startsWith(today)))
   // Celles d'avant (RM-867) : la ligne qui les compte.
@@ -650,7 +654,7 @@ export function byTree(
     const children = kids.get(head) ?? []
     const rows = children.filter(c => !isParent(c) && !seen.has(c))
     for (const r of rows) seen.add(r)
-    const direct = head.id === undefined ? [] : (directOf.get(head.id) ?? []).filter(x => x !== head && !isAbandoned(x))
+    const direct = head.id === undefined ? [] : (directOf.get(head.id) ?? []).filter(x => x !== head && !isAbandoned(x) && !isMovedElsewhere(x))
     const ghost = !listed.has(head)
     const doneTasks = shownDone(direct)
     // Une fille à part qui a son propre bloc, tête gardée pour les siennes, n'est pas redite.
@@ -704,15 +708,16 @@ export function byTree(
       if (!keep(m) && !kids.some(keep)) continue
       if (blocks.some(b => b.head?.id === m.id)) continue
       const doneTasks = shownDone(kids)
+      const made = kids.filter(x => !isMovedElsewhere(x))
       blocks.push({
         key: `arbre:#${m.id}`,
-        label: `${taskLabel(m.id as string, m.prefix)} ${titleOf(m)} · ${kids.length}/${kids.length}`,
+        label: `${taskLabel(m.id as string, m.prefix)} ${titleOf(m)} · ${made.length}/${made.length}`,
         head: m,
         ghost: false,
         tasks: [],
         rank: siblingRanks(kids, prereqsOf),
-        done: kids.length,
-        total: kids.length,
+        done: made.length,
+        total: made.length,
         doneTasks,
         ...before(kids, doneTasks),
         closed: true,
@@ -897,13 +902,15 @@ export type BandGlyph = 'clock' | 'sun' | 'calendar' | 'list' | 'person'
  * calendrier), une date et plus tard (gris, calendrier), « Sans … » (gris, liste), une personne
  * (bleu si c'est moi, silhouette), « Plus récentes » (gris, horloge, l'icône de sa vue). Les sections de Ma journée aussi (#265) :
  * « Aujourd'hui et demain » (bleu, soleil), « Récurrentes qui tombent » (orange, calendrier), et les jours
- * de la vue Done (`fait-jour:`, #353). Le ton ne colore plus que l'icône : le nom et le trait sont blancs (#353).
+ * de la vue Done (`fait-jour:`, #353), ses sujets aussi (`fait-sujet:`, gris, liste, RM-867). Le ton ne colore plus que l'icône : le nom et le trait sont blancs (#353).
  */
 export function bandLook(key: string, today: string, me: readonly string[]): { tone: BandTone; glyph: BandGlyph } {
   const cut = key.indexOf(':')
   const kind = cut < 0 ? key : key.slice(0, cut)
   const value = cut < 0 ? '' : key.slice(cut + 1)
   if (kind === 'numero') return { tone: 'neutral', glyph: 'clock' }
+  // Un sujet de la vue Faites (RM-867) : un mot tiré du titre, sans couleur à lui ; l'icône des sujets de l'accueil.
+  if (kind === 'fait-sujet') return { tone: 'neutral', glyph: 'list' }
   // Un jour de la vue Done (#353) prend le ton de son jour, comme un jour des ouvertes.
   const day = kind === 'jour' || kind === 'fait-jour'
   if (value === 'late' || value === LATE) return { tone: 'late', glyph: 'clock' }
@@ -1032,7 +1039,7 @@ export function doneTree(
       seen.add(head)
       const children = [...(kids.get(head) ?? [])].sort(recent)
       const rows = children.filter(c => !kids.has(c))
-      const direct = head.id === undefined ? [] : (directOf.get(head.id) ?? []).filter(x => x !== head && !isAbandoned(x))
+      const direct = head.id === undefined ? [] : (directOf.get(head.id) ?? []).filter(x => x !== head && !isAbandoned(x) && !isMovedElsewhere(x))
       out.push({
         kind: 'mother',
         block: {
@@ -5358,19 +5365,6 @@ export function foldAllView(
  * sans encre, de la largeur du carré ; le carré dessiné dessous fait la case.
  */
 export const CHECK_OVERLAY = '\u2003'
-
-/** Cadratins au plus dans le bouton qui couvre un titre : il ne déborde pas sur les tags d'un titre coupé. */
-const TITLE_OVERLAY_MAX = 24
-
-/**
- * Le libellé du bouton sans encre posé sur le nom d'une tête de section (#224) : un bouton natif impose sa
- * graisse, sa couleur et sa marge au texte qu'il porte ; le nom est donc un `Text`, et ce bouton, de cadratins
- * à peu près de sa largeur (une demi-longueur, de 2 à 24), le couvre. Le titre d'une ligne a sa zone à la taille
- * du texte, qui ne s'estime plus (RM-599, `zoneLabel`).
- */
-export function titleOverlay(title: string): string {
-  return CHECK_OVERLAY.repeat(Math.min(TITLE_OVERLAY_MAX, Math.max(2, Math.ceil([...title].length / 2))))
-}
 
 /** La largeur de la zone muette d'un texte (RM-867, lot H) : plus que tout texte d'une ligne, dont la Box le coupe. */
 export const ZONE_VEIL_CELLS = 250
@@ -13932,22 +13926,6 @@ export function pauseAllTargets(running: readonly ControlCard[]): ControlCard[] 
   return running.filter(c => c.cloud === undefined && c.sessionId !== undefined && (c.state === 'run' || c.state === 'wait') && c.pause === undefined)
 }
 
-/** Les dossiers des cartes (#583) : un par projet, dans l'ordre de première apparition, avec leur ton et leur compte. */
-export function controlFolders(cards: readonly ControlCard[]): { name: string; tone: number; count: number }[] {
-  const out: { name: string; tone: number; count: number }[] = []
-  for (const c of cards) {
-    const f = out.find(x => x.name === c.project)
-    if (f) f.count++
-    else out.push({ name: c.project, tone: c.tone, count: 1 })
-  }
-  return out
-}
-
-/** Les cartes d'un dossier (#583) ; `undefined` ou « Tous » : toutes. */
-export function controlFilter(cards: readonly ControlCard[], folder: string | undefined): ControlCard[] {
-  return folder === undefined || folder === 'Tous' ? [...cards] : cards.filter(c => c.project === folder)
-}
-
 /** « Retirer » (#415) : la file sans l'entrée de cette carte ; les autres gardent leur rang. */
 export function withoutQueueEntry<T extends GlobalQueued>(queue: readonly T[], key: string): T[] {
   return queue.filter(e => queueCardKey(e) !== key)
@@ -14025,11 +14003,6 @@ export function releaseHandPauses<T extends GlobalQueued>(queue: readonly T[]): 
     const { held: _held, ...rest } = e
     return rest as T
   })
-}
-
-/** La pastille d'une session dont l'arrêt est demandé (#383). */
-export function pausingPill(mode: 'stop' | 'soft'): string {
-  return mode === 'stop' ? 'arrêt demandé' : 'pause en fin de tour'
 }
 
 /**

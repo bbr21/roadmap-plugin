@@ -509,26 +509,6 @@ export function controlIcon(hex: string, size = 16, width: number = STROKE.base)
   return line(hex, size, width, '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><path d="M4 12h5M13 12h7"/><circle cx="11" cy="12" r="2"/>')
 }
 
-/**
- * Le nœud de la frise d'une carte : rond numéroté (bleu en cours, orange en attente de pause, bleu-vert t'attend, gris en file),
- * carré rouge à drapeau pour une prioritaire ; une session en pause (#415) : rond orange pâle à deux barres, sans rang.
- */
-export function controlNodeIcon(palette: Palette, o: { kind: 'run' | 'wait' | 'pausing' | 'paused' | 'queued' | 'prio' | 'done' | 'cloud'; n: number }): { source: string; width: number; height: number } {
-  const size = 24
-  const [bg, fg] = { run: [palette.liveTint, palette.liveOn], wait: [palette.waitTint, palette.waitOn], pausing: [palette.blockTint, palette.blockOn], paused: [palette.blockTint, palette.blockOn], queued: [palette.btn, palette.text2], prio: [palette.late, palette.onAxis], done: [palette.finishedTint, palette.finishedOn], cloud: [palette.note, palette.text2] }[o.kind]
-  const shape =
-    o.kind === 'cloud'
-      ? `<rect x="2.5" y="2.5" width="19" height="19" rx="${RADIUS.chip}" fill="${bg}" stroke="${palette.border}" stroke-width="1"/><g transform="translate(6 6) scale(0.5)"><path d="M17.5 19H7a5 5 0 1 1 1.3-9.84A6 6 0 0 1 19.8 11.4 3.8 3.8 0 0 1 17.5 19z" fill="${fg}"/></g>`
-      : o.kind === 'paused'
-      ? `<circle cx="12" cy="12" r="10" fill="${bg}"/><path d="M10 8v8M14 8v8" fill="none" stroke="${fg}" stroke-width="2.2" stroke-linecap="round"/>`
-      : o.kind === 'done'
-      ? `<circle cx="12" cy="12" r="10" fill="${bg}"/><path d="M7.5 12.4l3 3 6-6.4" fill="none" stroke="${fg}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
-      : o.kind === 'prio'
-      ? `<rect x="2" y="2" width="20" height="20" rx="${RADIUS.chip}" fill="${bg}"/><g transform="translate(6.5 6.5) scale(0.4583)" stroke="${fg}" stroke-width="${STROKE.pill / 0.4583}" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4" fill="none"/><path d="M6 4.5h12l-2.5 4 2.5 4H6z" fill="${fg}"/></g>`
-      : `<circle cx="12" cy="12" r="10" fill="${bg}"/><text x="12" y="12" text-anchor="middle" dominant-baseline="central" font-family="${FONT}" font-size="11" font-weight="${TEXT.weight.strong}" fill="${fg}" style="font-variant-numeric:tabular-nums">${o.n}</text>`
-  return { source: `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${shape}</svg>`, width: size, height: size }
-}
-
 export type Corner = 'tl' | 'tr' | 'bl' | 'br'
 
 /**
@@ -810,7 +790,7 @@ export function squareRowIcon(hex: string): string {
 
 /**
  * Le carré d'axe d'une tâche close (#180, maquette C) : à pleine couleur, un peu plus grand que celui
- * d'une ouverte (12 au lieu de 10) pour porter sa coche, en `inkHex` (blanc, `onAxis`), centré sur 24.
+ * d'une ouverte (12 au lieu de 10) pour porter sa coche, en `inkHex` (`checkInk`), centré sur 24.
  */
 export function squareCheckRowIcon(hex: string, inkHex: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="24" viewBox="0 0 16 24"><rect x="2" y="6" width="12" height="12" rx="${RADIUS.square}" fill="${hex}"/><path d="M5.2 12.2l1.9 1.9 3.7-3.9" fill="none" stroke="${inkHex}" stroke-width="${STROKE.check}" stroke-linecap="round" stroke-linejoin="round"/></svg>`
@@ -955,7 +935,7 @@ export const TREE_FOLD_PX = 12
  * La flèche de dépli d'une mère (#282), son propre dessin de `TREE_FOLD_PX` × 24, grise : la ligne la pose
  * dans une Box qui grandit entre la marque (16 px, le carré seul) et le #, et l'y centre. Le carré finit à
  * 13 px, 3 avant le bord de sa marque : la flèche se dessine 1,5 px à gauche du milieu, pour tomber au
- * milieu du carré et du #, quelle que soit la largeur d'une cellule (~7,8 ou ~9 pt selon l'app).
+ * milieu du carré et du #, quelle que soit la largeur d'une cellule.
  */
 export function treeFoldIcon(open: boolean, chevronHex: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${TREE_FOLD_PX}" height="24" viewBox="0 0 ${TREE_FOLD_PX} 24">${innerChevron(TREE_FOLD_PX / 2 - 1.5, 12, 3, open, chevronHex)}</svg>`
@@ -993,10 +973,12 @@ export function axisHeadIcon(hex: string): string {
 /**
  * Le trait sous une tête de section (#265, maquette B3 choisie par Bertrand) : un accent de 56 px et 2 px à
  * la couleur de la section (l'axe, le ton), prolongé d'un filet de 1 px jusqu'au bout. Dessiné pleine
- * largeur, l'app le ramène à celle du panneau.
+ * largeur, l'app le ramène à celle du panneau. `above` : l'air au-dessus du trait, dans le même dessin (RM-867 : une
+ * cale à part coûtait un Svg par section).
  */
-export function sectionRuleIcon(accentHex: string, lineHex: string, width = BAR_WIDTH): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="2" viewBox="0 0 ${width} 2" preserveAspectRatio="none"><rect x="56" y="1" width="${Math.max(0, width - 56)}" height="1" fill="${lineHex}"/><rect width="56" height="2" rx="1" fill="${accentHex}"/></svg>`
+export function sectionRuleIcon(accentHex: string, lineHex: string, width = BAR_WIDTH, above = 0): string {
+  const tall = above + 2
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${tall}" viewBox="0 0 ${width} ${tall}" preserveAspectRatio="none"><rect x="56" y="${above + 1}" width="${Math.max(0, width - 56)}" height="1" fill="${lineHex}"/><rect${above > 0 ? ` y="${above}"` : ''} width="56" height="2" rx="1" fill="${accentHex}"/></svg>`
 }
 
 /** L'icône du bandeau d'une section hors sujet (#238, maquette C), au trait, centrée sur 16 × 24. */
@@ -1237,6 +1219,30 @@ function barIconRaw(segments: BarSegment[], empty: string, width = BAR_WIDTH): s
 }
 
 export const barIcon = memo(barIconRaw)
+
+/** La hauteur de la grande barre de l'écran « Ordinateur » (RM-874). */
+export const OCCUPANCY_BAR_PX = 34
+
+/**
+ * La grande barre de l'écran « Ordinateur » (RM-874, maquette finale) : un segment par groupe, 2 px entre eux, les seuls
+ * coins de la barre arrondis ; `share` en % de la mémoire du Mac, ce qui manque à 100 reste de la couleur du vide.
+ */
+function occupancyBarRaw(segments: { hex: string; share: number }[], empty: string, width: number): string {
+  const [height, gap, least] = [OCCUPANCY_BAR_PX, 2, 4]
+  let x = 0
+  const body = segments
+    .filter(s => s.share > 0)
+    .map(s => {
+      const w = Math.max(least, (s.share / 100) * width - gap)
+      const rect = `<rect x="${x.toFixed(1)}" y="0" width="${w.toFixed(1)}" height="${height}" fill="${s.hex}"/>`
+      x += w + gap
+      return rect
+    })
+    .join('')
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><clipPath id="o"><rect width="${width}" height="${height}" rx="${RADIUS.control}"/></clipPath></defs><g clip-path="url(#o)"><rect width="${width}" height="${height}" fill="${empty}"/>${body}</g></svg>`
+}
+
+export const occupancyBar = memo(occupancyBarRaw)
 
 /** Les zones de clic de la barre : le bord droit de chaque segment, au milieu de l'écart, en part de la largeur. */
 export function barCuts(segments: BarSegment[], width = BAR_WIDTH): { cuts: number[]; names: string[] } {

@@ -1,14 +1,15 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 
-import { archiveIcon, checkIcon, closeIcon, cloudIcon, controlIcon, controlNodeIcon, mergeIcon, pauseIcon, pausedIcon, pausingIcon, pillIcon, playIcon, priorityIcon, spinnerIcon, squareIcon, stepsBarIcon, axisColor, externalIcon, handIcon, clockIcon, unplugIcon, type Palette } from './icons'
-import { SPACE } from './tokens'
+import { OCCUPANCY_BAR_PX, axisColor, chevronIcon, fullWidth, occupancyBar, pillIcon, ruleIcon, squareIcon, type Palette } from './icons'
+import { barWidths, groupWork, levelOf, occupancy, ownPid, projectTones, restingGroups, sentenceOf, shareLabel, smoother, verdictOf, type Machine, type Occupancy, type OpenSession, type Work } from './ordinateur'
+import { CLEAR, SPACE } from './tokens'
 import {
+  ZONE_VEIL_CELLS,
+  bareTitle,
   controlView,
-  controlFilter,
-  controlFolders,
+  isMaestroSession,
   globalQueueOrder,
-  pausingPill,
   keyPart,
   pauseAllTargets,
   queueAtBetween,
@@ -16,10 +17,9 @@ import {
   withRetired,
   withoutQueueEntry,
   queueCardKey,
-  STATE_WORDS,
   taskLabel,
+  zoneLabel,
   queuedLine,
-  queueRank,
   releasedEntry,
   sessionTitleId,
   type ChildStatus,
@@ -27,20 +27,16 @@ import {
   type ControlCard,
   type ControlRetired,
   type GlobalQueued,
+  type HeavyQueue,
   type SessionPause,
-  type StepSegment,
 } from './parse'
+import { isGardienSession } from './gardien'
 
-// Le volet Centre de contrôle (#367, maquette jouable docs/plans/feat-centre-controle/interactive.html, validée par BBR) :
-// toutes les sessions de tâche du Mac en une liste, En cours en haut, la file d'attente sous son palier. Il ne fait
-// rien lui-même : chaque geste écrit une demande dans le store (pauses, ordre de la file, marques de priorité) que le
-// Maestro de la session exécute à son pas. Il existe dans toute session, Maestro ou non.
-//
-// #583 (maquette A de docs/plans/feat-centre-de-controle-cloud-et-dossiers) : les sessions cloud des roadmaps connues
-// entrent dans En cours après celles du Mac, sans rang, avec « Ouvrir » (leur conversation, sinon leur PR) et « PR n » ;
-// ni Pause, ni Prioritaire, ni Archiver, ni file : le Mac ne les arrête pas. La file se dit « du Mac ». Des filtres par
-// dossier (projet) sous le titre quand il y en a deux ou plus ; avec un seul, le titre le dit (« · dossier ») et les
-// cartes n'ont plus d'étiquette. Le filtre ne vaut que pour le dessin : les gestes lisent toujours les données entières.
+// L'écran « Ordinateur » (RM-874, maquette finale docs/plans/feat-file-d-attente-repensee/maquette-finale.html, validée par
+// BBR le 2026-12-24 ; avant lui, le Centre de contrôle de #367) : ce qui occupe le Mac, tous projets compris, en groupes
+// (`ordinateur.ts`), par poids ou par projet, puis ce qui attend son tour, puis ce qui ne prend rien (sessions finies,
+// cloud). Un clic sur une ligne déplie ses gestes. Un geste qui change la file ou une pause écrit une demande dans le
+// store, que le Maestro de la session exécute à son pas ; l'écran existe dans toute session, Maestro ou non.
 
 export const CONTROL_PANE = 'controle'
 
@@ -58,16 +54,21 @@ export type ControlDeps = {
   writeQueue: (next: GlobalQueued[]) => Promise<void>
   /** Les marques de priorité du store (`<racine du projet>#<numéro>`). */
   marks: () => Promise<Set<string>>
-  writeMarks: (next: string[]) => Promise<void>
   /** Les tâches `prio:oui` de la roadmap du projet de cette session, s'il y en a un. */
   ownPrio: () => Promise<{ project: string; ids: ReadonlySet<string> } | undefined>
-  /** Bascule `prio:oui` sur la ligne de cette tâche du projet de cette session (#300). */
-  togglePriority: (id: string) => Promise<void>
   statusOf: (sessionId: string) => Promise<ChildStatus | undefined>
   /** Apprend la date de création des sessions (une lecture par session, gardée). */
   learnCreated: (sessionIds: readonly string[]) => Promise<void>
   createdOf: (sessionId: string) => number | undefined
-  heavyBranches: () => Promise<Set<string>>
+  /** La file des tests du Mac, tous projets. */
+  suites: () => Promise<HeavyQueue | undefined>
+  /** Le relevé du Mac (`ps`, `vm_stat`, `sysctl`) ; illisible : rien. */
+  machine: () => Promise<Machine | undefined>
+  now: () => Promise<number>
+  /** La rangée de cette session, que la liste de l'app ne donne pas. */
+  own: () => Promise<{ sessionId: string; title: string; cwd: string; isRunning: boolean; isArchived: boolean } | undefined>
+  /** Le nom qu'un projet se donne (`name` de sa configuration), sinon celui de son dossier. */
+  nameOf: (root: string) => string
   maestros: (rows: readonly unknown[]) => Promise<Set<string>>
   /** Les places tenues sur le Mac et son plafond. */
   places: (rows: readonly unknown[], statusOf: (sessionId: string) => ChildStatus | undefined, pauses: Record<string, SessionPause>) => Promise<{ taken: number; max: number }>
@@ -84,22 +85,23 @@ export type ControlDeps = {
   stopNow: (sessionId: string, p: SessionPause) => Promise<boolean>
   /** Ouvre la session ; le lien `claude://` sert de repli (#374). Ratée, elle lève, et le volet le dit. */
   open: (sessionId: string, title: string, link?: string) => Promise<void>
-  /** Les tâches closes de la roadmap de cette session (`<racine>#<numéro>`) : leur session est finie. */
+  /** Les tâches closes des roadmaps connues (`<racine>#<numéro>`) : leur session est finie. */
   closed: () => Promise<Set<string>>
   /** Archive la session (l'outil de l'app) ; lève avec le motif d'un refus. */
   archive: (sessionId: string) => Promise<void>
   /** Les sessions cloud en cours, de tous les projets connus (#583) ; lues au plus toutes les 60 s côté `register.tsx`. */
   cloud: () => Promise<CloudControlInput[]>
-  /** Ouvre une adresse en https dans le navigateur (#583) ; lève avec un mot lisible si elle est refusée. */
-  openUrl: (url: string) => Promise<void>
-  /** Ouvre la fiche de la tâche #N de la roadmap de cette session dans le volet de la roadmap (#386). */
-  openFiche: (id: string) => Promise<void>
-  /** Pose la zone de clic d'un texte : enregistre son geste et rend la clé de sa région Client. */
-  pressZone: (id: string, onPress: () => void) => Promise<string>
-  /** #629 : les cartes retirées d'« En cours », par clé, avec la marque de la tâche au retrait. */
-  retired: () => Promise<ControlRetired>
+  /**
+   * Les zones muettes d'un dessin (`row-hit.tsx`, RM-867 lot H) : note le geste d'un clic et rend la clé de sa région ;
+   * au-delà de `ROW_ZONE_LIMIT`, rien, le bouton reste seul.
+   */
+  rowZones: () => Promise<(id: string, onPress: () => void) => string | undefined>
   /** RM-625 : « Autoriser le cloud », lu pour le dessin. */
   cloudAllowed: () => Promise<boolean>
+  /** Ouvre une adresse en https dans le navigateur (#583) ; lève avec un mot lisible si elle est refusée. */
+  openUrl: (url: string) => Promise<void>
+  /** #629 : les cartes retirées d'« En cours », par clé, avec la marque de la tâche au retrait. */
+  retired: () => Promise<ControlRetired>
   /** #629 : écrit les cartes retirées (vide : la clé du store s'efface). */
   writeRetired: (next: ControlRetired) => Promise<void>
   /** #629 : lève la prise d'une ligne cloud muette dans la roadmap de ce projet ; rend sa branche, qui reste sur GitHub. Lève avec un mot lisible si l'écriture est refusée. */
@@ -120,11 +122,38 @@ export type ControlData = {
   view: { running: ControlCard[]; queued: ControlCard[]; hidden: ControlCard[] }
   taken: number
   max: number
+  /** Ce qui occupe le Mac, et l'état du Mac (la moyenne des derniers relevés) ; illisible : absent. */
+  occupied: Occupancy
+  computer?: { used: number; total: number; cpu: number }
+  /** Le titre et le nom court de chaque session ouverte. */
+  titles: Map<string, string>
+  shorts: Map<string, string>
+  /** Les Maestro et les gardiens : ni pause ni archivage d'ici. */
+  keepers: Set<string>
+  /** Les sessions finies (leur ligne est close) dont le programme est fermé. */
+  finished: string[]
+  /** Les sessions au programme fermé dont le travail n'est pas fini. */
+  asleep: number
+}
+
+/** La moyenne des derniers relevés, et le dernier relevé compté : un même relevé lu deux fois ne compte qu'une. */
+const loads = smoother()
+let lastMachine: Machine | undefined
+
+type SessionRow = { sessionId: string; title: string; cwd: string; pid?: number; live?: boolean; isRunning?: boolean; pinned?: boolean }
+
+/** Les rangées lisibles et pas archivées. */
+function sessionRows(rows: readonly unknown[]): SessionRow[] {
+  return rows.flatMap(raw => {
+    const r = raw as { sessionId?: unknown; title?: unknown; cwd?: unknown; pid?: unknown; live?: unknown; isRunning?: unknown; isArchived?: unknown; pinned?: unknown } | null
+    if (!r || typeof r.sessionId !== 'string' || typeof r.title !== 'string' || r.isArchived === true) return []
+    return [{ sessionId: r.sessionId, title: r.title, cwd: typeof r.cwd === 'string' ? r.cwd : '', ...(typeof r.pid === 'number' ? { pid: r.pid } : {}), live: r.live === true, isRunning: r.isRunning === true, pinned: r.pinned === true }]
+  })
 }
 
 export async function controlData(deps: ControlDeps): Promise<ControlData> {
   const { rows, note } = await deps.rows()
-  const [pauses, queue, stored, own, heavy, maestros, closed, cloud, retired] = await Promise.all([deps.pauses(), deps.queue(), deps.marks(), deps.ownPrio(), deps.heavyBranches(), deps.maestros(rows), deps.closed(), deps.cloud().catch(() => [] as CloudControlInput[]), deps.retired().catch(() => ({}) as ControlRetired)])
+  const [pauses, queue, stored, own, suites, maestros, closed, cloud, retired, machine, self] = await Promise.all([deps.pauses(), deps.queue(), deps.marks(), deps.ownPrio(), deps.suites().catch(() => undefined), deps.maestros(rows), deps.closed(), deps.cloud().catch(() => [] as CloudControlInput[]), deps.retired().catch(() => ({}) as ControlRetired), deps.machine().catch(() => undefined), deps.own().catch(() => undefined)])
   // la priorité posée dans la roadmap (la fiche, le clic d'une autre session) compte comme une marque
   const marks = new Set(stored)
   if (own) for (const id of own.ids) marks.add(`${own.project}#${id}`)
@@ -140,16 +169,66 @@ export async function controlData(deps: ControlDeps): Promise<ControlData> {
   const statusOf = (id: string) => statuses.get(id)
   const projectOf = deps.projectOf(queue)
   // RM-816 : le préfixe de chaque projet des cartes (sessions, file, cloud), lu avant de les construire.
-  const roots = [...rows.map(r => (r as { cwd?: unknown }).cwd).flatMap(cwd => (typeof cwd === 'string' ? [projectOf(cwd)] : [])), ...queue.map(e => e.project), ...cloud.map(c => c.root)]
+  const roots = [...rows.map(r => (r as { cwd?: unknown }).cwd).flatMap(cwd => (typeof cwd === 'string' ? [projectOf(cwd)] : [])), ...queue.map(e => e.project), ...cloud.map(c => c.root), ...(self ? [projectOf(self.cwd)] : [])]
   const prefixFor = deps.prefixes ? await deps.prefixes(roots).catch(() => undefined) : undefined
+  const heavy = new Set([...(suites?.owners ?? []), ...(suites?.waiting ?? [])].map(e => e.branch))
   const view = controlView({ rows, queue, pauses, marks, statusOf, createdOf: deps.createdOf, heavyBranches: heavy, maestros, projectOf, closed, cloud, retired, ...(prefixFor ? { prefixFor } : {}) })
   const places = await deps.places(rows, statusOf, pauses)
-  return { rows, note, pauses, queue, marks, own, projectOf, view, taken: places.taken, max: places.max }
+
+  // ---- ce qui occupe le Mac (RM-874)
+  const all = sessionRows(self && !rows.some(r => (r as { sessionId?: unknown } | null)?.sessionId === self.sessionId) ? [...rows, self] : rows)
+  if (machine && self) {
+    const mine = all.find(r => r.sessionId === self.sessionId)
+    if (mine && mine.pid === undefined) {
+      const pid = ownPid(machine, new Set(all.flatMap(r => (r.pid !== undefined ? [r.pid] : []))))
+      if (pid !== undefined) mine.pid = pid
+    }
+  }
+  const titles = new Map<string, string>()
+  const shorts = new Map<string, string>()
+  const keepers = new Set<string>()
+  const opened: OpenSession[] = []
+  const finished: string[] = []
+  let asleep = 0
+  for (const r of all) {
+    const id = sessionTitleId(r.title)
+    const root = projectOf(r.cwd)
+    const maestro = maestros.has(r.sessionId) || isMaestroSession(r.title)
+    const gardien = isGardienSession(r.title)
+    if (maestro || gardien) keepers.add(r.sessionId)
+    const label = id === undefined ? undefined : taskLabel(id, prefixFor?.(root))
+    const title = label ? `${label} · ${bareTitle(r.title)}` : maestro && !gardien && !/maestro/i.test(r.title) ? `${r.title} · Maestro` : r.title
+    if (r.pid !== undefined || r.live || r.isRunning || r.sessionId === self?.sessionId) {
+      const short = label ?? (gardien ? 'Gardien' : maestro ? 'Maestro' : r.title)
+      titles.set(r.sessionId, title)
+      shorts.set(r.sessionId, short)
+      opened.push({ sessionId: r.sessionId, title, short, project: deps.nameOf(root), running: r.isRunning === true, ...(r.pid !== undefined ? { pid: r.pid } : {}) })
+    } else if (pauses[r.sessionId] !== undefined || r.pinned) continue
+    else if (id !== undefined && !maestro && closed.has(`${root}#${id}`)) finished.push(r.sessionId)
+    else asleep++
+  }
+  // La file des tests nomme un projet par son dossier : le nom du projet connu, comme les sessions.
+  const names = new Map(roots.filter(root => root !== '').map(root => [root.split('/').pop() ?? root, deps.nameOf(root)]))
+  const named = <T extends { project: string }>(entry: T): T => ({ ...entry, project: names.get(entry.project) ?? entry.project })
+  const queueNow = suites ? { owners: suites.owners.map(named), waiting: suites.waiting.map(named) } : undefined
+  const raw = occupancy({ sessions: opened, now: await deps.now(), ...(queueNow ? { queue: queueNow } : {}), ...(machine ? { machine } : {}) })
+  if (machine && machine !== lastMachine) {
+    lastMachine = machine
+    loads.push(new Map([...raw.works.map(w => [w.key, w.weight] as const), ['rest', raw.rest], ['used', machine.used], ['cpu', machine.cpu]]))
+  }
+  const mean = (key: string, value: number) => loads.mean(key) ?? value
+  const occupied: Occupancy = machine
+    ? { ...raw, rest: mean('rest', raw.rest), works: raw.works.map(w => ({ ...w, weight: mean(w.key, w.weight), level: levelOf(mean(w.key, w.weight)) })) }
+    : raw
+  const computer = machine ? { used: mean('used', machine.used), total: machine.total, cpu: mean('cpu', machine.cpu) } : undefined
+  return { rows, note, pauses, queue, marks, own, projectOf, view, taken: places.taken, max: places.max, occupied, ...(computer ? { computer } : {}), titles, shorts, keepers, finished, asleep }
 }
 
 /** Ce que dessine le volet, en une chaîne : change, le volet se redessine. */
 function signatureOf(d: ControlData): string {
-  return JSON.stringify([d.view, d.taken, d.max, d.note])
+  const works = d.occupied.works.map(w => [w.key, w.title, w.sub, w.level, Math.round(w.weight)])
+  const mac = d.computer && [Math.round(d.computer.used / 1024 ** 3), Math.round(d.computer.cpu / 2), Math.round(d.occupied.rest)]
+  return JSON.stringify([d.view, d.taken, d.max, d.note, works, mac, d.occupied.waiting, d.finished, d.asleep])
 }
 
 // ---------------------------------------------------------------- les gestes
@@ -227,7 +306,7 @@ async function resumeAll($: EngineInterface, deps: ControlDeps): Promise<void> {
   // une session en pause sans entrée (la file éteinte avant le correctif) reçoit d'abord la sienne
   const d = await controlData(deps)
   const orphans = d.view.queued.filter(c => c.orphan && c.sessionId)
-  for (const c of orphans) await reviveOrphan($, deps, await controlData(deps), c, await $.clock.now())
+  for (const c of orphans) await reviveOrphan(deps, await controlData(deps), c, await $.clock.now())
   const queue = await deps.queue()
   const n = queue.filter(e => e.kind === 'resume' && e.held).length + orphans.length
   if (n === 0) return
@@ -253,7 +332,7 @@ async function retireRunning($: EngineInterface, deps: ControlDeps, card: Contro
   await deps.writeRetired(withRetired(await deps.retired(), fresh, await $.clock.now()))
   controlInfo = out?.branch
     ? `${taskLabel(fresh.id, fresh.prefix)} est retirée : sa ligne est remise à lancer, sa branche ${out.branch} reste sur GitHub, « Lancer » dans sa fiche la reprend${out.note ? ` · ${out.note}` : ''}`
-    : `${taskLabel(fresh.id, fresh.prefix)} est retirée d'« En cours » : sa session n'est ni arrêtée ni archivée, sa carte revient dès qu'elle bouge`
+    : `${taskLabel(fresh.id, fresh.prefix)} est retirée : sa session n'est ni arrêtée ni archivée, sa carte revient dès qu'elle bouge`
 }
 
 /** Annuler la pause : une demande pas encore exécutée s'efface. */
@@ -291,7 +370,7 @@ async function passIn($: EngineInterface, deps: ControlDeps, key: string): Promi
   const d = await controlData(deps)
   const now = await $.clock.now()
   const orphan = d.view.queued.find(c => c.key === key && c.orphan && c.sessionId)
-  if (orphan) return reviveOrphan($, deps, d, orphan, now)
+  if (orphan) return reviveOrphan(deps, d, orphan, now)
   const entry = entryOf(d.queue, key)
   if (!entry) return
   if (d.taken >= d.max) {
@@ -311,7 +390,7 @@ async function passIn($: EngineInterface, deps: ControlDeps, key: string): Promi
  * « Reprendre » une session en pause sans entrée de reprise (#415, la file éteinte avant le correctif) : son entrée
  * se recrée en tête, sans retenue ; la relève de son Maestro lui écrit de reprendre et efface la pause.
  */
-async function reviveOrphan($: EngineInterface, deps: ControlDeps, d: ControlData, card: ControlCard, now: number): Promise<void> {
+async function reviveOrphan(deps: ControlDeps, d: ControlData, card: ControlCard, now: number): Promise<void> {
   const sessionId = card.sessionId as string
   const here = await deps.ownIsMaestro().catch(() => false)
   const maestro = here ? await deps.ownId() : d.pauses[sessionId]?.maestro || (await deps.ownId())
@@ -321,23 +400,22 @@ async function reviveOrphan($: EngineInterface, deps: ControlDeps, d: ControlDat
   controlInfo = `${taskLabel(card.id, card.prefix)} reprend à son tour`
 }
 
-/**
- * Monter ou descendre d'un rang (#362, flèches de la maquette A) : l'entrée échange sa place avec sa voisine de
- * son groupe (les prioritaires entre elles, les autres entre elles) ; sans voisine, rien ne bouge.
- */
-async function moveByOne($: EngineInterface, deps: ControlDeps, key: string, by: -1 | 1): Promise<void> {
-  const d = await controlData(deps)
-  const entry = entryOf(d.queue, key)
+/** « Passer devant » (RM-874) : l'entrée passe en tête de son groupe et part à son tour, sans prendre la place de personne. */
+async function goFirst($: EngineInterface, deps: ControlDeps, card: ControlCard): Promise<void> {
+  const queue = await deps.queue()
+  const entry = entryOf(queue, card.key)
   if (!entry) return
-  const ordered = globalQueueOrder(d.queue)
-  const group = ordered.filter(e => Boolean(e.prio) === Boolean(entry.prio))
-  const i = group.indexOf(entry)
-  const j = i + by
-  if (i < 0 || j < 0 || j >= group.length) return
-  const at = by < 0 ? queueAtBetween(group[j - 1]?.at, group[j].at, await $.clock.now()) : queueAtBetween(group[j].at, group[j + 1]?.at, await $.clock.now())
-  await moveEntry(deps, entry, at)
-  const rank = globalQueueOrder(await deps.queue()).findIndex(e => queueCardKey(e) === key) + 1
-  if (rank > 0) controlInfo = `${taskLabel(entry.id, d.view.queued.find(c => c.key === key)?.prefix)} est maintenant ${queueRank(rank)}`
+  await moveEntry(deps, entry, headAt(globalQueueOrder(queue), entry, await $.clock.now()))
+  controlInfo = `${taskLabel(card.id, card.prefix)} passe devant`
+}
+
+/** « Archiver les N sessions finies » (RM-874) : l'une après l'autre ; un refus n'arrête pas les autres, il se dit à la fin. */
+async function archiveAll(deps: ControlDeps, ids: readonly string[]): Promise<void> {
+  const refused: string[] = []
+  for (const id of ids) await deps.archive(id).catch(err => void refused.push(err instanceof Error ? err.message : String(err)))
+  const done = ids.length - refused.length
+  if (refused.length > 0) throw new Error(`${done} archivée${done > 1 ? 's' : ''} sur ${ids.length}. ${refused[0]}`)
+  controlInfo = `${done} session${done > 1 ? 's' : ''} archivée${done > 1 ? 's' : ''}`
 }
 
 /** La racine du projet d'une carte : celle de son entrée de la file, sinon celle du dossier de sa session (cloud : celle de sa clé). */
@@ -348,53 +426,6 @@ function cardRoot(d: ControlData, card: ControlCard): string {
   const rowOf = card.sessionId ? d.rows.find(r => (r as { sessionId?: unknown }).sessionId === card.sessionId) : undefined
   const cwd = typeof (rowOf as { cwd?: unknown } | undefined)?.cwd === 'string' ? ((rowOf as { cwd: string }).cwd) : ''
   return d.projectOf(cwd)
-}
-
-/** « d'AAFES », « de Roadmap » : l'élision devant une voyelle ou un h. */
-const ofName = (name: string) => (/^[aeiouyhàâéèêîôû]/i.test(name) ? `d'${name}` : `de ${name}`)
-
-/**
- * Le clic sur le numéro et le titre d'une carte (#386) : la fiche de la tâche dans le volet de la roadmap quand
- * elle est du projet de cette session ; d'un autre projet, ce panneau ne lit pas sa roadmap : le volet le dit et
- * ouvre sa session, dont le panneau montre sa fiche (rien à ouvrir pour une entrée de la file pas encore lancée).
- */
-async function showFiche(deps: ControlDeps, d: ControlData, card: ControlCard): Promise<void> {
-  if (d.own && cardRoot(d, card) === d.own.project) return deps.openFiche(card.id)
-  const own = d.own ? d.own.project.split('/').filter(Boolean).pop() ?? d.own.project : undefined
-  const here = own ? `ce panneau ne lit que la roadmap ${ofName(own)}` : 'ce panneau ne lit aucune roadmap'
-  const conversation = card.cloud?.session
-  const next = card.sessionId || conversation ? 'sa session s\'ouvre, sa fiche est dans son panneau' : `sa fiche est dans le panneau ${ofName(card.project)}`
-  controlInfo = `${taskLabel(card.id, card.prefix)} est une task ${ofName(card.project)} : ${here} ; ${next}.`
-  // #583 : une session cloud s'ouvre par son lien, pas par la liste du Mac
-  if (conversation) await deps.openUrl(conversation)
-  else if (card.sessionId) await deps.open(card.sessionId, card.title, card.link)
-}
-
-/** Prioritaire : la marque du projet, la priorité de l'entrée de la file, et `prio:oui` dans la roadmap de cette session si la tâche en est. */
-async function togglePrio(deps: ControlDeps, card: ControlCard): Promise<void> {
-  const d = await controlData(deps)
-  // la marque d'une entrée de la file porte le projet de l'entrée ; celle d'une session, le projet de son dossier
-  const root = cardRoot(d, card)
-  const mark = `${root}#${card.id}`
-  const on = d.marks.has(mark)
-  const stored = await deps.marks()
-  const next = new Set(stored)
-  if (on) next.delete(mark)
-  else next.add(mark)
-  await deps.writeMarks([...next])
-  const queueEntry = (await deps.queue()).find(e => e.project === root && e.id === card.id)
-  if (queueEntry) {
-    const key = queueCardKey(queueEntry)
-    await deps.writeQueue(
-      (await deps.queue()).map(e => {
-        if (queueCardKey(e) !== key) return e
-        const { prio: _prio, ...rest } = e
-        return on ? rest : { ...rest, prio: true as const }
-      }),
-    )
-  }
-  // la roadmap de cette session ne dit rien d'une tâche d'un autre projet
-  if (d.own && d.own.project === root && d.own.ids.has(card.id) === on) await deps.togglePriority(card.id)
 }
 
 // ---------------------------------------------------------------- le suivi du volet ouvert
@@ -432,9 +463,9 @@ function watchControl($: EngineInterface): void {
 }
 
 export async function openControl($: EngineInterface): Promise<{ text: string }> {
-  await $.ui.open({ id: CONTROL_PANE, title: 'Centre de contrôle' })
+  await $.ui.open({ id: CONTROL_PANE, title: 'Ordinateur' })
   watchControl($)
-  return { text: 'Centre de contrôle ouvert.' }
+  return { text: 'Écran « Ordinateur » ouvert.' }
 }
 
 /** Redessine le volet : après un rechargement du module, ses boutons étant ceux de l'ancien. */
@@ -443,365 +474,366 @@ export async function redrawControl($: EngineInterface): Promise<void> {
   await update($, controlStampAtom, v => v + 1)
 }
 
-// ---------------------------------------------------------------- le dessin
+// ---------------------------------------------------------------- le dessin (RM-874, maquette-finale.html)
 
-const STEP_BAR_WIDTH = 96
+/** Ce que la personne a choisi dans l'écran, gardé le temps du module : la vue, les plis touchés, la ligne ouverte, les sessions au repos dépliées, le geste qui attend son second clic. */
+let byWeight = true
+const folds = new Map<string, boolean>()
+let openRow = ''
+const spread = new Set<string>()
+let armed = ''
 
-/** Le dossier choisi par les filtres (#583), gardé le temps du module ; `undefined` : « Tous ». */
-let controlFolder: string | undefined
+/** Un geste de l'écran ; `confirm` : le mot du second clic. */
+type Gesture = { key: string; label: string; run: () => Promise<void>; confirm?: string; fail?: string }
+/** Une ligne de l'écran : son titre, ce qu'elle dit dessous, son mot de poids à droite, ses gestes dépliés au clic. */
+type Row = { key: string; title: string; sub: string; word?: string; alert?: boolean; gestures: Gesture[] }
 
-/** Les segments d'une barre d'étapes d'après le compte de la carte : faites, l'étape en cours, à faire. */
-function segmentsOf(steps: { done: number; total: number }): StepSegment[] {
-  return Array.from({ length: steps.total }, (_, i): StepSegment => (i < steps.done ? 'done' : i === steps.done ? 'now' : 'todo'))
-}
+/** Le filet invisible qui arrondit une Box (`roundEdge` de `socle.tsx`, qui importe ce fichier : jamais l'inverse). */
+const ROUND = { borderStyle: 'round', borderColor: CLEAR, paddingX: 0, paddingY: 0 } as const
+
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const giga = (bytes: number) => Math.round(bytes / 1024 ** 3)
 
 export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, palette: Palette, deps: ControlDeps): Promise<RenderElement> {
   const resolved = $.ui.resolve(e)
   const { Box, Text, Button } = resolved
   const Svg = 'Svg' in resolved ? resolved.Svg : undefined
-  const Client = 'Client' in resolved && Svg ? resolved.Client : undefined
   await read($, controlStampAtom)
   liveDeps = deps
   const d = await controlData(deps)
-  const cloudOn = await deps.cloudAllowed()
   lastSignature = signatureOf(d)
   watchControl($)
-  const { running: allRunning, queued: allQueued } = d.view
-  // #583 : les dossiers des cartes ; un filtre dont le dossier a disparu, ou qui n'a plus de pair, ramène à « Tous »
-  const folders = controlFolders([...allRunning, ...allQueued])
-  if (controlFolder !== undefined && !folders.some(f => f.name === controlFolder)) controlFolder = undefined
-  const oneFolder = folders.length === 1
-  const folder = folders.length >= 2 ? controlFolder : undefined
-  const running = controlFilter(allRunning, folder)
-  const queued = controlFilter(allQueued, folder)
-  const cloudCount = allRunning.filter(c => c.cloud).length
-  const full = d.taken >= d.max
-  // #386 : la zone de clic du numéro et du titre de chaque carte, qui ouvre sa fiche : une seule par carte et par dessin
-  const ficheZones = new Map<string, string>()
-  const fiche = (c: ControlCard) => () => void act($, () => showFiche(deps, d, c), '')
-  if (Client) {
-    for (const c of [...running, ...queued]) {
-      if (ficheZones.has(c.key)) continue
-      ficheZones.set(c.key, await deps.pressZone(`ctl:fiche:${keyPart(c.key)}`, fiche(c)))
-    }
-  }
+  const { occupied, computer } = d
+  const follows = palette.clear === CLEAR
+  const rounded = follows ? ROUND : {}
+  // Tout fond coloré a un rayon, au survol compris (RM-867, lot H), quelle que soit la couleur du panneau.
+  const edge = Svg ? ROUND : {}
+  const Client = 'Client' in resolved ? resolved.Client : undefined
+  const rowZone = Client ? await deps.rowZones() : undefined
+  // La case choisie, comme les autres sélecteurs du panneau : creusée, ou relevée d'un voile quand le fond suit l'app.
+  const chosen = follows ? palette.sel : palette.bg
+  const wide = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
+  const byKey = new Map(d.view.running.flatMap(c => (c.sessionId ? [[c.sessionId, c] as const] : [])))
 
-  const icon = (source: string, alt: string, width: number, height = width) => Svg && <Svg source={source} alt={alt} width={width} height={height} />
-  const pill = (text: string, bg: string, fg: string) => {
-    const p = pillIcon({ text, bg, fg, height: 18, weight: 500 })
-    return Svg ? <Svg key={`pill:${text}`} source={p.source} alt={text} width={p.width} height={p.height} /> : <Text key={`pill:${text}`} size="caption" color={fg}>{text}</Text>
+  const redraw = () => void update($, controlStampAtom, v => v + 1)
+  const tap = (change: () => void) => () => {
+    armed = ''
+    change()
+    redraw()
   }
-  const caption = (t: string, color = palette.text2) => (
+  const caption = (text: string, color = palette.text2) => (
     <Text size="caption" color={color} wrap="wrap">
-      {t}
+      {text}
     </Text>
   )
-
   /**
-   * Un geste : son icône, puis un bouton écrit. Allumé, il reste simple (#362, fidélité à la maquette) : son icône
-   * dit l'état (le drapeau rouge), le bouton principal du bureau le dessinait en gros bouton blanc.
+   * Une zone de clic sur ce qui est dessiné (`textZone` du panneau, RM-599 et RM-867 lot H) : le bouton natif, sans encre,
+   * pour le clavier, et la Box le coupe ; par-dessus, la zone muette prend la souris, l'app grisant tout bouton survolé.
+   * `hover` : un fond de survol, arrondi. `rows` : la hauteur de la zone muette en lignes de texte.
    */
-  const gesture = (key: string, mark: string | false, markAlt: string, label: string, onPress: () => void) => (
-    <Box key={`g:${key}`} flexDirection="row" alignItems="center" flexShrink={0}>
-      {mark && icon(mark, markAlt, 14)}
-      <Button key={key} plain label={label} onPress={onPress} />
-    </Box>
-  )
-
-  const tag = (c: ControlCard) => (
-    <Box flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
-      {icon(squareIcon(axisColor(palette, c.tone), 8), `projet ${c.project}`, 8)}
-      <Text size="caption" color={palette.text2} wrap="truncate-end">
-        {c.project}
-      </Text>
-    </Box>
-  )
-
-  const stateMark = (c: ControlCard): [string, string] => {
-    if (c.state === 'done') return [checkIcon(palette.finished, 14), 'finie']
-    if (c.state === 'wait') return [handIcon(palette.wait, 14), "t'attend"]
-    if (c.state === 'paused') return [pausedIcon(palette.block, 14), 'en pause']
-    if (c.state === 'queued') return [clockIcon(palette.text3, 14), 'en file']
-    if (c.state === 'pausing') return [pausingIcon(palette.block, 14), c.pause?.mode === 'stop' ? "s'arrête" : 'se met en pause']
-    return [spinnerIcon(palette.live, 14), 'tourne']
-  }
-
-  /**
-   * Le numéro « #N » et le titre (#386) : ils ouvrent la fiche de la tâche, deux textes sous une seule zone de clic
-   * (un `Button` du bureau décale son texte) ; au terminal, le numéro est un bouton. RM-816 : le numéro porte le
-   * préfixe du projet de la carte (« RM-815 »), les cartes mêlant plusieurs projets ; sans préfixe, « #815 ».
-   */
-  const heading = (c: ControlCard) => {
-    const text = taskLabel(c.id, c.prefix)
-    const zone = ficheZones.get(c.key)
-    const title = (
-      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-        <Text weight="semibold" wrap="truncate-end">{c.title}</Text>
-      </Box>
-    )
-    if (!Client || !zone)
-      return (
-        <Box key={`head:${c.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexGrow={1} flexShrink={1} minWidth={0}>
-          <Button key={`ctl:fiche:${keyPart(c.key)}`} plain label={text} onPress={fiche(c)} />
-          {title}
-        </Box>
-      )
+  const zone = (key: string, name: string, body: RenderElement, onPress: () => void, o: { rows?: number; hover?: boolean; grow?: boolean } = {}) => {
+    if (!Svg) return <Button key={key} plain label={name} onPress={onPress} />
+    const region = rowZone?.(key, onPress)
     return (
-      <Box key={`head:${c.key}`} flexGrow={1} flexShrink={1} minWidth={0}>
-        <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-          <Box flexShrink={0}>
-            <Text color={palette.text3} tabular>{text}</Text>
+      <Box key={`zone:${key}`} {...(o.hover ? edge : rounded)} flexShrink={o.grow ? 1 : 0} {...(o.grow ? { flexGrow: 1 } : {})} minWidth={0} overflow="hidden" {...(o.hover ? { hover: { backgroundColor: palette.hover } } : {})}>
+        {body}
+        <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+          <Button key={key} plain label={zoneLabel(name)} onPress={onPress} />
+        </Box>
+        {Client && region !== undefined && (
+          <Box position="absolute" top={0} left={0} right={0}>
+            <Box width={ZONE_VEIL_CELLS} flexShrink={0}>
+              <Client key={region} module="./row-hit.tsx" props={{ id: key }} width="100%" height={o.rows ?? 1} />
+            </Box>
           </Box>
-          {title}
-        </Box>
-        <Box position="absolute" top={0} left={0} right={0}>
-          <Client key={zone} module="./press-hit.tsx" props={{ id: `ctl:fiche:${keyPart(c.key)}` }} width="100%" height={1} />
-        </Box>
+        )}
       </Box>
     )
   }
+  const strut = (tall: number) => Svg && <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${tall}"/>`} alt="espace" width={1} height={tall} />
+  const divider = Svg && <Svg key="filet" source={ruleIcon(palette.border, wide)} alt="filet" height={1} />
+  const square = (hex: string, alt: string) => Svg && <Svg source={squareIcon(hex, 14)} alt={alt} width={14} height={14} />
+  const chevron = (open: boolean) => Svg && <Svg source={chevronIcon(palette.text2, true, 12, open)} alt={open ? 'replier' : 'déplier'} width={12} height={12} />
 
-  /**
-   * #583 (maquette A) : la carte d'une session cloud. Nœud au nuage sans rang, la roue, la main ou la coche, ni barre
-   * d'étapes ni Pause, Prioritaire, Archiver ou flèches ; « Ouvrir » mène à sa conversation (sinon sa PR), « PR n » à sa PR.
-   */
-  const cloudCard = (c: ControlCard, k: NonNullable<ControlCard['cloud']>) => {
-    const done = k.tone === 'done'
-    // #566 (maquette v4) : sans nouvelles depuis 12 h, la prise débranchée, le bord et le mot d'alerte (`block`).
-    const quiet = k.tone === 'quiet'
-    const [mark, markAlt] = quiet ? [unplugIcon(palette.block, 14, 'sans nouvelles'), 'sans nouvelles'] : done ? [checkIcon(palette.finished, 14), 'prête'] : k.tone === 'wait' ? [handIcon(palette.wait, 14), "t'attend"] : [spinnerIcon(palette.live, 14), 'tourne']
-    const node = controlNodeIcon(palette, { kind: 'cloud', n: 0 })
-    const pills: RenderElement[] = []
-    if (quiet) {
-      const alert = pill('sans nouvelles', palette.blockTint, palette.blockOn)
-      pills.push(
-        Svg ? (
-          <Box key="pill:quiet" flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
-            {icon(unplugIcon(palette.blockOn, 12, 'sans nouvelles'), 'sans nouvelles', 17, 12)}
-            {alert}
-          </Box>
-        ) : (
-          alert
-        ),
-      )
-    } else if (k.tone === 'wait') pills.push(pill("t'attend", palette.waitTint, palette.waitOn))
-    else if (done) pills.push(pill('prête', palette.finishedTint, palette.finishedOn))
-    const link = k.session ?? k.pr?.url
-    const buttons: RenderElement[] = []
-    // #629 : « Retirer » en premier, comme dans la file
-    buttons.push(gesture(`ctl:retire:${keyPart(c.key)}`, closeIcon(palette.lateOn, 14), 'Retirer', 'Retirer', () => void act($, () => retireRunning($, deps, c))))
-    if (link) buttons.push(gesture(`ctl:open:${keyPart(c.key)}`, externalIcon(palette.text3, 14), 'Ouvrir la conversation', 'Ouvrir', () => void act($, () => deps.openUrl(link), '')))
-    const prUrl = k.pr?.url
-    if (prUrl) buttons.push(gesture(`ctl:pr:${keyPart(c.key)}`, mergeIcon(palette.text3, 14), 'Ouvrir la PR', k.pr?.number !== undefined ? `PR ${k.pr.number}` : 'PR', () => void act($, () => deps.openUrl(prUrl), '')))
-    const progress = `${k.word}${k.pr?.number !== undefined ? ` · PR ${k.pr.number}` : ''}`
-    return (
-      <Box key={`card:${c.key}`} flexDirection="row" alignItems="flex-start" gap={SPACE.row}>
-        <Box flexShrink={0}>{icon(node.source, 'session cloud', node.width, node.height)}</Box>
-        <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap={SPACE.tight} borderStyle="round" borderColor={quiet ? palette.block : done ? palette.finished : palette.border} paddingX="sm" paddingY="xs">
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-            <Box flexShrink={0}>{icon(mark, markAlt, quiet ? 20 : 14, 14)}</Box>
-            {heading(c)}
-            {!oneFolder && tag(c)}
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-            <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              <Text size="caption" color={quiet ? palette.blockOn : palette.text2} wrap="truncate-end">{progress}</Text>
-            </Box>
-            <Box flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0}>
-              {icon(cloudIcon(palette.text3, 12), 'Dans le cloud', 12)}
-              {caption('cloud', palette.text3)}
-            </Box>
-            {pills}
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.tight} flexWrap="wrap">
-            {buttons}
-          </Box>
-        </Box>
-      </Box>
-    )
+  // ---- les gestes
+  const card = (key: string) => keyPart(key)
+  const openSession = (id: string, title: string, label = 'Ouvrir', at = id): Gesture => {
+    const link = (d.rows.find(r => (r as { sessionId?: unknown }).sessionId === id) as { link?: unknown } | undefined)?.link
+    return { key: `ctl:open:${card(at)}`, label, fail: '', run: () => deps.open(id, title, typeof link === 'string' ? link : undefined) }
+  }
+  const pauseGesture = (id: string): Gesture[] => {
+    const c = byKey.get(id)
+    if (!c) return []
+    if (c.state === 'pausing') return [{ key: `ctl:unpause:${id}`, label: 'Annuler la pause', run: () => cancelPause(deps, c) }]
+    return c.state === 'run' || c.state === 'wait' ? [{ key: `ctl:pause:${id}`, label: 'Mettre en pause', run: () => pauseNow($, deps, c) }] : []
+  }
+  const gesturesOf = (w: Work): Gesture[] => {
+    if (w.kind === 'resting') return [{ key: `ctl:spread:${card(w.project)}`, label: `Voir les ${w.count} sessions`, fail: '', run: async () => void spread.add(w.project) }]
+    if (w.kind === 'test') return w.opener ? [openSession(w.opener, d.titles.get(w.opener) ?? w.title, `Ouvrir ${d.shorts.get(w.opener) ?? 'la session'}`, w.key)] : []
+    if (w.kind === 'run') return [openSession(w.key, w.title), ...pauseGesture(w.key)]
+    const keep = d.keepers.has(w.key)
+    return [openSession(w.key, w.title), ...(byKey.get(w.key)?.state === 'pausing' ? pauseGesture(w.key) : []), ...(keep ? [] : [{ key: `ctl:archive:${card(w.key)}`, label: 'Archiver', run: () => deps.archive(w.key) }])]
   }
 
-  const card = (c: ControlCard, rank: number, zone: 'run' | 'queue', moves: { up: boolean; down: boolean } = { up: false, down: false }) => {
-    if (c.cloud) return cloudCard(c, c.cloud)
-    const [mark, markAlt] = stateMark(c)
-    const done = c.state === 'done'
-    // #415 : une session en pause se reconnaît dans la file à son nœud pause, sans rang
-    const nodeKind = done ? 'done' : c.state === 'paused' ? 'paused' : c.prio ? 'prio' : c.state === 'wait' ? 'wait' : c.state === 'pausing' ? 'pausing' : zone === 'queue' ? 'queued' : 'run'
-    const node = controlNodeIcon(palette, { kind: nodeKind, n: rank })
-    const border = done ? palette.finished : c.state === 'paused' || c.state === 'pausing' ? palette.block : c.prio ? palette.late : palette.border
-    const pills: RenderElement[] = []
-    if (done) pills.push(pill(STATE_WORDS.done, palette.finishedTint, palette.finishedOn))
-    else if (c.state === 'pausing') pills.push(pill(pausingPill(c.pause?.mode ?? 'soft'), palette.blockTint, palette.blockOn))
-    else if (c.prio) pills.push(pill('prioritaire', palette.lateTint, palette.lateOn))
-    else if (c.state === 'wait') pills.push(pill("t'attend", palette.waitTint, palette.waitOn))
-    if (c.heavy && c.state === 'run') pills.push(pill('tests lourds', palette.btn, palette.text2))
-    if (c.state === 'paused') pills.push(pill('en pause', palette.blockTint, palette.blockOn))
-
-    const refusedStop = c.pause?.failed ? `arrêt refusé · ${c.pause.failed.reason} · réessaie chaque minute` : undefined
-    const progress = refusedStop ? refusedStop : done
-      ? c.steps
-        ? `${c.steps.done}/${c.steps.total} · ${c.steps.current || 'prête à fusionner'}`
-        : 'prête à fusionner'
-      : c.steps
-        ? `${c.steps.done}/${c.steps.total}${c.steps.current ? ` · ${c.steps.current}` : ''}`
-        : undefined
-    const waitLine =
-      c.state === 'paused'
-        ? `en pause${c.steps ? ` · ${c.steps.done}/${c.steps.total} faites` : ''} · ${c.held ? 'reprend à ton « Reprendre »' : 'reprend seule à son tour'}`
-        : queuedLine(c)
-    const bar =
-      c.steps && zone === 'run' && Svg
-        ? (() => {
-            const b = stepsBarIcon(palette, segmentsOf(c.steps), { width: STEP_BAR_WIDTH, waiting: c.state === 'wait' || c.state === 'pausing', ...(done ? { finished: true } : {}) })
-            return <Svg key="bar" source={b.source} alt={`étapes ${c.steps.done}/${c.steps.total}`} width={b.width} height={b.height} />
-          })()
-        : null
-
-    const buttons: RenderElement[] = []
-    // #415 (maquette C) : « Retirer » en premier sur une entrée en attente ; une session en pause garde « Reprendre ».
-    if (zone === 'queue' && c.state !== 'paused') buttons.push(gesture(`ctl:retire:${keyPart(c.key)}`, closeIcon(palette.lateOn, 14), 'Retirer', 'Retirer', () => void act($, () => retire(deps, c))))
-    // #629 : « Retirer » sur toute carte d'« En cours » : le volet la cache jusqu'à ce que sa tâche bouge
-    else if (zone === 'run') buttons.push(gesture(`ctl:retire:${keyPart(c.key)}`, closeIcon(palette.lateOn, 14), 'Retirer', 'Retirer', () => void act($, () => retireRunning($, deps, c))))
-    if (done) {
-      buttons.push(gesture(`ctl:archive:${keyPart(c.key)}`, archiveIcon(palette.text3, 14), 'Archiver', 'Archiver', () => void act($, () => deps.archive(c.sessionId as string))))
-    } else {
-      buttons.push(gesture(`ctl:prio:${keyPart(c.key)}`, Svg ? priorityIcon(c.prio, palette, 14) : false, c.prio ? 'Prioritaire' : 'Sans priorité', 'Prioritaire', () => void act($, () => togglePrio(deps, c))))
+  const press = (g: Gesture) => () => {
+    if (g.confirm && armed !== g.key) {
+      armed = g.key
+      redraw()
+      return
     }
-    if (done) {
-      // rien à mettre en pause : la session est finie
-    } else if (zone === 'run') {
-      // #383 : Pause et Annuler ont chacun leur clé : un double clic ne défait plus la pause qu'il vient de poser.
-      if (c.state === 'pausing') buttons.push(gesture(`ctl:unpause:${c.sessionId}`, playIcon(palette.live, 14), 'Annuler la pause', 'Annuler la pause', () => void act($, () => cancelPause(deps, c))))
-      else if (c.state !== 'paused') buttons.push(gesture(`ctl:pause:${c.sessionId}`, pauseIcon(palette.text3, 14), 'Pause', 'Pause', () => void act($, () => pauseNow($, deps, c))))
-    } else {
-      buttons.push(gesture(`ctl:pass:${keyPart(c.key)}`, playIcon(palette.live, 14), 'Reprendre', c.state === 'paused' ? 'Reprendre' : 'Passer en cours', () => void act($, () => passIn($, deps, c.key))))
-    }
-    if (c.sessionId) buttons.push(gesture(`ctl:open:${keyPart(c.key)}`, externalIcon(palette.text3, 14), 'Ouvrir la session', 'Ouvrir', () => void act($, () => deps.open(c.sessionId as string, c.title, c.link), '')))
-    if (zone === 'queue') {
-      buttons.push(
-        <Box key={`move:${c.key}`} flexDirection="row" alignItems="center" flexGrow={1} justifyContent="flex-end" gap={SPACE.tight}>
-          <Button key={`ctl:up:${keyPart(c.key)}`} plain dimColor={!moves.up} label="↑" onPress={() => void (moves.up && act($, () => moveByOne($, deps, c.key, -1)))} />
-          <Button key={`ctl:down:${keyPart(c.key)}`} plain dimColor={!moves.down} label="↓" onPress={() => void (moves.down && act($, () => moveByOne($, deps, c.key, 1)))} />
-        </Box>,
-      )
-    }
-
-    return (
-      <Box key={`card:${c.key}`} flexDirection="row" alignItems="flex-start" gap={SPACE.row}>
-        <Box flexShrink={0}>{icon(node.source, nodeKind === 'paused' ? 'session en pause' : c.prio ? 'prioritaire' : `rang ${rank}`, node.width, node.height)}</Box>
-        <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column" gap={SPACE.tight} borderStyle="round" borderColor={border} paddingX="sm" paddingY="xs">
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-            <Box flexShrink={0}>{icon(mark, markAlt, 14)}</Box>
-            {heading(c)}
-            {!oneFolder && tag(c)}
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-            {bar}
-            <Box flexGrow={1} flexShrink={1} minWidth={0}>
-              {zone === 'run' ? (
-                progress ? <Text size="caption" color={palette.text2} wrap="truncate-end">{progress}</Text> : null
-              ) : (
-                <Text size="caption" color={palette.text3} wrap="truncate-end">{waitLine}</Text>
-              )}
-            </Box>
-            {pills}
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap={SPACE.tight} flexWrap="wrap">
-            {buttons}
-          </Box>
-        </Box>
-      </Box>
-    )
+    armed = ''
+    void act($, g.run, g.fail)
+  }
+  const link = (g: Gesture) => {
+    const label = g.confirm && armed === g.key ? g.confirm : g.label
+    return zone(g.key, label, <Text size="caption" underline color={armed === g.key ? palette.lateOn : palette.text2} hover={{ color: palette.liveOn }} wrap="end">{label}</Text>, press(g))
   }
 
-  const unreadable = d.note !== ''
-  const queueBody: RenderElement[] = []
-  // #415 : une session en pause n'a pas de rang ; les entrées en attente se numérotent entre elles
-  let waiting = 0
-  queued.forEach((c, i) => {
-    // une voisine du même groupe : les prioritaires montent et descendent entre elles, les autres aussi
-    const same = (o: ControlCard | undefined) => o !== undefined && Boolean(o.prio) === Boolean(c.prio)
-    if (c.state !== 'paused') waiting++
-    queueBody.push(card(c, waiting, 'queue', { up: same(queued[i - 1]), down: same(queued[i + 1]) }))
-  })
-  // #415 (maquette C) : un seul bouton dans le titre, « Tout en pause » tant qu'une session tourne, « Tout reprendre »
-  // quand rien ne tourne et qu'une session attend sa reprise à la main.
-  // le bouton agit sur tout le Mac (les gestes lisent les données entières), pas sur le seul dossier montré
-  const toPause = pauseAllTargets([...allRunning, ...d.view.hidden]).length
-  const toResume = d.queue.filter(e => e.kind === 'resume' && e.held && allQueued.some(c => c.key === queueCardKey(e))).length + allQueued.filter(c => c.orphan).length
-  const general =
-    toPause > 0
-      ? gesture('ctl:pause-all', pauseIcon(palette.block, 14), 'Tout mettre en pause', 'Tout en pause', () => void act($, () => pauseAll($, deps)))
-      : toResume > 0
-        ? gesture('ctl:resume-all', playIcon(palette.live, 14), 'Tout reprendre', 'Tout reprendre', () => void act($, () => resumeAll($, deps)))
-        : null
-
-  // #583 : les filtres par dossier, à partir de deux dossiers ; le choisi est teinté, les autres atténués.
-  const chip = (key: string, name: string, count: number, tone: number | undefined, chosen: boolean) => (
-    <Box key={`chip:${key}`} flexDirection="row" alignItems="center" gap={SPACE.tight} paddingX="sm" paddingY={0} flexShrink={0} {...(chosen ? { backgroundColor: palette.liveTint } : {})}>
-      {tone !== undefined && icon(squareIcon(axisColor(palette, tone), 8), `dossier ${name}`, 8)}
-      <Button key={key} plain dimColor={!chosen} label={`${name} ${count}`} onPress={() => void act($, async () => void (controlFolder = name === 'Tous' ? undefined : name), '')} />
-    </Box>
-  )
-  const filters =
-    folders.length >= 2 ? (
-      <Box key="folders" flexDirection="row" alignItems="center" gap={SPACE.tight} flexWrap="wrap">
-        {chip('ctl:folder:all', 'Tous', allRunning.length + allQueued.length, undefined, folder === undefined)}
-        {folders.map(f => chip(`ctl:folder:${keyPart(f.name)}`, f.name, f.count, f.tone, folder === f.name))}
-      </Box>
-    ) : null
-
-  return (
-    <Box flexDirection="column" gap={SPACE.block} paddingX={SPACE.indent} paddingTop="sm" paddingBottom="md">
-      <Box key="title" flexDirection="row" alignItems="center" justifyContent="space-between" gap={SPACE.row}>
-        <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-          {icon(controlIcon(palette.text2, 16), 'centre de contrôle', 16)}
-          <Text size="heading" weight="semibold">
-            Centre de contrôle
+  const row = (r: Row) => {
+    const open = openRow === r.key
+    const body = (
+      <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs">
+        <Box width={1} flexShrink={0} />
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end">{r.title}</Text>
+          <Text size="caption" color={r.alert ? palette.blockOn : palette.text2} wrap="truncate-end">
+            {r.sub}
           </Text>
-          {oneFolder && (
-            <Text size="heading" color={palette.text2}>
-              {`· ${folders[0]?.name}`}
+        </Box>
+        {r.word && (
+          <Text size="caption" color={palette.text2} wrap="end">
+            {r.word}
+          </Text>
+        )}
+      </Box>
+    )
+    return (
+      <Box key={`row:${r.key}`} flexDirection="column">
+        {r.gestures.length === 0 ? body : zone(`ctl:row:${card(r.key)}`, `${r.title}, ${r.sub}`, body, tap(() => void (openRow = open ? '' : r.key)), { rows: 3, hover: true })}
+        {open && r.gestures.length > 0 && (
+          <Box key="gestures" flexDirection="row" flexWrap="wrap" gap={SPACE.textButtons} paddingX={SPACE.textButtons} paddingBottom="xs">
+            <Box width={0} flexShrink={0} />
+            {r.gestures.map(link)}
+          </Box>
+        )}
+      </Box>
+    )
+  }
+
+  /** La tête d'un groupe : son carré de couleur, son nom, son compte, sa part, son chevron. */
+  const head = (o: { key: string; name: string; hex?: string; note?: string; share?: number; open?: boolean; press?: () => void; light?: boolean }) => {
+    const share = o.share === undefined ? '' : shareLabel(o.share)
+    const body = (
+      <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={0}>
+        {strut(30)}
+        {o.hex && square(o.hex, `couleur : ${o.name}`)}
+        <Text weight={o.light ? undefined : 'semibold'} wrap="end">
+          {o.name}
+        </Text>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          {o.note !== undefined && (
+            <Text size="caption" tabular color={palette.text2} wrap="truncate-end">
+              {o.note}
             </Text>
           )}
         </Box>
-        <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
-          {general}
-          {pill(`Mac ${d.taken}/${d.max} · ${allQueued.length} en file`, full ? palette.blockTint : palette.liveTint, full ? palette.blockOn : palette.liveOn)}
-          {cloudCount > 0 && pill(`Cloud ${cloudCount}`, palette.btn, palette.text2)}
+        {share !== '' && (
+          <Text size="footnote" weight="semibold" tabular wrap="end">
+            {share}
+          </Text>
+        )}
+        <Box width={2} flexShrink={0} alignItems="center">
+          {o.press && chevron(o.open === true)}
         </Box>
       </Box>
-      {filters}
-      {unreadable && <Box key="note">{caption(d.note, palette.lateOn)}</Box>}
-      {controlNote !== '' && <Box key="act-note">{caption(controlNote, palette.lateOn)}</Box>}
-      {controlInfo !== '' && <Box key="act-info">{caption(controlInfo, palette.text2)}</Box>}
+    )
+    return o.press ? zone(`ctl:group:${card(o.key)}`, [o.name, o.note, share].filter(Boolean).join(', '), body, o.press, { rows: 2, hover: true }) : <Box key={`head:${o.key}`}>{body}</Box>
+  }
 
-      <Box key="run-head" flexDirection="row" alignItems="center" gap={SPACE.row}>
-        {icon(spinnerIcon(palette.live, 14), 'en cours', 14)}
+  // ---- les groupes : la barre et la liste ont les mêmes, dans le même ordre
+  const weightView = byWeight && occupied.measured
+  const works = restingGroups(occupied.works, spread)
+  const memory = computer ? (computer.used * 100) / computer.total : 0
+  const { groups, rest, free } = groupWork(works, occupied.rest, weightView ? 'weight' : 'project', memory)
+  const tones = projectTones(works.map(w => w.project))
+  const LEVEL_HEX: Record<string, string> = { lourd: palette.late, moyen: palette.block, léger: palette.live }
+  const hexOf = (key: string) => (weightView ? (LEVEL_HEX[key] ?? palette.live) : axisColor(palette, tones.get(key) ?? 0))
+  const foldKey = (key: string) => `${weightView ? 'poids' : 'projet'}:${key}`
+  const isOpen = (key: string, i: number) => folds.get(foldKey(key)) ?? (weightView ? key !== 'léger' : i === 0)
+  const flip = (key: string, now: boolean) => tap(() => void folds.set(key, !now))
+  const macOpen = folds.get('mac') ?? false
+  const nothingOpen = folds.get('rien') ?? false
+
+  // Les zones de clic de la barre : un groupe chacune, puis « Le reste du Mac » ; le vide est la mémoire libre.
+  const segments = [...groups.map((g, i) => ({ key: g.key, name: cap(g.key), share: g.share, onPress: flip(foldKey(g.key), isOpen(g.key, i)) })), { key: 'mac', name: 'Le reste du Mac', share: rest, onPress: flip('mac', macOpen) }]
+  const widths = barWidths(segments.map(s => s.share))
+  const bar = computer && occupied.measured && Svg && (
+    <Box key="bar">
+      <Svg source={occupancyBar([...groups.map(g => ({ hex: hexOf(g.key), share: g.share })), { hex: palette.text3, share: rest }], palette.sel, wide)} alt={[...groups.map(g => `${cap(g.key)} ${shareLabel(g.share)}`), `Le reste du Mac ${shareLabel(rest)}`, `Libre ${shareLabel(free)}`].join(', ')} height={OCCUPANCY_BAR_PX} />
+      <Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="row">
+        {segments.map((s, i) => (
+          <Box key={`seg:${s.key}`} width={`${widths[i]}%`} flexShrink={0} overflow="hidden">
+            {zone(`ctl:bar:${card(s.key)}`, `${s.name}, ${shareLabel(s.share)}`, <Box height={2} />, s.onPress, { rows: 2 })}
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  )
+
+  const list = groups.map((g, i) => {
+    const open = isOpen(g.key, i)
+    const hasTest = g.works.some(w => w.kind === 'test')
+    return (
+      <Box key={`group:${g.key}`} flexDirection="column">
+        {head({ key: g.key, name: cap(g.key), hex: hexOf(g.key), note: weightView && !open && !hasTest ? `${g.count} session${g.count > 1 ? 's' : ''}` : `${g.count}`, ...(occupied.measured ? { share: g.share } : {}), open, press: flip(foldKey(g.key), open) })}
+        {open &&
+          g.works.map(w => {
+            const c = byKey.get(w.key)
+            const state = c?.pause?.failed ? `arrêt refusé, ${c.pause.failed.reason}` : c?.state === 'pausing' ? 'arrêt demandé' : w.sub
+            return row({ key: w.key, title: w.title, sub: weightView ? `${w.project} · ${state}` : state, ...(!weightView && w.level ? { word: w.level } : {}), alert: c?.state === 'pausing', gestures: gesturesOf(w) })
+          })}
+      </Box>
+    )
+  })
+
+  // ---- ce qui attend, et ce qui ne prend rien
+  const waiting: Row[] = [
+    ...occupied.waiting.map(w => ({ key: `wait:${w.key}`, title: w.title, sub: `${w.project} · ${w.sub}`, gestures: w.opener ? [openSession(w.opener, d.titles.get(w.opener) ?? w.title, `Ouvrir ${d.shorts.get(w.opener) ?? 'la session'}`, w.key)] : [] })),
+    ...d.view.queued.map(c => {
+      const paused = c.state === 'paused'
+      return {
+        key: c.key,
+        title: `${taskLabel(c.id, c.prefix)} · ${c.title}`,
+        sub: `${deps.nameOf(cardRoot(d, c))} · ${paused ? `en pause, ${c.held ? 'reprend à ton « Reprendre »' : 'reprend seule à son tour'}` : queuedLine(c)}`,
+        alert: paused,
+        gestures: paused
+          ? [{ key: `ctl:pass:${card(c.key)}`, label: 'Reprendre', run: () => passIn($, deps, c.key) }, ...(c.sessionId ? [openSession(c.sessionId, c.title, 'Ouvrir', c.key)] : [])]
+          : [
+              { key: `ctl:first:${card(c.key)}`, label: 'Passer devant', run: () => goFirst($, deps, c) },
+              { key: `ctl:pass:${card(c.key)}`, label: 'Lancer maintenant', run: () => passIn($, deps, c.key) },
+              { key: `ctl:retire:${card(c.key)}`, label: 'Retirer de la file', run: () => retire(deps, c) },
+            ],
+      }
+    }),
+  ]
+  const clouds: Row[] = d.view.running.flatMap(c => {
+    const k = c.cloud
+    if (!k) return []
+    const url = k.session ?? k.pr?.url
+    return [
+      {
+        key: c.key,
+        title: `${taskLabel(c.id, c.prefix)} · ${c.title}`,
+        sub: `${deps.nameOf(cardRoot(d, c))} · ${k.tone === 'quiet' ? 'sans nouvelles ' : ''}${k.word}`,
+        alert: k.tone === 'quiet',
+        gestures: [
+          ...(url ? [{ key: `ctl:open:${card(c.key)}`, label: 'Ouvrir', fail: '', run: () => deps.openUrl(url) }] : []),
+          ...(k.tone === 'quiet' ? [{ key: `ctl:retire:${card(c.key)}`, label: 'Remettre à lancer', run: () => retireRunning($, deps, c) }] : []),
+        ],
+      },
+    ]
+  })
+  const n = (count: number, one: string, many: string) => `${count} ${count > 1 ? many : one}`
+  // RM-625 : « Autoriser le cloud » coupé, l'écran n'en dit rien.
+  const cloudOn = await deps.cloudAllowed()
+  const nothing = [n(d.finished.length, 'finie', 'finies'), ...(d.asleep > 0 ? [`${d.asleep} en veille`] : []), ...(cloudOn ? [`${clouds.length} dans le cloud`] : [])].join(', ')
+
+  // ---- le titre
+  const open = occupied.works.length
+  const heavy = occupied.works.filter(w => w.level === 'lourd').length
+  const tests = occupied.works.filter(w => w.kind === 'test').length
+  const verdict = computer ? verdictOf({ memory, cpu: computer.cpu, open }) : undefined
+  const full = verdict === 'plein'
+  const verdictPill = verdict && (() => {
+    const p = pillIcon({ text: verdict, bg: full ? palette.lateTint : palette.doneTint, fg: full ? palette.lateOn : palette.text, height: 20, weight: 500 })
+    return Svg ? <Svg source={p.source} alt={verdict} width={p.width} height={p.height} /> : <Text color={full ? palette.lateOn : palette.text}>{verdict}</Text>
+  })()
+  const toPause = pauseAllTargets([...d.view.running, ...d.view.hidden]).length
+  const toResume = d.queue.filter(q => q.kind === 'resume' && q.held && d.view.queued.some(c => c.key === queueCardKey(q))).length + d.view.queued.filter(c => c.orphan).length
+  const general: Gesture | undefined =
+    toPause > 0
+      ? { key: 'ctl:pause-all', label: 'Tout en pause', confirm: 'Oui, tout en pause', run: () => pauseAll($, deps) }
+      : toResume > 0
+        ? { key: 'ctl:resume-all', label: 'Tout reprendre', run: () => resumeAll($, deps) }
+        : undefined
+
+  const choice = (key: string, label: string, on: boolean) => (
+    <Box key={`choice:${key}`} {...edge} width="50%" {...(on ? { backgroundColor: chosen } : { hover: { backgroundColor: palette.hover } })}>
+      {zone(
+        `ctl:by:${key}`,
+        label,
+        <Box flexDirection="row" justifyContent="center" alignItems="center">
+          {strut(24)}
+          <Text color={on ? palette.text : palette.text2} weight={on ? 'semibold' : undefined}>
+            {label}
+          </Text>
+        </Box>,
+        tap(() => {
+          byWeight = key === 'poids'
+          openRow = ''
+        }),
+        { rows: 2, grow: true },
+      )}
+    </Box>
+  )
+
+  return (
+    <Box flexDirection="column" gap={SPACE.root} paddingX={SPACE.indent} paddingTop="sm" paddingBottom="md">
+      <Box key="title" flexDirection="row" alignItems="center" gap={SPACE.row}>
         <Text size="heading" weight="semibold">
-          En cours
+          Ordinateur
         </Text>
-        <Box flexShrink={1} minWidth={0}>
-          {caption(running.some(c => c.cloud) ? `${running.length} · Mac d'abord, puis cloud, par ordre de lancement` : `${running.length} · prioritaires en tête, puis par ordre de lancement`, palette.text3)}
+        {verdictPill}
+        <Box flexGrow={1} />
+        {general && link(general)}
+      </Box>
+      <Box key="say" flexDirection="column">
+        {d.note === '' && <Text wrap="wrap">{sentenceOf({ heavy, tests, open, waitingTests: occupied.waiting.length, waitingTasks: d.view.queued.length })}</Text>}
+        {computer ? caption(`${giga(computer.used)} Go de mémoire pris sur ${giga(computer.total)}, processeur à ${Math.round(computer.cpu)} %`) : caption("La mesure du Mac n'a pas pu se lire : l'écran dit ce qui est ouvert, pas ce que ça pèse.", palette.blockOn)}
+      </Box>
+      {d.note !== '' && <Box key="note">{caption(d.note, palette.lateOn)}</Box>}
+      {controlNote !== '' && <Box key="act-note">{caption(controlNote, palette.lateOn)}</Box>}
+      {controlInfo !== '' && <Box key="act-info">{caption(controlInfo)}</Box>}
+      {/* La case choisie ne touche pas le bord de son bandeau : 2 px, comme la maquette (RM-867, lot H). */}
+      {occupied.measured && groups.length > 0 && (
+        <Box key="views" {...edge} paddingX={0.2} paddingY={0.1} flexDirection="row" backgroundColor={palette.btn}>
+          {choice('poids', 'Par poids', weightView)}
+          {choice('projet', 'Par projet', !weightView)}
         </Box>
+      )}
+      {bar}
+      <Box key="groups" flexDirection="column">
+        {list}
+        {occupied.measured && (
+          <Box key="group:mac" flexDirection="column">
+            {head({ key: 'mac', name: 'Le reste du Mac', hex: palette.text3, share: rest, open: macOpen, press: flip('mac', macOpen) })}
+            {macOpen && <Box paddingX={SPACE.textButtons}>{caption("L'app Claude, Docker, macOS et tes autres applications. Rien à régler ici.")}</Box>}
+          </Box>
+        )}
+        {occupied.measured && head({ key: 'libre', name: 'Libre', hex: palette.sel, share: free, light: true })}
       </Box>
-      <Box key="run-list" flexDirection="column" gap={SPACE.tight}>
-        {running.map((c, i) => card(c, c.cloud ? 0 : i + 1, 'run'))}
-        {running.length === 0 && (unreadable ? null : caption('Rien ne tourne.', palette.text3))}
-      </Box>
-
-      <Box key="palier" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX="sm" backgroundColor={palette.blockTint}>
-        <Text size="caption" weight="semibold" color={palette.blockOn}>
-          {`File du Mac · ${queued.length}`}
-        </Text>
-        <Text size="caption" color={palette.blockOn}>
-          {queued.length > 0 ? `partent dans cet ordre quand une place se libère${cloudOn ? " · une task cloud n'y passe jamais" : ''}` : 'vide'}
-        </Text>
-      </Box>
-      <Box key="queue-zone" flexDirection="column" gap={SPACE.tight} paddingX="sm" paddingY="xs" backgroundColor={palette.note}>
-        {queueBody}
-        {queued.length === 0 && caption("Personne n'attend : chaque task lancée part tout de suite.", palette.text3)}
-        {queued.some(c => c.state === 'paused') && caption('Une session cédée à une autre reprend seule quand une place se libère ; mise en pause à la main, elle attend « Reprendre ».', palette.blockOn)}
+      {waiting.length > 0 && (
+        <Box key="waiting" flexDirection="column">
+          {divider}
+          {head({ key: 'attente', name: 'Attend son tour', note: `${waiting.length}` })}
+          {waiting.map(row)}
+        </Box>
+      )}
+      <Box key="nothing" flexDirection="column">
+        {divider}
+        {head({ key: 'rien', name: 'Ne prend rien', note: nothing, open: nothingOpen, press: flip('rien', nothingOpen) })}
+        {nothingOpen && (
+          <Box flexDirection="column" gap={SPACE.tight}>
+            {cloudOn && <Box paddingX={SPACE.textButtons}>{caption("Le cloud travaille sur un autre ordinateur. Il ne pèse ici qu'à sa fusion, quand ses tests passent : ils apparaissent alors dans la barre.")}</Box>}
+            {cloudOn && clouds.map(row)}
+            {d.asleep > 0 && <Box paddingX={SPACE.textButtons}>{caption(`${n(d.asleep, 'session en veille : son programme est fermé, son travail pas fini. Elle repart', 'sessions en veille : leur programme est fermé, leur travail pas fini. Elles repartent')} à ton prochain message.`)}</Box>}
+            {d.finished.length > 0 && (
+              <Box flexDirection="row" paddingX={SPACE.textButtons}>
+                {link({ key: 'ctl:archive-all', label: d.finished.length > 1 ? `Archiver les ${d.finished.length} sessions finies` : 'Archiver la session finie', confirm: d.finished.length > 1 ? `Oui, archiver les ${d.finished.length}` : "Oui, l'archiver", run: () => archiveAll(deps, d.finished) })}
+              </Box>
+            )}
+          </Box>
+        )}
       </Box>
     </Box>
   )

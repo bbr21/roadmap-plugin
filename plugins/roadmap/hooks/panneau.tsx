@@ -95,6 +95,7 @@ import {
   textWidth,
 } from './icons'
 import type { PillMark } from './icons'
+import { asleepIn, asleepLabel } from './endormies'
 import { cardOf, HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, SUBJECT_DOCS, subjectDoc, subjectDocs, subjectParts, themesIn, waitEnd } from './accueil'
 import type { HomeCard, HomeInput } from './accueil'
 import { avancementOf } from './avancement'
@@ -108,7 +109,8 @@ import { triDays, triQueue, triSay, withHeld } from './tri'
 import { openControl } from './controle'
 import { cloudAllowedNow, openSettings, readCloudAllowed } from './reglages'
 import {
-  APP_CELL_PX,
+  CELL_PX,
+  UNKNOWN_COLUMNS,
   paneRowPx,
   SEARCH_FIELD_PX,
   SEARCH_SUBMIT_PX,
@@ -277,7 +279,6 @@ import {
   foldAllView,
   sectionFold,
   subtaskFold,
-  titleOverlay,
   zoneLabel,
   ZONE_VEIL_CELLS,
   duePill,
@@ -530,6 +531,8 @@ import {
   sourceTitle,
   startUndo,
   storeGet,
+  noteTouched,
+  readTouches,
   switchMaestroToBypass,
   switchToBypass,
   taskSessionOf,
@@ -550,6 +553,8 @@ import type { Attachment, TreeMark } from './socle'
 
 /** Les faites d'un sujet montrées, une fois dépliées, avant « Voir les N autres » (RM-834). */
 const DONE_SHOWN = 10
+/** Les lignes d'une page de « N en sommeil » (RM-873, lot E) : le gros sujet tout déplié reste sous `PANE_TARGET_KB`. */
+const SLEEP_PAGE = 20
 // En lignes de texte (20 px) : l'écart de 2 px entre deux lignes de la liste, et les 24 px de leur marque (RM-867, lot H).
 const ROW_GAP = 0.1
 const ROW_MARK_LINES = 1.2
@@ -968,7 +973,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ) : picking && !Svg ? (
           <Button key={`pick:${id}`} plain dimColor onPress={picking.press}>{picking.chosen ? `[${shown}]` : shown}</Button>
         ) : picking && Svg ? (
-          textZone(`pick:${id}`, zoneLabel(shown), drawn, picking.press, true)
+          textZone(`pick:${id}`, zoneLabel(shown), drawn, picking.press, { whole: true })
         ) : opens ? (
           // La zone de clic qui ouvre la session, d'une ligne de haut (à 100 % d'un texte, elle tombe à zéro), coupée à la
           // taille du numéro par sa Box.
@@ -987,14 +992,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // comprise, sans estimer de largeur. L'app peint son gris arrondi sur tout bouton survolé, carte comprise
   // (`:hover::before`, lu dans son code, lot H de RM-867) : une zone muette posée en dernier prend la souris, et le
   // bouton ne sert plus qu'au clavier. Elle a une ligne de haut et une largeur fixe, coupée par la Box.
-  // Le survol du texte tient à la clé de la Box. `whole` : la zone d'un numéro ne cède pas de place.
-  const textZone = (key: string, label: string, body: RenderElement, onPress: () => void, whole = false) => (
+  // Le survol du texte tient à la clé de la Box. `whole` : la zone d'un numéro ne cède pas de place. `light` : sans zone
+  // muette, pour les têtes de section d'un long dessin, où elle retirerait des jours à la vue Faites (RM-867).
+  const textZone = (key: string, label: string, body: RenderElement, onPress: () => void, { whole = false, light = false } = {}) => (
     <Box key={`zone:${key}`} flexShrink={whole ? 0 : 1} minWidth={0} overflow="hidden">
       {body}
       <Box position="absolute" top={0} bottom={0} left={0} right={0}>
         <Button key={key} plain label={label} onPress={onPress} />
       </Box>
-      {rowCover(key, onPress)}
+      {!light && rowCover(key, onPress)}
     </Box>
   )
   const rowCover = (key: string, onPress: () => void, rows = 1) => {
@@ -1162,7 +1168,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       // RM-398 : les tasks nées de la session de cette task, pour « Et après ? ».
       readBornKept($, ficheSource, current, allTasks, now),
     ])
-    const draft = await readDraft($, deliverables)
+    const draft = await readDraft($, ficheSource, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
     const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrOf(await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot), current.branche) : undefined
     const prLink = cloudPr?.url !== undefined ? cloudPr : undefined
@@ -1405,7 +1411,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const after = unlocks.filter(x => !kin.has(x))
       const treeLine = (x: Task, o: { mother?: boolean; last?: boolean }) => {
         const here = x === current
-        const square = x.done ? squareCheckRowIcon(axisHex(x.axis), palette.onAxis) : squareRowIcon(axisHex(x.axis))
+        const square = x.done ? squareCheckRowIcon(axisHex(x.axis), palette.checkInk) : squareRowIcon(axisHex(x.axis))
         const mark = o.mother ? treeMotherRowIcon(axisHex(x.axis), true, palette.text2) : treeChildRowIcon(square, o.last === true, palette.border)
         const blocker = x.done || o.mother ? undefined : blockerFor(x)
         const due = !x.done && !o.mother && blocker === undefined && x.due !== undefined ? duePill(x.due, today, { short: true, narrow }) : undefined
@@ -1884,7 +1890,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       })
       return (
         <Box key="draft" paddingX={SPACE.indent}>
-          <Box flexDirection="column" flexGrow={1} minWidth={0} borderStyle="round" borderColor={mixOver(palette.live, palette.border, MIX.draftBorder)}>
+          <Box flexDirection="column" flexGrow={1} minWidth={0} paddingX={0} paddingY={0} borderStyle="round" borderColor={mixOver(palette.live, palette.border, MIX.draftBorder)}>
             <Box key="draft-top" {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.liveTint}>
               {Svg && <Svg source={envelopeTile(palette.live, palette.onAxis, 24)} alt="brouillon" width={24} height={24} />}
               <Text weight="semibold" color={palette.liveOn}>{label}</Text>
@@ -2707,7 +2713,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row">
               {!l.open ? name : graphic ? textZone(`after-open:${l.key}`, l.name, name, l.open) : <Button key={`after-open:${l.key}`} plain label={l.name} onPress={l.open} />}
             </Box>
-            {!l.act ? state : graphic ? textZone(`after-act:${l.key}`, l.act.word, state, l.act.press, true) : (
+            {!l.act ? state : graphic ? textZone(`after-act:${l.key}`, l.act.word, state, l.act.press, { whole: true }) : (
               <Box key={`after-end:${l.key}`} flexDirection="row" gap={SPACE.row} flexShrink={0}>
                 {state}
                 <Button key={`after-act:${l.key}`} plain label={l.act.word} onPress={l.act.press} />
@@ -2744,7 +2750,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               : { word: 'Voir', press: open }
       return afterLine({
         key: x.key,
-        mark: x.done ? squareCheckRowIcon(axisHex(x.axis), palette.onAxis) : squareRowIcon(axisHex(x.axis)),
+        mark: x.done ? squareCheckRowIcon(axisHex(x.axis), palette.checkInk) : squareRowIcon(axisHex(x.axis)),
         name: short(x).titre,
         number: taskLabel(x.id as string, x.prefix),
         word: asked ? 'demandée' : state === 'done' ? deliveredWord(x) : AFTER_WORDS[state],
@@ -2775,7 +2781,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const more = b.resume ?? (x ? missionShort(x.label).text : b.name)
       return afterLine({
         key: `away:${key}`,
-        mark: x?.done ? squareCheckRowIcon(palette.text3, palette.onAxis) : squareRowIcon(palette.text3),
+        mark: x?.done ? squareCheckRowIcon(palette.text3, palette.checkInk) : squareRowIcon(palette.text3),
         name: x ? x.nom ?? short(x).titre : b.name,
         number: taskLabel(b.id, b.prefix),
         word: !x ? '' : x.done ? deliveredWord(x) : x.branche !== undefined ? 'en cours' : x.attend !== undefined ? 'en attente' : 'pas commencée',
@@ -2917,7 +2923,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               const alt = r.state === 'cancelled' ? 'annulée' : r.state === 'done' ? 'faite' : r.task.axis
               const marks = Svg ? (
                 <Svg
-                  source={familyRowIcon(familyCase(axisHex(r.task.axis), r.state, palette.onAxis), f.tree ? (last ? 'last' : 'mid') : 'none', palette.border)}
+                  source={familyRowIcon(familyCase(axisHex(r.task.axis), r.state, palette.checkInk), f.tree ? (last ? 'last' : 'mid') : 'none', palette.border)}
                   alt={alt}
                   width={TREE_CHILD_PX}
                   height={24}
@@ -4091,11 +4097,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // RM-834 : sans code, un thème ouvert de l'accueil est la page d'un sujet ; elle et l'accueil se lisent sans numéro.
   const asSubject = atHome && !withCode && theme !== undefined
   const unnumbered = !withCode && (onHome || asSubject)
+  // RM-873, lot E : sans code, à l'accueil et sur la page d'un sujet, les tasks sans mouvement depuis trente jours.
+  const asleep = !withCode && atHome ? asleepIn(openTasks, { today, touches: await readTouches($, source), closed: doneTasks, busy: t => isLive(t) || blockKeys.has(taskKey(t)) }) : undefined
   // Sans filtre, une tâche du bloc « En session » ne se redit pas dans la liste ; sous un filtre, elle y est, pour que
   // la liste montre autant de tasks que son jeton en annonce.
   const shown = pool
     .filter(t => inWhen(t, when, today))
     .filter(t => narrowed || !inBlock(t))
+    .filter(t => !asleep?.has(t))
   const filtered = narrowed || showDone || searching
   // Un titre court pas encore calculé : la ligne garde son titre provisoire, estompé ; un nom posé (#235) ne l'est pas.
   const titled = (t: Task) => cachedTitle(t, titles) !== undefined
@@ -4217,7 +4226,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box key={`axis-edit:${keyPart(a)}`} flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent} paddingY="xs">
         <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
           {tallIcon(squareIcon(hex), a, 16, '■', axisTheme(a))}
-          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          {/* L'app tient un champ d'une ligne à 180 px : sa case ne grandit pas, « Enregistrer » le suit (RM-867). */}
+          <Box flexShrink={1} minWidth={0}>
             {Input ? (
               <Input
                 key="axis-name"
@@ -4582,7 +4592,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // `MARK_SQUARE_PX`, et la jauge est une colonne facultative, qui part après le mot d'état.
   // Ce qui reste toujours : marges du panneau et du cadre, case, lieu, numéro, icône d'état, durée, et leurs écarts.
   const blockFixedCells = 6 + pxCells(MARK_SQUARE_PX) + 2 + treeNumCells + ROW_STEPS.icon + blockEndCells + 5
-  const blockFit = sessionRowFit({ columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56, fixed: blockFixedCells, word: blockWordCells, gauge: pxCells(ROW_STEPS.bar) })
+  const blockFit = sessionRowFit({ columns: (e.props as { bodyColumns?: number }).bodyColumns ?? UNKNOWN_COLUMNS, fixed: blockFixedCells, word: blockWordCells, gauge: pxCells(ROW_STEPS.bar) })
   const blockColumns = (t: Task, block?: BrandTask) => {
     const status = blockStatus(t, block)
     const state = blockState(t, block)
@@ -4694,7 +4704,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Une marque de 16 × 24 tient la hauteur de la ligne : ni cale ni coins arrondis par ligne de
     // tâche (sur une roadmap de 120 tâches dépliées, 870 dessins figeaient le panneau).
     // Une tâche d'une chaîne : le trait et son étape font partie de la marque, un seul dessin.
-    // Une faite (#180, maquette C) : le carré de son axe, à pleine couleur, coché de blanc ; on le
+    // Une faite (#180, maquette C) : le carré de son axe, à pleine couleur, coché (`checkInk`) ; on le
     // reclique pour la rouvrir. Une mère faite garde sa flèche.
     // #468 : une ligne cloud ne se coche et ne se barre qu'une fois livrée, sa ligne close dans ROADMAP-fait ; fusionnée,
     // sa ligne encore ouverte, elle attend la suite de main et la publication.
@@ -4705,13 +4715,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const moving = Svg !== undefined && !head && !ghost ? checkMoveOf($, taskKey(t), t.done || held, now) : undefined
     const markSource =
       moving !== undefined
-        ? squareCheckMoveIcon(axisHex(t.axis), palette.onAxis, t.done || held, moving, palette.ok)
+        ? squareCheckMoveIcon(axisHex(t.axis), palette.checkInk, t.done || held, moving, palette.ok)
         : asked || chosen
-          ? squareArmedRowIcon(axisHex(t.axis), asked ? palette.ok : palette.live, palette.onAxis, checkedMark)
+          ? squareArmedRowIcon(axisHex(t.axis), asked ? palette.ok : palette.live, palette.checkInk, checkedMark)
           : checkedMark
             ? isAbandoned(t) && !head
               ? cancelRowIcon(palette.text3)
-              : squareCheckRowIcon(axisHex(t.axis), palette.onAxis)
+              : squareCheckRowIcon(axisHex(t.axis), palette.checkInk)
             : squareRowIcon(axisHex(t.axis))
     // L'arbre par axe (#168) : la mère porte sa flèche dans son carré, une fille son coude.
     // La vue de référence (#258, maquette A) : la flèche de la mère sort de son carré, grise, devant le # ;
@@ -4725,7 +4735,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const drawn = head
       ? grouped
         ? asked || chosen
-          ? squareArmedRowIcon(axisHex(t.axis), asked ? palette.ok : palette.live, palette.onAxis, false)
+          ? squareArmedRowIcon(axisHex(t.axis), asked ? palette.ok : palette.live, palette.checkInk, false)
           : squareRowIcon(axisHex(t.axis))
         : treeMotherRowIcon(axisHex(t.axis), head.open, palette.text2)
       : child
@@ -4752,7 +4762,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // zone de clic par ligne dépasserait ZONE_LIMIT (#180). Peint après le carré, il reçoit le clic.
     // Son survol tombe sur le carré (#282) : une Box en % de la marque, dont le centre est celui du carré
     // (après un trait de chaîne, après un coude), le centre ; un décalage en cellules glissait d'une app à
-    // l'autre (une cellule de ~7,8 ou ~9 pt), et le bouton posé par la gauche débordait à droite.
+    // l'autre, et le bouton posé par la gauche débordait à droite.
     const ghostRing = squareGhostRingIcon(mixOver(palette.live, palette.clear, MIX.ring))
     const squareCenter = child ? MARK_SQUARE_CENTER.child : chain ? MARK_SQUARE_CENTER.chain : MARK_SQUARE_CENTER.mark
     if (checkable && Svg) ghostPressKeys.add(checkKey)
@@ -4830,7 +4840,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ? parts.tags.slice(
             0,
             fitRowPills({
-              columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56,
+              columns: (e.props as { bodyColumns?: number }).bodyColumns ?? UNKNOWN_COLUMNS,
               inset: 4,
               steps: (head ? Math.max(AGE_CELLS, gaugeCells) : dueCells) + departmentCells + priorityCells,
               ...(stopped || (playable && routineDue(t, today)) ? {} : { act: 0 }),
@@ -4843,7 +4853,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ? parts.tags.slice(
             0,
             fitRowPills({
-              columns: (e.props as { bodyColumns?: number }).bodyColumns ?? 56,
+              columns: (e.props as { bodyColumns?: number }).bodyColumns ?? UNKNOWN_COLUMNS,
               inset: 6,
               steps: (inLiveBlock ? ROW_STEPS.icon + (blockFit.word ? 1 + blockWordCells : 0) + (blockFit.gauge ? pxCells(ROW_STEPS.bar) + 1 : 0) + blockEndCells + 3 : stepsColumns) + priorityCells,
               ...(inLiveBlock || stopped ? {} : { act: 0 }),
@@ -5415,14 +5425,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 couvre ; un bouton natif lui imposait sa marge. Au terminal, le bouton. */}
             {Svg ? (
               <Box flexDirection="row" alignItems="center" flexShrink={1} minWidth={0}>
-                <Text wrap="truncate-end">{name}</Text>
-                {!headZones && (
-                  <Box position="absolute" top={0} left={0}>
-                    <Button key={`group:${keyPart(id)}`} plain onPress={toggleGroup(id)}>
-                      {titleOverlay(name)}
-                    </Button>
-                  </Box>
-                )}
+                {headZones ? <Text wrap="truncate-end">{name}</Text> : textZone(`group:${keyPart(id)}`, zoneLabel(name), <Text wrap="truncate-end">{name}</Text>, toggleGroup(id), { light: true })}
               </Box>
             ) : (
               <Button key={`group:${keyPart(id)}`} plain label={name} onPress={toggleGroup(id)} />
@@ -5574,14 +5577,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box flexDirection="row" alignItems="center" flexShrink={1} minWidth={0}>
               {/* Le nom est toujours un texte (#295) : sans zone de clic (un gros projet, sans filtre), un bouton
                   natif lui imposait sa marge et sa graisse ; un bouton sans encre le couvre, comme le titre d'une ligne (#224). */}
-              <Text weight="semibold" color={nameInk} wrap="truncate-end">{name}</Text>
-              {!headZones && (
-                <Box position="absolute" top={0} left={0}>
-                  <Button key={`bande:${keyPart(name)}`} plain onPress={toggleBand(id)}>
-                    {titleOverlay(name)}
-                  </Button>
-                </Box>
-              )}
+              {headZones
+                ? <Text weight="semibold" color={nameInk} wrap="truncate-end">{name}</Text>
+                : textZone(`bande:${keyPart(name)}`, zoneLabel(name), <Text weight="semibold" color={nameInk} wrap="truncate-end">{name}</Text>, toggleBand(id), { light: true })}
             </Box>
             <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
               {pickAllOf(id) && Svg && <Text size="caption" weight="semibold" color={palette.liveOn}>Tout choisir</Text>}
@@ -5591,8 +5589,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             </Box>
           </Box>
           {/* L'air sous le nom (#266, retour de Bertrand) : les jambages et le bas du carré ne touchent plus le trait. */}
-          {Svg && <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${SIZE.headGap}"/>`} alt="espace" width={1} height={SIZE.headGap} />}
-          {Svg && <Svg source={sectionRuleIcon(accent, palette.border, wide)} alt="trait" height={2} />}
+          {Svg && <Svg source={sectionRuleIcon(accent, palette.border, wide, SIZE.headGap)} alt="trait" height={SIZE.headGap + 2} />}
         </Box>
         {headZones && hit(`band:${id}`, toggleBand(id))}
         {axisOf !== undefined && axisPen('head', axisOf)}
@@ -5663,6 +5660,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           me,
           code: withCode,
           nameOf: themeName,
+          ...(asleep ? { asleep } : {}),
           sessionOf: t => (!isLive(t) && !blockKeys.has(taskKey(t)) ? undefined : waitsForYou(t) ? 'wait' : 'run'),
         }
       : undefined
@@ -5676,6 +5674,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
   // La page d'un thème (RM-867) : ses tasks sont à plat, la ligne qui compte ses faites vient après elles.
   const themeDone = theme && theme.id !== LOOSE_THEME && !showDone && !searching ? doneTasks.filter(t => inTheme(t) && !isMovedElsewhere(t)).sort((a, b) => (b.fait ?? '').localeCompare(a.fait ?? '')) : []
+
+  const themeAsleep = asSubject ? [...(theme.open ?? [])].filter(t => asleep?.has(t)).sort(near) : []
 
   // La page d'un sujet (RM-834, maquette validée) : sa tête et sa pastille, sa phrase, ce qui est à faire et attendu,
   // ses documents, ses faites. « Sans sujet » n'a ni pastille ni documents.
@@ -5709,7 +5709,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const key = `${id}:${part.key}`
       out.push({ key, name: '', tasks: part.tasks, block: aloneBlock(key, part.tasks), under: id, bare: true, ...(titled ? { title: part.name } : {}) })
     }
-    if (tasks.length === 0) out.push({ key: `${id}:vide`, name: '', tasks: [], under: id, bare: true, note: "Tout est fait, rien n'est attendu." })
+    if (tasks.length === 0) out.push({ key: `${id}:vide`, name: '', tasks: [], under: id, bare: true, note: themeAsleep.length > 0 ? 'Rien ne bouge en ce moment.' : "Tout est fait, rien n'est attendu." })
     if (docs.length > 0) {
       const shown = docsOpen ? docs : docs.slice(0, SUBJECT_DOCS)
       const rest = docs.length - shown.length
@@ -5723,7 +5723,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       out.push(page(docsKey, shown.length + 1, draw, true))
     }
     if (themeDone.length > 0) out.push(page(`${id}:faites`, 1 + (beforeOpen(theme.id) ? Math.min(themeDone.length, DONE_SHOWN) : 0), () => doneLines(theme.id), true))
-    // Place gardée : « N en sommeil » sous les faites (RM-873, lot E).
+    if (themeAsleep.length > 0) out.push(page(`${id}:sommeil`, 1 + (moreGroups.includes(`sommeil:${theme.id}`) ? Math.min(themeAsleep.length, DONE_SHOWN) : 0), () => asleepLines(theme.id), true))
     return out
   }
   const subTitle = (key: string, text: string) => (
@@ -5759,36 +5759,44 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     )
   }
-  // Les faites du sujet : la ligne qui les compte, dix sous elle une fois dépliée, puis « Voir les N autres ».
-  const doneLines = (id: string) => {
-    const open = beforeOpen(id)
-    const listKey = beforeKey(id)
+  // Les faites du sujet, puis ses endormies (RM-873, lot E) : la ligne qui les compte, dix sous elle une fois dépliée,
+  // puis « Voir les N autres ».
+  // `page` : au-delà des dix premières, une fenêtre de tant de lignes qui glisse (les endormies se comptent par centaines).
+  const countedLines = (listKey: string, label: (open: boolean) => string, list: readonly Task[], row: string, press: (t: Task) => () => void, gap: boolean, page?: number) => {
+    const open = moreGroups.includes(listKey)
     const allKey = `${listKey}:toutes`
-    const shown = !open ? [] : moreGroups.includes(allKey) ? themeDone : themeDone.slice(0, DONE_SHOWN)
-    const rest = open ? themeDone.length - shown.length : 0
+    const turns = moreGroups.filter(m => m === allKey).length
+    const { from, to } = page === undefined ? { from: 0, to: turns > 0 ? list.length : DONE_SHOWN } : bandWindow(list.map(() => 1), { turns, base: DONE_SHOWN, cap: Math.min(page, lineCap), room: lineCap })
+    const shown = open ? list.slice(from, to) : []
+    const rest = open ? Math.max(0, list.length - to) : 0
     return (
       <Box key={`section:${listKey}`} flexDirection="column">
-        {strut(PX.space.sm)}
-        {homeLine(listKey, doneBeforeLabel(themeDone.length, open).slice(2), undefined, open, () => void setView($, v => ({ moreGroups: toggleIn(v.moreGroups, listKey) })))}
+        {gap && strut(PX.space.sm)}
+        {homeLine(listKey, label(open), undefined, open, () => void setView($, v => ({ moreGroups: toggleIn(v.moreGroups, listKey) })))}
+        {open && from > 0 && bandLink({ band: allKey, back: true, label: 'Revenir au début' })}
         {shown.map(t => {
-          const key = `fait:${taskKey(t)}`
+          const key = `${row}:${taskKey(t)}`
           return (
             <Box key={`hit:${key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} hover={{ backgroundColor: palette.hover }}>
               {Svg && <Svg source={'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="24"/>'} alt="espace" width={14} height={24} />}
               <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
                 {Svg ? (
-                  textZone(t.key, zoneLabel(themeName(t)), <Text color={palette.text2} wrap="truncate-end" hover={{ color: palette.liveOn }}>{themeName(t)}</Text>, select(selectionOf(t)))
+                  textZone(t.key, zoneLabel(themeName(t)), <Text color={palette.text2} wrap="truncate-end" hover={{ color: palette.liveOn }}>{themeName(t)}</Text>, press(t))
                 ) : (
-                  <Button key={t.key} plain dimColor label={themeName(t)} onPress={select(selectionOf(t))} />
+                  <Button key={t.key} plain dimColor label={themeName(t)} onPress={press(t)} />
                 )}
               </Box>
             </Box>
           )
         })}
-        {rest > 0 && moreRow(allKey, moreLabel(rest, false), showMore(allKey))}
+        {rest > 0 && (page === undefined ? moreRow(allKey, moreLabel(rest, false), showMore(allKey)) : bandLink({ band: allKey, back: false, label: moreLabel(rest, false) }))}
       </Box>
     )
   }
+  const doneLines = (id: string) => countedLines(beforeKey(id), open => doneBeforeLabel(themeDone.length, open).slice(2), themeDone, 'fait', t => select(selectionOf(t)), true)
+  // Un clic sur le nom ouvre sa fiche et la réveille : la touche est écrite avant le dessin qui suit.
+  const wake = (t: Task) => () => void noteTouched($, source, t.id === undefined ? [] : [t.id]).then(select(selectionOf(t)))
+  const asleepLines = (id: string) => countedLines(`sommeil:${id}`, () => asleepLabel(themeAsleep.length), themeAsleep, 'dort', wake, themeDone.length === 0, SLEEP_PAGE)
 
   // Les groupes de la liste : « En retard » d'abord, puis les sujets ; les faites par jour.
   // `key` suit l'état d'une section quand son libellé bouge (l'avancement d'un arbre) ; sans lui, son nom.
@@ -5797,7 +5805,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ? treeGroups
     : showDone
     ? // Par jour, la tête des ouvertes (#353) ; par sujet, l'en-tête à chevron.
-      doneSections.flatMap(sec => sectionGroups(sec.key, sec.label, sec.count, sec.items, sec.key.startsWith('fait-jour:') ? { look: bandLook(sec.key, today, me) } : {}))
+      doneSections.flatMap(sec => sectionGroups(sec.key, sec.label, sec.count, sec.items, { look: bandLook(sec.key, today, me) }))
     : home
     ? homeGroups(home)
     : asSubject
@@ -6270,20 +6278,20 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // RM-864 : les jetons passent sous la recherche dès que son champ serait trop étroit, d'après la largeur de ce qui
   // l'entoure et non d'après leur nombre. Sans dessin, une cellule par lettre.
   const drawn = graphic && Svg
-  const lettersPx = (text: string) => [...text].length * APP_CELL_PX
+  const lettersPx = (text: string) => [...text].length * CELL_PX
   const tokenPx = tokenList.map((t, i) => {
     const n = i === tokenList.length - 1 ? String(tokenCount) : ''
-    if (!drawn) return lettersPx(`${t.text}${n === '' ? '' : ` ${n}`} ×`) + 2 * APP_CELL_PX
+    if (!drawn) return lettersPx(`${t.text}${n === '' ? '' : ` ${n}`} ×`) + 2 * CELL_PX
     // Ses deux cellules de retrait, son filet, son carré, son texte, son compte, sa croix.
-    return 2 * APP_CELL_PX + (follows ? 2 : 0) + (t.hex === undefined ? 0 : 14 + 4) + textWidth(t.text, 13) + (n === '' ? 0 : 4 + textWidth(n, 13)) + 4 + 12
+    return 2 * CELL_PX + (follows ? 2 : 0) + (t.hex === undefined ? 0 : 14 + 4) + textWidth(t.text, 13) + (n === '' ? 0 : 4 + textWidth(n, 13)) + 4 + 12
   })
   const rangerPx = !Select
     ? lettersPx(showDone ? groupingLabel(by, showDone, rangerPar) : `${HOME_VIEW} ${groupingLabel(by, showDone, rangerPar)}`)
     : drawn
       ? textWidth(ranged, 14) + 38
-      : lettersPx(ranged) + 2 * APP_CELL_PX
+      : lettersPx(ranged) + 2 * CELL_PX
   const besideSearch = [...(viewIcons.length > 0 ? [viewIcons.length * SIZE.token] : []), ...tokenPx, ...(rangerBelow ? [] : [rangerPx])]
-  const tokensBelow = tokens.length > 0 && searchRoom(paneRowPx(columns), besideSearch, SPACE.textButtons * APP_CELL_PX) < SEARCH_FIELD_PX + SEARCH_SUBMIT_PX
+  const tokensBelow = tokens.length > 0 && searchRoom(paneRowPx(columns), besideSearch, SPACE.textButtons * CELL_PX) < SEARCH_FIELD_PX + SEARCH_SUBMIT_PX
 
   // Les zones de clic de ce dessin : légende, frise, jetons et roue, puis les en-têtes de section s'il reste de la place.
   if (graphic) sessionRows = new Set(doneTasks.filter(t => !inBlock(t) && doneSessionOf(t) !== undefined).slice(0, SESSION_ROWS).map(taskKey))
@@ -6397,7 +6405,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const { from, to } = homeWindow()
       homeZones = Math.min(to - from, Math.max(0, ZONE_LIMIT - fixedZones - 2 * plan.groups.length - HOME_LINES))
     }
-    const taken = fixedZones + homeZones + (home ? HOME_LINES : 0) + (asSubject && themeDone.length > 0 ? 1 : 0)
+    const taken = fixedZones + homeZones + (home ? HOME_LINES : 0) + (asSubject && themeDone.length > 0 ? 1 : 0) + (themeAsleep.length > 0 ? 1 : 0)
     if (graphic) {
       // Les lignes dépliées de « En cours » d'abord (#160, #381) : leur numéro ouvre leur session.
       const shownWithSession = [...(liveOpen ? blockTasks : []), ...plan.drawnTasks.filter(t => t.id && (liveOf(t) ?? doneSessionOf(t)))]
@@ -6416,13 +6424,15 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       {hit(key, press)}
     </Box>
   )
-  /** Un nom qu'on clique sans zone : le texte, puis un bouton sans encre dessus ; au terminal, le bouton. */
-  const homeName = (key: string, name: string, press: (() => void) | undefined, strong: boolean) => (
-    <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
-      {(graphic || !press) && <Text {...(strong ? { weight: 'semibold' as const } : {})} wrap="truncate-end">{name}</Text>}
-      {press && (graphic ? <Box position="absolute" top={0} left={0}><Button key={key} plain onPress={press}>{titleOverlay(name)}</Button></Box> : <Button key={key} plain label={name} onPress={press} />)}
-    </Box>
-  )
+  /** Un nom qu'on clique sans la zone de sa carte : le texte et sa zone à lui (`textZone`) ; au terminal, le bouton. */
+  const homeName = (key: string, name: string, press: (() => void) | undefined, strong: boolean) => {
+    const shown = <Text {...(strong ? { weight: 'semibold' as const } : {})} wrap="truncate-end">{name}</Text>
+    return (
+      <Box flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
+        {!press ? shown : graphic ? textZone(key, zoneLabel(name), shown, press) : <Button key={key} plain label={name} onPress={press} />}
+      </Box>
+    )
+  }
   const homeCard = (c: HomeCard, at: number) => {
     const key = `theme:${c.theme.id as string}`
     const press = () => pressTheme($, c.theme.id as string)
@@ -6462,7 +6472,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {homeName(`theme:${c.theme.id as string}`, c.name, () => pressTheme($, c.theme.id as string), false)}
           </Box>
         ))}
-        {home.loose.length > 0 && homeLine(`theme:${LOOSE_THEME}`, looseName, home.loose.length, false, () => pressTheme($, LOOSE_THEME))}
+        {home.loose.length + home.looseAsleep > 0 && homeLine(`theme:${LOOSE_THEME}`, looseName, home.loose.length || undefined, false, () => pressTheme($, LOOSE_THEME))}
       </Box>
     )
   }
@@ -6649,16 +6659,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box flexDirection="column" gap={SPACE.block}>
         {Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
         {/* Les icônes des vues, la recherche, qui filtre à la frappe, les jetons des filtres choisis et la liste « Ranger… » (RM-847,
-            rangée de BBR). Seule la recherche change de taille ; trop étroit, « Ranger… » passe dessous. */}
+            rangée de BBR). Trop étroit, « Ranger… » passe dessous. */}
         <Box key="search-row" flexDirection="row" alignItems="center" gap={SPACE.textButtons} paddingX={SPACE.indent}>
           {viewIcons.length > 0 && <Box flexDirection="row" alignItems="center" flexShrink={0}>{viewIcons}</Box>}
-          {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. En colonne : dans une rangée, l'app
-              dessine un champ à sa taille à elle, 180 px, sans remplir sa case (RM-863). */}
+          {/* Un numéro (« 47 », « #47 ») ou des mots du libellé, ouvertes et faites. L'app garde à
+              un champ d'une ligne sa taille à elle, 180 px : sa case ne grandit pas, « Ranger… » vient juste après (RM-867). */}
           {Input && (
-            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+            <Box flexDirection="column" flexShrink={1} minWidth={0}>
               <Input
                 key="search"
-                placeholder={narrow || tokens.length > 0 ? 'Chercher' : 'Rechercher : mots ou numéro'}
+                placeholder="Chercher"
                 value={search}
                 submitLabel="↵"
                 onInput={(value: string) => void updateSearchAtom($, () => value)}

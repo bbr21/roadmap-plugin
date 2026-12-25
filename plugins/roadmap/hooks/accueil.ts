@@ -1,6 +1,6 @@
 // L'accueil (RM-847, lot F, maquette finale) : la vue qu'ouvre la maison, dans tous les projets. Ta journée d'abord, puis
 // une carte par thème : son état, une phrase, son compte. Que des calculs : le dessin est dans `panneau.tsx`.
-import { attachmentKind, attendWho, clip, commState, daysBetween, draftPreview, isAbandoned, isMine, isThirdParty, matches, subjectState, subjectStep, waitDays, whenCell, withoutNumbers } from './lecture'
+import { attachmentKind, attendWho, clip, commState, daysBetween, draftPreview, isAbandoned, isMine, isThirdParty, matches, stateStale, subjectState, subjectStep, waitDays, whenCell, withoutNumbers } from './lecture'
 import type { Task } from './lecture'
 
 /** Les cartes montrées avant « Voir les N autres ». */
@@ -24,6 +24,8 @@ export type Theme = {
   theme: Task
   /** Toutes ses ouvertes, par date, celles d'un thème rangé sous lui comprises : ce que montre un clic sur sa carte. */
   open: Task[]
+  /** Celles qui dorment (RM-873, lot E) : hors de `open`. */
+  asleep: Task[]
   /** Ses tasks directes, livrées et ouvertes, sans les abandonnées : ce que compte sa carte, comme sa ligne dans la liste. */
   own: Task[]
 }
@@ -31,8 +33,11 @@ export type Theme = {
 /** Par date, les sans date en dernier ; à date égale, la plus récente d'abord. */
 export const near = (a: Task, b: Task) => (a.due ?? '9999').localeCompare(b.due ?? '9999') || Number(b.id ?? 0) - Number(a.id ?? 0)
 
-/** Range les ouvertes sous leur thème, le plus haut ; `loose`, celles qui n'en ont pas. */
-export function themesIn(open: readonly Task[], closed: readonly Task[]): { themes: Theme[]; loose: Task[] } {
+/**
+ * Range les ouvertes sous leur thème, le plus haut ; `loose`, celles qui n'en ont pas. Les endormies (`asleep`) se
+ * séparent après le rangement : un sujet dont tout dort reste un sujet.
+ */
+export function themesIn(open: readonly Task[], closed: readonly Task[], asleep?: ReadonlySet<Task>): { themes: Theme[]; loose: Task[]; looseAsleep: Task[] } {
   const byId = new Map<string, Task>()
   for (const t of open) if (t.id !== undefined && !byId.has(t.id)) byId.set(t.id, t)
   const kids = new Map<string, Task[]>()
@@ -54,12 +59,18 @@ export function themesIn(open: readonly Task[], closed: readonly Task[]): { them
   for (const t of open) {
     const top = topOf(t)
     if (top !== undefined && top !== t) under.push([top, t])
-    else if (top === t && t.id !== undefined && kids.has(t.id)) themes.set(t, { theme: t, open: [], own: kids.get(t.id) as Task[] })
+    else if (top === t && t.id !== undefined && kids.has(t.id)) themes.set(t, { theme: t, open: [], asleep: [], own: kids.get(t.id) as Task[] })
     else loose.push(t)
   }
   for (const [top, t] of under) themes.get(top)?.open.push(t)
   for (const x of themes.values()) x.open.sort(near)
-  return { themes: [...themes.values()], loose: loose.sort(near) }
+  return { themes: [...themes.values()].map(x => dozed(x, asleep)), loose: loose.filter(t => !asleep?.has(t)).sort(near), looseAsleep: loose.filter(t => asleep?.has(t)).sort(near) }
+}
+
+/** Le thème, ses endormies mises à part. */
+function dozed(x: Theme, asleep?: ReadonlySet<Task>): Theme {
+  if (!x.open.some(t => asleep?.has(t))) return x
+  return { ...x, open: x.open.filter(t => !asleep!.has(t)), asleep: [...x.asleep, ...x.open.filter(t => asleep!.has(t))].sort(near) }
 }
 
 /** L'état d'une session, vu de sa task : elle tourne, ou elle attend une réponse. */
@@ -85,17 +96,22 @@ export type HomeInput = {
   code: boolean
   sessionOf: (t: Task) => SessionState | undefined
   nameOf: (t: Task) => string
+  /** Les tasks en sommeil (RM-873, lot E) ; absent : personne ne dort. */
+  asleep?: ReadonlySet<Task>
 }
-export type Home = { day: Task[]; cards: HomeCard[]; calm: HomeCard[]; loose: Task[] }
+export type Home = { day: Task[]; cards: HomeCard[]; calm: HomeCard[]; loose: Task[]; looseAsleep: number }
 
 const RANK: Record<CardState, number> = { you: 0, wait: 1, run: 2 }
 
 /** La carte d'un thème : son état, sa phrase, son compte. `all` : les ouvertes et les closes. */
 export function cardOf(x: Theme, o: HomeInput, all: readonly Task[] = [...o.open, ...o.closed]): HomeCard {
-  const { theme, open, own } = x
+  x = dozed(x, o.asleep)
+  const { theme, open, asleep, own } = x
+  // Ni l'état ni la phrase ne parlent d'une endormie.
+  const live = all.filter(t => !o.asleep?.has(t))
   const states = [theme, ...open].map(t => ({ t, at: o.sessionOf(t) })).filter(s => s.at !== undefined)
   const session = states.find(s => s.at === 'wait') ?? states[0]
-  const step = subjectStep(theme, all, o.me)
+  const step = subjectStep(theme, live, o.me)
   const mine = (t: Task) => matches(t, 'all', 'waits', o.me)
   const yours = open.filter(mine).length
   // Sans code, la suite est à toi aussi quand elle n'attend personne et presse.
@@ -105,7 +121,8 @@ export function cardOf(x: Theme, o: HomeInput, all: readonly Task[] = [...o.open
     : o.code
       ? yours > 0 ? 'you' : step.kind === 'wait' ? 'wait' : undefined
       : step.kind === 'wait' ? 'wait' : step.kind === 'next' && (mine(step.task) || pressing(step.task)) ? 'you' : undefined
-  const said = subjectState(theme, all, o.me, o.nameOf)
+  // La phrase écrite se juge sur toutes les tasks : en ôter ne la rajeunit pas.
+  const said = subjectState(stateStale(theme, all) ? { ...theme, etat: undefined } : theme, live, o.me, o.nameOf)
   const elsewhere = said.computed && session !== undefined && session.t !== theme
   let text = elsewhere ? `En session : ${o.nameOf(session.t)}` : said.text
   if (!o.code && said.computed && !elsewhere && step.kind === 'wait') {
@@ -113,6 +130,8 @@ export function cardOf(x: Theme, o: HomeInput, all: readonly Task[] = [...o.open
     const since = days === undefined ? '' : days === 0 ? ' depuis aujourd\'hui' : ` depuis ${days} j`
     text = `On attend ${step.who}${since}${step.task ? ` : ${o.nameOf(step.task)}` : ''}`
   }
+  // Tout dort et le sujet n'attend rien lui-même : « Tout est fait » mentirait.
+  if (said.computed && !elsewhere && open.length === 0 && asleep.length > 0 && step.kind === 'done') text = `${asleep.length} task${asleep.length > 1 ? 's' : ''} en sommeil`
   return {
     ...x,
     name: o.nameOf(theme),
@@ -128,10 +147,11 @@ export function cardOf(x: Theme, o: HomeInput, all: readonly Task[] = [...o.open
 const LAST = 1e9
 
 export function homeOf(o: HomeInput): Home {
-  const { themes, loose } = themesIn(o.open, o.closed)
+  const { themes, loose, looseAsleep } = themesIn(o.open, o.closed, o.asleep)
   const all = [...o.open, ...o.closed]
+  const live = all.filter(t => !o.asleep?.has(t))
   const cards = themes.map(x => cardOf(x, o, all))
-  const day = dayOf(o.open.filter(t => !themes.some(x => x.theme === t) && t.isParent !== true), o.today)
+  const day = dayOf(o.open.filter(t => !themes.some(x => x.theme === t) && t.isParent !== true && !o.asleep?.has(t)), o.today)
   if (!o.code) {
     const soon = (t: Task) => t.due !== undefined && daysBetween(o.today, t.due) <= CALM_DAYS
     const calm = (c: HomeCard) => c.state === undefined && !c.open.some(soon)
@@ -139,7 +159,7 @@ export function homeOf(o: HomeInput): Home {
     // Dans « À toi » : la question d'une session, puis la date la plus proche ; dans « On attend » : la plus vieille attente.
     const urgency = (c: HomeCard): number => {
       if (c.state !== 'you' && c.state !== 'wait') return 0
-      const step = subjectStep(c.theme, all, o.me)
+      const step = subjectStep(c.theme, live, o.me)
       const task = step.kind === 'done' ? undefined : step.task
       if (c.state === 'wait') return -(waitDays(task ?? c.theme, o.today, o.me) ?? -LAST)
       if ([c.theme, ...c.open].some(t => o.sessionOf(t) === 'wait')) return -LAST
@@ -147,12 +167,12 @@ export function homeOf(o: HomeInput): Home {
     }
     const at = new Map(cards.map(c => [c, urgency(c)]))
     const mineFirst = [...day.filter(t => !isThirdParty(t.attend, o.me)), ...day.filter(t => isThirdParty(t.attend, o.me))]
-    return { day: mineFirst, loose, cards: cards.filter(c => !calm(c)).sort((a, b) => rank(a) - rank(b) || at.get(a)! - at.get(b)!), calm: cards.filter(calm) }
+    return { day: mineFirst, loose, looseAsleep: looseAsleep.length, cards: cards.filter(c => !calm(c)).sort((a, b) => rank(a) - rank(b) || at.get(a)! - at.get(b)!), calm: cards.filter(calm) }
   }
   // En session, puis le dernier qui a bougé (une task ouverte, livrée, un tiers relancé), le fini à la fin.
   const moved = (c: HomeCard) => [c.theme, ...c.open, ...c.own].flatMap(t => [t.fait, t.ouvert, t.relance]).reduce<string>((top, at) => (at !== undefined && at > top ? at : top), '')
   const rank = (c: HomeCard) => ([c.theme, ...c.open].some(t => o.sessionOf(t) !== undefined) ? 0 : c.open.length > 0 ? 1 : 2)
-  return { day, loose, calm: [], cards: cards.map(c => ({ c, r: rank(c), at: moved(c) })).sort((a, b) => a.r - b.r || b.at.localeCompare(a.at)).map(x => x.c) }
+  return { day, loose, looseAsleep: looseAsleep.length, calm: [], cards: cards.map(c => ({ c, r: rank(c), at: moved(c) })).sort((a, b) => a.r - b.r || b.at.localeCompare(a.at)).map(x => x.c) }
 }
 
 /** Le bout d'une ligne qui attend un tiers : qui, et depuis quand si une date le dit. */

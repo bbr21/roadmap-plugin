@@ -6,6 +6,7 @@
 import type { ClientModule } from 'claude-code'
 
 import { caseAt } from './frise'
+import { PX } from './tokens'
 
 export type FriseHitProps = {
   /** Le bord droit de chaque case et la largeur de chaque colonne, en parts (`friseSvg`). */
@@ -93,11 +94,12 @@ const FriseHit: ClientModule<FriseHitProps, State> = (props, surface) => {
   )
   // Au pied d'un tas, à une cellule du bord. Une Box intérieure : une marge sur la colonne décalerait les jours (RM-864).
   const pile = (i: number) => (
-    <Box flexDirection="row" paddingLeft={1} minWidth={0} gap="xs">
+    <Box flexDirection="row" paddingLeft={1} minWidth={0}>
       {i === 0 && (props.counts[0] ?? 0) > 0 ? (
-        // Le point rouge est une Box ronde, de 6 px : la zone n'a pas de `Svg`.
-        <Box width={1} flexShrink={0} flexDirection="column" justifyContent="center">
-          <Box borderStyle="round" borderColor={ink.late} backgroundColor={ink.late} paddingX={0} paddingY={0} width="71%" height={0.3} />
+        // Le point rouge est une Box ronde, de 6 px : la zone n'a pas de `Svg`. Sa case en fait 12 : 6 px le séparent de
+        // son texte, sans `gap`, qui s'y ajoutait (11 px relevés dans l'app, RM-867).
+        <Box width={12 / PX.cell} flexShrink={0} flexDirection="column" justifyContent="center">
+          <Box borderStyle="round" borderColor={ink.late} backgroundColor={ink.late} paddingX={0} paddingY={0} width="50%" height={0.3} />
         </Box>
       ) : null}
       {label(i)}
