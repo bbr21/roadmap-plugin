@@ -900,6 +900,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.396.2 (2026-12-25)** : maestro : la fiche d'une task, étapes, lettres et échéance justes, sans les trois points blancs (RM-411, lot G)
 - **0.396.1 (2026-12-24)** : maestro : un arrêt de session est dit une seule fois, avec sa vraie durée (RM-857)
 - **0.396.0 (2026-12-24)** : maestro : écran « Ordinateur », tasks en sommeil, finitions du panneau, documents hors du projet jamais lus (RM-874, RM-873, RM-867)
 - **0.395.1 (2026-12-24)** : maestro : le volet Réglages lisible et le ménage fini annoncé en vert (RM-867)

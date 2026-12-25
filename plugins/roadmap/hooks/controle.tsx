@@ -537,7 +537,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
     return (
       <Box key={`zone:${key}`} {...(o.hover ? edge : rounded)} flexShrink={o.grow ? 1 : 0} {...(o.grow ? { flexGrow: 1 } : {})} minWidth={0} overflow="hidden" {...(o.hover ? { hover: { backgroundColor: palette.hover } } : {})}>
         {body}
-        <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+        <Box position="absolute" top={0} bottom={0} left={0} width={ZONE_VEIL_CELLS}>
           <Button key={key} plain label={zoneLabel(name)} onPress={onPress} />
         </Box>
         {Client && region !== undefined && (

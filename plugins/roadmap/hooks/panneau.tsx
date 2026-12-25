@@ -98,7 +98,7 @@ import type { PillMark } from './icons'
 import { asleepIn, asleepLabel } from './endormies'
 import { cardOf, HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, SUBJECT_DOCS, subjectDoc, subjectDocs, subjectParts, themesIn, waitEnd } from './accueil'
 import type { HomeCard, HomeInput } from './accueil'
-import { avancementOf } from './avancement'
+import { avancementOf, type LotRow } from './avancement'
 import type { Mark, StepsView } from './avancement'
 import { AFTER_SHOWN, afterCount, afterRows } from './et-apres'
 import type { AfterState } from './et-apres'
@@ -142,6 +142,7 @@ import {
   pitchOf,
   liveSince,
   missionShort,
+  stepMinutes,
   stepTimes,
   bilanRows,
   columnLabel,
@@ -991,13 +992,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Box du texte coupe (`overflow`), et le bouton posé dessus, plus grand qu'elle, s'arrête à ses bords, coupure « … »
   // comprise, sans estimer de largeur. L'app peint son gris arrondi sur tout bouton survolé, carte comprise
   // (`:hover::before`, lu dans son code, lot H de RM-867) : une zone muette posée en dernier prend la souris, et le
-  // bouton ne sert plus qu'au clavier. Elle a une ligne de haut et une largeur fixe, coupée par la Box.
+  // bouton ne sert plus qu'au clavier. La boîte du bouton est large : à la taille du texte, l'app coupait son nom sans
+  // encre par « … », trois points blancs sur chaque numéro (`[data-press-label]`, F362). La zone muette a une ligne de haut et une largeur fixe, coupée par la Box.
   // Le survol du texte tient à la clé de la Box. `whole` : la zone d'un numéro ne cède pas de place. `light` : sans zone
   // muette, pour les têtes de section d'un long dessin, où elle retirerait des jours à la vue Faites (RM-867).
   const textZone = (key: string, label: string, body: RenderElement, onPress: () => void, { whole = false, light = false } = {}) => (
     <Box key={`zone:${key}`} flexShrink={whole ? 0 : 1} minWidth={0} overflow="hidden">
       {body}
-      <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+      <Box position="absolute" top={0} bottom={0} left={0} width={ZONE_VEIL_CELLS}>
         <Button key={key} plain label={label} onPress={onPress} />
       </Box>
       {!light && rowCover(key, onPress)}
@@ -2568,9 +2570,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const drawn = { ok: checkIcon(palette.finishedOn, SIZE.icon.md, STROKE.pill), now: discIcon(palette.live), next: ringIcon(palette.text3), none: '<svg xmlns="http://www.w3.org/2000/svg"/>' }[mark]
       return <Svg source={rowMark(drawn, SIZE.icon.md, tall)} alt={{ ok: 'fait', now: 'en cours', next: 'à venir', none: 'espace' }[mark]} width={SIZE.icon.md} height={tall} />
     }
-    const progressLine = (key: string, mark: Mark, text: string, o: { step?: boolean; side?: string; strong?: boolean } = {}) => (
+    const progressLine = (key: string, mark: Mark, text: string, o: { step?: boolean; side?: string; strong?: boolean; letter?: string } = {}) => (
       <Box key={key} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
         {progressMark(mark, o.step ? SIZE.strut.row : SIZE.strut.field)}
+        {o.letter && (
+          <Box flexShrink={0}>
+            <Text size="footnote" weight="semibold" color={mark === 'now' ? palette.liveOn : palette.text2}>{o.letter}</Text>
+          </Box>
+        )}
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text wrap="truncate-end" {...(o.strong ? { weight: 'semibold' as const } : {})} color={mark === 'ok' || (o.step && mark === 'next') ? palette.text2 : palette.text}>{text}</Text>
         </Box>
@@ -2614,11 +2621,45 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     const stepLines = (v: StepsView) => v.rows.map((r, i) => progressLine(`step-row:${i}`, r.mark, r.text, { step: true, strong: r.mark === 'now', side: r.time }))
-    // « Avancement » (RM-398, maquette-fiche-finale.html) : les lots, et les étapes de la session dans le lot en cours.
+    // Un lot livré ou à venir (RM-411, maquette-deux-vues.html) : sa lettre, son nom ; ses étapes, s'il en a, se déplient au clic.
+    const lotLine = (key: string, mark: Mark, l: LotRow) => {
+      if (!l.steps) return progressLine(key, mark, l.name, { letter: l.letter })
+      const id = `lot-steps:${l.letter}`
+      const opened = unfolded(id)
+      return (
+        <Box key={`${key}:block`} flexDirection="column">
+          {graphic && Client && Svg ? (
+            <Box key={`hit:${id}`} {...edge} flexDirection="row" alignItems="center" minWidth={0} hover={{ backgroundColor: palette.hover }}>
+              <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{progressLine(key, mark, l.name, { letter: l.letter, side: l.time })}</Box>
+              <Box flexShrink={0} paddingRight={SPACE.indent}>
+                <Svg source={rowMark(chevronIcon(palette.text2, true, SIZE.icon.sm, opened), SIZE.icon.sm, SIZE.strut.row)} alt={opened ? 'déplié' : 'replié'} width={SIZE.icon.sm} height={SIZE.strut.row} />
+              </Box>
+              {hit(id, toggleUnfold(id), 1)}
+            </Box>
+          ) : (
+            <Box key={`fold:${id}`} flexDirection="row" alignItems="center" minWidth={0}>
+              <Box flexShrink={1} minWidth={0} flexDirection="column">{progressLine(key, mark, l.name, { letter: l.letter, side: l.time })}</Box>
+              <Button key={id} plain dimColor label={opened ? 'Replier' : 'Voir les étapes'} onPress={toggleUnfold(id)} />
+            </Box>
+          )}
+          {opened &&
+            l.steps.rows.map((r, i) => (
+              <Box key={`lot-step:${l.letter}:${i}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
+                {progressMark('none', SIZE.strut.row)}
+                <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" color={palette.text2} wrap="truncate-end">{r.text}</Text></Box>
+                {r.time !== '' && <Text size="caption" tabular color={palette.text2}>{r.time}</Text>}
+              </Box>
+            ))}
+        </Box>
+      )
+    }
+    // « Avancement » (RM-398, maquette-fiche-finale.html) : les lots, et les étapes de la session sous le lot qu'elles nomment.
+    const stepClock = { now, closed: stepsDone, ...(stepsStatus ? { at: stepsStatus.at } : {}), ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }
     const progress = avancementOf({
       ...(ficheLots ? { lots: ficheLots.lots } : {}),
       steps: stepsStatus?.steps ?? [],
-      times: stepsStatus ? stepTimes(stepsStatus.steps, { now, closed: stepsDone, at: stepsStatus.at, ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }) : [],
+      times: stepTimes(stepsStatus?.steps ?? [], stepClock),
+      minutes: stepMinutes(stepsStatus?.steps ?? [], stepClock),
       running: !stoppedLots && (shownState === 'live' || shownState === 'wait' || shownState === 'merge' || (inSession && !stepsDone) || (cloudNow !== undefined && cloudState?.state === 'live')),
       closed: stepsDone,
       now,
@@ -2643,11 +2684,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
               </Box>
             )}
             {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || cur !== undefined)}
-            {progress && [...progress.done.shown, ...(unfolded('lots-done') ? progress.done.hidden : [])].map((name, i) => progressLine(`lot-done:${i}`, 'ok', name))}
+            {progress && [...progress.done.shown, ...(unfolded('lots-done') ? progress.done.hidden : [])].map((l, i) => lotLine(`lot-done:${i}`, 'ok', l))}
             {cur && (
               <Box key="lot-now" {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint}>
                 {corners(RADIUS.control, palette.bg)}
-                {progressLine('lot-now-name', 'now', cur.name, { strong: true, side: cur.side })}
+                {progressLine('lot-now-name', 'now', cur.name, { strong: true, side: cur.side, letter: cur.letter })}
                 {cur.steps && stepsBar(cur.steps, true)}
                 {cur.steps?.now && !opened && (
                   <Box key="step-now" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
@@ -2662,7 +2703,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 {cur.steps && opened && stepLines(cur.steps)}
               </Box>
             )}
-            {progress && [...progress.next.shown, ...(nextOpen ? progress.next.hidden : [])].map((name, i) => progressLine(`lot-next:${i}`, 'next', name))}
+            {progress && [...progress.next.shown, ...(nextOpen ? progress.next.hidden : [])].map((l, i) => lotLine(`lot-next:${i}`, 'next', l))}
             {progress && progress.next.label !== '' && foldLink('lots-next', progress.next.label, true)}
             {progress?.steps && !progress.steps.folded && stepsBar(progress.steps, false)}
             {progress?.steps?.folded && foldLink('steps-open', progress.steps.label, false)}
@@ -5146,7 +5187,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             // Un bouton de l'app ne prend pas de couleur : le mot sur le bleu, et sa zone par-dessus.
             <Box key="zone:batch-clear" {...edge} flexShrink={0} paddingX={SPACE.indent} paddingY="xs" overflow="hidden" hover={{ backgroundColor: veil(palette.onLive, 0.14) }}>
               <Text color={palette.onLive}>Annuler</Text>
-              <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+              <Box position="absolute" top={0} bottom={0} left={0} width={ZONE_VEIL_CELLS}>
                 <Button key="batch-clear" plain label={zoneLabel('Annuler')} onPress={clear} />
               </Box>
               {rowCover('batch-clear', clear, 2)}

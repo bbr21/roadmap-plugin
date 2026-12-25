@@ -3074,13 +3074,18 @@ function spanMinutes(spans: readonly (number | undefined)[], fixed = -1): (numbe
  * `at`) ; à faire ou sans heure, rien.
  */
 export function stepTimes(steps: readonly ChildStep[], o: { now: number; closed?: boolean; at?: number; origin?: number }): string[] {
-  const running = o.closed ? -1 : steps.findIndex(s => s.status === 'in_progress' && stepStamps(s).end === undefined)
-  const minutes = spanMinutes(stepSpans(steps, o), running)
+  const minutes = stepMinutes(steps, o)
   return steps.map((s, i) => {
     const m = minutes[i]
     if (m === undefined) return ''
     return `${minutesLabel(m)}${!o.closed && s.status === 'in_progress' && stepStamps(s).end === undefined ? '…' : ''}`
   })
+}
+
+/** Les minutes que `stepTimes` écrit, à additionner par lot (RM-411) ; rien pour une étape à faire ou sans heure. */
+export function stepMinutes(steps: readonly ChildStep[], o: { now: number; closed?: boolean; at?: number; origin?: number }): (number | undefined)[] {
+  const running = o.closed ? -1 : steps.findIndex(s => s.status === 'in_progress' && stepStamps(s).end === undefined)
+  return spanMinutes(stepSpans(steps, o), running)
 }
 
 /**
@@ -10617,7 +10622,8 @@ export function taskBrandOf(
     axis: task.axis,
     axisIndex: axisPalette(order, source.axes).get(task.axis) ?? 0,
     ...(source.axes?.[task.axis]?.label ? { axisText: source.axes[task.axis]?.label } : {}),
-    ...(task.due ? { due: task.due } : {}),
+    // Livrée, elle n'attend plus rien : son échéance se tait (RM-411).
+    ...(task.due && !task.done ? { due: task.due } : {}),
     ...(before.length > 0 ? { before: { ids: before.map(t => t.id as string), done: before.every(t => t.done) } } : {}),
     ...(next.length > 0 ? { next } : {}),
     ...(o.maestro ? { maestro: o.maestro } : {}),
