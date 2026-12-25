@@ -78,7 +78,11 @@ OPS = {
 # Le bilan d'une clôture (#262), au contrat de `cowork.py roadmap close --bilan-b64` : ses colonnes, les
 # valeurs admises du journal par défaut, la borne d'une ligne de conclusion.
 BILAN_COLS = ("date", "id", "fait", "souci", "ressenti", "cause", "corrections", "note", "tokens", "sonnet")
-BILAN_CLES = {"fait", "souci", "ressenti", "cause", "corrections", "note", "lieu", "type", "manque"}
+BILAN_CLES = {"fait", "souci", "ressenti", "cause", "corrections", "note", "lieu", "type", "manque", "fiche"}
+# RM-732 : la cause qui dit un outil ou l'environnement en défaut demande où la leçon est rangée : `fiche`, un
+# fichier du projet, ou « rien à ranger ». La colonne ne naît qu'au premier bilan qui la porte.
+CAUSES_A_LECON = ("bug-outil", "environnement")
+RIEN_A_RANGER = "rien à ranger"
 # Une étape demandée qui n'a pas pu se faire ne fait pas une tâche faite (#487, cas AAFES #684 : l'interface TTD
 # n'a pas pu s'ouvrir faute de connexion, la tâche a été close Done). `manque` du bilan le dit sûrement ; sans lui,
 # ces mots du souci, de la note ou de la preuve (mesurés sur 467 bilans : 3 touchés, 2 à raison). `manque: "aucun"`
@@ -280,7 +284,7 @@ def journal_de_bilan(dossier, rdir):
     Cowork qui confie sa roadmap au plugin demande un bilan à chaque clôture, comme `cowork.py`."""
     cfg = _cowork(dossier) or {}
     out = {"chemin": os.path.join(rdir, JOURNAL_DEFAUT), "ressentis": RESSENTIS, "causes": CAUSES,
-           "exige": cfg.get("roadmap") == COWORK_PLUGIN, "comptable": False}
+           "exige": cfg.get("roadmap") == COWORK_PLUGIN, "comptable": False, "declare": False, "colonnes": []}
     b = cfg.get("bilan")
     if isinstance(b, dict) and isinstance(b.get("log"), str) and b["log"].strip():
         log = b["log"].strip()
@@ -291,6 +295,8 @@ def journal_de_bilan(dossier, rdir):
         out["chemin"] = os.path.join(dossier, log)
         spec = (cfg.get("logs") or {}).get(b["log"]) if isinstance(cfg.get("logs"), dict) else None
         colonnes = spec.get("columns") if isinstance(spec, dict) else None
+        out["declare"] = True
+        out["colonnes"] = [c.get("name") for c in colonnes or [] if isinstance(c, dict)]
         for cle, nom in (("ressentis", "ressenti"), ("causes", "cause")):
             enum = next((c.get("enum") for c in colonnes or [] if isinstance(c, dict) and c.get("name") == nom), None)
             if isinstance(enum, list) and enum:
@@ -1879,6 +1885,20 @@ def _est_signal(corps, phrase=SIGNAL_PHRASE):
     return False
 
 
+_LOTS_DU_TITRE = re.compile(r"\blots?\s+([A-Z]\b(?:\s*(?:,|\+|&|et|à)\s*[A-Z]\b)*)")
+
+
+def _lots_du_titre(titre):
+    """RM-857 : les lettres des lots que porte une PR d'après son titre : « lot C », « lots A, D et F (1/3) »,
+    « lots A à C ». Même lecture que `lotsNamed` du panneau (hooks/avancement.ts)."""
+    m = _LOTS_DU_TITRE.search(titre or "")
+    lettres = []
+    for a, lettre in re.findall(r"(à\s*)?([A-Z])\b", m.group(1) if m else ""):
+        debut = ord(lettres[-1]) + 1 if a and lettres else ord(lettre)
+        lettres += [chr(c) for c in range(debut, ord(lettre) + 1)]
+    return lettres
+
+
 def _phrase_lot(lettre):
     """#795 : le début du mot qui dit un lot compté, « lot C compté par Maestro », celui qu'attend la session du lot
     (docs/session-cloud.md, « Une session de lot »)."""
@@ -2049,7 +2069,7 @@ def _poster_signal(dossier, signal):
     audit.fixer_prefixe(dossier)
     depot = signal.get("depot") if pr is not None else None  # #722 : la PR nommée dans un dépôt suivi
     principal = None
-    lot = signal.get("lot")  # #795 : le mot d'un lot, sur la PR du lot (titre « #N · … · lot C »)
+    lot = signal.get("lot")  # #795 : le mot d'un lot, sur la PR qui le porte (titre « #N · … · lots C et D »)
     phrase = _phrase_lot(lot) if lot else SIGNAL_PHRASE
     try:
         principal = _depot_principal(dossier)
@@ -2075,13 +2095,13 @@ def _poster_signal(dossier, signal):
             if pr is None and ident:
                 for cible in cibles:
                     code, sortie, err = _gh(dossier, ["pr", "list", "--state", "all", "--search",
-                                                      "%s%s in:title" % (audit.etiquette(ident, audit.PREFIXE_COURANT), " lot %s" % lot if lot else ""),
+                                                      "%s in:title" % audit.etiquette(ident, audit.PREFIXE_COURANT),
                                                       "--json", "number,title,createdAt,state,mergedAt,isCrossRepository",
-                                                      "--limit", "20"] + (["-R", cible] if cible else []))
+                                                      "--limit", "50"] + (["-R", cible] if cible else []))
                     if code != 0:
                         return {"etat": "echec", "pr": None, "raison": err or "gh pr list a échoué"}
                     bonnes = [x for x in _du_depot(json.loads(sortie or "[]")) if _titre_porte(x.get("title"), ident)
-                              and (not lot or re.search(r"\blot %s\b" % lot, x.get("title") or ""))]
+                              and (not lot or lot in _lots_du_titre(x.get("title")))]
                     if bonnes:
                         pr, depot = int(max(bonnes, key=lambda x: x.get("createdAt") or "")["number"]), cible
                         visee = ["-R", cible] if cible else []
@@ -2089,7 +2109,7 @@ def _poster_signal(dossier, signal):
             if pr is None:
                 if ident and lot:
                     return {"etat": "sans_pr", "pr": None, "raison": "aucune PR trouvée pour %s lot %s (ni branche, ni "
-                            "titre « %s · … · lot %s »)" % (_nom(ident), lot, _nom(ident), lot)}
+                            "titre « %s · … · lot %s », seul ou parmi d'autres)" % (_nom(ident), lot, _nom(ident), lot)}
                 if ident:
                     return {"etat": "sans_pr", "pr": None,
                             "raison": "aucune PR trouvée pour %s (ni branche, ni titre « %s »)" % (_nom(ident), _nom(ident))}
@@ -2502,13 +2522,14 @@ class _Tenue(audit._Preparation):
         if b is None:
             if self.journal["exige"]:
                 raise Erreur("%s : ce dossier demande un bilan à chaque clôture : bilan {fait, souci, ressenti (%s), "
-                             "cause (%s), corrections, note%s}" % (
+                             "cause (%s), corrections, note, fiche (cause %s)%s}" % (
                                  quoi, "|".join(self.journal["ressentis"]), "|".join(self.journal["causes"]),
+                                 " ou ".join(CAUSES_A_LECON),
                                  ", type (%s), lieu (%s, sinon celui de la ligne)" % ("|".join(TYPES), "|".join(LIEUX))
                                  if self.journal["comptable"] else ""))
             return None
         if not isinstance(b, dict):
-            raise Erreur("%s : le bilan est un objet {fait, souci, ressenti, cause, corrections, note}" % quoi)
+            raise Erreur("%s : le bilan est un objet {fait, souci, ressenti, cause, corrections, note, fiche}" % quoi)
         inconnues = set(b) - BILAN_CLES
         if inconnues:
             raise Erreur("%s : bilan, clé inconnue %s (admises : %s)" % (quoi, ", ".join(sorted(inconnues)),
@@ -2535,10 +2556,34 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : bilan, corrections est un nombre entier, 0 ou plus" % quoi)
         if not r["note"]:
             raise Erreur("%s : bilan, note manque (une phrase)" % quoi)
+        if r["fiche"]:
+            r["fiche"] = self.lecon_de(r["fiche"], quoi)
+        elif r["cause"] in CAUSES_A_LECON:
+            raise Erreur("%s : bilan, la leçon de cet outil se range : fiche: <chemin>, ou « %s »" % (quoi, RIEN_A_RANGER))
+        else:
+            del r["fiche"]
         if not self.journal["comptable"]:
             for k in BILAN_COMPTE:
                 r.pop(k)
         return r
+
+    def lecon_de(self, fiche, quoi):
+        """`fiche` du bilan (RM-732) : « rien à ranger », ou un fichier du dossier du projet (chemin relatif, une
+        ancre « #… » finale tolérée)."""
+        if "\n" in fiche or "\r" in fiche:
+            raise Erreur("%s : bilan, fiche tient en une ligne" % quoi)
+        if audit._sans_accents(fiche).lower().strip(" .«»") == audit._sans_accents(RIEN_A_RANGER):
+            return RIEN_A_RANGER
+        racine = os.path.realpath(self.dossier_projet)
+        nom = fiche if os.path.isfile(os.path.join(racine, fiche)) else fiche.split("#", 1)[0]
+        chemin = os.path.realpath(os.path.join(racine, nom))
+        if os.path.isabs(nom) or not chemin.startswith(racine + os.sep):
+            raise Erreur("%s : bilan, fiche « %s » hors du dossier du projet : un chemin relatif, ou « %s »"
+                         % (quoi, fiche, RIEN_A_RANGER))
+        if not os.path.isfile(chemin):
+            raise Erreur("%s : bilan, fiche « %s » : fichier absent du disque (un chemin du projet, ou « %s »)"
+                         % (quoi, fiche, RIEN_A_RANGER))
+        return fiche
 
     def fermer_tache(self, t, date, suffixe, souci, raison="", bilan=None, annulee=False, extra=()):
         """`raison` (un abandon) va dans le libellé, après « ; » et avant le suffixe (#285), comme la reprise
@@ -2586,7 +2631,13 @@ class _Tenue(audit._Preparation):
             return texte
         texte = texte if texte is not None else ",".join(BILAN_COLS) + "\n"
         entete = next(csv.reader(io.StringIO(texte)), None) or list(BILAN_COLS)
-        neuves = [c for c in BILAN_COLS if c not in entete and any(r.get(c) for r in self.bilans)]
+        rangs = self.bilans
+        # Un journal que déclare `cowork.json` a ses colonnes, que l'outil du dossier contrôle : sans colonne
+        # `fiche`, la réponse va au bout de la note.
+        if self.journal["declare"] and "fiche" not in entete + self.journal["colonnes"]:
+            rangs = [dict(r, note=("%s Leçon : %s" % (r.get("note") or "", r["fiche"])).lstrip(), fiche="")
+                     if r.get("fiche") else r for r in rangs]
+        neuves = [c for c in (*BILAN_COLS, "fiche") if c not in entete and any(r.get(c) for r in rangs)]
         if neuves:
             entete = entete + neuves
             premiere, _, reste = texte.partition("\n")
@@ -2594,7 +2645,7 @@ class _Tenue(audit._Preparation):
             csv.writer(ligne, lineterminator="").writerow(entete)
             texte = ligne.getvalue() + ("\n" + reste if _ else "")
         sortie = io.StringIO()
-        csv.writer(sortie, lineterminator="\n").writerows([[r.get(c, "") for c in entete] for r in self.bilans])
+        csv.writer(sortie, lineterminator="\n").writerows([[r.get(c, "") for c in entete] for r in rangs])
         return texte + ("" if texte.endswith("\n") or not texte else "\n") + sortie.getvalue()
 
     def refuser_sans_releve(self, t, quoi, preuve):
@@ -3351,7 +3402,7 @@ def _ligne_mot_du_lot(s, n, de, quoi, commande):
         return "%s posté sur la PR %s%s : %s" % (nom, n, de, s["texte"])
     if s["etat"] == "deja":
         return "%s déjà sur la PR %s%s, pas reposté" % (nom, n, de)
-    trouver = "" if n else (' (la PR : gh pr list --state all --search "%s lot %s in:title")' % (_nom(s.get("id")), s["lot"]))
+    trouver = "" if n else (' (la PR : gh pr list --state all --search "%s in:title")' % _nom(s.get("id")))
     return "%s NON posté (%s) : lance `%s`%s ; la session du lot attend ce mot pour finir" % (
         nom, s.get("raison") or "PR inconnue", commande, trouver)
 

@@ -27,6 +27,9 @@ reconstitue au besoin la roadmap depuis l'historique du dépôt, et vérifie le 
                                                            le garde des gestes irréparables : ce qu'il manque à
                                                            .claude/settings.json ; --appliquer l'y fusionne, retire
                                                            les seuls anciens interdits du modèle, pose le garde
+  python3 onboarding.py cloud DOSSIER [--appliquer]        les règles communes d'une session cloud (RM-870) : leur état
+                                                           dans docs/session-cloud.md ; --appliquer pose ou remplace
+                                                           leur seul bloc, la partie du projet gardée mot pour mot
 
 La roadmap d'un nouveau projet vit dans `roadmap/` (ROADMAP.md, ROADMAP-fait.md, ROADMAP-bilans.csv et
 ROADMAP-REGLES.md, ses règles),
@@ -98,7 +101,9 @@ SECTIONS_CLAUDE = ["Démarrer une session", "Finir un chantier", "Carte", "Comma
 SECTIONS_ROADMAP = ["Grammaire d'une ligne", "Cap", "En cours", "Prochain", "Plus tard"]
 # Posés par init, mais leur absence n'est pas un écart : un dossier de docs se passe de son README, et
 # le journal des bilans naît à la première clôture.
-FACULTATIFS = {"docs/guides/README.md", "docs/plans/inbox/fiches/README.md"}
+# Les règles cloud ne servent qu'à un projet qui lance des sessions cloud : le doctor les demande, pas `verifier`.
+DOC_CLOUD = "docs/session-cloud.md"
+FACULTATIFS = {"docs/guides/README.md", "docs/plans/inbox/fiches/README.md", DOC_CLOUD}
 
 EXEMPLE = {
     "nom": "Clipping",
@@ -944,8 +949,8 @@ def fichiers(r, aujourdhui=None):
         cfg["design"] = r["design"]
     elif arbre and "modeles" in _fixe_posees(arbre):
         cfg["design"] = [{"chemin": TRAVAIL_MODELES, "pour": "les modèles de documents"}]
-    if r.get("controles"):
-        cfg["controles"] = r["controles"]
+    # RM-870 : sans réponse, le contrôle que pose le modèle ; une liste vide dite reste vide (« aucun »).
+    cfg["controles"] = r["controles"] if r.get("controles") is not None else ["node scripts/check.mjs"]
     _poser_declarations(cfg, r)
     _regles_declarees(out, r)
     out[".claude/roadmap.json"] = json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
@@ -1810,6 +1815,96 @@ def _poser_section_outil(dossier, r):
     return r["absolu"]
 
 
+# RM-870 : les règles communes d'une session cloud, un bloc numéroté dans docs/session-cloud.md. Le reste du fichier
+# est au projet et l'emporte ; le bloc ne se retouche pas sur place, il se remplace.
+OUVRE_CLOUD = re.compile(r"^<!-- roadmap:regles-cloud v(\d+) -->[ \t]*$", re.M)
+FERME_CLOUD = re.compile(r"^<!-- /roadmap:regles-cloud -->[ \t]*$", re.M)
+
+
+def modele_regles_cloud():
+    """Le modèle de docs/session-cloud.md : le bloc commun, puis la partie du projet, à remplir."""
+    with open(os.path.join(MODELES, *DOC_CLOUD.split("/")), encoding="utf-8") as f:
+        return f.read()
+
+
+def bloc_regles_cloud(texte):
+    """Le bloc commun de `texte` : {etat: bloc, version, texte, entier, debut, fin}, `texte` sans ses marqueurs.
+    {etat: sans} sans aucun marqueur ; {etat: casse} quand il en manque un, qu'ils sont en double ou à l'envers."""
+    ouvre, ferme = list(OUVRE_CLOUD.finditer(texte)), list(FERME_CLOUD.finditer(texte))
+    if not ouvre and not ferme:
+        return {"etat": "sans"}
+    if len(ouvre) != 1 or len(ferme) != 1 or ferme[0].start() < ouvre[0].end():
+        return {"etat": "casse"}
+    o, f = ouvre[0], ferme[0]
+    return {"etat": "bloc", "version": int(o.group(1)), "texte": _normale(texte[o.end():f.start()]),
+            "entier": texte[o.start():f.end()], "debut": o.start(), "fin": f.end()}
+
+
+def etat_regles_cloud(dossier):
+    """Les règles communes de docs/session-cloud.md, comparées au modèle du plugin : {etat, version, modele, chemin}.
+    a_jour ; absent (pas de fichier) ; sans_bloc (un fichier du projet seul) ; en_retard (version plus ancienne) ;
+    modifie (même version, texte retouché) ; plus_recent (posé par un plugin plus neuf) ; casse (marqueurs abîmés)."""
+    chemin = os.path.join(os.path.abspath(os.path.expanduser(dossier)), *DOC_CLOUD.split("/"))
+    m = bloc_regles_cloud(modele_regles_cloud())
+    rendu = {"etat": "absent", "version": None, "modele": m["version"], "chemin": chemin}
+    if not os.path.isfile(chemin):
+        return rendu
+    with open(chemin, encoding="utf-8", errors="replace") as f:
+        b = bloc_regles_cloud(f.read())
+    if b["etat"] != "bloc":
+        return dict(rendu, etat="sans_bloc" if b["etat"] == "sans" else "casse")
+    if b["version"] != m["version"]:
+        etat = "en_retard" if b["version"] < m["version"] else "plus_recent"
+    else:
+        etat = "a_jour" if b["texte"] == m["texte"] else "modifie"
+    return dict(rendu, etat=etat, version=b["version"])
+
+
+def poser_regles_cloud(dossier, appliquer=False):
+    """Pose les règles communes d'une session cloud (RM-870), ou remplace leur seul bloc par celui du modèle ; un
+    fichier du projet sans bloc le reçoit avant son premier titre. Rien d'autre ne bouge, et rien ne s'écrit sans
+    `appliquer`. Rend l'état d'avant, avec `ecrit`."""
+    dossier = os.path.abspath(os.path.expanduser(dossier))
+    e = etat_regles_cloud(dossier)
+    if not _dans(dossier, e["chemin"]):
+        raise Erreur("%s sort du projet : rien n'est posé hors de %s" % (DOC_CLOUD, dossier))
+    if e["etat"] == "casse":
+        raise Erreur("%s : marqueurs des règles communes abîmés (un seul « <!-- roadmap:regles-cloud v… --> », puis un "
+                     "seul « <!-- /roadmap:regles-cloud --> ») : les réparer ou les retirer, puis relancer" % DOC_CLOUD)
+    if e["etat"] in ("a_jour", "plus_recent"):
+        print("%s : règles communes %s, rien à écrire." % (
+            DOC_CLOUD, "à jour (v%d)" % e["version"] if e["etat"] == "a_jour"
+            else "plus récentes (v%d) que ce plugin (v%d), à mettre à jour" % (e["version"], e["modele"])))
+        return dict(e, ecrit=False)
+    quoi = {"absent": "le document entier, posé depuis le modèle (sa partie « Propre à ce projet » reste à remplir)",
+            "sans_bloc": "règles communes ajoutées avant le premier titre, le texte du projet gardé",
+            "en_retard": "règles communes v%s remplacées par la v%d" % (e["version"], e["modele"]),
+            "modifie": "règles communes retouchées sur place, remplacées par celles du modèle (une règle propre au "
+                       "projet s'écrit hors du bloc)"}[e["etat"]]
+    if not appliquer:
+        print("%s : %s. Rien n'est écrit sans --appliquer." % (DOC_CLOUD, quoi))
+        return dict(e, ecrit=False)
+    modele = modele_regles_cloud()
+    entier = bloc_regles_cloud(modele)["entier"]
+    if e["etat"] == "absent":
+        nouveau = modele
+    else:
+        with open(e["chemin"], encoding="utf-8") as f:
+            texte = f.read()
+        b = bloc_regles_cloud(texte)
+        if b["etat"] == "bloc":
+            nouveau = texte[:b["debut"]] + entier + texte[b["fin"]:]
+        else:
+            p = _premier_titre(texte)
+            nouveau = (texte.rstrip("\n") + "\n\n" if texte.strip() else "") + entier + "\n" if p is None \
+                else texte[:p] + entier + "\n\n" + texte[p:]
+    os.makedirs(os.path.dirname(e["chemin"]), exist_ok=True)
+    with open(e["chemin"], "w", encoding="utf-8") as f:
+        f.write(nouveau)
+    print("%s : %s." % (DOC_CLOUD, quoi))
+    return dict(e, ecrit=True)
+
+
 def declarations(dossier, cfg=None):
     """Ce que le projet déclare sur sa roadmap dans `.claude/roadmap.json` (#158) : son fichier de
     règles (`regles`), son outil d'écriture (`ecriture`, un objet `{outil, consigne}`) et où chercher
@@ -2629,9 +2724,14 @@ def main(argv=None):
     pg.add_argument("dossier")
     pg.add_argument("--appliquer", action="store_true")
     pg.add_argument("--home", help=argparse.SUPPRESS)  # pour les tests
+    pn = sub.add_parser("cloud")
+    pn.add_argument("dossier")
+    pn.add_argument("--appliquer", action="store_true")
     a = p.parse_args(argv)
     try:
-        if a.cmd == "permissions":
+        if a.cmd == "cloud":
+            poser_regles_cloud(a.dossier, a.appliquer)
+        elif a.cmd == "permissions":
             print(json.dumps(permissions_du_projet(a.dossier, a.appliquer, a.home), ensure_ascii=False, indent=2))
         elif a.cmd == "connecteurs":
             statut = None

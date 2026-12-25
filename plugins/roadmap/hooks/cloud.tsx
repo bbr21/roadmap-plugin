@@ -4,7 +4,8 @@
 // n'a pas, mais de la ligne « Tes réglages de session » du brief, que `cloudPrefsOf` relit. Le chemin du Mac ne
 // passe jamais ici. Son état est du module (des `let`), pas des atomes : un atome ne s'écrit que dans le fichier qui le déclare.
 import type { EngineInterface } from 'claude-code'
-import { fromAgent, storeGet, storeSet } from './socle'
+import { clearMarks, fromAgent, keepMarks, readMarks, storeGet, storeSet } from './socle'
+import { noMarks, type MethodMarks } from './marques'
 import { wakeWordOf } from './reveil-cloud'
 import {
   DEFAULT_SESSION_PREFS,
@@ -76,6 +77,7 @@ import {
   taskWork,
 } from './parse'
 import { cloudOutputsReminder, unnamedOutputs } from './livrables'
+import { lessonGap, lessonReminder } from './lecon'
 import type { Design, SessionPrefs } from './parse'
 
 /** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
@@ -89,7 +91,7 @@ type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?:
 
 let known: CloudKnown | undefined
 /** Le design system et la roadmap du dépôt, lus une fois (`.claude/roadmap.json`). */
-let repo: { design?: Design; roadmap: boolean; boite?: string; code?: boolean } | undefined
+let repo: { design?: Design; roadmap: boolean; boite?: string; code?: boolean; line?: string } | undefined
 /** Le bloc entier déjà donné ('' : aucun). */
 let given = ''
 /** La mémoire de `rulesPlan` : les règles entières ou la ligne courte. */
@@ -104,8 +106,31 @@ let skills: string[] = []
 const methodAsked = new Set<string>()
 /** Les skills de relecture déjà rappelées (#737) : une fois par skill et par session, remis à zéro avec `skills`. */
 const reviewSkillsAsked = new Set<string>()
+/** RM-732 : `skills` et ces deux rappels se gardent au fichier des marques ; la session dont il a été lu, et sa lecture. */
+let marksRead: { id: string; done: Promise<void> } | undefined
+
+const cloudMarks = (): MethodMarks => ({ ...noMarks(), skills, methodAsked: [...methodAsked], reviewAsked: [...reviewSkillsAsked] })
+
+/** Reprend les marques du fichier, une fois par session, en plus de celles déjà en mémoire. */
+async function loadCloudMarks($: EngineInterface): Promise<void> {
+  const id = await Promise.resolve().then(() => $.session.id()).catch(() => undefined)
+  if (id === undefined) return
+  if (marksRead?.id !== id) {
+    marksRead = {
+      id,
+      done: readMarks($, id).then(kept => {
+        skills = [...new Set([...kept.skills, ...skills])]
+        for (const h of kept.methodAsked) methodAsked.add(h)
+        for (const s of kept.reviewAsked) reviewSkillsAsked.add(s)
+      }),
+    }
+  }
+  await marksRead.done
+}
 /** Les documents neufs déjà rappelés (RM-299) : une fois chacun par session. */
 const outputsAsked = new Set<string>()
+/** Le rappel de la leçon (RM-732) déjà donné : une fois par session. */
+let lessonSaid = false
 /** Le tour du fil principal : ce que ses outils et ses messages ont fait, pour le rappel de fin de tour. */
 type CloudTurn = {
   id: string
@@ -176,12 +201,13 @@ async function learn($: EngineInterface, text: string | undefined): Promise<Clou
 }
 
 /** Le design system du dépôt (`.claude/roadmap.json`, lu comme au Mac) et la présence d'une roadmap ; lu une fois. */
-async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean; boite?: string; code?: boolean }> {
+async function readRepo($: EngineInterface, project: string | undefined): Promise<{ design?: Design; roadmap: boolean; boite?: string; code?: boolean; line?: string }> {
   if (repo !== undefined) return repo
   let design: Design | undefined
   let found = false
   let boite: string | undefined
   let code: boolean | undefined
+  let line: string | undefined
   try {
     const root = await $.session.root()
     const text = await $.fs.read(`${root}/.claude/roadmap.json`)
@@ -189,11 +215,12 @@ async function readRepo($: EngineInterface, project: string | undefined): Promis
     const source = text === undefined ? undefined : parseProjectConfig(text, root, { name: project ?? 'projet', me: [] })
     design = source?.design
     boite = source?.boite
+    line = source?.rangement?.ligne
     if (source) code = taskWork(source) !== 'projet'
   } catch {
     // dépôt sans fichier, ou illisible : pas de design system lu
   }
-  repo = { ...(design ? { design } : {}), ...(boite ? { boite } : {}), ...(code !== undefined ? { code } : {}), roadmap: found || project !== undefined }
+  repo = { ...(design ? { design } : {}), ...(boite ? { boite } : {}), ...(code !== undefined ? { code } : {}), ...(line !== undefined ? { line } : {}), roadmap: found || project !== undefined }
   return repo
 }
 
@@ -259,7 +286,7 @@ export async function cloudSessionStart<E extends Start, R extends Started>($: E
 }
 
 /** `session.end` en cloud : un /clear oublie ce qui a été donné, le message suivant redonne les réglages et les règles. */
-export async function cloudSessionEnd<E extends { reason?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudSessionEnd<E extends { reason?: string; sessionId?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   if (e.reason === 'clear') {
     given = ''
     rulesMemo = ''
@@ -271,6 +298,9 @@ export async function cloudSessionEnd<E extends { reason?: string }, R>($: Engin
     methodAsked.clear()
     reviewSkillsAsked.clear()
     outputsAsked.clear()
+    lessonSaid = false
+    marksRead = undefined
+    await clearMarks($, e.sessionId)
     turn = freshTurn()
     trail = freshFormTrail()
   }
@@ -397,9 +427,12 @@ export function cloudAppend<E extends { agentId?: unknown }, R>(_$: EngineInterf
 }
 
 /** Une skill lancée (outil Skill, `skill.prompt`, commande) : une skill de méthode ou de design compte pour les rappels. */
-export async function cloudSkill<E extends { skill?: unknown; command?: unknown }, R>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudSkill<E extends { skill?: unknown; command?: unknown }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   const name = typeof e.skill === 'string' ? e.skill : typeof e.command === 'string' ? e.command : undefined
-  if (name !== undefined && !skills.includes(name)) skills.push(name)
+  if (name !== undefined && !skills.includes(name)) {
+    skills.push(name)
+    await keepMarks($, cloudMarks())
+  }
   return next(e)
 }
 
@@ -454,6 +487,14 @@ async function addedFiles($: EngineInterface, root: string): Promise<string[]> {
   return diff.stdout.split('\n').map(l => l.trim()).filter(l => l !== '')
 }
 
+/** Les fichiers de la branche contre `origin/main` et ceux pas encore commités ; git en échec, rien. */
+async function branchFiles($: EngineInterface, root: string): Promise<string[] | undefined> {
+  const diff = await $.process.run(['git', '-c', 'core.quotepath=off', '-C', root, 'diff', '--name-only', 'origin/main...HEAD'])
+  const status = await $.process.run(['git', '-c', 'core.quotepath=off', '-C', root, 'status', '--porcelain', '--untracked-files=all'])
+  if (diff.exitCode !== 0 || status.exitCode !== 0) return undefined
+  return [...diff.stdout.split('\n'), ...status.stdout.split('\n').map(l => l.slice(3).replace(/^.* -> /, ''))].map(l => l.trim()).filter(l => l !== '')
+}
+
 /**
  * Le rappel de fin de tour d'une VM, ou rien : ceux du Mac qui ont un sens en cloud, chacun dans sa version cloud. Jamais
  * la roadmap, ni `ideas.md`, ni le rangement, ni la livraison : la VM n'écrit pas `roadmap/`, Maestro le fait.
@@ -474,6 +515,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     // pas de dépôt : ni méthode, ni commits
   }
   const commits = turn.head !== undefined && now !== undefined && now !== turn.head
+  await loadCloudMarks($)
   // La méthode : les commits du tour touchent du code sans test, ou aucune skill de méthode n'a été lancée. Une fois par HEAD.
   try {
     if (root !== undefined && commits && !methodAsked.has(now as string)) {
@@ -488,6 +530,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
           if (note) {
             methodAsked.add(now as string)
             for (const n of needs) reviewSkillsAsked.add(n.skill)
+            await keepMarks($, cloudMarks())
             notes.push(note)
           }
         }
@@ -540,6 +583,21 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     }
     // #745 : la langue et le relais, réglage français lu du brief (défaut oui).
     notes.push(cloudLanguageRelayReminder(cloudLanguageRelayGaps(last, known?.prefs.francais ?? true), withCode ? 'code' : 'projet'))
+    // La leçon d'un outil en défaut (RM-732) : dite aussi par un commentaire de PR du tour.
+    if (!lessonSaid && withCode && root !== undefined && wakeWordOf(last) === 'ready') {
+      try {
+        const files = await branchFiles($, root)
+        const line = (await readRepo($, known?.project)).line
+        const text = [last, ...turn.posted.filter(p => p !== undefined)].join('\n\n')
+        const phrase = files === undefined ? undefined : lessonGap({ text, files, ...(line !== undefined ? { line } : {}) })
+        if (phrase !== undefined) {
+          lessonSaid = true
+          notes.push(lessonReminder(phrase, line))
+        }
+      } catch {
+        // git illisible : pas de rappel
+      }
+    }
     // Le document à valider : son lien d'Artifact.
     if (cloudReviewGap(last)) notes.push(cloudReviewReminder(withCode ? 'code' : 'projet'))
   }

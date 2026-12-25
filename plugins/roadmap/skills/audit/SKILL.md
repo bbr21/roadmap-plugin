@@ -43,7 +43,7 @@ there is none (#130).
 **Lots** (#774, #792): a task may carry **lots**, pieces of one result named by a letter (A, B, C…), led by one
 session one after the other. They are not lines: they are listed in the « Lots » section of the task's fiche
 (`fiche:`, one `- [ ] B · Nom — fini quand : …` per lot, ticked at each merge), and the line only counts them
-(`lots:<ticked>/<total>`). **Task or lot?** Same goal and same « fini quand »: lots of one task. If one could want one
+(`lots:<ticked>/<total>`). A lot is a result, not a PR: the session decides how many PRs carry them (RM-857). **Task or lot?** Same goal and same « fini quand »: lots of one task. If one could want one
 without the other: two tasks. A task that needs only one lot of another is the sign that this lot is a task of its own.
 The audit proposes the three moves, never writes them without an answer: lines become the lots of one task, tasks go
 under a theme (`groups`), a lot waited on elsewhere gets its line back.
@@ -290,7 +290,9 @@ tasks whatever their axes, each task keeping its own, and says where it stands i
   the panel shows none. Propose to write them, from the label and nothing else: `tasks.py write`, op `update` with `lots`
   (`name` and `done_when` of each, `resume` when the task has none). `prise: true`: a session holds the line, tell it.
 
-**`lots`**: `task` is an open line (a theme that becomes a task with lots, or a task) or a new task (`{"key",
+**`lots`**: one lot per result, never one per old task (RM-857). Lines with the same goal or the same files are first
+joined (`merges`, one kept line per result, its « fini quand » covering the others), then the few kept lines become the
+lots. `task` is an open line (a theme that becomes a task with lots, or a task) or a new task (`{"key",
 "label", "axis", "note", "fields"}`, as in `groups`); `lots` lists the lines that become its lots, in order: an open
 line is a lot to do, a done line (its id in `ROADMAP-fait.md`) a ticked lot. `name` (else the line's `nom:`, else its
 label) and `done_when` are optional. Letters follow those already in the fiche's « Lots » section. The fiche is the

@@ -187,6 +187,13 @@ the plan, not the whole scoping.
    lacks, and write it with `--appliquer` only after the person's yes; then commit and push it in that clone. A repo
    with no local clone: say so and give the command for the person's clone. Tell the person that publishing an
    Artifact in the cloud still asks for one click, whatever the list says (trial #758).
+   **Common cloud rules** (RM-870): `docs/session-cloud.md` carries the same rules in every code project, a numbered block
+   between `<!-- roadmap:regles-cloud v<N> -->` and `<!-- /roadmap:regles-cloud -->`, then the project's own part, which
+   wins. A new project gets the file. In an existing one, `onboarding.py cloud <folder>` says its state and writes
+   nothing; `--appliquer` writes the whole file when it is missing, adds the block before the first heading of a file the project
+   wrote itself, or replaces an outdated or edited block, every other word kept. Never edit the block in place: a rule of the
+   project goes outside it. Fill « Propre à ce projet » (installing dependencies in the VM, test commands, what the VM
+   cannot do, what a push to `main` triggers), then commit and push in each clone where cloud sessions run.
 5. Run the doctor (this plugin's `doctor` skill) on the folder, with `--a-froid --grammaire` (#700): the cold test checks that a fresh session finds its way from `CLAUDE.md` to every contract, and the grammar every line. A KO due to the machine
    (Superpowers missing, `gh` not signed in) is reported with its command; a KO due to the project
    is fixed here. Without code, Superpowers missing is only « À voir »: it is optional there.

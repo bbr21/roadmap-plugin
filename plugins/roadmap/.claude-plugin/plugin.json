@@ -1,6 +1,6 @@
 {
   "name": "roadmap",
-  "version": "0.396.2",
+  "version": "0.397.0",
   "description": "Panneau Claude Code à côté du chat : la roadmap du projet de la session, filtrable, avec le détail d'une tâche et son lancement dans une nouvelle session",
   "author": {
     "name": "Bertrand Fargheon"
@@ -124,7 +124,7 @@
     "projectSessions": {
       "type": "string",
       "title": "Sessions par projet",
-      "description": "Le nombre de sessions de tâche qui travaillent en même temps dans un même projet, que ses Maestros ne dépassent pas. Les tâches en trop attendent dans la file commune à tous les Maestros et à tous les projets, dans l'ordre de la chaîne : une tâche lancée par ▶ ou par une carte de Maestro démarre seule à son tour, dès qu'une place se libère ; un départ refusé reste en file, avec son motif au centre de contrôle, et un Maestro qui tourne reprend l'entrée d'un Maestro qui ne la lance pas en deux minutes. Un lancement attend aussi quand la charge du Mac dépasse 2 × ses cœurs. Ne vaut que la « File de lancement » allumée.",
+      "description": "Le nombre de sessions de tâche qui travaillent en même temps dans un même projet, que ses Maestros ne dépassent pas. Les tâches en trop attendent dans la file commune à tous les Maestros et à tous les projets, dans l'ordre de la chaîne : une tâche lancée par ▶ ou par une carte de Maestro démarre seule à son tour, dès qu'une place se libère ; un départ refusé reste en file, avec son motif à l’écran « Ordinateur », et un Maestro qui tourne reprend l'entrée d'un Maestro qui ne la lance pas en deux minutes. Un lancement attend aussi quand la charge du Mac dépasse 2 × ses cœurs. Ne vaut que la « File de lancement » allumée.",
       "default": "3",
       "options": ["1", "2", "3", "4", "5", "6"]
     },

@@ -53,6 +53,7 @@ import {
   playIcon,
   externalIcon,
   browserIcon,
+  captureTileIcon,
   closeIcon,
   envelopeTile,
   documentIcon,
@@ -76,7 +77,6 @@ import {
   fullWidth,
   spinnerIcon,
   stepsBarIcon,
-  deliveryRailIcon,
   squareIcon,
   lateDotIcon,
   LATE_DOT_PX,
@@ -93,20 +93,24 @@ import {
   wrapPillIcon,
   textColumnPx,
   textWidth,
+  computerPillIcon,
 } from './icons'
 import type { PillMark } from './icons'
 import { asleepIn, asleepLabel } from './endormies'
 import { cardOf, HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, SUBJECT_DOCS, subjectDoc, subjectDocs, subjectParts, themesIn, waitEnd } from './accueil'
 import type { HomeCard, HomeInput } from './accueil'
-import { avancementOf, type LotRow } from './avancement'
+import { avancementOf, type LotNow, type LotRow } from './avancement'
 import type { Mark, StepsView } from './avancement'
 import { AFTER_SHOWN, afterCount, afterRows } from './et-apres'
 import type { AfterState } from './et-apres'
-import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, veil } from './tokens'
+import { captureRel } from './capture-jointe'
+import { filesByRole, THUMB, type FileItem } from './fichiers'
+import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, veil, type Palette } from './tokens'
+import type { Verdict } from './ordinateur'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
 import { triDays, triQueue, triSay, withHeld } from './tri'
-import { openControl } from './controle'
+import { openControl, toggleControl } from './controle'
 import { cloudAllowedNow, openSettings, readCloudAllowed } from './reglages'
 import {
   CELL_PX,
@@ -123,12 +127,9 @@ import {
   axisOrder,
   daysBetween,
   durationLabel,
-  dueLabel,
   findSelected,
   cardFolded,
-  cardSummary,
   chainOf,
-  ficheCards,
   missionBullets,
   missionShown as missionVisible,
   MISSION_FOLD,
@@ -145,6 +146,7 @@ import {
   stepMinutes,
   stepTimes,
   bilanRows,
+  costOf,
   columnLabel,
   changesCard,
   changesKey,
@@ -207,23 +209,22 @@ import {
   rowStepsCells,
   cachedTitle,
   fallbackTitle,
-  openedLabel,
   selectionOf,
   shortDate,
-  doneLabel,
   firstPrereq,
   prereqsOf,
   missingPrereqs,
   projectSettings,
-  chainHead,
   chainSteps,
   groupingData,
-  unlockedBy,
   whyFresh,
   whyKey,
   whyOf,
   listPills,
+  agentsNow,
+  agentsText,
   lotPills,
+  lotSessions,
   stoppedLotsTask,
   oncePerTask,
   sortTasks,
@@ -234,7 +235,6 @@ import {
   mainCheckout,
   clip,
   attendWho,
-  shortAttend,
   matches,
   taskKey,
   taskLabel,
@@ -258,7 +258,6 @@ import {
   sessionRowFit,
   deliveryPasses,
   passesShown,
-  passLabel,
   passRow,
   blockWord,
   cloudPrOf,
@@ -281,18 +280,20 @@ import {
   sectionFold,
   subtaskFold,
   zoneLabel,
+  brandText,
   ZONE_VEIL_CELLS,
   duePill,
   AUTO_BLOCKED,
   taskSessionState,
   brandStateOf,
+  sessionCall,
+  shortQuestion,
   stateBand,
   relaunchOf,
   stepsClosed,
   stepsView,
   dayFilterQuiet,
   retirePressedFocus,
-  isDueSoon,
   isPriority,
   matchesWho,
   peopleOf,
@@ -331,9 +332,9 @@ import {
   whenSays,
 } from './parse'
 import type {
+  SessionCall,
   BrandTask,
   Grouping,
-  FicheCard,
   EditField,
   EditPlace,
   BatchChange,
@@ -371,7 +372,6 @@ import {
   SAVE_BUSY,
   SEARCH_MAX,
   SESSION_ROWS,
-  THUMB,
   TODAY_RECURRING,
   ZONE_LIMIT,
   ROW_ZONE_LIMIT,
@@ -435,12 +435,15 @@ import {
   loadRecoDocs,
   loadRepoReach,
   loadSessionVersion,
-  mergedIdsOf,
+  localPrsOf,
   missingSearch,
   openCloudPr,
   openFile,
   openHttpsUrl,
+  captureWaiting,
+  leaveCapture,
   openMockup,
+  waitCapture,
   openSession,
   openWritten,
   ownSession,
@@ -449,6 +452,7 @@ import {
   roundEdge,
   tinted,
   paneBrand,
+  computerVerdictNow,
   paneCapView,
   paneData,
   paneLineCap,
@@ -478,6 +482,8 @@ import {
   readBornKept,
   openDoc,
   readFicheLots,
+  readLead,
+  writeLead,
   lastActivityOf,
   resumeLotsTask,
   readFocusFacts,
@@ -550,7 +556,7 @@ import {
   updateSearchAtom,
   zones,
 } from './socle'
-import type { Attachment, TreeMark } from './socle'
+import type { TreeMark } from './socle'
 
 /** Les faites d'un sujet montrées, une fois dépliées, avant « Voir les N autres » (RM-834). */
 const DONE_SHOWN = 10
@@ -617,6 +623,23 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     </Box>
   )
 
+  // La pastille de l'ordinateur (RM-874, maquette A), dans la tête, la fiche et l'accueil sans roadmap : son dessin, son
+  // bouton sans encre dessous pour le clavier, et la zone muette qui prend la souris à sa place (`cover`).
+  const computerPill = (palette: Palette, verdict: Verdict | undefined, cover: (key: string, onPress: () => void, rows: number) => RenderElement | null) => {
+    const pill = computerPillIcon(palette, verdict)
+    const press = () => void toggleControl($)
+    if (!SvgEl) return <Button key="ordinateur" plain label={pill.label} onPress={press} />
+    return (
+      <Box key="hit:ordinateur" {...edge} flexShrink={0} overflow="hidden">
+        <SvgEl source={pill.source} alt={pill.label} width={pill.width} height={pill.height} />
+        <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+          <Button key="ordinateur" plain label={zoneLabel(pill.label)} onPress={press} />
+        </Box>
+        {cover('ordinateur', press, 2)}
+      </Box>
+    )
+  }
+
   // La source se relit quand le titre de la session arrive ou change : « #N · … » cherche sa tâche (#213).
   setPaneStage('la fiche de la session')
   const ownTitle = (await readOwnSession($)).title
@@ -628,9 +651,27 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   if (!source) {
     // Pas de roadmap pour le dossier de la session : ce qui en déclare une.
     const p = tinted(await paletteOf($), e.surface)
+    // Le moteur ne relie un module de surface qu'à un élément écrit `Client`.
+    const Client = SvgEl && 'Client' in resolved ? resolved.Client : undefined
+    const gen = await readZoneGenAtom($)
+    // Sans roadmap, aucune minuterie ne relève le Mac : la pastille dit ce qu'une autre lecture a laissé, sinon son nom.
+    const pill = computerPill(p, await computerVerdictNow($), (key, onPress, rows) => {
+      if (!Client) return null
+      pressHandlers.set(key, onPress)
+      return (
+        <Box position="absolute" top={0} left={0} right={0}>
+          <Box width={ZONE_VEIL_CELLS} flexShrink={0}>
+            <Client key={zoneKeyOf(zones, pressKey(key), gen)} module="./row-hit.tsx" props={{ id: key }} width="100%" height={rows} />
+          </Box>
+        </Box>
+      )
+    })
     return (
       <Box flexDirection="column" gap={SPACE.block} paddingX={SPACE.screen} paddingTop="sm">
-        {SvgEl && <SvgEl source={folderIcon(p.text2)} alt="dossier" width={24} height={24} />}
+        <Box key="no-roadmap-top" flexDirection="row" justifyContent="space-between" alignItems="center">
+          {SvgEl ? <SvgEl source={folderIcon(p.text2)} alt="dossier" width={24} height={24} /> : <Box />}
+          {pill}
+        </Box>
         <Text weight="semibold">Pas de roadmap pour ce dossier</Text>
         <Text color={p.text2}>
           Le panneau s'ouvre seul dans un projet qui a une roadmap : un ROADMAP.md à sa racine, un .claude/roadmap.json qui dit où elle est, ou un projet déclaré dans ~/.claude/roadmap-perso.json. La skill onboarding la pose. Puis tape /roadmap.
@@ -823,6 +864,35 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const sid = liveOf(t)?.entry.sessionId
       const found = await readSteps($, sid)
       if (found) rowSteps.set(taskKey(t), shownStatus(found, sid, t.done))
+    }),
+  )
+  // Les sessions qui mènent chacune un lot d'une task (RM-411, lot F), leur note et ce qu'`avancementOf` en lit.
+  const lotRunsOf = async (t: Task) => {
+    const dropped = ignored[taskKey(t)] ?? []
+    const sessions = t.done || !t.lots ? [] : lotSessions(t.id, listedSessionRows(), source.match, now).filter(x => !dropped.includes(x.sessionId))
+    return Promise.all(
+      sessions.map(async session => {
+        const note = await readSteps($, session.sessionId)
+        const since = sinceOf(session.sessionId)
+        const steps = note?.steps ?? []
+        const minutes = stepMinutes(steps, { now, ...(note ? { at: note.at } : {}), ...(since !== undefined ? { origin: since } : {}) })
+        return { session, note, run: { letter: session.letter, session: session.sessionId, steps, minutes, ...(since !== undefined ? { since } : {}) } }
+      }),
+    )
+  }
+  // Les lots en cours de chaque ligne à lots, tels que sa fiche les dit.
+  const rowLots = new Map<string, { letters: string[]; next?: string }>()
+  await Promise.all(
+    openTasks.map(async t => {
+      if (!t.lots) return
+      const [runs, read] = await Promise.all([lotRunsOf(t), readFicheLots($, source, t, now)])
+      const lots = read?.lots
+      if (!lots) return void (runs.length > 0 && rowLots.set(taskKey(t), { letters: runs.map(r => r.run.letter).sort() }))
+      const sid = liveOf(t)?.entry.sessionId
+      const running = liveOf(t) !== undefined && lotsStopped(t) === undefined && !runs.some(r => r.run.session === sid)
+      const seen = avancementOf({ lots, steps: running ? (rowSteps.get(taskKey(t))?.steps ?? []) : [], times: [], runs: runs.map(r => r.run), running, closed: false, now })
+      const next = lots.find(l => !l.done)?.letter
+      rowLots.set(taskKey(t), { letters: seen?.current.map(l => l.letter) ?? [], ...(next !== undefined ? { next } : {}) })
     }),
   )
   // Tâches enchaînées : `après:` désigne la prérequise ; une tâche est bloquée tant qu'elle n'est pas faite.
@@ -1092,15 +1162,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const pill = wrapPillIcon(o, max)
     return <Svg source={pill.source} alt={o.text} width={pill.width} height={pill.height} />
   }
-  // Une pastille du détail : grise (date relative), rouge (retard, horloge) ou violette (tiers, personne).
-  const tag = (text: string, kind: 'soft' | 'late' | 'soon' | 'wait') =>
-    kind === 'late'
-      ? drawnPill({ text, bg: palette.lateTint, fg: palette.lateOn, mark: 'clock', height: SIZE.pill.detail })
-      : kind === 'soon'
-        ? drawnPill({ text, bg: palette.blockTint, fg: palette.blockOn, height: SIZE.pill.detail })
-      : kind === 'wait'
-        ? drawnPill({ text, bg: palette.waitTint, fg: palette.waitOn, mark: 'person', height: SIZE.pill.detail })
-        : drawnPill({ text, bg: palette.sel, fg: palette.text2, height: SIZE.pill.detail, weight: TEXT.weight.soft })
 
   // La moitié gauche du pied (#138, #162), reprise par la fiche (#380, maquette A) : la roue (#115), au terminal le
   // bouton « Réglages », qui ouvre le volet Réglages ; puis la version de cette session.
@@ -1130,6 +1191,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   const ownTask = focusBrand ? allTasks.find(t => t.id === focusBrand.id) : undefined
   const inSession = ownTask !== undefined
   const current = ownTask ?? findSelected([...openTasks, ...doneTasks, ...cancelledTasks], selected)
+  if (!current) leaveCapture()
   if (current) {
     // Une mère à étapes ouvertes (#198) : « Marquer faite » la clôt avec elles, « Tout clore » (#163),
     // depuis que son carré, qui porte sa flèche, ne fait que la replier.
@@ -1143,11 +1205,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     setPaneStage('la fiche de la task')
     // Son dossier (Spec, Plan, Maquettes) et le récap de fin de sa session (#144), dans les deux contextes.
     const ficheSource = inSession && ownBrand ? ownBrand.data.source : source
+    leaveCapture(ficheSource, current.id)
     const noteForLinks = current.done ? livreOfNote(current.note).rest : current.note
     const stored = (key: string) => storeGet($, key).catch(() => undefined)
     // #387 : toutes les lectures de la fiche partent ensemble. L'une après l'autre, chacune un aller-retour, le
     // dessin d'une close dépassait son temps sur un Mac chargé (« Le dessin attendait encore : la fiche de la tâche »).
-    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw, ficheText, born] = await Promise.all([
+    const [facts, docs, ficheLots, mockupPage, attachments, deliverables, unsentNow, fileHits, recapRaw, changesRaw, timingRaw, pitchRaw, whyRaw, ficheText, born, keptLead] = await Promise.all([
       inSession && ownBrand ? readFocusFacts($, ownBrand.data.source, current, ownBrand.data.own.id, now) : undefined,
       readFicheDocs($, ficheSource, current, now),
       // #774 : les lots écrits dans la fiche, lus seulement pour une tâche qui a `lots:` et une `fiche:`.
@@ -1169,6 +1232,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       readFicheResume($, ficheSource, current, now),
       // RM-398 : les tasks nées de la session de cette task, pour « Et après ? ».
       readBornKept($, ficheSource, current, allTasks, now),
+      // RM-411, lot I : le résumé court d'un libellé dont la première phrase dépasse cinq lignes.
+      missionShort(current.label).long ? readLead($, current.label) : undefined,
     ])
     const draft = await readDraft($, ficheSource, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
@@ -1190,13 +1255,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const missionShown = missionOpen === current.key
     const toggleMission = () => void setView($, v => ({ missionOpen: v.missionOpen === current.key ? '' : current.key }))
     const s = short(current)
-    const days = age(current)
     const line = Number(current.key.split(':').pop())
     // La fiche et la source ne s'ouvrent que si ce sont des documents du projet (#343, `srcFile`) : jamais un
     // programme, un chemin absolu ni un chemin qui sort du dossier par `..`.
     const fichePath = srcFile(current.fiche) ? `${source.dir}/${current.fiche!.trim()}` : undefined
     const srcPath = srcFile(current.src) ? `${source.dir}/${current.src!.trim()}` : undefined
-    const due = current.due && !current.done ? dueLabel(current.due, today) : undefined
     const live = liveOf(current)
     // Depuis quand elle tourne (#341) : la date de création de sa session, apprise une fois, en fond ; sans elle,
     // une session repérée par son titre n'a que sa dernière activité.
@@ -1210,7 +1273,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const reopenAsking = reopenRow !== undefined && reopenAsk === taskKey(current)
     const abandoned = isAbandoned(current)
     const asking = cancelAsk === taskKey(current)
-    const pre = prereqFor(current)
     // Ce qui la bloque : sa prérequise, ou celle de son parent (#125).
     const holder = blockerFor(current)
     const { cles } = projectSettings(source)
@@ -1224,49 +1286,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       ? editableFields(current, editText.split('\n')[line - 1] ?? '', { axes: declaredAxes(editText), cles })
       : []
     const unlocks = unlocksOf(current, allTasks, prereqsFor)
-    // Sa place dans sa chaîne d'ouvertes : « étape 2 sur 4 ».
-    const openSet = new Set(openTasks)
-    const head = current.done ? current : chainHead(current, prereqFor, openSet)
-    const chain = current.done ? [] : [head, ...unlockedBy(head, openTasks, prereqFor)]
-    const steps = chain.length > 1 ? chainSteps(sortTasks(chain, sortOrder), prereqFor) : new Map<Task, ChainStep>()
-    const stepOf = steps.get(current)
-    const lastStep = Math.max(0, ...[...steps.values()].map(x => x.step))
-    // L'état d'une close en étiquette, la forme de « en session » (#207) : « Done » violette et sa coche (#254),
-    // « annulée » grise et son cercle barré ; dans la Chaîne comme dans les Détails.
-    const donePill = (x: Task) =>
-      isAbandoned(x)
-        ? drawnPill({ text: 'annulée', bg: palette.sel, fg: palette.text2, mark: 'cancel', height: SIZE.pill.detail })
-        : relaunchOf(x)
-          ? // #487 : close en partie, « à relancer » en orange (la pastille n'a pas de cloche).
-            drawnPill({ text: stateBand({ state: 'done', relaunch: relaunchOf(x)! }).word, bg: palette.blockTint, fg: palette.blockOn, height: SIZE.pill.detail })
-        : drawnPill({ text: stateBand({ state: 'done' }).word, bg: palette.finishedTint, fg: palette.finishedOn, mark: 'check', height: SIZE.pill.detail })
-    // Un lien vers une tâche enchaînée : carré d'axe, titre (cliquable), et son état. Le titre rétrécit et
-    // se coupe, l'état garde sa largeur : un titre long poussait la carte hors du panneau (#173).
-    // `here` : la tâche de la fiche elle-même, en gras et sans lien (#246) ; `end` : ce qui remplace l'état au bout.
-    const link = (x: Task, o: { here?: boolean; strong?: boolean; end?: RenderElement } = {}) => (
-      <Box key={`link-row:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
-        {icon(squareIcon(axisHex(x.axis)), x.axis, 16, '■', axisTheme(x.axis))}
-        {x.id && taskNumber(x.id, undefined, false, undefined, undefined, x.prefix)}
-        <Box key={`link-title:${x.key}`} flexShrink={1} minWidth={0}>
-          {/* Chez un enfant de Maestro, le titre se lit sans mener à sa fiche (#233). */}
-          {o.here || (inSession && child) ? (
-            <Text wrap="truncate-end" {...(o.here || o.strong ? { weight: 'semibold' as const } : {})}>{short(x).titre}</Text>
-          ) : (
-            <Button key={`link:${x.key}`} plain hover={{ underline: true }} onPress={select(selectionOf(x))}>
-              <Text wrap="truncate-end" {...(o.strong ? { weight: 'semibold' as const } : {})}>{short(x).titre}</Text>
-            </Button>
-          )}
-        </Box>
-        <Box key={`link-state:${x.key}`} flexShrink={0} flexDirection="row" alignItems="center" gap={SPACE.row}>
-          {o.end ??
-            (x.done
-              ? donePill(x)
-              : isLive(x)
-                ? drawnPill({ text: 'en session', bg: palette.liveTint, fg: palette.liveOn, mark: 'spinner', height: SIZE.pill.detail })
-                : drawnPill({ text: 'à faire', bg: palette.sel, fg: palette.text2, height: SIZE.pill.detail, weight: TEXT.weight.soft }))}
-        </Box>
-      </Box>
-    )
     // Sa place parmi ses sœurs (#246, maquette B) : la mère, la jauge, « ici · 3e sur 6 » ; rien pour une tâche seule.
     const sisters = chainOf(current, allTasks, { isLive, prereqsOf: prereqsFor })
     // « Tout voir », « Replier » d'un cadre (#173) : sur le bureau, un texte aligné sur le reste de la carte et
@@ -1400,73 +1419,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       ) : null
     const plain = (text: string | undefined) => text !== undefined && text !== '' && <Text wrap="truncate-end">{text}</Text>
-    const strong = (text: string) => <Text weight="semibold" tabular>{text}</Text>
-    // La carte Chaîne d'une fille (#259, maquette A choisie par BBR) : l'arbre de la liste, à la ligne de la vue
-    // de référence (#258). La mère : sa flèche grise, son # serré, son titre en gras et sa jauge juste après ;
-    // ses sœurs dans l'ordre de la liste (#238), leur coude, leur carré sous le # de la mère, au bout leur
-    // retard seul, leur prérequise ou « fait » ; la ligne de la fiche surlignée. Avant et Ensuite ne gardent que
-    // les tâches hors des sœurs ; puis ses sous-tâches. Plus de jauge de cases ni de « Les 6 sœurs » (#246).
-    const sisterCard = (c: NonNullable<typeof sisters>) => {
-      const kin = new Set<Task>([c.mother, ...c.sisters.map(x => x.task)])
-      const missing = missingPrereqs(current, allTasks)
-      const before = prereqsFor(current).filter(x => !kin.has(x))
-      const after = unlocks.filter(x => !kin.has(x))
-      const treeLine = (x: Task, o: { mother?: boolean; last?: boolean }) => {
-        const here = x === current
-        const square = x.done ? squareCheckRowIcon(axisHex(x.axis), palette.checkInk) : squareRowIcon(axisHex(x.axis))
-        const mark = o.mother ? treeMotherRowIcon(axisHex(x.axis), true, palette.text2) : treeChildRowIcon(square, o.last === true, palette.border)
-        const blocker = x.done || o.mother ? undefined : blockerFor(x)
-        const due = !x.done && !o.mother && blocker === undefined && x.due !== undefined ? duePill(x.due, today, { short: true, narrow }) : undefined
-        const end = x.done ? (isAbandoned(x) ? 'annulée' : 'fait') : blocker?.pre ? `${blocker.parent ? 'parent ' : ''}après ${blocker.pre.id ? taskLabel(blocker.pre.id, blocker.pre.prefix) : short(blocker.pre).titre}` : undefined
-        // Seule la tâche de la fiche en demi-gras : la mère au poids normal, comme dans la liste (#447).
-        const strong = here
-        const title = <Text wrap="truncate-end" {...(strong ? { weight: 'semibold' as const } : {})} {...(x.done ? { strikethrough: true, color: palette.text3 } : {})}>{short(x).titre}</Text>
-        return (
-          <Box key={`chain-row:${x.key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} {...(here ? { backgroundColor: palette.sel } : {})}>
-            <Box flexShrink={0}>
-              {Svg ? (
-                <Svg source={x.done ? fade(mark, true) : mark} alt={o.mother ? 'thème' : x.done ? 'faite' : x.axis} width={o.mother ? TREE_MARK_PX : TREE_CHILD_PX} height={24} />
-              ) : (
-                <Text color={palette.text3}>{o.mother ? '⌄' : o.last ? '└' : '├'}</Text>
-              )}
-            </Box>
-            {x.id && taskNumber(x.id, undefined, x.done, undefined, undefined, x.prefix)}
-            <Box key={`chain-lead:${x.key}`} flexDirection="row" alignItems="center" flexGrow={1} flexShrink={1} minWidth={0}>
-              {/* Chez un enfant de Maestro, le titre se lit sans mener à sa fiche (#233). */}
-              {here || (inSession && child) ? title : (
-                <Button key={`link:${x.key}`} plain hover={{ underline: true }} onPress={select(selectionOf(x))}>
-                  {title}
-                </Button>
-              )}
-              {o.mother && (
-                <Box key={`chain-gauge:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0} paddingLeft={SPACE.row}>
-                  {Svg ? <Svg source={progressIcon(c.done, c.total, palette.ok, palette.sel)} alt={`${c.done}/${c.total}`} width={34} height={SIZE.bar} /> : null}
-                  <Text size="caption" tabular color={palette.text2}>{`${c.done}/${c.total}`}</Text>
-                </Box>
-              )}
-            </Box>
-            {due && dueMark(`chain-due:${x.key}`, due)}
-            {end !== undefined && (
-              <Box key={`chain-end:${x.key}`} flexShrink={0}>
-                <Text size="caption" color={x.done ? palette.text3 : palette.text2} wrap="end">{end}</Text>
-              </Box>
-            )}
-          </Box>
-        )
-      }
-      return (
-        <Box flexDirection="column">
-          {treeLine(c.mother, { mother: true })}
-          {c.sisters.map(({ task: x }, i) => treeLine(x, { last: i === c.sisters.length - 1 }))}
-          {before.map((x, i) => field(i === 0 ? 'Avant' : '', link(x), `Avant:${x.key}`))}
-          {missing.map((n, i) => field(i === 0 && before.length === 0 ? 'Avant' : '', plain(`${taskLabel(n, current.prefix)} introuvable`), `Avant:#${n}`))}
-          {after.map((d, i) => field(i === 0 ? 'Ensuite' : '', link(d), `Ensuite:${d.key}`))}
-          {allTasks
-            .filter(x => x !== current && current.id !== undefined && x.parent === current.id)
-            .map((x, i) => field(i === 0 ? 'Sous-tasks' : '', link(x), `Sous-tâches:${x.key}`))}
-        </Box>
-      )
-    }
     // La carte Fin (#150, maquette C) : la Conclusion (#264) et le récap de fin de sa session (#144) fondus,
     // tirés de la roadmap et du bilan quand la session n'a pas gardé sa fiche de fin.
     const bilan = current.done && current.id ? bilanData.bilans.get(current.id) : undefined
@@ -1935,28 +1887,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
-    // La fiche (#142, maquette C) : l'en-tête Voies, la mission dans son cadre, puis les cartes que
-    // l'état rend utiles (`ficheCards`), dans sa session comme au clic dans la roadmap.
+    // La fiche (#142, maquette C), dans sa session comme au clic dans la roadmap.
     const children = allTasks.filter(x => x !== current && current.id !== undefined && x.parent === current.id)
-    const links =
-      prereqsFor(current).length + missingPrereqs(current, allTasks).length + unlocks.length + (current.parent !== undefined ? 1 : 0) + children.length
-    const detailCount = [
-      current.done,
-      s.sujet !== '…',
-      current.section !== '' && current.section !== 'En cours',
-      stepOf,
-      current.feedback,
-      current.resp,
-      ...Object.keys(cles).map(k => current.extra?.[k]?.length),
-      current.qui,
-      current.branche,
-      current.due,
-      current.fait,
-      current.src,
-      current.spec,
-      fichePath ?? srcPath,
-      current.ouvert,
-    ].filter(Boolean).length
     // L'état en pastille : celui que Maestro voit dans sa session, celui de la session qui y travaille ailleurs.
     const ownRunning = focusBrand && ownBrand?.data.own.id !== undefined ? runningBySession.get(ownBrand.data.own.id) : undefined
     // #191 : à l'arrêt, sans question, sa branche en avance sur sa base : « à fusionner », pas « t'attend ».
@@ -1980,10 +1912,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           : undefined
     if (!inSession) await behindDraw($, refreshAhead($, source, [stepsSession], now))
     const aheadNow = stepsSession ? aheadBySession.get(stepsSession)?.ahead : undefined
-    // #468 (BBR) : à l'arrêt, sans question, sa PR fusionnée et sa ligne ouverte : « fusionnée · suite de main ».
-    const ficheMerged = waitState === 'wait' && !current.done && stepsNote?.question === undefined && current.id !== undefined && (await mergedIdsOf($, source, [current])).has(current.id)
+    // #468 (BBR) : à l'arrêt, sans question, sa PR fusionnée et sa ligne ouverte : « fusionnée · suite de main ». RM-411 : sa PR
+    // ouverte, « prête ».
+    const fichePrState = waitState === 'wait' && !current.done && stepsNote?.question === undefined && current.id !== undefined ? (await localPrsOf($, source, [current], () => stepsSession)).get(current.id) : undefined
+    const ficheMerged = fichePrState === 'merged'
+    const ficheOpened = fichePrState === 'open'
     const headState: BrandTask['state'] | undefined =
-      waitState === 'wait' ? brandStateOf(taskSessionState({ asking: stepsNote?.question !== undefined, ahead: aheadNow ?? 0, ...(stepsNote ? { status: stepsNote } : {}), ...(ficheMerged ? { merged: true } : {}) })) : waitState
+      waitState === 'wait' ? brandStateOf(taskSessionState({ asking: stepsNote?.question !== undefined, ahead: aheadNow ?? 0, ...(stepsNote ? { status: stepsNote } : {}), ...(ficheMerged ? { merged: true } : {}), ...(ficheOpened ? { opened: true } : {}) })) : waitState
     // #440 : une ligne cloud n'a ni session locale ni étapes à lire ; sa fiche dit l'état de sa PR, celui de la bande.
     const cloudRow =
       !current.done && !headState && current.id !== undefined
@@ -1998,7 +1933,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const liveOrigin = live && !current.done ? (sinceOf(live.entry.sessionId, live.entry, live.inferred) ?? liveSince(live.entry.startedAt, live.entry.sessionId ? createdBySession.get(live.entry.sessionId) : undefined)) : undefined
     // RM-398 : une question posée l'emporte sur « en session » (un formulaire ouvert laisse la session tourner), et une
     // session sans état de bande (« #N · … » hors Maestro) reste « en session ».
-    const question = live && !current.done ? stepsStatus?.question?.text : undefined
+    const question = (live || inSession) && !current.done ? stepsStatus?.question?.text : undefined
     const shownState = question !== undefined && (headState === undefined || headState === 'live') ? 'wait' : headState ?? (live && !current.done ? 'live' : undefined)
     // #480 : les passes de ses livraisons, dès la deuxième ; la PR de la lecture déjà gardée (60 s), rien à lire sans `livré:`.
     const fichePr = cloudRow?.mission ? undefined : cloudNow ?? currentPr(await prsOfDelivered($, source, [current]), current)
@@ -2006,43 +1941,10 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       ? deliveryPasses(current, { working: cloudNow ? cloudNow.state !== 'delivered' : headState !== undefined && headState !== 'done', ...(fichePr ? { pr: fichePr } : {}) })
       : []
     const ficheLivraisons = passesShown(fichePasses) ? fichePasses : []
-    const layout = ficheCards({
-      context: inSession ? 'session' : 'roadmap',
-      done: current.done,
-      live: live !== undefined,
-      blocked: holder !== undefined,
-      kept: kept !== undefined,
-      attend: current.attend !== undefined,
-      docs: docs.length,
-      branch: facts?.branch.length ?? 0,
-      links,
-      details: detailCount,
-      attachments: attachments.length,
-      deliverables: deliverables.length,
-      ...(ficheLivraisons.length > 0 ? { deliveries: ficheLivraisons.length } : {}),
-    })
     const fullBrand = focusBrand ?? taskBrandOf(current, source, allTasks, { label: s.titre, prereqs: prereqsFor })
     // #291 : la voie (stations d'avant et d'après) quitte l'en-tête ; la jauge de chaîne, au pied, la remplace.
     // En édition (#342), l'en-tête reste celui de la fiche : rien ne bouge.
     const { before: _before, next: _next, ...headBrand } = fullBrand
-    // Le résumé de la tête de chaque carte, ce qu'elle garde repliée (#199).
-    const summaries: Record<FicheCard, string> = {
-      avancement: cardSummary('avancement', {
-        ...(facts ? { branch: facts.branch } : {}),
-        ...(current.attend !== undefined ? { attend: attendWho(current.attend) } : {}),
-        ...(ficheLivraisons.length > 0 ? { deliveries: ficheLivraisons.length } : {}),
-      }),
-      lancer: '',
-      chaine: cardSummary('chaine', {
-        ...(sisters?.mother.id ? { mother: { id: sisters.mother.id, done: sisters.done, total: sisters.total } } : {}),
-        after: prereqsFor(current).flatMap(x => (x.id ? [x.id] : [])),
-        unlocks: unlocks.flatMap(x => (x.id ? [x.id] : [])),
-        ...(current.parent !== undefined ? { parent: current.parent } : {}),
-      }),
-      details: cardSummary('details', { details: detailCount }),
-      pj: cardSummary('pj', { attachments: attachments.length }),
-      livrables: cardSummary('livrables', { deliverables: deliverables.length }),
-    }
     // L'état sous l'en-tête (#199, choix de Bertrand) : une bande teintée, son icône, son mot et pourquoi ;
     // il a quitté la ligne « Tâche lancée par Maestro », où il flottait à droite.
     const band = cloudState
@@ -2055,17 +1957,60 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           ...(aheadNow ? { ahead: aheadNow } : {}),
           ...(current.fait ? { fait: current.fait } : {}),
           ...(ficheMerged ? { merged: true } : {}),
+          ...(ficheOpened ? { opened: true } : {}),
           ...(relaunchOf(current) ? { relaunch: relaunchOf(current)! } : {}),
         })
       : undefined
     // #774 (lot B2, maquette 1) : une task à lots dont la session s'est arrêtée. Lancée de nouveau (session disparue), la fiche
     // reprend son cours.
     const stoppedLots = current.done || launched.includes(taskKey(current)) ? undefined : lotsStopped(current, ficheLots?.lots.find(l => !l.done)?.letter)
-    // RM-398 : « en session », lue depuis la roadmap, la bande est le bouton qui ouvre la session ; le temps y laisse place au
-    // geste sous la souris. Une vérification se distingue d'une réalisation (#291). Au terminal, le bouton reste dessous.
-    const openWord = live && sessionTitleKind(live.entry.title) === 'check' ? 'Ouvrir la vérification' : 'Ouvrir la session'
-    const bandOpens = Boolean(live && !inSession && !stoppedLots && band?.tone === 'live' && graphic && Client && Svg)
+    // Une vérification se distingue d'une réalisation (#291).
+    const isCheck = live !== undefined && sessionTitleKind(live.entry.title) === 'check'
+    const openWord = isCheck ? 'Ouvrir la vérification' : 'Ouvrir la session'
+    // RM-411, lot H (maquette « Une fiche, deux vues ») : où aller, vu d'ailleurs ; quoi répondre, vu de la session. « Reprendre au
+    // lot X » et la ligne cloud gardent leur bande.
+    const asked = stepsStatus?.question ?? stepsNote?.question
+    const call =
+      stoppedLots || cloudState || !(live || inSession)
+        ? undefined
+        : sessionCall({ state: shownState, inSession, ...(asked ? { question: asked.short ?? shortQuestion(asked.text) } : {}), ...(isCheck ? { check: true } : {}), ...(ficheMerged ? { merged: true } : {}) })
+    const callRow = (c: SessionCall) => {
+      const [bg, fg] = c.tone === 'ask' ? [palette.block, palette.onBlock] : [palette.live, palette.onLive]
+      const time = c.tone === 'run' && liveOrigin !== undefined ? sinceLabel(liveOrigin, now) : ''
+      const openIt = () => void (live && openSession($, live.entry))
+      if (c.opens && !(graphic && Client && Svg))
+        return (
+          <Box key="session-call-row" paddingX={SPACE.indent} flexDirection="row" alignItems="center" gap={SPACE.row}>
+            <Button key="open-session" variant="primary" label={c.word} onPress={openIt} />
+            {time !== '' && <Text size="caption" tabular>{time}</Text>}
+          </Box>
+        )
+      return (
+        <Box key="session-call-row" paddingX={SPACE.indent}>
+          <Box key="session-call" {...rounded} flexDirection="row" alignItems="flex-start" gap={SPACE.row} paddingX={SPACE.indent} paddingY="sm" flexGrow={1} minWidth={0} backgroundColor={bg} {...(c.opens ? { hover: { backgroundColor: mixOver(bg, palette.clear, MIX.primaryHover) } } : {})}>
+            {corners(RADIUS.control, palette.bg)}
+            {Svg && c.tone === 'ask' && <Svg source={rowMark(handIcon(fg, SIZE.icon.sm), SIZE.icon.sm, 20)} alt="attend ta réponse" width={SIZE.icon.sm} height={20} />}
+            <Box key="session-call-words" flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text weight="semibold" color={fg} wrap={c.opens ? 'truncate-end' : 'wrap'}>{c.word}</Text>
+              {c.sub !== undefined && <Text color={fg} wrap="wrap">{c.sub}</Text>}
+            </Box>
+            {time !== '' && <Text size="caption" tabular color={fg}>{time}</Text>}
+            {Svg && c.opens && <Svg source={rowMark(externalIcon(fg, SIZE.icon.sm), SIZE.icon.sm, 20)} alt="ouvrir" width={SIZE.icon.sm} height={20} />}
+            {c.opens && hit('open-session', openIt)}
+          </Box>
+        </Box>
+      )
+    }
     const stateBox = () => {
+      if (call === 'none') return null
+      if (call) return sessionFail ? (
+        <Box key="state-band-wrap" flexDirection="column" gap={SPACE.block}>
+          {callRow(call)}
+          <Box key="session-fail-row" paddingX={SPACE.indent}>
+            <Text size="caption" color={palette.text2} wrap="wrap">{`Session non retrouvée : ${sessionFail}`}</Text>
+          </Box>
+        </Box>
+      ) : callRow(call)
       if (!band) return null
       const [bg, fg] = {
         wait: [palette.blockTint, palette.blockOn],
@@ -2102,14 +2047,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Box flexGrow={1} flexShrink={1} minWidth={0}>
               {band.why !== '' && <Text color={palette.text} wrap={wraps ? 'wrap' : 'truncate-end'}>{band.why}</Text>}
             </Box>
-            {time !== '' && <Text size="caption" tabular color={palette.text} {...(bandOpens ? { hover: { color: CLEAR } } : {})}>{time}</Text>}
+            {time !== '' && <Text size="caption" tabular color={palette.text}>{time}</Text>}
             {reopenRow && reopenArm(fg)}
-            {bandOpens && (
-              <Box position="absolute" top={0} bottom={0} right={0} paddingX={SPACE.indent} flexDirection="row" alignItems="center" display="none" hover={{ display: 'flex' }}>
-                <Text size="caption" weight="semibold" color={fg}>{openWord}</Text>
-              </Box>
-            )}
-            {bandOpens && live && hit('open-session', () => void openSession($, live.entry))}
           </Box>
         </Box>
       )
@@ -2160,101 +2099,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           </Box>
         </Box>
       )
-    }
-    // Le bouton des maquettes (#306, maquette A plus visible) : une bande sous l'état, « Tester les maquettes »
-    // en grand et le nom de la page ; il ouvre à chaque clic, jamais « Fermer » (#401, BBR au formulaire).
-    const mockupBand = () => {
-      if (!mockupPage) return null
-      const word = 'Tester les maquettes'
-      const press = () => void openMockup($, mockupPage.path, ficheSource.root ?? ficheSource.dir)
-      if (!Svg) {
-        return (
-          <Box key="mockup-row" paddingX={SPACE.indent}>
-            <Button key="mockup-btn" label={`${word} · ${mockupPage.name}`} onPress={press} />
-          </Box>
-        )
-      }
-      // #291 (fiche finale) : en gris, pour que seul « Ouvrir la session » soit bleu ; l'icône garde le bleu.
-      const fg = palette.liveOn
-      return (
-        <Box key="mockup-row" paddingX={SPACE.indent}>
-          <Box
-            key="mockup-band"
-            {...rounded}
-            flexDirection="row"
-            alignItems="center"
-            gap={SPACE.row}
-            paddingX={SPACE.indent}
-            flexGrow={1}
-            minWidth={0}
-            backgroundColor={palette.btn}
-            hover={{ backgroundColor: palette.btnHover }}
-          >
-            {corners(RADIUS.control, palette.bg)}
-            {strut(SIZE.strut.control, true)}
-            <Svg source={browserIcon(fg, SIZE.icon.md)} alt="Navigateur" width={SIZE.icon.md} height={SIZE.icon.md} />
-            <Text size="footnote" weight="semibold" color={palette.text}>{word}</Text>
-            <Box flexGrow={1} flexShrink={1} minWidth={0} alignItems="flex-end">
-              <Text size="caption" color={palette.text2} wrap="truncate-end">{mockupPage.name}</Text>
-            </Box>
-            <Svg source={externalIcon(fg, SIZE.icon.xs)} alt="Ouvrir dans le volet" width={SIZE.icon.xs} height={SIZE.icon.xs} />
-            {hit('mockup', press)}
-          </Box>
-        </Box>
-      )
-    }
-    // Les pièces jointes (#204, maquette B, vignettes plus petites) et les livrables (#234) : les images en
-    // vignettes de 48 × 64, un clic les ouvre en grand dans le panneau Fichiers ; dessous, une ligne par autre
-    // fichier, un absent grisé (`missing`), sans clic. Au terminal, sans Svg, des boutons.
-    const fileCard = (id: 'pj' | 'livrables', title: string, list: Attachment[], missing: string) => {
-        const prefix = id === 'pj' ? 'pj' : 'livrable'
-        const shown = list.filter(a => a.thumb && a.path && Svg && graphic)
-        const rows = list.filter(a => !shown.includes(a))
-        const open = (a: Attachment) => () => void openFile($, ficheSource, a.path!, { at: `${prefix}:${a.path}` })
-        const kindWord = (a: Attachment) => (a.path === undefined ? missing : a.kind === 'image' ? 'image' : a.kind === 'pdf' ? 'PDF' : 'fichier')
-        return card(
-          id,
-          title,
-          summaries[id],
-          <Box flexDirection="column">
-            {shown.length > 0 && (
-              <Box key={`${prefix}-thumbs`} flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingY="xs">
-                {shown.map(a => (
-                  <Box key={`${prefix}-thumb:${a.path}`} {...edge} flexShrink={0} hover={{ backgroundColor: palette.hover }}>
-                    <Svg source={a.thumb!} alt={a.name} width={THUMB.width} height={THUMB.height} />
-                    {hit(`${prefix}:${a.path}`, open(a))}
-                  </Box>
-                ))}
-              </Box>
-            )}
-            {shown.map(a => noteUnder(`${prefix}:${a.path}`))}
-            {rows.map(a => {
-              const tone = a.path ? palette.text2 : palette.text3
-              const mark = a.kind === 'image' ? imageIcon(tone, SIZE.icon.sm) : documentIcon(tone, SIZE.icon.sm)
-              return (
-                <Box key={`${prefix}-row:${a.written}`} flexDirection="column">
-                  {ruleAbove}
-                  {graphic ? (
-                    <Box key={`${prefix}-line:${a.written}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} {...(a.path ? { hover: { backgroundColor: palette.hover } } : {})}>
-                      {strut(SIZE.strut.field)}
-                      {icon(mark, kindWord(a), SIZE.icon.sm, '▫', tone)}
-                      <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                        <Text wrap="truncate-end" {...(a.path ? {} : { color: palette.text3 })}>{a.name}</Text>
-                      </Box>
-                      <Text size="caption" color={palette.text3}>{kindWord(a)}</Text>
-                      {a.path && hit(`${prefix}:${a.path}`, open(a))}
-                    </Box>
-                  ) : a.path ? (
-                    <Button key={`${prefix}-open:${a.written}`} plain label={`${a.name} · ${kindWord(a)}`} onPress={open(a)} />
-                  ) : (
-                    <Text dimColor>{`${a.name} · ${missing}`}</Text>
-                  )}
-                  {noteUnder(`${prefix}:${a.path}`)}
-                </Box>
-              )
-            })}
-          </Box>,
-        )
     }
     // --- La fiche finale (#291, choix de BBR du 2026-11-04) -----------------------------------------------
     // Le geste du moment en tête : en session, « Ouvrir la session », la roue et la durée à droite (la bande
@@ -2393,8 +2237,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )
       }
       if (live) {
-        // RM-398 : une session qui tourne s'ouvre par sa bande ; le bouton bleu reste pour celle qui attend un geste.
-        if (bandOpens) return null
+        // RM-411, lot H : l'appel en tête est déjà le bouton ; celui-ci reste sous « prête » et « fusionnée ».
+        if (call) return null
         const openIt = () => void openSession($, live.entry)
         return (
           <Box key="top-action" paddingX={SPACE.indent} flexDirection="row">
@@ -2476,7 +2320,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     }
     // La durée d'une close (#314), au bout de la ligne du titre (#341, A2) : le temps total à gauche du petit donut ;
     // un clic sur une part ne montre que sa ligne, son nom et son temps, sa précision au-dessus du texte ;
-    // un second clic, sur la part ou sur sa ligne, revient au total.
+    // un second clic, sur la part ou sur sa ligne, revient au total. Mesurée (RM-411, lot E), la task dit son coût sous sa durée.
+    const cost = costOf(bilan)
     const dureePrefix = `duree:${taskKey(current)}:`
     const dureePick = gaugePick.startsWith(dureePrefix) && gaugePick.length > dureePrefix.length ? Number(gaugePick.slice(dureePrefix.length)) : undefined
     const dureePart = duration && dureePick !== undefined ? duration.parts[dureePick] : undefined
@@ -2494,7 +2339,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         const total = spanLabel(duration.total)
         return (
           <Box key="carton-time" flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0}>
-            {dureePart && dureePick !== undefined ? timeSide(spanLabel(dureePart.ms), dureePart.label, dureeToggle(dureePick)) : timeSide(total, 'au total')}
+            {dureePart && dureePick !== undefined ? timeSide(spanLabel(dureePart.ms), dureePart.label, dureeToggle(dureePick)) : timeSide(total, cost?.tokens ?? 'au total')}
             {Svg && (
               <Box key="duree-donut" flexDirection="column" flexShrink={0}>
                 <Svg source={donutIcon(palette, duration.parts, DURATION_DONUT, dureePart ? dureePick : undefined)} alt={`Durée ${total}`} width={DURATION_DONUT} height={DURATION_DONUT} />
@@ -2511,8 +2356,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return null
     }
     // Le texte de la fiche, sans cadre (RM-398) : close, « Ce qu'on a fait », le récap de sa session ou le Fait du bilan ;
-    // sinon le résumé de la fiche (#790), les phrases gardées par #341, ou le libellé, ses puces (#278) ou ses trois
-    // premières lignes. Le reste se lit dans Détails, « Texte d'origine ».
+    // sinon le résumé de la fiche (#790), les phrases gardées par #341, ou le libellé, ses puces (#278) ou ses premières
+    // phrases entières, jamais coupées (RM-411, lot I). Le reste se lit dans Détails, « Texte d'origine ».
     const madeRow = current.done ? fin?.rows.find(r => r.name === 'Fait') : undefined
     const lead = current.done
       ? fin?.recap
@@ -2521,7 +2366,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           ? `${abandoned ? '' : "**Ce qu'on a fait.** "}${madeRow.md}`
           : ficheText?.resume || undefined
       : ficheText?.resume || (storedPitch ? `**Ce qu'on va lancer.** ${storedPitch.text}` : undefined)
-    const shortLabel = lead || bulleted ? undefined : missionShort(current.label)
+    const shortLabel = lead || bulleted ? undefined : keptLead !== undefined ? { text: keptLead, cut: true, long: false } : missionShort(current.label)
+    if (shortLabel?.long) void writeLead($, current.label, now)
     const wholeShown = !lead && !shortLabel?.cut
     const textBlock = () => (
       <Box key="fiche-text" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent}>
@@ -2545,11 +2391,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
     const bodyWidth = fullWidth((e.props as { bodyColumns?: number }).bodyColumns ?? 48)
     // La tête d'une section de la fiche (RM-398), celle des sections de la liste : son nom, son compte, son trait.
-    const sectionTop = (id: string, name: string, count: string) => (
+    const sectionTop = (id: string, name: string, count: string, lead = '') => (
       <Box key={`section:${id}`} flexDirection="column" paddingX={SPACE.indent}>
         <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={SPACE.row}>
           <Text size="heading" weight="semibold">{name}</Text>
-          <Text size="footnote" tabular color={palette.text2} wrap="truncate-end">{count}</Text>
+          <Text size="footnote" tabular color={palette.text2} wrap="truncate-end">
+            {lead !== '' && <Text size="footnote" color={palette.liveOn}>{lead}</Text>}
+            {lead !== '' && count !== '' ? ` · ${count}` : count}
+          </Text>
         </Box>
         {strut(SIZE.headGap)}
         {Svg && <Svg source={sectionRuleIcon(palette.text, palette.border, bodyWidth)} alt="trait" height={2} />}
@@ -2588,13 +2437,14 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         )}
       </Box>
     )
-    // Le lien d'un repli : son mot et sa flèche. `inset` : sous le nom des lots, pas sous leur marque.
-    const foldLink = (id: string, label: string, inset: boolean) => {
+    // Le lien d'un repli : son mot et sa flèche. `inset` : sous le nom des lots, pas sous leur marque ; `ok` : une ligne
+    // cochée, qui garde son mot une fois ouverte (« 4 lots livrés », RM-411 lot F).
+    const foldLink = (id: string, label: string, inset: boolean, ok = false) => {
       const opened = unfolded(id)
-      const word = opened ? 'Replier' : label
+      const word = opened && !ok ? 'Replier' : label
       return (
         <Box key={`fold:${id}`} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
-          {inset && progressMark('none', SIZE.strut.field)}
+          {(inset || ok) && progressMark(ok ? 'ok' : 'none', SIZE.strut.field)}
           {graphic && Client && Svg ? (
             <Box key={`hit:${id}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} hover={{ backgroundColor: palette.hover }}>
               <Text size="footnote" color={palette.text2}>{word}</Text>
@@ -2607,10 +2457,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     }
-    const stepsBar = (v: StepsView, inset: boolean) =>
+    const stepsBar = (v: StepsView) =>
       Svg && (
         <Box key="steps-bar" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
-          {inset && progressMark('none', 10)}
           <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden">
             <Svg
               source={gaugeIcon(v.rows.map(r => ({ ok: 'done', now: 'pre', next: 'open' } as const)[r.mark]), { done: palette.finished, here: palette.live, pre: palette.live, next: palette.live, open: palette.sel, none: palette.sel, cancelled: palette.sel, ring: palette.live }, bodyWidth, 10, true)}
@@ -2655,23 +2504,58 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     }
     // « Avancement » (RM-398, maquette-fiche-finale.html) : les lots, et les étapes de la session sous le lot qu'elles nomment.
     const stepClock = { now, closed: stepsDone, ...(stepsStatus ? { at: stepsStatus.at } : {}), ...(liveOrigin !== undefined ? { origin: liveOrigin } : {}) }
+    // RM-411, lot F : une session d'un seul lot garde ses étapes dans la carte de ce lot ; la task, elle, ne tourne pas.
+    const lotRuns = stepsDone || !ficheLots ? [] : await lotRunsOf(current)
+    const ownLot = lotRuns.some(r => r.run.session === stepsSession)
+    const atWork = agentsText(stepsDone ? 0 : agentsNow([...(ownLot ? [] : [stepsNote]), ...lotRuns.map(r => r.note)], now))
     const progress = avancementOf({
       ...(ficheLots ? { lots: ficheLots.lots } : {}),
-      steps: stepsStatus?.steps ?? [],
+      runs: lotRuns.map(r => r.run),
+      steps: ownLot ? [] : (stepsStatus?.steps ?? []),
       times: stepTimes(stepsStatus?.steps ?? [], stepClock),
       minutes: stepMinutes(stepsStatus?.steps ?? [], stepClock),
-      running: !stoppedLots && (shownState === 'live' || shownState === 'wait' || shownState === 'merge' || (inSession && !stepsDone) || (cloudNow !== undefined && cloudState?.state === 'live')),
+      running: !ownLot && !stoppedLots && (shownState === 'live' || shownState === 'wait' || shownState === 'merge' || (inSession && !stepsDone) || (cloudNow !== undefined && cloudState?.state === 'live')),
       closed: stepsDone,
       now,
     })
+    // Un lot en cours (RM-411, lot F, maquettes.html version 1) : sa carte bleue, son étape dessous ; un clic ouvre sa session.
+    const lotCard = (l: LotNow) => {
+      const own = lotRuns.find(r => r.run.session === l.session)?.session
+      const entry = own ? { sessionId: own.sessionId, startedAt: now, title: own.title, ...(own.link ? { link: own.link } : {}) } : live?.entry
+      const opens = entry !== undefined && !(inSession && (own === undefined || own.sessionId === stepsSession))
+      const id = `open-lot:${l.letter}`
+      const openIt = () => void (entry && openSession($, entry))
+      return (
+        <Box key={`lot-now:${l.letter}`} {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint} {...(opens ? { hover: { backgroundColor: veil(palette.live, 0.26) } } : {})}>
+          {corners(RADIUS.control, palette.bg)}
+          <Box key="lot-now-line" flexDirection="row" alignItems="center" minWidth={0}>
+            <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{progressLine('lot-now-name', 'now', l.name, { strong: true, side: l.time, letter: l.letter })}</Box>
+            {opens && Svg && (
+              <Box flexShrink={0} paddingRight={SPACE.indent}>
+                <Svg source={rowMark(externalIcon(palette.liveOn, SIZE.icon.sm), SIZE.icon.sm, SIZE.strut.row)} alt="ouvrir" width={SIZE.icon.sm} height={SIZE.strut.row} />
+              </Box>
+            )}
+          </Box>
+          {l.step !== '' && (
+            <Box key="step-now" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
+              {progressMark('none', SIZE.strut.row)}
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text size="footnote" color={palette.liveOn} wrap="truncate-end">{l.step}</Text>
+              </Box>
+            </Box>
+          )}
+          {opens && (graphic && Client && Svg ? hit(id, openIt, 2) : <Button key={id} plain label={`Ouvrir la session du lot ${l.letter}`} onPress={openIt} />)}
+        </Box>
+      )
+    }
     const progressBox = (): RenderElement | null => {
-      if (!progress && !ficheLots?.toi) return null
-      const cur = progress?.current
+      if (!progress && !ficheLots?.toi && atWork === '') return null
+      const running = progress?.current ?? []
       const opened = unfolded('steps-open')
       const nextOpen = unfolded('lots-next')
       return (
         <Box key="progress" flexDirection="column" gap={SPACE.tight}>
-          {sectionTop('avancement', 'Avancement', progress?.count ?? '')}
+          {sectionTop('avancement', 'Avancement', progress?.count ?? '', atWork)}
           <Box key="progress-body" flexDirection="column">
             {ficheLots?.toi && (
               <Box key="lots-toi-wrap" paddingX={SPACE.indent} paddingY="xs" minWidth={0}>
@@ -2683,31 +2567,108 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 </Box>
               </Box>
             )}
-            {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || cur !== undefined)}
+            {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || running.length > 0, !stepsDone)}
             {progress && [...progress.done.shown, ...(unfolded('lots-done') ? progress.done.hidden : [])].map((l, i) => lotLine(`lot-done:${i}`, 'ok', l))}
-            {cur && (
-              <Box key="lot-now" {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint}>
-                {corners(RADIUS.control, palette.bg)}
-                {progressLine('lot-now-name', 'now', cur.name, { strong: true, side: cur.side, letter: cur.letter })}
-                {cur.steps && stepsBar(cur.steps, true)}
-                {cur.steps?.now && !opened && (
-                  <Box key="step-now" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0}>
-                    {progressMark('none', SIZE.strut.row)}
-                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                      <Text wrap="truncate-end">{cur.steps.now.text}</Text>
-                    </Box>
-                    {cur.steps.now.since !== '' && <Text size="caption" tabular color={palette.liveOn}>{cur.steps.now.since}</Text>}
-                  </Box>
-                )}
-                {cur.steps && foldLink('steps-open', 'Voir les étapes', true)}
-                {cur.steps && opened && stepLines(cur.steps)}
-              </Box>
-            )}
+            {running.length > 0 && <Box key="lots-now" flexDirection="column" gap={SPACE.tight}>{running.map(lotCard)}</Box>}
             {progress && [...progress.next.shown, ...(nextOpen ? progress.next.hidden : [])].map((l, i) => lotLine(`lot-next:${i}`, 'next', l))}
             {progress && progress.next.label !== '' && foldLink('lots-next', progress.next.label, true)}
-            {progress?.steps && !progress.steps.folded && stepsBar(progress.steps, false)}
+            {progress?.steps && !progress.steps.folded && stepsBar(progress.steps)}
             {progress?.steps?.folded && foldLink('steps-open', progress.steps.label, false)}
             {progress?.steps && (!progress.steps.folded || opened) && stepLines(progress.steps)}
+          </Box>
+        </Box>
+      )
+    }
+    // « Fichiers » (RM-411, lot C, maquettes.html version 1) : tous les fichiers de la task, par rôle (`filesByRole`). Les images en
+    // vignettes, un clic les ouvre en grand ; dessous, une ligne par autre fichier, un absent grisé, sans clic.
+    // Lot D : « + Capture » attend l'image du prochain message (`joinCapture`) ; une task sans numéro n'a pas de dossier où la ranger.
+    const canJoin = !current.done && captureRel(current.id, 'x') !== undefined
+    const joining = canJoin && captureWaiting(ficheSource, current.id, now)
+    const fileRoles = filesByRole({
+      attachments,
+      deliverables,
+      docs,
+      ...(fichePath ? { fiche: fichePath } : {}),
+      ...(srcPath ? { source: srcPath } : {}),
+      ...(mockupPage ? { mockup: mockupPage } : {}),
+      join: canJoin,
+    })
+    const openItem = (f: FileItem) => () => {
+      const o = f.open
+      if (!o) return
+      if (o.by === 'mockup') return void openMockup($, mockupPage!, current.id ?? 'task')
+      if (o.by === 'doc') return void openDoc($, ficheSource, current, docs[o.index]!, f.key)
+      void openFile($, ficheSource, o.path, { at: f.key })
+    }
+    const fileLine = (f: FileItem) => {
+      const tone = f.open ? palette.text2 : palette.text3
+      const mark = f.icon === 'image' ? imageIcon(tone, SIZE.icon.md) : f.icon === 'browser' ? browserIcon(tone, SIZE.icon.md) : documentIcon(tone, SIZE.icon.md)
+      return (
+        <Box key={`file:${f.key}`} flexDirection="column">
+          {graphic ? (
+            <Box key={`file-line:${f.key}`} {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} minWidth={0} {...(f.open ? { hover: { backgroundColor: palette.hover } } : {})}>
+              {Svg && <Svg source={rowMark(mark, SIZE.icon.md, SIZE.strut.field)} alt={{ image: 'image', browser: 'page', document: 'document' }[f.icon]} width={SIZE.icon.md} height={SIZE.strut.field} />}
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text wrap="truncate-end" {...(f.open ? {} : { color: palette.text3 })}>{f.name}</Text>
+              </Box>
+              {f.side && <Text size="caption" color={f.open ? palette.text2 : palette.text3}>{f.side}</Text>}
+              {f.open && hit(f.key, openItem(f))}
+            </Box>
+          ) : f.open ? (
+            <Button key={f.key} plain label={f.side ? `${f.name} · ${f.side}` : f.name} onPress={openItem(f)} />
+          ) : (
+            <Text dimColor>{`${f.name} · ${f.side ?? ''}`}</Text>
+          )}
+          {noteUnder(f.key)}
+        </Box>
+      )
+    }
+    const filesBox = (): RenderElement | null => {
+      if (fileRoles.length === 0) return null
+      return (
+        <Box key="files" flexDirection="column" gap={SPACE.tight}>
+          {sectionTop('fichiers', 'Fichiers', '')}
+          <Box key="files-body" flexDirection="column" gap={SPACE.row}>
+            {fileRoles.map(r => {
+              const pictures = r.files.filter(f => f.thumb && Svg && graphic)
+              const tile = canJoin && !joining && r.role === 'donnes'
+              return (
+                <Box key={`files-role:${r.role}`} flexDirection="column">
+                  <Box paddingX={SPACE.indent}><Text size="caption" color={palette.text2}>{r.title}</Text></Box>
+                  {(pictures.length > 0 || (tile && graphic)) && Svg && (
+                    <Box key={`files-thumbs:${r.role}`} flexDirection="row" flexWrap="wrap" gap={SPACE.row} paddingX={SPACE.indent} paddingY="xs">
+                      {pictures.map(f => (
+                        <Box key={`thumb:${f.key}`} {...edge} flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+                          <Svg source={f.thumb!} alt={f.name} width={THUMB.width} height={THUMB.height} />
+                          {hit(f.key, openItem(f))}
+                        </Box>
+                      ))}
+                      {tile && (
+                        <Box key="capture-tile" {...edge} flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+                          <Svg source={captureTileIcon(palette, THUMB.width, THUMB.height)} alt="Joindre une capture" width={THUMB.width} height={THUMB.height} />
+                          {hit('capture-add', () => void waitCapture($, ficheSource, current.id))}
+                        </Box>
+                      )}
+                    </Box>
+                  )}
+                  {tile && !graphic && <Button key="capture-add" plain label="Joindre une capture" onPress={() => void waitCapture($, ficheSource, current.id)} />}
+                  {joining && r.role === 'donnes' && (
+                    <Box key="capture-wait-row" paddingX={SPACE.indent} paddingY="xs" minWidth={0}>
+                      <Box key="capture-wait" {...edge} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX="sm" paddingY="xs" minWidth={0} flexGrow={1} backgroundColor={palette.liveTint}>
+                        <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" wrap="wrap">Colle ton image dans la conversation</Text></Box>
+                        {graphic ? (
+                          textZone('capture-stop', zoneLabel('Annuler'), <Text size="footnote" weight="semibold" color={palette.liveOn}>Annuler</Text>, () => void waitCapture($, ficheSource), { whole: true })
+                        ) : (
+                          <Button key="capture-stop" plain label="Annuler" onPress={() => void waitCapture($, ficheSource)} />
+                        )}
+                      </Box>
+                    </Box>
+                  )}
+                  {pictures.map(f => noteUnder(f.key))}
+                  {r.files.filter(f => !pictures.includes(f)).map(fileLine)}
+                </Box>
+              )
+            })}
           </Box>
         </Box>
       )
@@ -2752,9 +2713,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {Svg ? <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="16" height="${SIZE.strut.field}">${l.mark.replace('<svg ', '<svg y="2" ')}</svg>`} alt="axe" width={16} height={SIZE.strut.field} /> : <Text color={palette.text2}>■</Text>}
             {!narrow && <Box flexShrink={0}><Text size="footnote" tabular color={palette.text2}>{l.number}</Text></Box>}
             <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row">
-              {!l.open ? name : graphic ? textZone(`after-open:${l.key}`, l.name, name, l.open) : <Button key={`after-open:${l.key}`} plain label={l.name} onPress={l.open} />}
+              {!l.open ? name : graphic ? textZone(`after-open:${l.key}`, zoneLabel(l.name), name, l.open) : <Button key={`after-open:${l.key}`} plain label={l.name} onPress={l.open} />}
             </Box>
-            {!l.act ? state : graphic ? textZone(`after-act:${l.key}`, l.act.word, state, l.act.press, { whole: true }) : (
+            {!l.act ? state : graphic ? textZone(`after-act:${l.key}`, zoneLabel(l.act.word), state, l.act.press, { whole: true }) : (
               <Box key={`after-end:${l.key}`} flexDirection="row" gap={SPACE.row} flexShrink={0}>
                 {state}
                 <Button key={`after-act:${l.key}`} plain label={l.act.word} onPress={l.act.press} />
@@ -2874,7 +2835,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       ...(facts ? { branch: facts.branch } : {}),
       ...(live ? { workMs: now - live.entry.startedAt } : {}),
       cles: Object.keys(cles),
-      ...(fichePath ? { fichePath } : {}),
     })
     // Le bas de la fiche (#343, maquette A2 alignée, choix de BBR) : un bloc soudé, un cadre arrondi, une section
     // par contenu (la famille, puis Détails) et un filet entre elles. Trois guides : une colonne gauche de 24 px
@@ -3022,7 +2982,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return (
         <Box key={`detail-task:${x.key}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
           {inSession && child ? name : graphic ? (
-            textZone(`link:${x.key}`, short(x).titre, name, select(selectionOf(x)))
+            textZone(`link:${x.key}`, zoneLabel(short(x).titre), name, select(selectionOf(x)))
           ) : (
             <Button key={`link:${x.key}`} plain label={short(x).titre} onPress={select(selectionOf(x))} />
           )}
@@ -3049,10 +3009,31 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const origin = missionShort(current.label)
       const kin = sisters?.mother
       return [
+        // RM-411, lot H : chaque livraison sur sa ligne, dès la deuxième (#480) ; c'est de l'histoire, elle se lit ici.
+        [
+          'Livraisons',
+          ficheLivraisons.length > 0 && (
+            <Box key="livraisons" flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
+              {ficheLivraisons.map((x, i) => {
+                const words = passRow(x, i)
+                return (
+                  <Box key={`livraison-row:${i}`} flexDirection="row" alignItems="center" gap={SPACE.row} minWidth={0}>
+                    <Text size="footnote" tabular wrap="truncate-end">{words.name}</Text>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" justifyContent="flex-end">
+                      <Text size="caption" color={palette.text2} wrap="truncate-end">{words.words}</Text>
+                    </Box>
+                  </Box>
+                )
+              })}
+            </Box>
+          ),
+          'livraisons',
+        ],
         ['Bilan', current.done && (verdict !== '' ? <Box key="detail-bilan" flexShrink={1} minWidth={0}><Markdown text={codeKeptWhole(verdict)} /></Box> : fin?.missing && <Text size="footnote" color={palette.lateOn}>conclusion manquante</Text>), 'bilan'],
         ...bilanLines
           .filter(r => r !== worry)
           .map((r): [string, RenderElement, string] => [r.name, <Box key={`detail-fin:${r.name}`} flexShrink={1} minWidth={0}>{finValue(r, r.md)}</Box>, `fin:${r.name}`]),
+        ['Coût', cost && <Text key="detail-cost" size="footnote" wrap="wrap">{[cost.tokens, cost.share].filter(Boolean).join(', ')}</Text>, 'cout'],
         [
           'Essayée',
           tried?.ok && (
@@ -3066,7 +3047,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         ['Thème', kin && detailTask(kin, `${sisters.done} task${sisters.done > 1 ? 's' : ''} faite${sisters.done > 1 ? 's' : ''} sur ${sisters.total}`), 'theme'],
         ...prereqsFor(current).map((x, i): [string, RenderElement, string] => [i === 0 ? 'Après' : '', detailTask(x, saidOf(x)), `apres:${x.key}`]),
         ...unlocks.map((x, i): [string, RenderElement, string] => [i === 0 ? 'Débloque' : '', detailTask(x, saidOf(x)), `debloque:${x.key}`]),
-        ['Fichiers', changes && changesRow(changes), 'fichiers'],
+        ['Modifiés', changes && changesRow(changes), 'fichiers'],
         ['Notes', ficheText?.notes !== undefined && ficheText.notes !== '' && detailText('fiche-notes', ficheText.notes), 'notes'],
         [
           "Texte d'origine",
@@ -3085,7 +3066,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const detailsSection = () => {
       const closed = folded('details')
       const own = ownRows()
-      // Les rangées du récit, puis celles que le récit ne dit pas : prérequise introuvable, Attend, Dossier, Spec.
+      // Les rangées du récit, puis celles que le récit ne dit pas : prérequise introuvable, Attend.
       const extras: [string, RenderElement | false | undefined, string][] = [
         ...missingPrereqs(current, allTasks).map((n, i): [string, RenderElement, string] => [i === 0 ? 'Avant' : '', <Text key={`missing:${n}`} size="footnote" wrap="truncate-end">{`${taskLabel(n, current.prefix)} introuvable`}</Text>, `missing:${n}`]),
         [
@@ -3094,21 +3075,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             (me.includes(attendWho(current.attend)) && current.attend === attendWho(current.attend) ? plain(current.attend) : linked('attend', current.attend, { size: 'caption', color: palette.text2 })),
           'attend',
         ],
-        [
-          'Dossier',
-          docs.length > 0 && (
-            <Box key="detail-docs" flexDirection="column" minWidth={0}>
-              <Box flexDirection="row" gap={SPACE.row}>
-                {docs.map(d => (
-                  <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openDoc($, ficheSource, current, d, `focus-doc:${d.label}`)} />
-                ))}
-              </Box>
-              {docs.map(d => noteUnder(`focus-doc:${d.label}`))}
-            </Box>
-          ),
-          'dossier',
-        ],
-        ['Spec', current.spec !== undefined && mono(current.spec), 'spec'],
       ]
       const told = story.groups.map((g, gi) =>
           g.map((r, ri) => {
@@ -3116,7 +3082,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             const text = (
               <Box key={`detail-text:${gi}:${ri}`} flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={1} minWidth={0}>
                 <Box key={`detail-main:${gi}:${ri}`} flexShrink={r.sub ? 0 : 1} minWidth={0}>
-                  {r.mono ? mono(r.value) : <Text size="footnote" wrap={r.file ? 'truncate-end' : 'wrap'}>{r.value}</Text>}
+                  {r.mono ? mono(r.value) : <Text size="footnote" wrap="wrap">{r.value}</Text>}
                 </Box>
                 {r.sub && (
                   <Box key={`detail-sub:${gi}:${ri}`} flexShrink={1} minWidth={0}>
@@ -3125,36 +3091,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 )}
               </Box>
             )
-            const file = r.file && (r.icon === 'document' ? r.file : `${source.dir}/${r.file}`)
-            const rowAt = `open:${r.icon}:${r.file}`
-            const opener = file
-              ? pressable(
-                  `open:${r.icon}:${r.file}`,
-                  () => void openFile($, source, file, { at: `open:${r.icon}:${r.file}` }),
-                  <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                    {Svg && (
-                      <Svg
-                        source={r.icon === 'document' ? documentIcon(palette.text2, SIZE.icon.chip) : externalIcon(palette.text2, SIZE.icon.chip)}
-                        alt={r.icon === 'document' ? 'fiche' : 'source'}
-                        width={SIZE.icon.chip}
-                        height={SIZE.icon.chip}
-                      />
-                    )}
-                    {text}
-                  </Box>,
-                  <Button key={`open:${r.icon}`} plain label={r.value} onPress={() => void openFile($, source, file, { at: rowAt })} />,
-                )
-              : text
-            const note = noteUnder(rowAt)
-            const value = file && note ? (
-              <Box key={`detail-open:${rowAt}`} flexDirection="column" minWidth={0}>
-                {opener}
-                {note}
-              </Box>
-            ) : (
-              opener
-            )
-            return detailRow(r.name, value, `${gi}:${ri}`)
+            return detailRow(r.name, text, `${gi}:${ri}`)
           }),
       )
       return (
@@ -3279,7 +3216,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       )
     }
     // Le pied de la fiche (#380, maquette A) : celui de la liste, la roue et la version à gauche ; à droite,
-    // « N en file » quand Maestro a une file (#345), puis l'icône du centre de contrôle, qui l'ouvre (#367).
+    // « N en file » quand Maestro a une file (#345), puis l'icône de l’écran « Ordinateur », qui l'ouvre (#367).
     const ficheFoot = () => {
       const queuedText = ficheQueuePill(ownBrand?.brand.kind === 'maestro' ? (doseView?.queued ?? 0) : 0)
       const openControlPane = () => void openControl($)
@@ -3290,486 +3227,19 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             {footLeft()}
             <Box flexDirection="row" alignItems="center" gap={SPACE.row} flexShrink={0} marginLeft={1}>
               {queuedText !== undefined && drawnPill({ text: queuedText, bg: palette.sel, fg: palette.text2, weight: TEXT.weight.soft })}
-              {graphic && Svg ? (
+              {ficheTopPill ? null : graphic && Svg ? (
                 <Box key="hit:fiche-control" {...edge} flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
                   {strut(SIZE.strut.row)}
-                  <Svg source={controlIcon(palette.text2, 16)} alt="Centre de contrôle" width={SIZE.icon.md} height={SIZE.icon.md} />
+                  <Svg source={controlIcon(palette.text2, 16)} alt="Ordinateur" width={SIZE.icon.md} height={SIZE.icon.md} />
                   {hit('fiche-control', openControlPane, 1)}
                 </Box>
               ) : (
-                <Button key="fiche-control" plain label="Centre de contrôle" onPress={openControlPane} />
+                <Button key="fiche-control" plain label="Ordinateur" onPress={openControlPane} />
               )}
             </Box>
           </Box>
         </Box>
       )
-    }
-    // #480 (maquette V2, « le fil ») : la carte Avancement ne revient que pour les livraisons, dès la deuxième passe : une
-    // rangée par livraison, de la hauteur des autres champs, le fil reliant leurs points à travers le filet.
-    const livraisonRows = (
-      <Box key="livraisons" flexDirection="column">
-        {ficheLivraisons.map((p, i) => {
-          const words = passRow(p, i)
-          const rail = Svg ? deliveryRailIcon(p.tone, i === 0 ? 'first' : i === ficheLivraisons.length - 1 ? 'last' : 'mid', ficheLivraisons[i + 1]?.tone === 'next', palette) : undefined
-          return field(
-            `Livraison ${i + 1}`,
-            <Box key={`livraison-row:${i}`} flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" alignItems="center" gap={SPACE.row}>
-              {rail && Svg ? <Svg source={rail.source} alt={passLabel(p)} width={rail.width} height={rail.height} /> : <Text color={palette.text3}>•</Text>}
-              <Text tabular wrap="truncate-end">{words.name}</Text>
-              <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="row" justifyContent="flex-end">
-                <Text size="caption" color={palette.text3} wrap="truncate-end">{words.words}</Text>
-              </Box>
-            </Box>,
-            `livraison:${i}`,
-            true,
-          )
-        })}
-      </Box>
-    )
-    const cards: Record<FicheCard, () => RenderElement> = {
-      avancement: () =>
-        card(
-          'avancement',
-          // RM-398 : « Avancement » dit les lots et les étapes ; hors édition, cette carte n'a que ses livraisons (#480).
-          ficheLivraisons.length > 0 ? 'Livraisons' : 'Avancement',
-          summaries.avancement,
-          ficheLivraisons.length > 0 ? (
-            livraisonRows
-          ) : (
-          <Box flexDirection="column" gap={SPACE.block}>
-            <Box flexDirection="column">
-              {docs.length > 0 &&
-                field(
-                  'Dossier',
-                  <Box flexDirection="column" minWidth={0}>
-                    <Box flexDirection="row" gap={SPACE.row}>
-                      {docs.map(d => (
-                        <Button key={`focus-doc:${d.label}`} plain dimColor label={d.label} onPress={() => void openDoc($, ficheSource, current, d, `focus-doc:${d.label}`)} />
-                      ))}
-                    </Box>
-                    {docs.map(d => noteUnder(`focus-doc:${d.label}`))}
-                  </Box>,
-                )}
-              {facts &&
-                facts.branch.length > 0 &&
-                field(
-                  'Branche',
-                  <Box flexDirection="column">
-                    {facts.branch.map(l => (
-                      <Text key={`focus-branch:${l}`} wrap="wrap">{l}</Text>
-                    ))}
-                  </Box>,
-                  'focus-branch',
-                )}
-              {field(
-                'Attend',
-                // Au détail, la pastille courte puis la précision entière, sur plusieurs lignes s'il le faut.
-                current.attend !== undefined &&
-                  (me.includes(attendWho(current.attend)) && current.attend === attendWho(current.attend) ? (
-                    plain(current.attend)
-                  ) : (
-                    <Box flexDirection="column" gap={SPACE.tight} flexShrink={1}>
-                      {me.includes(attendWho(current.attend)) ? plain(attendWho(current.attend)) : tag(shortAttend(current.attend), 'wait')}
-                      {current.attend.trim() !== attendWho(current.attend) && (
-                        linked('attend', current.attend, { size: 'caption', color: palette.text2 })
-                      )}
-                    </Box>
-                  )),
-              )}
-            </Box>
-            {!inSession && (
-              <Box flexDirection="column" gap={SPACE.block}>
-                {/* Bloquée : l'avertissement au-dessus des actions ; « Lancer » reste possible. */}
-                {holder && (
-                  <Box {...rounded} flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} backgroundColor={palette.blockTint}>
-                    {corners(RADIUS.control, palette.bg)}
-                    {strut(SIZE.strut.control, true)}
-                    {Svg ? (
-                      <Svg source={lockIcon(palette.blockOn, 14, STROKE.small)} alt="bloquée" width={SIZE.icon.sm} height={SIZE.icon.sm} />
-                    ) : (
-                      <Text color="warning">⊘</Text>
-                    )}
-                    <Box flexShrink={1}>
-                      <Text weight="semibold" color={palette.blockOn}>
-                        {holder.parent
-                          ? `Bloquée : son thème « ${short(holder.parent).titre} » attend « ${short(holder.pre).titre} ».`
-                          : `Bloquée : « ${short(holder.pre).titre} » n'est pas encore faite.`}
-                      </Text>
-                    </Box>
-                  </Box>
-                )}
-                {/* En session : une carte bleue, l'état et depuis quand, puis « Ouvrir la session ». */}
-                {live && (
-                  <Box key="live-card" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={mixOver(palette.liveOn, palette.clear, MIX.sessionBorder)} backgroundColor={palette.liveTint}>
-                    <Box flexDirection="row" justifyContent="space-between" alignItems="center">
-                      <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                        {live.state === 'open' && Svg && (live.entry.sessionId && runningBySession.get(live.entry.sessionId) === false ? (
-                          <Svg source={handIcon(palette.liveOn, 16)} alt="attend ta réponse" width={SIZE.icon.md} height={SIZE.icon.md} />
-                        ) : (
-                          <Svg source={spinnerIcon(palette.liveOn, 16, undefined)} alt="en cours" width={SIZE.icon.md} height={SIZE.icon.md} isInteractive />
-                        ))}
-                        <Text color={palette.liveOn}>
-                          {live.state !== 'open'
-                            ? sessionTitleKind(live.entry.title) === 'check' ? 'Vérification lancée' : 'Session lancée'
-                            : live.entry.sessionId && runningBySession.get(live.entry.sessionId) === false
-                              ? sessionTitleKind(live.entry.title) === 'check' ? 'La vérification attend ta réponse' : 'La session attend ta réponse'
-                              : sessionTitleKind(live.entry.title) === 'check' ? 'Vérification en cours' : 'Session en cours'}
-                        </Text>
-                      </Box>
-                      <Text tabular color={palette.liveOn}>{durationLabel(now - live.entry.startedAt)}</Text>
-                    </Box>
-                    <Box flexDirection="row">
-                      {primary('open-session', externalIcon(palette.bg, 14), 'Ouvrir la session', () => void openSession($, live.entry), {
-                        bg: palette.live,
-                        fg: palette.bg,
-                        around: palette.liveTint,
-                      })}
-                    </Box>
-                  </Box>
-                )}
-                {kept && (
-                  <Box flexDirection="row" alignItems="stretch" gap={SPACE.row}>
-                    {kept && primary('open-session', externalIcon(palette.priText, 14), 'Ouvrir la session', () => void openSession($, kept.entry))}
-                    {kept && action('archive-session', archiveIcon(palette.text), 'Archiver la session', () => void archiveSession($, kept.key, kept.entry))}
-                  </Box>
-                )}
-                {live && (
-                  <Box flexDirection="column" gap={SPACE.block}>
-                    {/* « Marquer faite » (#73) et « Annuler la tâche » : la tâche ne s'efface pas, elle descend en
-                        tête des faites, avec son bilan ; une confirmation d'abord (décisions de Bertrand du
-                        2026-10-26 et du 2026-10-28). Visibles même quand une session tient la tâche : elle a pu
-                        livrer sans cocher ; l'encart le rappelle. Une rangée à eux : avec « Lancer » et
-                        « Vérifier », quatre boutons débordent du panneau étroit. */}
-                    {!current.done && !(asking && cancelNote === CANCEL_BUSY) && (
-                      <Box key="close-row" flexDirection="row" alignItems="center" gap={SPACE.row}>
-                        {(['done', 'abandon'] as const)
-                          .filter(kind => !(asking && closeKind === kind))
-                          .map(kind => (
-                            <Button
-                              key={kind === 'done' ? 'done' : 'cancel'}
-                              plain
-                              dimColor
-                              label={kind === 'done' ? 'Marquer faite' : 'Annuler la task'}
-                              onPress={() => {
-                                setCancelReason('')
-                                void setView($, () => ({ cancelAsk: taskKey(current), closeKind: kind, cancelNote: '' }))
-                              }}
-                            />
-                          ))}
-                      </Box>
-                    )}
-                    {asking && !current.done && (
-                      <Box key="cancel-box" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={palette.border}>
-                        <Text weight="semibold" wrap="wrap">
-                          {closeKind === 'done'
-                            ? kidsOpen > 0
-                              ? `Clore ${taskLabel(current.id as string, current.prefix)} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
-                              : `Marquer${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » faite ?`
-                            : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
-                        </Text>
-                        <Text size="caption" color={palette.text2} wrap="wrap">
-                          {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
-                        </Text>
-                        {(live || launched.includes(taskKey(current))) && (
-                          <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
-                        )}
-                        {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
-                        {closeKind === 'done' && unsentNow !== undefined && cancelNote !== unsentNow && (
-                          <Text size="caption" color={palette.lateOn} wrap="wrap">{unsentNow}</Text>
-                        )}
-                        {closeKind === 'abandon' && Input && (
-                          <Input
-                            key={`cancel-reason:${current.key}`}
-                            rows={2}
-                            placeholder="Raison (facultatif)"
-                            submitLabel="annuler"
-                            onInput={(value: string) => {
-                              setCancelReason(value)
-                            }}
-                            onSubmit={(value: string) => {
-                              setCancelReason(value)
-                              void confirmClose($, source, current, 'abandon')
-                            }}
-                          />
-                        )}
-                        <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                          {closeKind === 'done' ? (
-                            <Button
-                              key="done-confirm"
-                              variant="primary"
-                              label={cancelNote === CANCEL_BUSY ? 'Écriture…' : kidsOpen > 0 ? 'Tout clore' : 'Confirmer'}
-                              onPress={kidsOpen > 0 ? closeAll : () => void confirmClose($, source, current, 'done')}
-                            />
-                          ) : (
-                            <Button
-                              key="cancel-confirm"
-                              variant="primary"
-                              label={cancelNote === CANCEL_BUSY ? 'Annulation…' : "Confirmer l'annulation"}
-                              onPress={() => void confirmClose($, source, current, 'abandon')}
-                            />
-                          )}
-                          <Button key="cancel-keep" plain dimColor label="Garder" onPress={() => void setView($, () => ({ cancelAsk: '', cancelNote: '' }))} />
-                        </Box>
-                        {cancelNote !== '' && cancelNote !== CANCEL_BUSY && (
-                          <Text color={palette.lateOn} wrap="wrap">{cancelNote}</Text>
-                        )}
-                      </Box>
-                    )}
-                    {!asking && cancelNote !== '' && cancelNote !== CANCEL_BUSY && (
-                      <Box paddingX={SPACE.indent}>
-                        <Text size="caption" color={palette.lateOn} wrap="wrap">{cancelNote}</Text>
-                      </Box>
-                    )}
-                  </Box>
-                )}
-              </Box>
-            )}
-          </Box>
-          ),
-        ),
-      lancer: () =>
-        card(
-          'lancer',
-          'Lancer',
-          summaries.lancer,
-          <Box flexDirection="column" gap={SPACE.block}>
-              <Box flexDirection="row" alignItems="stretch" gap={SPACE.row}>
-                {!current.done && !live && launched.includes(taskKey(current)) && requested()}
-                {/* Un clic lance : plus de confirmation (2026-10-25) ; le message additionnel suit. */}
-                {!current.done &&
-                  !live &&
-                  !launched.includes(taskKey(current)) &&
-                  !isMother(current, allTasks) &&
-                  // Une routine (#280) : « Lancer » fait le geste de son ▶ (coche, redate, carte).
-                  primary('launch', playIcon(palette.priText, 14), 'Lancer', () =>
-                    void (isRoutine(current) ? launchRoutine($, source, current, s.titre) : launchSession($, source, current, s.titre, launchExtra)),
-                  )}
-                {/* « Vérifier » : une session qui dit si la tâche est encore à jour, sans la faire. Un
-                    bouton de l'app, sans zone de clic : le dessin en compte au plus ZONE_LIMIT. */}
-                {!current.done && !live && !launched.includes(taskKey(current)) && (
-                  <Box key="check-row" flexDirection="row" alignItems="center">
-                    <Button key="check" plain dimColor label="Vérifier" onPress={() => void launchSession($, source, current, s.titre, launchExtra, 'check')} />
-                  </Box>
-                )}
-              </Box>
-              {/* Un message en plus du brief, facultatif ; Entrée lance comme « Lancer ». Sa clé suit la
-                  tâche : un message tapé pour l'une ne reste pas affiché sur une autre. */}
-              {!current.done && !live && !launched.includes(taskKey(current)) && Input && (
-                <Box paddingX={SPACE.indent}>
-                  <Input
-                    key={`launch-extra:${current.key}`}
-                    rows={2}
-                    placeholder="Message additionnel (facultatif)"
-                    submitLabel="lancer"
-                    onInput={(value: string) => {
-                      setLaunchExtra(value)
-                    }}
-                    onSubmit={(value: string) => {
-                      setLaunchExtra(value)
-                      void launchSession($, source, current, s.titre, value)
-                    }}
-                  />
-                </Box>
-              )}
-              {!current.done && !live && launched.includes(taskKey(current)) && launchNote !== LAUNCHING && (
-                waitBand(
-                  'launched-note',
-                  waitNote('launched'),
-                  <Button
-                    key="launch-again"
-                    plain
-                    label="Relancer"
-                    onPress={() => void setView($, v => ({ launched: v.launched.filter(k => k !== taskKey(current)) }))}
-                  />,
-                )
-              )}
-              {/* La session tourne : le bloc « Session en cours » dit tout, la note de lancement se tait. */}
-              {live ? null : launchNote === LAUNCHED ? (
-                <Box flexDirection="row" alignItems="center" gap={SPACE.row} padding="sm" borderStyle="round" borderColor={palette.border}>
-                  {icon(checkIcon(palette.ok), 'lancée', 16, '✓', 'success')}
-                  <Text>{LAUNCHED}</Text>
-                </Box>
-              ) : (
-                launchNote !== '' && launchNote !== LAUNCHING && <Text color={palette.text2}>{launchNote}</Text>
-              )}
-              {/* La carte refusée par le mode auto : le geste qui passe la session en bypass (#248). */}
-              {!live && launchNote === AUTO_BLOCKED && (
-                <Button key="auto-bypass" label="Passer en bypass" onPress={() => void switchToBypass($, taskKey(current))} />
-              )}
-              {/* « Marquer faite » (#73) et « Annuler la tâche » : la tâche ne s'efface pas, elle descend en
-                  tête des faites, avec son bilan ; une confirmation d'abord (décisions de Bertrand du
-                  2026-10-26 et du 2026-10-28). Visibles même quand une session tient la tâche : elle a pu
-                  livrer sans cocher ; l'encart le rappelle. Une rangée à eux : avec « Lancer » et
-                  « Vérifier », quatre boutons débordent du panneau étroit. */}
-              {!current.done && !(asking && cancelNote === CANCEL_BUSY) && (
-                <Box key="close-row" flexDirection="row" alignItems="center" gap={SPACE.row}>
-                  {(['done', 'abandon'] as const)
-                    .filter(kind => !(asking && closeKind === kind))
-                    .map(kind => (
-                      <Button
-                        key={kind === 'done' ? 'done' : 'cancel'}
-                        plain
-                        dimColor
-                        label={kind === 'done' ? 'Marquer faite' : 'Annuler la task'}
-                        onPress={() => {
-                          setCancelReason('')
-                          void setView($, () => ({ cancelAsk: taskKey(current), closeKind: kind, cancelNote: '' }))
-                        }}
-                      />
-                    ))}
-                </Box>
-              )}
-              {asking && !current.done && (
-                <Box key="cancel-box" flexDirection="column" gap={SPACE.block} padding="sm" borderStyle="round" borderColor={palette.border}>
-                  <Text weight="semibold" wrap="wrap">
-                    {closeKind === 'done'
-                      ? kidsOpen > 0
-                              ? `Clore ${taskLabel(current.id as string, current.prefix)} « ${s.titre} » et ${kidsOpen > 1 ? `ses ${kidsOpen} étapes ouvertes` : 'son étape ouverte'} ?`
-                              : `Marquer${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » faite ?`
-                      : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
-                  </Text>
-                  <Text size="caption" color={palette.text2} wrap="wrap">
-                    {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
-                  </Text>
-                  {(live || launched.includes(taskKey(current))) && (
-                    <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
-                  )}
-                  {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
-                  {closeKind === 'done' && unsentNow !== undefined && cancelNote !== unsentNow && (
-                    <Text size="caption" color={palette.lateOn} wrap="wrap">{unsentNow}</Text>
-                  )}
-                  {closeKind === 'abandon' && Input && (
-                    <Input
-                      key={`cancel-reason:${current.key}`}
-                      rows={2}
-                      placeholder="Raison (facultatif)"
-                      submitLabel="annuler"
-                      onInput={(value: string) => {
-                        setCancelReason(value)
-                      }}
-                      onSubmit={(value: string) => {
-                        setCancelReason(value)
-                        void confirmClose($, source, current, 'abandon')
-                      }}
-                    />
-                  )}
-                  <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                    {closeKind === 'done' ? (
-                      <Button
-                        key="done-confirm"
-                        variant="primary"
-                        label={cancelNote === CANCEL_BUSY ? 'Écriture…' : kidsOpen > 0 ? 'Tout clore' : 'Confirmer'}
-                        onPress={kidsOpen > 0 ? closeAll : () => void confirmClose($, source, current, 'done')}
-                      />
-                    ) : (
-                      <Button
-                        key="cancel-confirm"
-                        variant="primary"
-                        label={cancelNote === CANCEL_BUSY ? 'Annulation…' : "Confirmer l'annulation"}
-                        onPress={() => void confirmClose($, source, current, 'abandon')}
-                      />
-                    )}
-                    <Button key="cancel-keep" plain dimColor label="Garder" onPress={() => void setView($, () => ({ cancelAsk: '', cancelNote: '' }))} />
-                  </Box>
-                  {cancelNote !== '' && cancelNote !== CANCEL_BUSY && (
-                    <Text color={palette.lateOn} wrap="wrap">{cancelNote}</Text>
-                  )}
-                </Box>
-              )}
-              {!asking && cancelNote !== '' && cancelNote !== CANCEL_BUSY && (
-                <Box paddingX={SPACE.indent}>
-                  <Text size="caption" color={palette.lateOn} wrap="wrap">{cancelNote}</Text>
-                </Box>
-              )}
-          </Box>,
-        ),
-      chaine: () =>
-        card(
-          'chaine',
-          'Chaîne',
-          summaries.chaine,
-          sisters ? (
-            sisterCard(sisters)
-          ) : (
-          <Box flexDirection="column">
-              {prereqsFor(current).map((x, i) => field(i === 0 ? 'Après' : '', link(x), `Après:${x.key}`))}
-              {missingPrereqs(current, allTasks).map((n, i) =>
-                field(i === 0 && prereqsFor(current).length === 0 ? 'Après' : '', plain(`${taskLabel(n, current.prefix)} introuvable`), `Après:#${n}`),
-              )}
-              {unlocks.map((d, i) => field(i === 0 ? 'Débloque' : '', link(d), `Débloque:${d.key}`))}
-              {current.parent !== undefined &&
-                (() => {
-                  const mother = allTasks.find(x => x !== current && x.id === current.parent)
-                  return field(
-                    'Thème',
-                    // Son lien dit déjà « faite » (#86).
-                    mother ? link(mother) : plain(`${taskLabel(current.parent, current.prefix)} introuvable`),
-                  )
-                })()}
-              {allTasks
-                .filter(x => x !== current && current.id !== undefined && x.parent === current.id)
-                .map((x, i) => field(i === 0 ? 'Sous-tasks' : '', link(x), `Sous-tâches:${x.key}`))}
-          </Box>
-          ),
-        ),
-      details: () =>
-        card(
-          'details',
-          'Détails',
-          summaries.details,
-          <Box flexDirection="column">
-            {/* Close : l'étiquette « Completed » violette, le mot de la bande (#199, #207), ou « annulée » grise. */}
-            {current.done && field('État', donePill(current))}
-            {s.sujet !== '…' && field('Sujet', plain(s.sujet))}
-              {current.section !== '' && current.section !== 'En cours' && field('Section', plain(current.section))}
-              {stepOf && field('Étape', plain(`${stepOf.step} sur ${lastStep} de la chaîne`))}
-              {field('Retours', current.feedback && plain(current.feedback.map(n => `#${n}`).join(', ')))}
-              {/* La personne qui porte la tâche, sa mère et ses sous-tâches, les clés déclarées : montrées quand la ligne les a (#76, #176). */}
-              {field(
-                'Responsable',
-                current.resp !== undefined && (me.includes(attendWho(current.resp)) ? plain(current.resp) : tag(shortAttend(current.resp), 'wait')),
-              )}
-              {Object.keys(cles).map(k =>
-                field(`${k.charAt(0).toUpperCase()}${k.slice(1)}`, plain(current.extra?.[k]?.join(', ')), `cle:${k}`),
-              )}
-              {field('Qui', plain(current.qui))}
-              {field('Branche', mono(current.branche))}
-              {field(
-                'Échéance',
-                current.due !== undefined && (
-                  <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
-                    {strong(shortDate(current.due))}
-                    {due && current.due && tag(due.text, due.late ? 'late' : isDueSoon(current, today) ? 'soon' : 'soft')}
-                  </Box>
-                ),
-              )}
-              {field(abandoned ? 'Annulée le' : 'Faite le', current.fait !== undefined && strong(doneLabel(current.fait)))}
-              {field('Source', current.src !== undefined && current.src !== '' && linked('src', current.src, { mono: true, size: 'caption', color: palette.text2 }))}
-              {field('Spec', mono(current.spec))}
-            {(fichePath || srcPath) &&
-              field(
-                'Fichiers',
-                <Box key="files-buttons" flexDirection="row" alignItems="center" gap={SPACE.row}>
-                  {fichePath && action('open-fiche', documentIcon(palette.text, SIZE.icon.chip), 'Fiche', () => void openFile($, source, fichePath), undefined, 'chip')}
-                  {srcPath && action('open-src', externalIcon(palette.text, SIZE.icon.chip), 'Source', () => void openFile($, source, srcPath), undefined, 'chip')}
-                </Box>,
-              )}
-            {current.ouvert !== undefined &&
-              field(
-                'Ouverte le',
-                <Box key="opened" flexDirection="row" alignItems="center" gap={SPACE.row}>
-                  <Text weight="semibold" tabular>{shortDate(current.ouvert)}</Text>
-                  {days !== undefined && <Text color={palette.text2}>{`· ${openedLabel(days)}`}</Text>}
-                </Box>,
-              )}
-          </Box>,
-        ),
-      // Les pièces jointes (#204, maquette B, vignettes plus petites) : les images en vignettes de 48 × 64,
-      // un clic les ouvre en grand dans le panneau Fichiers ; dessous, une ligne par autre fichier, une
-      // absente grisée, « introuvable », sans clic. Au terminal, sans Svg, des boutons.
-      pj: () => fileCard('pj', 'Pièces jointes', attachments, 'introuvable'),
-      // Les livrables (#234) : la carte des pièces jointes, pour les sorties ; un absent n'est pas encore écrit.
-      livrables: () => fileCard('livrables', 'Livrables', deliverables, 'pas encore écrit'),
     }
     // L'édition (#161, maquette C) : un champ par ligne éditable, à côté de son étiquette ; un menu sur
     // bureau quand le projet liste ses valeurs (`—` : vide). Le refus rougit l'étiquette et se dit dessous.
@@ -3984,6 +3454,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const dueSpec = specOf('due')
     // Le titre et les pastilles de l'en-tête, éditables en place (#342) : le titre tiré du libellé tant qu'aucun
     // nom n'est posé ; l'échéance vide se pose par « + échéance ».
+    // RM-874 : la pastille au bout de la première ligne, si elle y tient à côté du projet sans rien couper ; sinon le pied
+    // de la fiche garde son icône. Mesurée à son mot le plus long, pour ne pas changer de place avec lui.
+    const ficheSub = brandText(headBrand, today).sub
+    const ficheTopPill =
+      graphic && 16 + textWidth(ficheSub, 13) + computerPillIcon(palette, 'de la place').width + 2 * CELL_PX <= paneRowPx((e.props as { bodyColumns?: number }).bodyColumns ?? 76)
+        ? computerPill(palette, await computerVerdictNow($), rowCover)
+        : undefined
     const titleSlot = editing && nameSpec
       ? editSlot(
           nameSpec,
@@ -4024,20 +3501,19 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                     ? () => void setView($, () => ({ whole: true, editing: '', editOpen: '', editSaved: '', editNote: '', editField: '' }))
                     : select(''),
                 },
-            { ...(titleSlot ? { title: titleSlot } : {}), ...(pillsSlot ? { pills: pillsSlot } : {}) },
+            { ...(titleSlot ? { title: titleSlot } : {}), ...(pillsSlot ? { pills: pillsSlot } : {}), ...(ficheTopPill ? { top: ficheTopPill } : {}) },
           )}
         </Box>
         {/* RM-398 (maquette-fiche-finale.html, validée d'un oui) : l'état, le geste, le texte, l'essai, l'avancement, puis le reste. */}
         {stateBox()}
         {topAction()}
-        {mockupBand()}
         {draftBlock()}
         {textBlock()}
         {verifyBox()}
         {progressBox()}
+        {filesBox()}
         {whyBox()}
         {finBox()}
-        {layout.cards.filter(c => c !== 'details').map(c => cards[c]())}
         {/* En édition (#342), les deux cartes qui portent les champs du pied prennent la place du bas de la fiche. */}
         {editing ? editFootCards() : family && children.length > 0 && framed('famille', familySection(family))}
         {!editing && afterBox()}
@@ -4096,11 +3572,13 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ? (await runningCloudTasksOf($, source, [...openTasks, ...doneTasks], t => short(t).titre, now)).filter(c => !maestroBrand.tasks.some(b => b.id === c.id) && !openTasks.some(t => t.id === c.id && !t.branche && isLive(t)))
     : []
   // #468 (BBR) : les tâches du Mac dont la PR est fusionnée et la ligne ouverte disent « fusionnée · suite de main ».
-  const mergedIds = maestroBrand ? await mergedIdsOf($, source, openTasks) : new Set<string>()
+  // RM-411 : celles dont la PR est ouverte, « prête » ; la PR se trouve aussi par la session qui tient la task, ou par son titre.
+  const prStates = maestroBrand ? await localPrsOf($, source, openTasks, t => liveOf(t)?.entry.sessionId) : new Map<string, 'open' | 'merged'>()
+  const prOpened = (t: Task) => (t.id !== undefined && prStates.get(t.id) === 'open' ? { opened: true } : {})
   const blockRows = maestroBrand ? liveBlockRows([...maestroBrand.tasks, ...cloudRows], openTasks, isLive, t => launchOf(t, liveOf(t)?.entry.sessionId, now), doneTasks) : []
   const blockOf = new Map(blockRows.flatMap(r => (r.brand ? [[r.brand.id, r.brand] as const] : [])))
   const blockKeys = new Set(blockRows.map(r => taskKey(r.task)))
-  // Une tâche en file (#345) quitte la liste tant qu'elle attend : le centre de contrôle la montre (#367).
+  // Une tâche en file (#345) quitte la liste tant qu'elle attend : l’écran « Ordinateur » la montre (#367).
   const queuedIds = new Set(maestroBrand && doseView ? doseView.queue.map(q => q.id) : [])
   const inBlock = (t: Task) => blockKeys.has(taskKey(t)) || (t.id !== undefined && queuedIds.has(String(t.id)))
   const blockTasks = blockRows.map(r => r.task)
@@ -4466,7 +3944,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       : o.tree
         ? [treeDepartment(t, { enabled: settings.axisPill, axisFilter: axis, clesVisibles })].filter((x): x is string => x !== undefined).map(text => ({ text, bg: palette.sel, fg: palette.text2, weight: 600 as const }))
         : keyPills(t, clesVisibles, cles, o.parent).map(p => ({ text: p.text, bg: palette.sel, fg: palette.text2, weight: 600 as const }))
-    const tags: PillSpec[] = [...(feedback ? [{ text: 'Retour', bg: palette.waitTint, fg: palette.waitOn, weight: TEXT.weight.soft }] : []), ...lotPills(t, me).map(rowPillSpec), ...listed.tags.map(rowPillSpec), ...keys]
+    const tags: PillSpec[] = [...(feedback ? [{ text: 'Retour', bg: palette.waitTint, fg: palette.waitOn, weight: TEXT.weight.soft }] : []), ...lotPills(t, me, rowLots.get(taskKey(t))).map(rowPillSpec), ...listed.tags.map(rowPillSpec), ...keys]
     // Comme dans l'arbre (#258, vue de référence), dans toute vue (#259) : un retard se dit seul, « 1 j de retard ».
     const due = mother ? undefined : listed.due !== undefined && t.due !== undefined ? duePill(t.due, today, { short: true, narrow }) : listed.due
     return { feedback, keys, tags, due }
@@ -4528,8 +4006,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // #191 : finie, sa branche en avance, sans question : à fusionner, ni la main ni la roue.
     const sid = liveOf(t)?.entry.sessionId
     // #384 : et prête (verdict ou étapes cochées) ; en attente de son travail de fond, la roue.
-    // #383 : l'état unique (`taskSessionState`), la règle du centre de contrôle et de la bande.
-    const stopped = !block && waitingOn(t) ? brandStateOf(taskSessionState({ asking: status?.question !== undefined, ahead: (sid ? aheadBySession.get(sid)?.ahead : undefined) ?? 0, ...(status ? { status } : {}) })) : undefined
+    // #383 : l'état unique (`taskSessionState`), la règle de l’écran « Ordinateur » et de la bande.
+    const stopped = !block && waitingOn(t) ? brandStateOf(taskSessionState({ asking: status?.question !== undefined, ahead: (sid ? aheadBySession.get(sid)?.ahead : undefined) ?? 0, ...(status ? { status } : {}), ...prOpened(t) })) : undefined
     const merging = block ? block.state === 'merge' : stopped === 'merge'
     const waiting = block ? block.state === 'wait' : stopped === 'wait'
     // Close (#218) : la coche, violette quand la session ne tourne plus, et sa jauge pleine, comme la bande.
@@ -4546,7 +4024,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     return (
       // Calée à droite (capture de 0.249.0, BBR : « Le temps doit être aligné à droite avec le bouton file d'attente ») :
       // la case est comptée en cellules, plus larges dans l'app que dans le compte ; le vide part à gauche, la durée
-      // finit au bord, sous l'icône du centre de contrôle.
+      // finit au bord, sous l'icône de l’écran « Ordinateur ».
       <Box key={`steps:${t.key}`} flexDirection="row" alignItems="center" justifyContent="flex-end" gap={SPACE.row} flexShrink={0} {...(Svg ? { width: stepsColumns } : {})}>
         <Box width={ROW_STEPS.icon} flexShrink={0} flexDirection="row" justifyContent="center">
           {cloud && tint && block ? cloudStateMark(rowOf(block)) : completed ? (Svg ? <Svg source={checkIcon(checkHex, 14, STROKE.pill)} alt={completedWord} width={SIZE.icon.sm} height={SIZE.icon.sm} /> : <Text size="caption" color={checkHex}>✓</Text>) : merging ? mergeMark() : waiting ? hand() : liveDot()}
@@ -4591,7 +4069,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
   // Une ligne du bloc sans BrandTask : une tâche qu'une autre session travaille (#187), lue par sa liste d'étapes.
   const blockStatus = (t: Task, block?: BrandTask) => (block ? blockSteps.get(block.id) : rowSteps.get(taskKey(t)))
   // #468 (BBR) : à l'arrêt, sans question, sa PR fusionnée et sa ligne ouverte : ni la main, ni « t'attend ».
-  const blockMerged = (t: Task, block?: BrandTask) => (block ? block.merged === true : waitingOn(t) && blockStatus(t)?.question === undefined && t.id !== undefined && mergedIds.has(t.id))
+  const blockMerged = (t: Task, block?: BrandTask) => (block ? block.merged === true : waitingOn(t) && blockStatus(t)?.question === undefined && t.id !== undefined && prStates.get(t.id) === 'merged')
   const blockState = (t: Task, block?: BrandTask): 'wait' | 'live' | 'merge' | 'done' => {
     const status = blockStatus(t, block)
     if (!block && blockMerged(t)) return 'live'
@@ -4601,7 +4079,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       return block.state === 'wait' || status?.question !== undefined ? 'wait' : 'live'
     }
     const sid = liveOf(t)?.entry.sessionId
-    const stopped = waitingOn(t) ? brandStateOf(taskSessionState({ asking: status?.question !== undefined, ahead: (sid ? aheadBySession.get(sid)?.ahead : undefined) ?? 0, ...(status ? { status } : {}) })) : undefined
+    const stopped = waitingOn(t) ? brandStateOf(taskSessionState({ asking: status?.question !== undefined, ahead: (sid ? aheadBySession.get(sid)?.ahead : undefined) ?? 0, ...(status ? { status } : {}), ...prOpened(t) })) : undefined
     return stopped === 'merge' ? 'merge' : stopped === 'wait' || status?.question !== undefined ? 'wait' : 'live'
   }
   const blockWordOf = (t: Task, block?: BrandTask) => {
@@ -6520,12 +5998,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
 
   // La ligne « En session » de Maestro (#381, #464 ; RM-847, maquette finale) : encadrée, la seule roue du panneau,
   // « En session », le compte de ses sessions et son chevron ; fermée, combien t'attendent ; à droite, où elles tournent
-  // et l'icône du centre de contrôle. Toute la ligne se clique, sauf l'icône, qui ouvre le centre. Le compte vaut pour
+  // et l'icône de l’écran « Ordinateur ». Toute la ligne se clique, sauf l'icône, qui ouvre l’écran. Le compte vaut pour
   // tous les Maestro du même dossier (`liveBlockRows`), autant que de lignes dépliées. Pliée tant que Bertrand ne l'a pas
   // dépliée (#251), puis comme on l'a laissée. Sans session mais avec des lancements qui attendent, « En file » et leur
-  // compte, sans roue. Quand le Mac retient la file, le filet du cadre passe à l'orange (« Mac X/Y » vit dans le centre).
+  // compte, sans roue. Quand le Mac retient la file, le filet du cadre passe à l'orange (« Mac X/Y » vit à l’écran « Ordinateur »).
   // La liste dessous ne redit pas ces tâches.
-  const openControlPane = () => void openControl($)
   const toggleLive = () => void setView($, v => ({ liveFolded: !(v.liveFolded ?? true) }))
   // #390 (maquette C2) : sous Remote Control, la pastille et, en mode Auto, « Passer en bypass », sur une rangée au-dessus
   // du cadre « En session » ; sans Remote Control, rien. #464 (maquette B) : hors mode Auto, seulement quand une tâche
@@ -6584,14 +6061,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box flexDirection="column" borderStyle="round" borderColor={dose && dose.why !== 'project' ? palette.block : palette.border} paddingX={0} paddingY={0}>
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingY={SPACE.tight}>
           {liveLine}
-          <Box key="hit:live-open" {...edge} flexDirection="row" alignItems="center" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
-            {graphic && Svg ? (
-              <Svg source={controlIcon(palette.text3, 16)} alt="Centre de contrôle" width={SIZE.icon.md} height={SIZE.icon.md} />
-            ) : (
-              <Button key="live-open" plain dimColor label="Centre de contrôle" onPress={openControlPane} />
-            )}
-            {graphic && hit('live-open', openControlPane)}
-          </Box>
         </Box>
         {liveOpen && Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
         {liveOpen && (
@@ -6616,23 +6085,41 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       body
     )
   const bodyPad = brandHead ? {} : { paddingX: SPACE.indent }
-  // Le haut tient sur une ligne (RM-847, maquette finale) : le pourcentage, la barre des axes, « N livrées sur M ». Le
-  // pourcentage déplie dessous le compte par axe ; replié à chaque ouverture (`OPENING_VIEW`). La liste et le tableau le partagent.
+  // Le haut (RM-847, puis RM-874, maquette A) : le pourcentage, « N livrées sur M » et la pastille de l'ordinateur à
+  // droite ; dessous, la barre des axes en pleine largeur. Le pourcentage déplie le compte par axe ; replié à chaque
+  // ouverture (`OPENING_VIEW`). La liste et le tableau le partagent.
   const percent = `${pct(doneTasks.length, total)} %`
-  const delivered = tight ? `${doneTasks.length}/${total}` : `${deliveredCount(doneTasks.length)} sur ${total}`
+  const deliveredLong = `${deliveredCount(doneTasks.length)} sur ${total}`
+  // Trop étroit pour tout tenir : les livrées en forme courte, jamais la pastille coupée ; mesurée à son mot le plus long.
+  const headNeeds = textWidth(percent, 16, true) + 4 + SIZE.icon.sm + textWidth(deliveredLong, 12) + computerPillIcon(palette, 'de la place').width + 3 * CELL_PX
+  const delivered = tight || headNeeds > paneRowPx(columns) - 2 * CELL_PX ? `${doneTasks.length}/${total}` : deliveredLong
+  const computer = computerPill(palette, await computerVerdictNow($), rowCover)
   const toggleHead = () => void setView($, v => ({ headOpen: !(v.headOpen ?? false) }))
   const head = (
-    <Box key="pane-head" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent}>
-      <Box key="hit:head-fold" {...edge} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} {...(axes.length > 0 ? { hover: { backgroundColor: palette.hover } } : {})}>
-        {graphic || axes.length === 0 ? (
-          <Text size="heading" weight="semibold" tabular color={palette.text}>{percent}</Text>
-        ) : (
-          <Button key="head-fold" plain label={`${percent} ${headOpen ? '⌃' : '⌄'}`} onPress={toggleHead} />
-        )}
-        {axes.length > 0 && graphic && foldMark(headOpen)}
-        {axes.length > 0 && graphic && hit('head-fold', toggleHead)}
+    <Box key="pane-head" flexDirection="column" gap="sm" paddingX={SPACE.indent}>
+      <Box key="head-top" flexDirection="row" alignItems="center" gap={SPACE.row} flexWrap="wrap">
+        <Box key="hit:head-fold" {...edge} flexDirection="row" alignItems="center" gap={SPACE.tight} flexShrink={0} {...(axes.length > 0 ? { hover: { backgroundColor: palette.hover } } : {})}>
+          {graphic || axes.length === 0 ? (
+            <Text size="heading" weight="semibold" tabular color={palette.text}>{percent}</Text>
+          ) : (
+            <Button key="head-fold" plain label={`${percent} ${headOpen ? '⌃' : '⌄'}`} onPress={toggleHead} />
+          )}
+          {axes.length > 0 && graphic && foldMark(headOpen)}
+          {axes.length > 0 && graphic && hit('head-fold', toggleHead)}
+        </Box>
+        {/* « N livrées sur M » (#174, #509) est le lien vers les livrées (#152, maquette C), en vert une fois choisi (#180) ; forme courte si très étroit. */}
+        <Box key="hit:done-count" {...edge} flexDirection="row" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
+          {graphic ? (
+            <Text size="caption" tabular underline color={showDone ? palette.done : palette.text2} weight={showDone ? 'semibold' : undefined}>{delivered}</Text>
+          ) : (
+            <Button key="done-count" plain dimColor={!showDone} label={delivered} onPress={toggleDone} />
+          )}
+          {hit('done-count', toggleDone)}
+        </Box>
+        <Box key="head-gap" flexGrow={1} />
+        {computer}
       </Box>
-      <Box key="pane-bar" flexGrow={1} flexShrink={1} minWidth={0} justifyContent="center">
+      <Box key="pane-bar" width="100%" minWidth={0} justifyContent="center">
         {Svg ? (
           <Svg source={barIcon(segments, palette.sel, wide)} alt={`${percent} fait`} height={6} />
         ) : (
@@ -6650,15 +6137,6 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             <Client key={zoneKey(BAR_HIT, 'bar-hit')} module="./bar-hit.tsx" props={barCuts(segments, wide)} width="100%" height="100%" />
           </Box>
         )}
-      </Box>
-      {/* « N livrées sur M » (#174, #509) est le lien vers les livrées (#152, maquette C), en vert une fois choisi (#180) ; forme courte si très étroit. */}
-      <Box key="hit:done-count" {...edge} flexDirection="row" flexShrink={0} hover={{ backgroundColor: palette.hover }}>
-        {graphic ? (
-          <Text size="caption" tabular underline color={showDone ? palette.done : palette.text2} weight={showDone ? 'semibold' : undefined}>{delivered}</Text>
-        ) : (
-          <Button key="done-count" plain dimColor={!showDone} label={delivered} onPress={toggleDone} />
-        )}
-        {hit('done-count', toggleDone)}
       </Box>
     </Box>
   )

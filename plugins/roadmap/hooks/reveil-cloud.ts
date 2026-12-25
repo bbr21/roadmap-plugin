@@ -96,14 +96,36 @@ function plain(line: string): string {
 /** La ligne 1 du bloc de fin d'un compte rendu (#559) : `#N <état>, PR M`, la ligne entière. */
 const ENDING_LINE = /^(?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)\d+\s+(prete a fusionner|bloquee|attend une reponse),\s*pr\s+\d+$/
 
+/** Une ligne de commentaire prête à comparer : sans Markdown, sans numéro de tâche en tête, sans accents ni majuscules. */
+function stateText(line: string): string {
+  return plain(line.replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*(?:[·:-]\s*)?/, ''))
+}
+
 /**
- * Le mot d'état que dit un commentaire : en tête de texte, sinon (#621) sur une ligne entière du bloc de fin, de la
+ * La ligne d'un commentaire qui porte son état : la première ; sinon (RM-870, PR 320), sous un verdict tout en gras qui
+ * ne dit pas d'état, la suivante, quand elle s'ouvre par un état suivi d'un « : », d'une parenthèse ou de sa fin. Un
+ * verdict « En cours » a déjà dit l'état ; une ligne citée ne compte pas. Jumelle de `_ligne_etat` de suivi_cloud.py.
+ */
+function stateLine(body: unknown): string {
+  const first = headLine(body)
+  if (typeof body !== 'string') return first
+  const [verdict, next] = body.split('\n').map(l => l.trim()).filter(l => l !== '')
+  if (!verdict || !next || !/^\*\*[^*]+\*\*$/.test(verdict) || next.startsWith('>')) return first
+  const said = stateText(first)
+  if (said.startsWith('en cours') || WORDS.some(([start]) => said.startsWith(start))) return first
+  const second = headLine(next)
+  const text = stateText(second)
+  return WORDS.some(([start]) => text.startsWith(start) && /^\s*(?:[:,.(]|$)/.test(text.slice(start.length))) ? second : first
+}
+
+/**
+ * Le mot d'état que dit un commentaire : en tête de texte (`stateLine`), sinon (#621) sur une ligne entière du bloc de fin, de la
  * forme `#N prête à fusionner, PR M` (ou « bloquée », « attend une réponse »), sans Markdown ni accents ; la dernière
  * ligne d'état l'emporte, et une ligne citée (`>` en tête) ne compte pas. Une phrase qui ne fait que citer un état
  * (« Pour Maestro : prête à fusionner après #12 ») ne dit rien. `undefined` sinon.
  */
 export function wakeWordOf(body: unknown): Exclude<WakeWord, 'merged'> | undefined {
-  const line = plain(headLine(body).replace(/^(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)\d+\s*(?:[·:-]\s*)?/, ''))
+  const line = stateText(stateLine(body))
   const head = WORDS.find(([start]) => line.startsWith(start))?.[1]
   if (head || typeof body !== 'string') return head
   let found: Exclude<WakeWord, 'merged'> | undefined
@@ -206,12 +228,12 @@ export function cloudWakeAdopts(tasks: readonly WakeTask[], prs: unknown, now: n
 /**
  * #782 (cas #738 d'adBricks, 2026-12-17) : le numéro de la ligne dont un commentaire demande la clôture, « attend une
  * réponse : clôture de la ligne #N » (la forme que donne le brief, #761). Il faut le mot « attend une réponse »
- * (`wakeWordOf`) et la demande sur la première ligne du commentaire, sans accents ni majuscules ; « #N » sans chiffres
+ * (`wakeWordOf`) et la demande sur la ligne qui le porte (`stateLine`), sans accents ni majuscules ; « #N » sans chiffres
  * (le gabarit) ne compte pas. `undefined` sinon. Jumelle de `id_cloture_demandee` de suivi_cloud.py.
  */
 export function closureAskId(body: unknown): string | undefined {
   if (wakeWordOf(body) !== 'waiting') return undefined
-  return /(?:^|[^a-z])cloture de la ligne (?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)([1-9]\d*)(?!\d)/.exec(plain(headLine(body)))?.[1]
+  return /(?:^|[^a-z])cloture de la ligne (?:#(?:[a-z]{2,4}-)?|[a-z]{2,4}-)([1-9]\d*)(?!\d)/.exec(plain(stateLine(body)))?.[1]
 }
 
 /**

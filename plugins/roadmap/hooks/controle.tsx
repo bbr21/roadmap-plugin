@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 
 import { OCCUPANCY_BAR_PX, axisColor, chevronIcon, fullWidth, occupancyBar, pillIcon, ruleIcon, squareIcon, type Palette } from './icons'
-import { barWidths, groupWork, levelOf, occupancy, ownPid, projectTones, restingGroups, sentenceOf, shareLabel, smoother, verdictOf, type Machine, type Occupancy, type OpenSession, type Work } from './ordinateur'
+import { barWidths, busyCount, groupWork, levelOf, occupancy, ownPid, paneToggle, projectTones, restingGroups, sentenceOf, shareLabel, smoother, verdictOf, type Machine, type Occupancy, type OpenSession, type Verdict, type Work } from './ordinateur'
 import { CLEAR, SPACE } from './tokens'
 import {
   ZONE_VEIL_CELLS,
@@ -33,7 +33,7 @@ import {
 import { isGardienSession } from './gardien'
 
 // L'écran « Ordinateur » (RM-874, maquette finale docs/plans/feat-file-d-attente-repensee/maquette-finale.html, validée par
-// BBR le 2026-12-24 ; avant lui, le Centre de contrôle de #367) : ce qui occupe le Mac, tous projets compris, en groupes
+// BBR le 2026-12-24 ; avant lui, le dessin de #367) : ce qui occupe le Mac, tous projets compris, en groupes
 // (`ordinateur.ts`), par poids ou par projet, puis ce qui attend son tour, puis ce qui ne prend rien (sessions finies,
 // cloud). Un clic sur une ligne déplie ses gestes. Un geste qui change la file ou une pause écrit une demande dans le
 // store, que le Maestro de la session exécute à son pas ; l'écran existe dans toute session, Maestro ou non.
@@ -100,6 +100,10 @@ export type ControlDeps = {
   cloudAllowed: () => Promise<boolean>
   /** Ouvre une adresse en https dans le navigateur (#583) ; lève avec un mot lisible si elle est refusée. */
   openUrl: (url: string) => Promise<void>
+  /** Garde au store le verdict que montre l'écran (RM-874), pour les autres panneaux ; sans relevé, sans mot. */
+  publish: (verdict: Verdict | undefined) => Promise<void>
+  /** Le dernier mot partagé (RM-874) : l'écran et la pastille en partent, « plein » ne se quittant que sous ses seuils de sortie. */
+  previous: () => Promise<Verdict | undefined>
   /** #629 : les cartes retirées d'« En cours », par clé, avec la marque de la tâche au retrait. */
   retired: () => Promise<ControlRetired>
   /** #629 : écrit les cartes retirées (vide : la clé du store s'efface). */
@@ -125,6 +129,8 @@ export type ControlData = {
   /** Ce qui occupe le Mac, et l'état du Mac (la moyenne des derniers relevés) ; illisible : absent. */
   occupied: Occupancy
   computer?: { used: number; total: number; cpu: number }
+  /** Le dernier mot partagé, lu avec le relevé. */
+  previous?: Verdict
   /** Le titre et le nom court de chaque session ouverte. */
   titles: Map<string, string>
   shorts: Map<string, string>
@@ -151,8 +157,44 @@ function sessionRows(rows: readonly unknown[]): SessionRow[] {
   })
 }
 
+type OwnRow = Awaited<ReturnType<ControlDeps['own']>>
+
+/** Les rangées pas archivées, la nôtre comprise (la liste de l'app ne la donne pas), avec le programme que le relevé lui trouve. */
+function macRows(rows: readonly unknown[], self: OwnRow, machine: Machine | undefined): SessionRow[] {
+  const all = sessionRows(self && !rows.some(r => (r as { sessionId?: unknown } | null)?.sessionId === self.sessionId) ? [...rows, self] : rows)
+  if (machine && self) {
+    const mine = all.find(r => r.sessionId === self.sessionId)
+    if (mine && mine.pid === undefined) {
+      const pid = ownPid(machine, new Set(all.flatMap(r => (r.pid !== undefined ? [r.pid] : []))))
+      if (pid !== undefined) mine.pid = pid
+    }
+  }
+  return all
+}
+
+/** Ouverte : son programme tourne, ou c'est cette session. */
+const isOpenRow = (r: SessionRow, self: OwnRow): boolean => r.pid !== undefined || r.live === true || r.isRunning === true || r.sessionId === self?.sessionId
+
+/** La mémoire prise, en % de celle du Mac. */
+const memoryShare = (m: { used: number; total: number }): number => (m.used * 100) / m.total
+
+/**
+ * Le verdict d'un relevé (RM-874), sans rien dessiner : les sessions ouvertes et les tests comptés comme l'écran les
+ * compte, d'un seul relevé, sans moyenne. Relevé illisible : rien.
+ */
+export async function computerVerdict(deps: Pick<ControlDeps, 'rows' | 'own' | 'suites' | 'machine' | 'now'>, previous?: Verdict): Promise<Verdict | undefined> {
+  const [{ rows }, self, suites, machine] = await Promise.all([deps.rows(), deps.own().catch(() => undefined), deps.suites().catch(() => undefined), deps.machine().catch(() => undefined)])
+  if (!machine) return undefined
+  const sessions = macRows(rows, self, machine)
+    .filter(r => isOpenRow(r, self))
+    .map(r => ({ sessionId: r.sessionId, title: r.title, project: '', running: r.isRunning === true, ...(r.pid !== undefined ? { pid: r.pid } : {}) }))
+  const { works } = occupancy({ sessions, machine, now: await deps.now(), ...(suites ? { queue: suites } : {}) })
+  return verdictOf({ memory: memoryShare(machine), cpu: machine.cpu, busy: busyCount(works) }, previous)
+}
+
 export async function controlData(deps: ControlDeps): Promise<ControlData> {
   const { rows, note } = await deps.rows()
+  const previous = await deps.previous().catch(() => undefined)
   const [pauses, queue, stored, own, suites, maestros, closed, cloud, retired, machine, self] = await Promise.all([deps.pauses(), deps.queue(), deps.marks(), deps.ownPrio(), deps.suites().catch(() => undefined), deps.maestros(rows), deps.closed(), deps.cloud().catch(() => [] as CloudControlInput[]), deps.retired().catch(() => ({}) as ControlRetired), deps.machine().catch(() => undefined), deps.own().catch(() => undefined)])
   // la priorité posée dans la roadmap (la fiche, le clic d'une autre session) compte comme une marque
   const marks = new Set(stored)
@@ -176,14 +218,7 @@ export async function controlData(deps: ControlDeps): Promise<ControlData> {
   const places = await deps.places(rows, statusOf, pauses)
 
   // ---- ce qui occupe le Mac (RM-874)
-  const all = sessionRows(self && !rows.some(r => (r as { sessionId?: unknown } | null)?.sessionId === self.sessionId) ? [...rows, self] : rows)
-  if (machine && self) {
-    const mine = all.find(r => r.sessionId === self.sessionId)
-    if (mine && mine.pid === undefined) {
-      const pid = ownPid(machine, new Set(all.flatMap(r => (r.pid !== undefined ? [r.pid] : []))))
-      if (pid !== undefined) mine.pid = pid
-    }
-  }
+  const all = macRows(rows, self, machine)
   const titles = new Map<string, string>()
   const shorts = new Map<string, string>()
   const keepers = new Set<string>()
@@ -198,7 +233,7 @@ export async function controlData(deps: ControlDeps): Promise<ControlData> {
     if (maestro || gardien) keepers.add(r.sessionId)
     const label = id === undefined ? undefined : taskLabel(id, prefixFor?.(root))
     const title = label ? `${label} · ${bareTitle(r.title)}` : maestro && !gardien && !/maestro/i.test(r.title) ? `${r.title} · Maestro` : r.title
-    if (r.pid !== undefined || r.live || r.isRunning || r.sessionId === self?.sessionId) {
+    if (isOpenRow(r, self)) {
       const short = label ?? (gardien ? 'Gardien' : maestro ? 'Maestro' : r.title)
       titles.set(r.sessionId, title)
       shorts.set(r.sessionId, short)
@@ -221,14 +256,19 @@ export async function controlData(deps: ControlDeps): Promise<ControlData> {
     ? { ...raw, rest: mean('rest', raw.rest), works: raw.works.map(w => ({ ...w, weight: mean(w.key, w.weight), level: levelOf(mean(w.key, w.weight)) })) }
     : raw
   const computer = machine ? { used: mean('used', machine.used), total: machine.total, cpu: mean('cpu', machine.cpu) } : undefined
-  return { rows, note, pauses, queue, marks, own, projectOf, view, taken: places.taken, max: places.max, occupied, ...(computer ? { computer } : {}), titles, shorts, keepers, finished, asleep }
+  return { rows, note, pauses, queue, marks, own, projectOf, view, taken: places.taken, max: places.max, occupied, ...(computer ? { computer } : {}), ...(previous ? { previous } : {}), titles, shorts, keepers, finished, asleep }
+}
+
+/** Le mot de l'état du Mac que montre l'écran ; sans relevé, rien. */
+function screenVerdict(d: ControlData): Verdict | undefined {
+  return d.computer && verdictOf({ memory: memoryShare(d.computer), cpu: d.computer.cpu, busy: busyCount(d.occupied.works) }, d.previous)
 }
 
 /** Ce que dessine le volet, en une chaîne : change, le volet se redessine. */
 function signatureOf(d: ControlData): string {
   const works = d.occupied.works.map(w => [w.key, w.title, w.sub, w.level, Math.round(w.weight)])
   const mac = d.computer && [Math.round(d.computer.used / 1024 ** 3), Math.round(d.computer.cpu / 2), Math.round(d.occupied.rest)]
-  return JSON.stringify([d.view, d.taken, d.max, d.note, works, mac, d.occupied.waiting, d.finished, d.asleep])
+  return JSON.stringify([d.view, d.taken, d.max, d.note, screenVerdict(d), works, mac, d.occupied.waiting, d.finished, d.asleep])
 }
 
 // ---------------------------------------------------------------- les gestes
@@ -453,7 +493,9 @@ function watchControl($: EngineInterface): void {
         return
       }
       if (!liveDeps) return
-      const sig = signatureOf(await controlData(liveDeps))
+      const d = await controlData(liveDeps)
+      await liveDeps.publish(screenVerdict(d))
+      const sig = signatureOf(d)
       if (sig !== lastSignature) {
         lastSignature = sig
         await update($, controlStampAtom, v => v + 1)
@@ -466,6 +508,13 @@ export async function openControl($: EngineInterface): Promise<{ text: string }>
   await $.ui.open({ id: CONTROL_PANE, title: 'Ordinateur' })
   watchControl($)
   return { text: 'Écran « Ordinateur » ouvert.' }
+}
+
+/** Le clic sur l'accès à l'écran (RM-874, lot C) : il le ferme s'il est ouvert, sinon l'ouvre. */
+export async function toggleControl($: EngineInterface): Promise<void> {
+  const panes = await $.ui.panes().catch(() => [])
+  if (paneToggle(panes, CONTROL_PANE) === 'close') await $.ui.close({ id: CONTROL_PANE })
+  else await openControl($)
 }
 
 /** Redessine le volet : après un rechargement du module, ses boutons étant ceux de l'ancien. */
@@ -653,7 +702,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
   // ---- les groupes : la barre et la liste ont les mêmes, dans le même ordre
   const weightView = byWeight && occupied.measured
   const works = restingGroups(occupied.works, spread)
-  const memory = computer ? (computer.used * 100) / computer.total : 0
+  const memory = computer ? memoryShare(computer) : 0
   const { groups, rest, free } = groupWork(works, occupied.rest, weightView ? 'weight' : 'project', memory)
   const tones = projectTones(works.map(w => w.project))
   const LEVEL_HEX: Record<string, string> = { lourd: palette.late, moyen: palette.block, léger: palette.live }
@@ -742,7 +791,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
   const open = occupied.works.length
   const heavy = occupied.works.filter(w => w.level === 'lourd').length
   const tests = occupied.works.filter(w => w.kind === 'test').length
-  const verdict = computer ? verdictOf({ memory, cpu: computer.cpu, open }) : undefined
+  const verdict = screenVerdict(d)
   const full = verdict === 'plein'
   const verdictPill = verdict && (() => {
     const p = pillIcon({ text: verdict, bg: full ? palette.lateTint : palette.doneTint, fg: full ? palette.lateOn : palette.text, height: 20, weight: 500 })

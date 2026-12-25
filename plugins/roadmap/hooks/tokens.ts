@@ -65,6 +65,8 @@ export type Palette = {
   block: string
   blockTint: string
   blockOn: string
+  /** Texte posé sur `block` plein (RM-411, lot H) : « La session t'attend », seule surface orange pleine du panneau. */
+  onBlock: string
   /** Couleurs d'axe, dans l'ordre de déclaration des axes, modulo 8. */
   axes: readonly string[]
   /** Part de la couleur d'axe dans le fond de la pastille d'axe (`color-mix` du design). */
@@ -116,6 +118,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     block: '#F0A24B',
     blockTint: '#45301A',
     blockOn: '#F4B36A',
+    onBlock: '#241300',
     axes: ['#6E9CF0', '#D97757', '#5BAE6A', '#E2B04A', '#A781F0', '#3DB6B0', '#E07AA8', '#8C9BB0'],
     axisTintRatio: 0.24,
   },
@@ -158,6 +161,7 @@ export const PALETTES: Record<ThemeName, Palette> = {
     block: '#C46A12',
     blockTint: '#FDEBD8',
     blockOn: '#A34A00',
+    onBlock: '#241300',
     axes: ['#3F74D9', '#C8603F', '#3C9150', '#C9961F', '#8A5FE0', '#20958E', '#CC5590', '#6E7C91'],
     axisTintRatio: 0.16,
   },
@@ -250,7 +254,7 @@ export const RADIUS = { control: 8, chip: 6, axisPill: 10, square: 2.5, bar: 3 }
 /** Mesures fixes, en px. */
 export const SIZE = {
   /** Hauteur des pastilles : compte de section, puis toutes les autres à 20 px (#254) : ligne, détail, axe et filtre. */
-  pill: { count: 16, row: 20, detail: 20, axis: 20 },
+  pill: { count: 16, row: 20, detail: 20, axis: 20, computer: 24 },
   /** Côté des icônes. */
   icon: { xs: 12, chip: 13, sm: 14, md: 16, lg: 24 },
   /** Hauteurs tenues par une cale : bouton dans une ligne de champ (#208), ligne, champ du détail, bouton et bandeau. */

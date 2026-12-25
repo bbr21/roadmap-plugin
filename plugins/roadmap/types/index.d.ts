@@ -60,8 +60,10 @@ declare module 'claude-code' {
       settingsInfo: string
       /** Ce qu'a donné le dernier « Rafraîchir » du pied du panneau (#138) : les versions comparées ; `none` avant le premier clic. */
       versionNote: VersionCheck
-      /** Monte quand ce que montre le volet Centre de contrôle change (sessions, file, pauses, marques) : le volet se redessine (#367). */
+      /** Monte quand ce que montre l’écran « Ordinateur » change (sessions, file, pauses, marques) : le volet se redessine (#367). */
       controlStamp: number
+      /** Le dernier verdict du Mac connu du panneau (RM-874) : « plein », « de la place », « libre », ou vide. */
+      computer: '' | 'plein' | 'de la place' | 'libre'
       /** Ce que montre la grille d'un an de l'accueil de Maestro (#335) : les faites ou les ajoutées, au choix de son bouton. */
       welcomeGrid: 'done' | 'added'
       /** Les entrées de la file commune bloquées au-delà du seuil (#400, `StuckEntry` de parse.ts), que la relève calcule et que la bande de Maestro dit. */

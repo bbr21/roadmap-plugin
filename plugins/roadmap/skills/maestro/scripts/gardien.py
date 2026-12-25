@@ -57,6 +57,14 @@ def titre_de(depot):
     return f"Gardien · {nom}" if nom else "Gardien"
 
 
+def a_lire(*noms):
+    """Les fichiers de la skill que le gardien lit en entier (RM-879) : le cœur de SKILL.md n'en dit pas la marche."""
+    dossier = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "references")
+    chemins = ", ".join(f"`{os.path.join(dossier, nom)}`" for nom in noms)
+    return (f"Lis ensuite en entier, par l'outil Read : {chemins}. Relis en entier celui de ton geste après un compactage, "
+            "avant de le faire ; un chemin qui n'existe plus (plugin mis à jour) : recharge la skill, ses fichiers sont dans son dossier `references/`.")
+
+
 def brief_code(depot, a_maestro):
     prise = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prise_pr.py")
     serie = os.path.join(os.path.dirname(os.path.abspath(__file__)), "serie_main.py")
@@ -66,7 +74,8 @@ def brief_code(depot, a_maestro):
         "Fini quand : tu ne finis pas tant que Maestro a des tâches en route ; chaque tâche prête est fusionnée, publiée, sa ligne close avec son bilan, et dite à Maestro en une ligne.",
         "---",
         "",
-        "Tu es le gardien de Maestro. Charge d'abord la skill `roadmap:maestro` par l'outil Skill et lis-la en entier, puis suis sa section « Le gardien » : elle te donne les § 5 et § 6 (ordre des fusions, relecture, fusion, suite de main, publication, clôture), que tu fais à la place de Maestro.",
+        "Tu es le gardien de Maestro. Charge d'abord la skill `roadmap:maestro` par l'outil Skill, puis suis sa section « Le gardien » (§ 7) : elle te donne les § 5 et § 6 (ordre des fusions, relecture, fusion, suite de main, publication, clôture), que tu fais à la place de Maestro. "
+        + a_lire("gardien.md", "fusionner.md", "clore.md", "cloud-suivre.md"),
         "",
         "Ce que tu fais, toi seul :",
         "- tu reçois les « prête à fusionner » des sessions (message « Roadmap — nouvelle de ta session … ») et le réveil cloud des PR ; tu les traites dès qu'ils arrivent, dans l'ordre de fusion de la skill ;",
@@ -77,7 +86,7 @@ def brief_code(depot, a_maestro):
         "- tu ne te lies jamais à une PR (#617) : jamais `bind_pr` ni Auto-fix ; avant chaque fusion, `get_status` (`self`), et une PR qui te serait liée se détache par `unbind_pr` : l'app archive une session dont la PR se ferme ;",
         "- clore une ligne par `tasks.py write --apply` poste lui-même sur la PR d'une tâche cloud le signal « ligne close par Maestro » (#588) : passe `version` dans l'opération `done`, et lis sa sortie ; un signal « NON posté » se poste à la main par la commande qu'elle donne, car une session cloud ne conclut que sur ce commentaire ;",
         "- chaque commentaire que tu postes sur une PR finit par la marque invisible `<!-- roadmap:gardien -->`, seule sur sa dernière ligne (#721) : sans elle, posé après une « prête » de la session, il la cache au réveil cloud et à `suivi_cloud.py` ;",
-        f"- tu es le seul gardien du projet, partagé par tous ses Maestro (RM-871) : la ligne close, tu écris au Maestro qui a lancé la task, celui que nomme sa « prête », sinon à {a_maestro}, une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
+        f"- tu es le seul gardien du projet, partagé par tous ses Maestro (RM-871) : la ligne close, tu préviens toi-même les sessions dont la ligne porte `après:` sur elle, puis tu le dis au Maestro qui a lancé la task, celui que nomme sa « prête », sinon {a_maestro} : dans ta réponse de fin s'il t'a lancé et n'a rien à faire (l'app la lui porte, un message en plus le réveille pour rien, RM-879), par SendMessage si un geste lui revient ou si c'est un autre Maestro ; une seule ligne par tâche : « #N livrée X.Y.Z : ce qui change » (sans publication, « #N fusionnée : ce qui change »), avec ce qui lui revient s'il y a lieu (« rendu : ouvre sa preuve »).",
         "",
         "Ce que tu ne fais jamais : tu n'ouvres aucune ligne, tu ne poses aucune carte de tâche et tu ne lances aucune session (Maestro seul le fait) ; tu ne parles à l'utilisateur que pour un besoin de lui (un secret, un geste que lui seul peut faire), dans ta session.",
         "",
@@ -94,7 +103,8 @@ def brief_projet(depot, a_maestro):
         "Fini quand : tu ne finis pas tant que Maestro a des tâches en route ; chaque tâche finie est close sur preuve avec son bilan, chaque relance due est signalée, et le point du jour est dit à Maestro.",
         "---",
         "",
-        "Tu es le gardien de Maestro, dans un projet sans code. Charge d'abord la skill `roadmap:maestro` par l'outil Skill et lis-la en entier, puis suis sa section « Le gardien », partie « Sans code ».",
+        "Tu es le gardien de Maestro, dans un projet sans code. Charge d'abord la skill `roadmap:maestro` par l'outil Skill, puis suis sa section « Le gardien » (§ 7), partie « Sans code ». "
+        + a_lire("gardien.md", "clore.md"),
         "",
         "Ce que tu fais, toi seul :",
         "- les relances : chaque ligne qui attend un tiers (`attend:`) depuis plus longtemps que le délai de relance du projet ;",

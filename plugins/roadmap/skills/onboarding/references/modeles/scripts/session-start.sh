@@ -41,8 +41,15 @@ echo "Verrous posés : ${locks:-aucun}"
 last_id=$(cat "$roadmap" "$(dirname "$roadmap")/ROADMAP-fait.md" 2>/dev/null | sed -nE "$id_field\\3/p" | sort -n | tail -1)
 echo "Prochain numéro de tâche (id:) : ${prefix:+$prefix-}$(( ${last_id:-0} + 1 ))"
 {{MIGRATIONS_SH}}
-echo "Copies de travail :"
-git -C "$root" worktree list 2>/dev/null | sed 's/^/  /'
+echo "Copies de travail : $(git -C "$root" worktree list 2>/dev/null | wc -l | tr -d ' ') (\`git worktree list\` les nomme)"
+# #408 : dans une VM cloud, les règles d'une session de tâche viennent du dépôt. Une seule détection (#508, C10) :
+# CLAUDE_CODE_REMOTE à « true », blancs et casse ignorés, comme isCloudSession du module (hooks/parse.ts). L'absence du
+# dossier principal n'en est plus un signe : un clone rangé ailleurs, sur un autre poste, n'est pas une VM.
+remote=$(printf '%s' "$CLAUDE_CODE_REMOTE" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+if [ "$remote" = true ] && [ -f "$root/docs/session-cloud.md" ]; then
+  echo "Session cloud : lis docs/session-cloud.md avant tout geste ; ses règles remplacent celles du Mac (dossier principal, worktrees, file des tests). Ta ligne se prend au Mac, à ta première poussée : ne touche pas à {{RM}}."
+  exit 0
+fi
 echo "Rappels : une session = une branche = un worktree ; {{RM}}ROADMAP.md ne se modifie que dans $main, sur main ; poser le verrou avant de toucher une ressource unique."
 echo "Fin de chantier (CLAUDE.md « Finir un chantier ») : {{RAPPEL_FIN}}"
 exit 0

@@ -6,7 +6,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, RenderElement, RenderInput, ToolCallResult } from 'claude-code'
 import type { LiveEntry, ShortTitle, VersionCheck, View } from '../types'
+import { CAPTURE_WAIT_MS, WRITE_PICTURE, captureName, captureRel, pastedPaths, pictureType, readPasted } from './capture-jointe'
+import type { Pasted } from './capture-jointe'
+import { THUMB } from './fichiers'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
+import { lessonGap, lessonReminder } from './lecon'
 import { asleepIn, namedIds, touchedIds, withTouches } from './endormies'
 import type { Touches } from './endormies'
 import { checkAsk, checkPrompt, checkReminder, checkTaskId, fireAt, newChecks } from './controle-a-date'
@@ -106,7 +110,7 @@ import {
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { keptMaestro, withKeptMaestro } from './maestro-garde'
-import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, toldKept, toldOf, type Stall, type StallNote } from './arret'
+import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
@@ -146,17 +150,18 @@ import { bornInLedger, bornInRecord, bornInReplies, bornInSources, bornOfTurn, l
 import type { Born, BornAway } from './et-apres'
 import { SHARED_KEY, freshRows, sharedRows } from './releve'
 import { atOf, brokenHeld, claimName, OLD_QUIET_MS, leaseState, leaseView, parseState, statePath, stateRoot, stateText, tornState, type StateKind, type StateRead } from './etat'
+import { joinMarks, marksOf, noMarks, type MethodMarks } from './marques'
 import { PIN_MAX_TRIES, archiveOrder, archivedGardien, archivedGardienText, pinAfter, pinAskText, pinDue, pinnedIn, lotsOverText, lotsPinKey, lotsPinOver, pinsLotsTask, readLotsPin, stayRefusal, unpinHint, type LotsPin, type PinState, type StayRole } from './epingle'
 import { closedBar, compactBar, firstBar, guardBar, stuckBar, tryBar, waitBar } from './barre'
 import type { Bar } from './barre'
 import { TRI_MS, triDrop, triHold, triInText, triSplit, triUndo } from './tri'
 import type { TriGesture } from './tri'
 import { gardienBandRow, gardienCardRefusal, gardienLateKey, gardienLateOf, gardienOf, gardienRelayKey, gardienRelayText, gardienReminder, readGardienLate, goesToGardien, isGardienSession, maestroOpenFor, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
-import { openControl } from './controle'
+import { computerVerdict, openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
-import { parseMachine, type Machine } from './ordinateur'
+import { computerReading, parseMachine, readingStale, type ComputerReading, type Machine, type Verdict } from './ordinateur'
 import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
 import {
@@ -235,6 +240,10 @@ import {
   swiftUIFiles,
   sessionIdIn,
   isLaunchAsk,
+  leadKey,
+  leadOf,
+  leadPrompt,
+  pitchOf,
   launchInBox,
   launchBoxRefusal,
   parseEndFiche,
@@ -244,7 +253,7 @@ import {
   docCopyPath,
   ficheDocNames,
   ficheResume,
-  parseWorktreePaths,
+  parseWorktrees,
   changeZones,
   changesKey,
   heavyTest,
@@ -302,6 +311,8 @@ import {
   launchable,
   isMother,
   onceBlocks,
+  sessionPrefsStartText,
+  mockupRuleText,
   type OnceBlock,
   type OwnRemoteOff,
   type PlaceBy,
@@ -489,7 +500,7 @@ import {
   cloudBrandTasks,
   cloudAdopted,
   CLOUD_ADOPT_MS,
-  mergedLocalIds,
+  localPrStates,
   cloudFiche,
   cloudSteps,
   cloudSessionIdOf,
@@ -608,12 +619,18 @@ import {
   ledgerFindings,
   maestroProposalText,
   proposalSentNote,
+  AGENTS_AGAIN_MS,
+  agentsAtWork,
   backgroundWork,
   childWake,
   childWakeText,
+  wakesMaestro,
   stoppedState,
   mergeSteps,
   childAlerts,
+  childStop,
+  relaunchState,
+  stepLabel,
   STUCK_MS,
   stepsStamp,
   stateBand,
@@ -761,6 +778,7 @@ import type {
   HeavyQueue,
   StoreSeen,
   ViewIcon,
+  Worktree,
 } from './parse'
 
 /**
@@ -909,6 +927,45 @@ export async function stateWrite($: EngineInterface, kind: StateKind, key: strin
   }
 }
 
+/** Les écritures des marques de méthode, l'une après l'autre : aucune ne part d'une lecture dépassée. */
+let marking: Promise<void> = Promise.resolve()
+
+/** Les marques de méthode gardées pour une session (RM-732), celle-ci par défaut ; illisibles : vides. */
+export async function readMarks($: EngineInterface, id?: string): Promise<MethodMarks> {
+  try {
+    const read = await stateRead($, 'method-marks', id ?? (await $.session.id()))
+    return marksOf(read.state === 'ok' ? read.value : undefined)
+  } catch {
+    return noMarks()
+  }
+}
+
+/** Ajoute des marques à celles du fichier : écrit seulement s'il change ; une panne ne bloque rien. */
+export function keepMarks($: EngineInterface, marks: MethodMarks): Promise<void> {
+  marking = marking.then(async () => {
+    try {
+      const id = await $.session.id()
+      await stateWrite($, 'method-marks', id, joinMarks(await readMarks($, id), marks))
+    } catch {
+      // session ou fichier illisible : les marques restent en mémoire
+    }
+  })
+  return marking
+}
+
+/** Un /clear vide le fichier des marques, s'il y en a un. */
+export function clearMarks($: EngineInterface, id?: string): Promise<void> {
+  marking = marking.then(async () => {
+    try {
+      const key = id ?? (await $.session.id())
+      if ((await stateRead($, 'method-marks', key)).state !== 'absent') await stateWrite($, 'method-marks', key, noMarks())
+    } catch {
+      // session ou fichier illisible : rien à vider
+    }
+  })
+  return marking
+}
+
 /** La valeur vue de chaque note d'enfant dont le fichier existe ou non (RM-817), gardée comme `storeGetKept`. */
 const noteSeenByFile: StoreSeen = new Map()
 
@@ -1035,6 +1092,14 @@ export const PANE_MAX_KB = 240
 /** Lignes dessinées au plus, têtes de mères et étapes du jour comprises, avant qu'une bande se replie seule. */
 export const LINE_CAP = 40
 export const LINE_CAP_MIN = 6
+/**
+ * Ce que le dessin pèse sans ses lignes, compté un peu bas : la tête, la barre, les têtes de section. Relevé sur la grosse roadmap
+ * rangée par jour (RM-874) : 242,4 Ko à 40 lignes, 201,3 à 29, donc 3,7 Ko la ligne et 93 Ko qui ne maigrissent pas.
+ */
+const PANE_FIXED_KB = 80
+/** Le plafond de lignes du dessin refait plus léger : la part fixe sort de la règle de trois, pour qu'un seul allègement suffise. */
+export const lighterCap = (cap: number, weight: number): number =>
+  Math.max(LINE_CAP_MIN, Math.floor(((cap * (PANE_TARGET_KB - PANE_FIXED_KB)) / (weight - PANE_FIXED_KB)) * 0.9))
 /** Le plafond de lignes du dessin en cours, resserré quand un dessin pèse trop ; il repart de `LINE_CAP` quand les filtres changent. */
 export let paneLineCap = LINE_CAP
 /** Écrit `paneLineCap` depuis un autre module : un import ne s'écrit pas (#646). */
@@ -1558,13 +1623,13 @@ type Capture = {
   rangeSeen: boolean
   /** HEAD au début du tour : les commits du tour se lisent depuis lui. */
   headAtTurn?: string
-  /** Une skill de méthode superpowers lancée dans la session (perdu au rechargement du module). */
+  /** Une skill de méthode superpowers lancée dans la session (gardé au fichier des marques, RM-732, comme les suivantes). */
   methodUsed: boolean
-  /** `swiftui-pro` lancée dans la session (perdu au rechargement du module). */
+  /** `swiftui-pro` lancée dans la session. */
   swiftUIUsed: boolean
-  /** Une maquette montrée dans la session (#96 ; perdu au rechargement du module). */
+  /** Une maquette montrée dans la session (#96). */
   mockupShown: boolean
-  /** Une skill de design lancée dans la session (#292 ; perdu au rechargement du module). */
+  /** Une skill de design lancée dans la session (#292). */
   designUsed: boolean
   /** Le dernier `read_me` du visualiseur a chargé le module `mockup` : un widget est une maquette (#292). */
   mockupModule: boolean
@@ -1578,7 +1643,7 @@ type Capture = {
   mockupYesWarned: boolean
   /** Les HEAD dont le rappel de méthode a déjà été donné : une fois par commit. */
   methodAsked: Set<string>
-  /** Les skills de relecture (écran, React, base, sécurité) lancées dans la session (#737 ; perdu au rechargement du module, #734). */
+  /** Les skills de relecture (écran, React, base, sécurité) lancées dans la session (#737). */
   reviewUsed: Set<string>
   /** Les skills de relecture déjà rappelées : une fois par skill et par session (#737). */
   reviewAsked: Set<string>
@@ -1667,6 +1732,36 @@ export async function startCapture($: EngineInterface, source: Source): Promise<
     cardThisTurn: false,
     boxThisTurn: '',
   }
+  await loadMarks($, capture)
+}
+
+/** Les marques de la capture, sous la forme du fichier. */
+function marksFrom(c: Capture): MethodMarks {
+  const { methodUsed, swiftUIUsed, mockupShown, designUsed } = c
+  return { ...noMarks(), methodUsed, swiftUIUsed, mockupShown, designUsed, reviewUsed: [...c.reviewUsed], reviewAsked: [...c.reviewAsked], methodAsked: [...c.methodAsked] }
+}
+
+/** La capture reprend les marques du fichier, en plus de celles posées pendant la lecture (RM-732). */
+async function loadMarks($: EngineInterface, c: Capture): Promise<void> {
+  await marking
+  const kept = await readMarks($)
+  c.methodUsed ||= kept.methodUsed
+  c.swiftUIUsed ||= kept.swiftUIUsed
+  c.mockupShown ||= kept.mockupShown
+  c.designUsed ||= kept.designUsed
+  for (const s of kept.reviewUsed) c.reviewUsed.add(s)
+  for (const s of kept.reviewAsked) c.reviewAsked.add(s)
+  for (const h of kept.methodAsked) c.methodAsked.add(h)
+}
+
+/** Pose des marques sur la capture ; le fichier ne s'écrit que si quelque chose a changé. */
+export async function markCapture($: EngineInterface, change: (c: Capture) => void): Promise<void> {
+  const c = capture
+  if (!c) return
+  const before = JSON.stringify(marksFrom(c))
+  change(c)
+  const after = marksFrom(c)
+  if (JSON.stringify(after) !== before) await keepMarks($, after)
 }
 
 const inProject = (c: Capture, path: string) => c.roots.some(r => path === r || path.startsWith(`${r}/`))
@@ -1753,6 +1848,7 @@ async function methodNote($: EngineInterface, c: Capture): Promise<string | unde
   if (note) {
     c.methodAsked.add(now)
     for (const n of needs) c.reviewAsked.add(n.skill)
+    await keepMarks($, marksFrom(c))
   }
   return note
 }
@@ -2429,6 +2525,27 @@ async function fidelityNote($: EngineInterface, last: string | undefined): Promi
   return fidelityNoteText({ ...said, files, proofs, script: `${$.plugin.root}/skills/maestro/scripts/fidelite.py` })
 }
 
+/** Le rappel de la leçon (RM-732) déjà donné : une fois par session. */
+let lessonSaid = false
+
+/** Prête à fusionner, un défaut d'outil cité et sa leçon rangée nulle part (hooks/lecon.ts) ; git en échec, rien. */
+async function lessonNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  const c = capture
+  if (lessonSaid || last === undefined || closingTurn.wake || !settings.capture || !c || taskWork(c.source) === 'projet') return undefined
+  const recap = wakeBox.recap
+  if (childWake({ ...(recap !== undefined ? { recap } : {}), answer: last }).kind !== 'ready') return undefined
+  const root = await $.session.root()
+  const names = await gitInOnce($, root, 'diff', '--name-only', 'main...HEAD')
+  const pending = await gitInOnce($, root, 'status', '--porcelain', '--untracked-files=all')
+  if (names.code !== 0 || pending.code !== 0) return undefined
+  const files = [...names.out.split('\n'), ...pending.out.split('\n').map(l => l.slice(3).replace(/^.* -> /, ''))].map(f => f.trim()).filter(f => f !== '')
+  const line = c.source.rangement?.ligne
+  const phrase = lessonGap({ text: [last, recap ?? ''].join('\n\n'), files, ...(line !== undefined ? { line } : {}) })
+  if (phrase === undefined) return undefined
+  lessonSaid = true
+  return lessonReminder(phrase, line)
+}
+
 /**
  * La garde de l'archivage à la boîte de fin (#124) : « Archiver cette session ? » alors que la ligne de
  * la session est encore ouverte. Une boîte sans cette question, ou une roadmap illisible, passe.
@@ -2732,7 +2849,7 @@ function deliveryNote(): string | undefined {
  * (sinon sec-default l'a sauté), et si son message a reçu le rappel du tour d'avant (#140 ; il tient alors le rôle du
  * deuxième arrêt d'un tour, `stop_hook_active`).
  */
-export let stopTurn: { id: string; stopRan: boolean; fromReminder: boolean; background?: unknown; awaits?: string } = { id: '', stopRan: false, fromReminder: false }
+export let stopTurn: { id: string; stopRan: boolean; fromReminder: boolean; background?: unknown; awaits?: string; said?: string } = { id: '', stopRan: false, fromReminder: false }
 /** Écrit `stopTurn` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setStopTurn(v: typeof stopTurn): typeof stopTurn {
   return (stopTurn = v)
@@ -2873,6 +2990,12 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
     notes.push(await fidelityNote($, last))
   } catch {
     // git illisible : pas de rappel de fidélité
+  }
+  // La leçon d'un outil en défaut (RM-732) : prête, sa leçon rangée nulle part.
+  try {
+    notes.push(await lessonNote($, last))
+  } catch {
+    // git illisible : pas de rappel de leçon
   }
   // La consigne de capture (#406) : relue au gabarit, hors mode Projet (pas de preuve de fidélité).
   if (settings.capture && c && taskWork(c.source) !== 'projet') {
@@ -3800,6 +3923,50 @@ export async function summarize($: EngineInterface, source: Source): Promise<voi
     )
   } finally {
     summarizing = false
+  }
+}
+
+/** Une panne ou un résumé refusé (RM-411, lot I) : le même libellé ne se redemande pas avant. */
+const LEAD_RETRY_MS = 10 * 60_000
+const leadTriedAt = new Map<string, number>()
+
+/** Les résumés courts déjà lus ou écrits (RM-411, lot I) : un libellé ne change pas le sien, une lecture suffit à tous les dessins. */
+const leadSeen = new Map<string, Promise<string | undefined>>()
+
+/** Le résumé court gardé d'un libellé, ou rien ; une lecture en panne ne se garde pas. Ne lève pas. */
+export function readLead($: EngineInterface, label: string): Promise<string | undefined> {
+  const key = leadKey(label)
+  const seen = leadSeen.get(key)
+  if (seen) return seen
+  const read = storeGet($, key).then(
+    raw => pitchOf(raw)?.text,
+    () => {
+      leadSeen.delete(key)
+      return undefined
+    },
+  )
+  leadSeen.set(key, read)
+  return read
+}
+
+/**
+ * Le résumé court d'un libellé dont la première phrase dépasse cinq lignes (RM-411, lot I), demandé quand sa fiche s'ouvre,
+ * une fois, puis gardé au store. Refusé ou en panne, la fiche garde la phrase entière. Ne lève pas.
+ */
+export async function writeLead($: EngineInterface, label: string, now: number): Promise<void> {
+  const key = leadKey(label)
+  const tried = leadTriedAt.get(key)
+  if (tried !== undefined && now - tried < LEAD_RETRY_MS) return
+  leadTriedAt.set(key, now)
+  try {
+    const reply = await $.model.complete({ model: settings.titleModel, prompt: leadPrompt(label), maxTokens: 300 })
+    const text = reply.isAnswered ? leadOf(reply.text) : undefined
+    if (text === undefined) return
+    leadSeen.set(key, Promise.resolve(text))
+    await storeSet($, key, { text, at: now })
+    await update($, retryAtom, v => v + 1)
+  } catch {
+    // modèle ou store indisponible : la phrase entière reste
   }
 }
 
@@ -5542,7 +5709,7 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     if (!(await parentIsMaestro($))) return
     // Lue seulement chez une fille de Maestro : le travail de fond coûte un appel au moteur (#347).
     const wake = typeof said === 'function' ? await said() : said
-    if (wake.key === toldMaestro) return
+    if (wake.key === toldMaestro || !wakesMaestro(wake)) return
     const me = await ownParent($)
     if (!me) return
     const ran = await sessionRead($, { tool: GET_SESSION_TOOL, session_id: 'self' })
@@ -5614,6 +5781,11 @@ function childStatusOf(value: unknown): ChildStatus | undefined {
     const { context: _, ...rest } = out
     out = rest
   }
+  // RM-411, lot H : de même la question en court ; la fiche la relit alors sur la question.
+  if (out.question?.short !== undefined && typeof out.question.short !== 'string') {
+    const { short: _, ...question } = out.question
+    out = { ...out, question }
+  }
   // #384 : un verdict ou une attente mal formés tombent seuls, la note garde ses étapes.
   if (out.ready !== undefined && typeof out.ready !== 'boolean') {
     const { ready: _, ...rest } = out
@@ -5625,6 +5797,10 @@ function childStatusOf(value: unknown): ChildStatus | undefined {
   }
   if (out.after !== undefined && !(Array.isArray(out.after) && out.after.every(a => typeof a === 'string'))) {
     const { after: _, ...rest } = out
+    out = rest
+  }
+  if (out.release !== undefined && typeof out.release !== 'boolean') {
+    const { release: _, ...rest } = out
     out = rest
   }
   return out
@@ -5669,6 +5845,49 @@ export function noteChild($: EngineInterface, change: (s: ChildStatus, now: numb
     }
   })
   return noting
+}
+
+/** Les pas qui comptent encore les agents (RM-411, lot F) : au chargement, qui a pu les perdre de vue, et dès qu'un part ; trois comptes à zéro d'affilée arrêtent, un agent pouvant mettre un pas à paraître. */
+const AGENTS_LOOK = 3
+let agentsLook = AGENTS_LOOK
+/** Le compte que porte la note de cette session, et son heure. */
+let agentsNoted: { n: number; at: number } | undefined
+
+/** Un agent part, un tour commence ou finit : la minuterie les compte jusqu'à ce qu'il n'en reste aucun. */
+export function lookForAgents(): void {
+  agentsLook = AGENTS_LOOK
+}
+
+/**
+ * Un pas du compte des agents (RM-411, lot F), écrit dans la note de cette session que la fiche de la task lit ailleurs.
+ * Sans agent lancé, aucun appel au moteur ; une liste illisible ne dit rien et le compte d'avant vieillit seul.
+ */
+async function countAgents($: EngineInterface): Promise<void> {
+  if (agentsLook <= 0) return
+  let n: number | undefined
+  try {
+    n = agentsAtWork(await $.agent.list())
+  } catch {
+    // moteur sans liste d'agents : rien à compter
+  }
+  if (n) agentsLook = AGENTS_LOOK
+  else agentsLook--
+  if (n === undefined) return
+  const now = await clockOrDate($)
+  if (n === (agentsNoted?.n ?? -1) && (n === 0 || now - (agentsNoted as { at: number }).at < AGENTS_AGAIN_MS)) return
+  const count = { n, at: now }
+  await noteChild(
+    $,
+    s => {
+      if (s.at === 0) return s
+      agentsNoted = count
+      if (n > 0) return { ...s, agents: count }
+      if (s.agents === undefined) return s
+      const { agents: _, ...rest } = s
+      return rest
+    },
+    { keepAt: true },
+  )
 }
 
 /** Un appel d'un sous-agent : son état n'est pas celui de la session. */
@@ -5797,11 +6016,48 @@ async function finishedFacts(
   return facts
 }
 
+/** Les silences déjà dits et les messages envoyés d'un parent, relus du store ; une entrée illisible n'y est pas. */
+function relaunchesOf(stored: unknown): Record<string, ChildRelaunch> {
+  const out: Record<string, ChildRelaunch> = {}
+  if (typeof stored !== 'object' || stored === null) return out
+  for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
+    if (typeof v === 'object' && v !== null && typeof (v as ChildRelaunch).at === 'number') out[k] = v as ChildRelaunch
+  }
+  return out
+}
+
+/** Les envois se notent l'un après l'autre : deux messages du même tour ne s'écrasent pas. */
+let sending: Promise<void> = Promise.resolve()
+
+/**
+ * Le modèle vient d'écrire à une session (F363) : l'heure se garde sous la cible telle qu'elle est écrite, identifiant ou
+ * nom ; `childAlertContext` la rattache à l'enfant et oublie le reste. Seulement chez un parent qui suit déjà des silences.
+ */
+export function noteSentTo($: EngineInterface, target: unknown): Promise<void> {
+  sending = sending.then(async () => {
+    try {
+      if (typeof target !== 'string' || target === '') return
+      const own = (await readOwnSession($)).id
+      if (!own) return
+      const key = `${CHILD_ALERTED_PREFIX}${own}`
+      const stored = await storeGet($, key)
+      if (stored === undefined) return
+      const to = target.replace(/ \[[^\]]*\]$/, '')
+      const kept = relaunchesOf(stored)
+      await storeSet($, key, { ...kept, [to]: { at: 0, ...kept[to], sent: await $.clock.now() } })
+    } catch {
+      // horloge ou store illisible : le silence se redira « pas encore relancée »
+    }
+  })
+  return sending
+}
+
 /**
  * L'alerte du parent (#84) : ses enfants qui coincent ou sont à archiver, rien quand tout avance ou
- * qu'il n'a pas d'enfant. Note les relances faites, pour n'en faire qu'une par attente.
+ * qu'il n'a pas d'enfant. Note les silences dits, pour n'en dire qu'un par arrêt ; `prompt`, le message qui
+ * ouvre ce tour, a pu déjà en dire un (le réveil des quinze minutes, F363).
  */
-export async function childAlertContext($: EngineInterface): Promise<string | undefined> {
+export async function childAlertContext($: EngineInterface, prompt = ''): Promise<string | undefined> {
   // Les archivées comprises : le filet de #124 voit un enfant archivé avant la clôture de sa ligne.
   const listed = await sessionRead($, { tool: LIST_SESSIONS_TOOL, linked: true, include_archived: true, limit: LIST_LIMIT })
   if (listed.deny !== undefined || listed.isError) return undefined
@@ -5869,12 +6125,24 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
     }),
   )
   const alertedKey = `${CHILD_ALERTED_PREFIX}${id}`
+  // Un envoi du tour d'avant finit de se noter.
+  await sending
   const stored = await storeGet($, alertedKey)
-  const alerted: Record<string, ChildRelaunch> = {}
-  if (typeof stored === 'object' && stored !== null) {
-    for (const [k, v] of Object.entries(stored as Record<string, unknown>)) {
-      if (typeof v === 'object' && v !== null && typeof (v as ChildRelaunch).at === 'number') alerted[k] = v as ChildRelaunch
-    }
+  const alerted = relaunchesOf(stored)
+  // F363 : un message s'envoie à l'identifiant d'un enfant ou à son nom court.
+  for (const r of rows as ({ sessionId?: unknown; name?: unknown } | null)[]) {
+    const sent = typeof r?.name === 'string' ? alerted[r.name]?.sent : undefined
+    if (sent === undefined || typeof r?.sessionId !== 'string') continue
+    const own = alerted[r.sessionId]
+    alerted[r.sessionId] = { at: 0, ...own, sent: Math.max(sent, own?.sent ?? 0) }
+  }
+  for (const child of children) {
+    if (!stallSaid(prompt, child.id)) continue
+    const status = statuses[child.id]
+    const said = relaunchState(alerted[child.id], status, child)
+    const step = stepLabel(status?.steps ?? [])
+    const sent = alerted[child.id]?.sent
+    alerted[child.id] = { at: childStop(status, child), ...(step ? { step } : {}), ...(said ? { said, ...(sent !== undefined ? { sent } : {}) } : {}) }
   }
   // #245 : la ligne encore ouverte de chaque enfant au repos qui a fini ses étapes, pour la clôture partielle. RM-871 : et
   // de celui qui se tait depuis 15 min, dont la ligne ou le récap dit peut-être quelle task il attend.
@@ -5907,10 +6175,15 @@ export async function childAlertContext($: EngineInterface): Promise<string | un
   // Les relances de cette fois s'ajoutent, avec l'étape de l'enfant ; un enfant qui n'est plus listé sort.
   const next: Record<string, ChildRelaunch> = {}
   for (const child of children) if (alerted[child.id] !== undefined) next[child.id] = alerted[child.id] as ChildRelaunch
-  for (const a of alerts) if (a.kind === 'silent' && !a.relaunched) next[a.child.id] = { at: a.child.lastActivityAt, ...(a.step ? { step: a.step } : {}) }
+  for (const a of alerts) {
+    if (a.kind !== 'silent') continue
+    const sent = alerted[a.child.id]?.sent
+    // Un envoi d'avant une étape franchie ne compte plus : il ne ferait pas passer le silence suivant pour relancé.
+    next[a.child.id] = { at: childStop(statuses[a.child.id], a.child), ...(a.step ? { step: a.step } : {}), ...(a.relaunched ? { said: a.answered ? ('answered' as const) : ('sent' as const), ...(sent !== undefined ? { sent } : {}) } : {}) }
+  }
   if (Object.keys(next).length === 0) {
     if (stored !== undefined) await storeDelete($, alertedKey)
-  } else if (JSON.stringify(next) !== JSON.stringify(alerted)) {
+  } else if (JSON.stringify(next) !== JSON.stringify(stored)) {
     await storeSet($, alertedKey, next)
   }
   const lost = await archivedOpen($, archived, lines, points.of).catch(() => [])
@@ -6023,7 +6296,8 @@ let childNotesPurged = false
  * sortent quand la plus récente attente relancée a plus d'une semaine. Le même passage retire ce que le store
  * n'a plus à porter (#518) : le journal de la sonde coupée (`surface-log`), les relevés `perf` hors banc (#805), et les relevés `timing:` et
  * `changes:` du projet de cette session dont la tâche n'est plus ouverte ni close depuis moins de 14 jours.
- * Avec HOME (RM-817), la clé `cloud-prs` sort aussi, et les fichiers de notes de plus d'une semaine.
+ * Avec HOME (RM-817), la clé `cloud-prs` sort aussi, les fichiers de notes de plus d'une semaine et les marques de
+ * méthode de plus de 30 jours (RM-732).
  */
 export async function purgeChildNotes($: EngineInterface): Promise<void> {
   if (childNotesPurged) return
@@ -6054,6 +6328,11 @@ export async function purgeChildNotes($: EngineInterface): Promise<void> {
       await $.process.run(['find', `${stateRoot(home)}/child-status`, '-name', '*.json', '-mtime', '+7', '-delete'], { timeoutMs: 5_000 })
     } catch {
       // les vieux fichiers attendent le prochain chargement
+    }
+    try {
+      await $.process.run(['find', `${stateRoot(home)}/method-marks`, '-name', '*.json', '-mtime', '+30', '-delete'], { timeoutMs: 5_000 })
+    } catch {
+      // de même
     }
   }
   const source = capture?.source
@@ -6858,11 +7137,15 @@ export function gesture($: EngineInterface): void {
 
 /** Le panneau fermé, ou présent mais pas montré ; une liste illisible le garde pour montré (sans signal, 3 s). */
 async function readPaneHidden($: EngineInterface): Promise<void> {
+  paneHidden = await paneAway($)
+}
+
+async function paneAway($: EngineInterface): Promise<boolean> {
   try {
     const pane = (await $.ui.panes()).find(p => p.id === PANE)
-    paneHidden = pane === undefined || pane.isShown === false
+    return pane === undefined || pane.isShown === false
   } catch {
-    paneHidden = false
+    return false
   }
 }
 
@@ -7530,7 +7813,7 @@ export async function doseLaunch($: EngineInterface, id: string | undefined, ent
     const text = { id, rank, projectName: name, projectTaken: placesOf(state, project, match), projectMax: state.projectMax, macTaken: state.macTaken, macMax: state.macMax, why: gate.go ? ('project' as const) : gate.why, ...(state.load ? { load: state.load } : {}), ...(gate.go && head ? { ahead: head.id } : {}) }
     // Au ▶, le panneau dit l'entrée en file dans la conversation de Maestro ; à la carte du modèle, le refus est ce message.
     // #393 : sous Remote Control, hors mode Auto, ce message marquerait Maestro « piloté à distance » et ferait refuser la
-    // carte de la relève (#390) : la note du ▶ (« En file : … ») et le centre de contrôle le disent seuls.
+    // carte de la relève (#390) : la note du ▶ (« En file : … ») et l’écran « Ordinateur » le disent seuls.
     if (entry.launch && releaseVia(await readRemoteFacts($, now)) === 'claude') queueSubmit($, queueEntryText(text))
     return { refusal: queuedRefusal(text) }
   } catch {
@@ -7611,7 +7894,7 @@ async function parkStopped($: EngineInterface, ownId: string, sessionId: string,
   const taskId = row ? sessionTitleId(row.title) : undefined
   let queue: GlobalQueued[] | undefined
   // #415 : une pause à la main a son entrée de reprise même la file éteinte (retenue, elle ne part qu'à « Reprendre ») ;
-  // sans elle, la session sortait d'En cours et ne se montrait plus nulle part au centre de contrôle.
+  // sans elle, la session sortait d'En cours et ne se montrait plus nulle part à l’écran « Ordinateur ».
   if (row && (fileOn || p.by === 'hand') && taskId !== undefined) {
     const stored = await readGlobalQueue($)
     if (!stored.some(q => q.kind === 'resume' && q.sessionId === sessionId)) {
@@ -7647,7 +7930,7 @@ function openRowOf(rows: readonly unknown[], sessionId: string): PauseRow | unde
 /**
  * Les sessions de tâche ouvertes du Mac qui tiennent une place (#367, #536), avec leur Maestro parent (`startedBy`) :
  * ni les Maestros ni les sessions au repos depuis plus de 15 min (`launchPlaces`), ni celles de `pauses`, ni les
- * archivées. Une prioritaire se reconnaît à la marque du centre de contrôle, ou à `prio:` dans la roadmap de ce Maestro.
+ * archivées. Une prioritaire se reconnaît à la marque de l’écran « Ordinateur », ou à `prio:` dans la roadmap de ce Maestro.
  * Partagée par `pickVictim` (qui cède) et par le mode prio (qui est retenu).
  */
 async function openTaskSessions(
@@ -7692,7 +7975,7 @@ async function openTaskSessions(
  * Qui cède sa place à la prioritaire `first` (#367) : parmi les sessions de tâche ouvertes du Mac qui tiennent une
  * place et ne sont pas déjà en pause, `pickYield` (jamais une prioritaire, d'abord celle qui ne tourne pas, puis la
  * plus lourde, puis la dernière lancée). La demande revient au Maestro parent de la session (`startedBy`), sinon à
- * celui-ci. Une prioritaire se reconnaît à la marque du centre de contrôle, ou à `prio:` dans la roadmap de ce Maestro.
+ * celui-ci. Une prioritaire se reconnaît à la marque de l’écran « Ordinateur », ou à `prio:` dans la roadmap de ce Maestro.
  */
 async function pickVictim(
   $: EngineInterface,
@@ -7728,7 +8011,7 @@ let controlCloudMem: { at: number; value: CloudControlInput[] } | undefined
 let controlCloudFlight: Promise<CloudControlInput[]> | undefined
 
 /**
- * #629 : l'entrée de carte du Centre de contrôle d'une ligne cloud (`undefined` : pas de carte), sortie de
+ * #629 : l'entrée de carte de l’écran « Ordinateur » d'une ligne cloud (`undefined` : pas de carte), sortie de
  * `readControlCloud` pour que le bloc « En cours » et la bande retrouvent la même carte et la même marque (#632).
  */
 function controlCloudInputOf(t: BrandTask, root: string, now: number): CloudControlInput | undefined {
@@ -7755,7 +8038,7 @@ function controlCloudInputOf(t: BrandTask, root: string, now: number): CloudCont
 }
 
 /**
- * Les sessions cloud en cours de tous les projets connus, pour le Centre de contrôle (#583) : les lignes `lieu:cloud`
+ * Les sessions cloud en cours de tous les projets connus, pour l’écran « Ordinateur » (#583) : les lignes `lieu:cloud`
  * de la roadmap de cette session et de chaque autre (`otherSources`), lues comme la bande de Maestro (`cloudTasksOf`).
  * Une source en panne n'empêche pas les autres ; gardé 60 s, une seule lecture en vol.
  */
@@ -7792,7 +8075,7 @@ async function readControlCloud($: EngineInterface, ownSource: () => Promise<Sou
   }
 }
 
-/** #629 : les cartes retirées d'« En cours » du Centre de contrôle, partagées par tous les panneaux. */
+/** #629 : les cartes retirées d'« En cours » de l’écran « Ordinateur », partagées par tous les panneaux. */
 const CONTROL_RETIRED_KEY = 'control-retired'
 
 /** #632 : les marques retirées, gardées en mémoire pour le bloc « En cours » et la bande ; relues au plus toutes les 60 s. */
@@ -7805,14 +8088,14 @@ async function controlRetiredNow($: EngineInterface, now: number): Promise<Contr
 
 /**
  * #629 : lève la prise d'une ligne cloud (`releaseCloudLine`) dans la roadmap du projet `root`, quand sa carte muette
- * est retirée du Centre de contrôle. Une ligne déjà libre ou absente n'écrit rien. Lève si l'écriture est refusée.
+ * est retirée de l’écran « Ordinateur ». Une ligne déjà libre ou absente n'écrit rien. Lève si l'écriture est refusée.
  */
 async function releaseCloudTake($: EngineInterface, own: Source | undefined, root: string, id: string): Promise<{ branch?: string; note?: string }> {
   const sources = [...(own ? [own] : []), ...(await otherSources($, own).catch(() => [] as Source[]))]
   const source = sources.find(s => (s.root ?? s.dir) === root)
   if (!source) throw new Error('la roadmap de ce projet ne se lit pas d\'ici.')
   let branch: string | undefined
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release ${taskLabel(id, source.prefix)} (cloud, retirée du Centre de contrôle)`, async () => {
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release ${taskLabel(id, source.prefix)} (cloud, retirée de l’écran « Ordinateur »)`, async () => {
     const out = releaseCloudLine(await $.fs.read(files(source).open), id, source.prefix)
     // pas prise en cloud, ou introuvable : rien à écrire, la ligne n'était rattachée que par sa PR
     if ('error' in out) return {}
@@ -7833,7 +8116,7 @@ async function releaseCloudTake($: EngineInterface, own: Source | undefined, roo
 }
 
 /**
- * Ce que le volet Centre de contrôle (#367) demande à ce module : la liste des sessions, la file, les pauses, les
+ * Ce que l’écran « Ordinateur » (#367) demande à ce module : la liste des sessions, la file, les pauses, les
  * marques de priorité, la roadmap de ce projet et l'ouverture d'une session. `controle.tsx` n'importe pas ce fichier.
  */
 export function controlDeps($: EngineInterface): ControlDeps {
@@ -7857,6 +8140,8 @@ export function controlDeps($: EngineInterface): ControlDeps {
     createdOf: sessionId => createdBySession.get(sessionId),
     suites: () => readQueue($),
     machine: () => readMachine($),
+    previous: async () => computerReading(await storeGet($, COMPUTER_KEY))?.verdict,
+    publish: verdict => publishComputer($, verdict),
     now: async () => $.clock.now(),
     own: async () => {
       const own = await readOwnSession($)
@@ -7958,6 +8243,67 @@ async function readMachine($: EngineInterface): Promise<Machine | undefined> {
     .catch(() => undefined)
   machineMem = { at: now, run }
   return run
+}
+
+// ── Le verdict de l'ordinateur, partagé (RM-874, lot C) ──────────────────
+
+/** `{ at, verdict }` au store : une seule lecture du Mac par minute, quel que soit le nombre de sessions. */
+const COMPUTER_KEY = 'computer'
+
+/** Le dernier verdict connu de ce panneau, que lit le dessin ; vide : pas de mot. Il ne change qu'avec le verdict. */
+export const computerAtom = atom({ plugin: 'roadmap', key: 'computer' } as const, '' as Verdict | '')
+
+/** Pour le dessin : le dernier verdict connu (`undefined` : « Ordinateur » seul). Le dessin qui le lit se refait quand il change. */
+export async function computerVerdictNow($: EngineInterface): Promise<Verdict | undefined> {
+  return (await read($, computerAtom)) || undefined
+}
+
+/** Le dernier relevé vu par ce module : tant qu'il est frais, un pas ne lit même pas le store. */
+let computerSeen: ComputerReading | undefined
+let computerBusy = false
+
+async function noteComputer($: EngineInterface, reading: ComputerReading): Promise<void> {
+  computerSeen = reading
+  const word = reading.verdict ?? ''
+  if ((await read($, computerAtom)) !== word) await update($, computerAtom, () => word)
+}
+
+async function writeComputer($: EngineInterface, at: number, verdict: Verdict | undefined): Promise<void> {
+  const reading: ComputerReading = { at, ...(verdict ? { verdict } : {}) }
+  await storeSet($, COMPUTER_KEY, reading as unknown as StoreValue)
+  await noteComputer($, reading)
+}
+
+/** L'écran « Ordinateur » ouvert garde son verdict : au plus une écriture par minute, sauf s'il change. */
+async function publishComputer($: EngineInterface, verdict: Verdict | undefined): Promise<void> {
+  const now = await $.clock.now()
+  if (computerSeen && computerSeen.verdict === verdict && !readingStale(computerSeen.at, now)) return
+  await writeComputer($, now, verdict)
+}
+
+/**
+ * Un pas d'un panneau montré : le verdict gardé est périmé, la session le relit au store ; personne ne l'a refait,
+ * elle le réserve (la date, l'ancien mot), lit le Mac et écrit. Panneau fermé ou caché : rien ne se lit ni ne s'écrit.
+ */
+async function computerStep($: EngineInterface): Promise<void> {
+  if (computerBusy || offScreen()) return
+  computerBusy = true
+  try {
+    const now = await $.clock.now()
+    if (computerSeen && !readingStale(computerSeen.at, now)) return
+    // Le panneau fermé depuis le dernier pas complet ne se sait pas encore : la liste des volets tranche, sans toucher au
+    // rythme de la minuterie, que le pas règle seul.
+    if (await paneAway($)) return
+    const held = computerReading(await storeGet($, COMPUTER_KEY))
+    if (held && !readingStale(held.at, now)) return await noteComputer($, held)
+    await writeComputer($, now, held?.verdict)
+    const deps = controlDeps($)
+    // La liste que le pas vient de lire suffit, vide comprise ; jamais lue, elle se demande.
+    const rows = listReads > 0 ? async () => ({ rows: lastListRows, note: '' }) : deps.rows
+    await writeComputer($, now, await computerVerdict({ ...deps, rows }, held?.verdict))
+  } finally {
+    computerBusy = false
+  }
 }
 
 /**
@@ -8089,7 +8435,7 @@ async function relieveLaunches($: EngineInterface): Promise<void> {
         }
         if (p.mode === 'soft' && row.isRunning) continue
         if (p.mode === 'stop') {
-          // #383 : un arrêt refusé dit son motif au centre de contrôle, et se réessaie une fois par minute.
+          // #383 : un arrêt refusé dit son motif à l’écran « Ordinateur », et se réessaie une fois par minute.
           const refused = async (reason: string) => {
             const failed: SessionPause = { ...p, failed: { at: now, reason: clip(reason.replace(/\s+/g, ' ').trim(), 200) } }
             await writePause($, sessionId, failed)
@@ -8978,6 +9324,8 @@ async function poll($: EngineInterface): Promise<void> {
     await releaseLotsPin($)
     // RM-871 : le gardien note s'il tourne derrière la version de l'app (il ne lève jamais).
     await noteGardienLate($)
+    // RM-411, lot F : ses agents au travail, comptés même au repos (il ne lève jamais).
+    await countAgents($)
     if (resting) {
       // Au repos (#348) : la file de lancement de Maestro avance quand même ; le reste attend sa minute.
       takesShared = true
@@ -9018,6 +9366,8 @@ async function poll($: EngineInterface): Promise<void> {
     if (await tendsQueue($)) await relieveLaunches($)
     await turnOffOwnRemote($)
     await retryCreated($)
+    // RM-874 : pas attendu, comme le relais : un `ps` lent sous la charge ne retient pas le pas.
+    void computerStep($).catch(() => undefined)
   } catch {
     // un pas raté (module rechargé, état indisponible) : le suivant réessaie, sans rejet laissé en l'air
   } finally {
@@ -10515,7 +10865,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
         const rows = (await readListRows($)).rows
         const gardien = gardienBandRow(rows, ownSession.id, { match: source.match })
         // RM-857 : arrêté sur une carte ou en échec, il ne lirait pas le message ; en pause, le message le réveille (#675).
-        const stop = gardien && stoppedRow(rows, gardien.sessionId, now)
+        const stop = gardien && (await stoppedRow($, rows, gardien.sessionId, now))
         if (gardien !== undefined && (stop === undefined || stop.kind === 'paused')) {
           const keys = toGardien.map(wakeKey)
           const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
@@ -10583,7 +10933,7 @@ async function gardienOpenFor($: EngineInterface, role: WakeRole): Promise<boole
     const rows = (await readListRows($)).rows
     const gardien = id === undefined ? undefined : gardienOf(rows, id, knownSource?.match)
     if (gardien === undefined) return false
-    const stop = stoppedRow(rows, gardien, await $.clock.now())
+    const stop = await stoppedRow($, rows, gardien, await $.clock.now())
     return stop === undefined || stop.kind === 'paused'
   } catch {
     return false
@@ -10767,7 +11117,7 @@ async function stallNoteOf($: EngineInterface, id: string): Promise<StallNote> {
   if (typeof mark?.why === 'string') return { ...dates, waits: mark.why }
   if (note === undefined) return {}
   if (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) return { ...dates, ready: true }
-  return { ...dates, ...(note.after !== undefined ? { after: note.after } : {}), ...(note.waits !== undefined ? { background: true } : {}) }
+  return { ...dates, ...(note.after !== undefined ? { after: note.after } : {}), ...(note.release ? { release: true } : {}), ...(note.waits !== undefined ? { background: true } : {}) }
 }
 
 /** Les sessions qui ont un test vivant dans la file du Mac (F340) ; file vide ou illisible : aucune. */
@@ -10822,8 +11172,12 @@ async function checkStalls($: EngineInterface): Promise<void> {
     let found = stalls(rows, { ...base, held, notes })
     // La file ne se lit que s'il reste une session au repos à dire.
     if (found.some(s => s.kind === 'idle')) found = stalls(rows, { ...base, held, notes, queued: await sessionsInQueue($, rows) })
+    // F363 : un arrêt que son Maestro a déjà lu dans les nouvelles de ses sessions est dit.
+    const known: Stall[] = []
+    for (const s of found) if (s.kind === 'idle' && s.maestro !== undefined && s.stop > 0 && relaunchesOf(await storeGet($, `${CHILD_ALERTED_PREFIX}${s.maestro}`).catch(() => undefined))[s.sessionId]?.at === s.stop) known.push(s)
+    found = found.filter(s => !known.includes(s))
     // Un arrêt n'est noté que remis ; une session partie de la liste sort des notes.
-    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: toldKept(told, rows) }, lease)) || found.length === 0) return
+    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: { ...toldKept(told, rows), ...Object.fromEntries(known.map(s => [s.sessionId, toldOf(s)])) } }, lease)) || found.length === 0) return
     const mark = (list: readonly Stall[]) =>
       leaseAmend($, 'stall-watch', root, map => {
         const state = asMap(map[root])
@@ -11436,7 +11790,7 @@ export async function whyText($: EngineInterface, id: string): Promise<string> {
     tasks: data.tasks,
     ...(typeof fiche === 'string' && fiche.trim() !== '' ? { fiche: fiche.length > WHY_FICHE_MAX ? `${fiche.slice(0, WHY_FICHE_MAX)}…` : fiche } : {}),
     ...(task.lieu === 'cloud' && pr !== undefined && pr !== 'unknown' ? { cloud: pr } : {}),
-    ...(task.lieu !== 'cloud' && prs !== undefined && mergedLocalIds([task], prs).has(id) ? { merged: true } : {}),
+    ...(task.lieu !== 'cloud' && prs !== undefined && localPrStates([task], prs, await clockOrDate($)).get(id) === 'merged' ? { merged: true } : {}),
   })
 }
 
@@ -12656,7 +13010,7 @@ export async function cloudTasksOf($: EngineInterface, source: Source, tasks: re
 /**
  * #632 : les lignes cloud « en cours » du bloc et de la bande : celles de `cloudTasksOf` sans ce que le Centre de
  * contrôle a trié (la fusionnée en sort, comme la livrée), et sans la carte retirée au
- * Centre de contrôle, jusqu'à ce que sa tâche bouge. La fiche d'une tâche garde `cloudTasksOf`.
+ * « Ordinateur », jusqu'à ce que sa tâche bouge. La fiche d'une tâche garde `cloudTasksOf`.
  */
 export async function runningCloudTasksOf($: EngineInterface, source: Source, tasks: readonly Task[], short: (t: Task) => string, now: number): Promise<BrandTask[]> {
   const rows = (await cloudTasksOf($, source, tasks, short, now)).filter(bt => !cloudLeavesRunning(bt))
@@ -12725,9 +13079,9 @@ export async function loadPrises($: EngineInterface, root: string): Promise<Reco
   return kept.prises
 }
 
-/** L'arrêt d'une session de la liste, d'après son identifiant (RM-857). */
-function stoppedRow(rows: readonly unknown[], id: string, now: number): ReturnType<typeof sessionStopped> {
-  return sessionStopped(rows.find(r => (r as { sessionId?: unknown } | null)?.sessionId === id), now)
+/** L'arrêt d'une session de la liste, d'après son identifiant (RM-857) et ce qu'elle a daté dans sa note (F360). */
+async function stoppedRow($: EngineInterface, rows: readonly unknown[], id: string, now: number): Promise<ReturnType<typeof sessionStopped>> {
+  return sessionStopped(rows.find(r => (r as { sessionId?: unknown } | null)?.sessionId === id), now, await stallNoteOf($, id))
 }
 
 /** Les numéros des tâches ouvertes : une prise dont la tâche est close ne compte plus (#723). */
@@ -12756,7 +13110,7 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const gardien = me === 'maestro' && own.id !== undefined ? gardienOf(rows, own.id, source.match) : undefined
     const gardienOpen = me === 'gardien' || gardien !== undefined
     // RM-857 : un gardien arrêté depuis plus de 15 minutes laisse sa PR ; Maestro la prend d'abord par écrit.
-    const stopped = gardien === undefined ? undefined : stoppedRow(rows, gardien, await $.clock.now())?.minutes
+    const stopped = gardien === undefined ? undefined : (await stoppedRow($, rows, gardien, await $.clock.now()))?.minutes
     if (me === 'maestro' && !gardienOpen) return undefined
     const otherOpen = me === 'maestro' ? gardienOpen : maestroOpenFor(rows, typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined, source.match)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
@@ -12885,18 +13239,35 @@ async function prCloudTasksOf($: EngineInterface, source: Source, tasks: readonl
 }
 
 /**
- * Les tâches ouvertes du Mac dont la PR de la branche est fusionnée (#468, `mergedLocalIds`) : la même lecture des PR que
- * les lignes cloud (`readCloudPrs`, gardée 60 s), et rien à lire tant qu'aucune tâche ouverte du Mac n'a de `branche:`.
+ * L'état de la PR des tasks ouvertes du Mac (#468, RM-411, `localPrStates`) : la même lecture des PR que les lignes cloud
+ * (`readCloudPrs`, gardée 60 s), et rien à lire tant qu'aucune n'a de `branche:` ni de session suivie. `sessionOf` : l'id de
+ * la session qui tient la task ; sa branche est celle de sa rangée dans la liste des sessions.
  */
-export async function mergedIdsOf($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<Set<string>> {
-  if (!tasks.some(t => !t.done && t.branche && t.lieu !== 'cloud')) return new Set()
+export async function localPrsOf($: EngineInterface, source: Source, tasks: readonly Task[], sessionOf: (t: Task) => string | undefined): Promise<Map<string, 'open' | 'merged'>> {
+  if (!tasks.some(t => !t.done && t.lieu !== 'cloud' && (t.branche || sessionOf(t) !== undefined))) return new Map()
   const prs = await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined)
-  return mergedLocalIds(tasks, prs)
+  return localPrStates(tasks, prs, await clockOrDate($), t => {
+    const sid = sessionOf(t)
+    if (sid === undefined) return undefined
+    const branch = sessionBranch(sid)
+    return branch === undefined ? {} : { branch }
+  })
+}
+
+/** La rangée d'une session dans la dernière liste lue ; absente, `undefined`. */
+function sessionRow(sid: string): unknown {
+  return sessionRows.find(r => typeof r === 'object' && r !== null && (r as { sessionId?: unknown }).sessionId === sid)
+}
+
+/** La branche d'une session du Mac, telle que la dit sa rangée dans la liste des sessions ; inconnue, `undefined`. */
+function sessionBranch(sid: string): string | undefined {
+  const row = sessionRow(sid) as { branch?: unknown } | undefined
+  return typeof row?.branch === 'string' && row.branch !== '' ? row.branch : undefined
 }
 
 /**
  * La PR de la branche de chaque tâche qui a des livraisons (#480), pour dire quelle passe est en cours : la même lecture
- * des PR que `mergedIdsOf` (`readCloudPrs`, gardée 60 s : aucun appel de plus dans la minuterie), et rien à lire tant
+ * des PR que `localPrsOf` (`readCloudPrs`, gardée 60 s : aucun appel de plus dans la minuterie), et rien à lire tant
  * qu'aucune de ces tâches n'a de `branche:`.
  */
 export async function prsOfDelivered($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<unknown> {
@@ -12951,11 +13322,12 @@ function lastLine(text: string): string {
 }
 
 /** python3 du PATH de l'app, sinon celui du Mac ; isolé (-I) : rien n'est importé du dossier du script ni du dossier courant. */
-async function runPython($: EngineInterface, args: string[], cwd: string, timeoutMs = 60_000): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function runPython($: EngineInterface, args: string[], cwd: string, timeoutMs = 60_000, stdin?: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const init = { cwd, timeoutMs, ...(stdin !== undefined ? { stdin } : {}) }
   try {
-    return await $.process.run(['python3', '-I', ...args], { cwd, timeoutMs })
+    return await $.process.run(['python3', '-I', ...args], init)
   } catch {
-    return await $.process.run(['/usr/bin/python3', '-I', ...args], { cwd, timeoutMs })
+    return await $.process.run(['/usr/bin/python3', '-I', ...args], init)
   }
 }
 
@@ -13973,6 +14345,8 @@ async function saveEdit(
   task: Task,
   edit: TaskEdit,
   asks?: BatchAsk[],
+  /** Des fichiers neufs qui partent au même commit que la ligne (une capture jointe, RM-411), par chemin entier. */
+  extra: readonly string[] = [],
 ): Promise<{ id?: string; warnings: string[]; note?: string; asked?: string } | { error: string; field?: EditField }> {
   const { open } = files(source)
   const rules = await editRules($, source)
@@ -14028,7 +14402,9 @@ async function saveEdit(
   if (!out.changed) return done
   await $.fs.write(open, out.open)
   if (!inGit) return done
-  const commit = await git('commit', '-q', '-m', `roadmap: edit ${task.id ? taskLabel(task.id, source.prefix) : clip(task.label, 40)}`, '--', 'ROADMAP.md')
+  // Un fichier que git refuse (dossier ignoré, autre dépôt) reste sur le disque, et la ligne part seule.
+  const joined = extra.length > 0 && (await git('add', '--', ...extra)).exitCode === 0 ? extra : []
+  const commit = await git('commit', '-q', '-m', `roadmap: edit ${task.id ? taskLabel(task.id, source.prefix) : clip(task.label, 40)}`, '--', 'ROADMAP.md', ...joined)
   if (commit.exitCode !== 0) return { ...done, note: `Enregistrée, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return done
   // Un autre clone a avancé : on se remet dessus, puis un seul nouvel essai.
@@ -14425,6 +14801,109 @@ export async function togglePriority($: EngineInterface, source: Source, task: T
   }
 }
 
+/**
+ * Écrit un fichier neuf sous `base`, sans suivre de lien : ni son dossier ni lui ne mènent ailleurs (relecture de sécurité de la
+ * PR 489). `false` : rien n'est écrit.
+ */
+async function writeUnder($: EngineInterface, base: string, path: string, data: string | { base64: string }): Promise<boolean> {
+  try {
+    const dir = parentDir(path)
+    if ((await $.process.run(['mkdir', '-p', dir], { timeoutMs: 5_000 })).exitCode !== 0) return false
+    const realOf = async (p: string) => (await $.fs.stat(p, { resolve: true })).realPath
+    const realBase = await realOf(base)
+    const realDir = await realOf(dir)
+    if (realBase === undefined || realDir !== `${realBase}${dir.slice(base.length)}`) return false
+    // Un lien à la place du fichier se refuse, même cassé : l'écriture le suivrait.
+    if ((await $.fs.stat(path).catch(() => undefined))?.isLink) return false
+    if (typeof data !== 'string') return (await runPython($, ['-c', WRITE_PICTURE, path], realDir, 30_000, data.base64)).exitCode === 0
+    await $.fs.write(path, data)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** La task qui attend une capture (RM-411, lot D) : posée au clic sur « + Capture », gardée en mémoire, le temps que sa fiche reste ouverte. */
+let captureWait: { source: Source; id: string; at: number } | undefined
+
+export const captureWaiting = (source: Source, id: string | undefined, now: number): boolean =>
+  captureWait !== undefined && captureWait.source.dir === source.dir && captureWait.id === id && now - captureWait.at < CAPTURE_WAIT_MS
+
+/** Une autre fiche, ou la liste, à l'écran : l'attente s'oublie, une image collée ensuite n'est pas pour elle. */
+export function leaveCapture(source?: Source, id?: string): void {
+  if (captureWait && (captureWait.source.dir !== source?.dir || captureWait.id !== id)) captureWait = undefined
+}
+
+/** Le clic sur « + Capture » (`id`) ou sur « Annuler ». */
+export async function waitCapture($: EngineInterface, source: Source, id?: string): Promise<void> {
+  captureWait = id === undefined ? undefined : { source, id, at: await $.clock.now() }
+  await update($, retryAtom, v => v + 1)
+}
+
+/**
+ * L'image du message de la personne, rangée dans le projet puis écrite dans `pj:` de la task qui l'attend, par la voie d'écriture
+ * de son projet. Les octets se lisent pendant le message, l'écriture part en fond : le message n'attend pas git. Rend ce que
+ * Claude doit savoir ; sans image, rien, et l'attente reste. Une ligne refusée : l'image s'efface, et la case attend encore.
+ */
+export async function joinCapture($: EngineInterface, e: { text?: string; attachments?: readonly Pasted[] }): Promise<string | undefined> {
+  const wait = captureWait
+  const now = await $.clock.now()
+  if (!wait || !captureWaiting(wait.source, wait.id, now)) return undefined
+  const pictures = await readPasted(e.attachments, async o => await $.prompt.media(o))
+  if (pictures.length === 0) {
+    for (const path of pastedPaths(e.text ?? '')) {
+      // Le chemin vient du texte du message : son chemin réel doit rester dans le dossier des images de Claude.
+      const real = await $.fs.stat(path, { resolve: true }).then(x => (x.kind === 'file' ? x.realPath : undefined), () => undefined)
+      if (real === undefined || pastedPaths(`[Image: source: ${real}]`)[0] !== real) continue
+      const base64 = await $.fs.read(real, { as: 'bytes' }).then(x => x.base64, () => undefined)
+      const mediaType = pictureType(base64 ?? '')
+      if (base64 !== undefined && mediaType !== undefined) pictures.push({ base64, mediaType })
+    }
+  }
+  const { source, id } = wait
+  // Le chemin de `pj:` part de la racine du projet ; une roadmap tenue hors de lui garde ses images à côté d'elle.
+  const base = source.root && `${source.dir}/`.startsWith(`${source.root}/`) ? source.root : source.dir
+  const shots: { rel: string; path: string; base64: string }[] = []
+  let rank = 0
+  for (const p of pictures) {
+    // Deux captures dans la même minute : la seconde ne remplace pas la première.
+    for (let tries = 0; tries < 50; tries++, rank++) {
+      const name = captureName(now, rank, p.mediaType)
+      const rel = name === undefined ? undefined : captureRel(id, name)
+      if (rel === undefined) break
+      if (await $.fs.exists(`${base}/${rel}`).catch(() => false)) continue
+      shots.push({ rel, path: `${base}/${rel}`, base64: p.base64 })
+      rank++
+      break
+    }
+  }
+  if (shots.length === 0) return undefined
+  captureWait = undefined
+  const label = taskLabel(id, source.prefix)
+  inBackground($, async () => {
+    const written: string[] = []
+    const drop = async (why: string) => {
+      if (written.length > 0) await $.process.run(['rm', '-f', '--', ...written], { timeoutMs: 5_000 }).catch(() => undefined)
+      captureWait ??= { ...wait, at: await $.clock.now() }
+      sayToast($, `Capture pas jointe à ${label}, colle-la à nouveau : ${why}`)
+      return false
+    }
+    for (const f of shots) {
+      if (!(await writeUnder($, base, f.path, { base64: f.base64 }))) return await drop("l'image ne s'écrit pas dans le projet")
+      written.push(f.path)
+    }
+    const task = parseRoadmap(await $.fs.read(files(source).open), 'ROADMAP.md').find(t => t.id === id && !t.done)
+    if (!task) return await drop("sa ligne n'est plus ouverte")
+    const pj = [...new Set([...(task.pj ?? []), ...shots.map(f => f.rel)])].join(',')
+    const out = await saveEdit($, source, task, { pj }, undefined, shots.map(f => f.path)).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
+    if ('error' in out) return await drop(out.error)
+    sayToast($, out.asked ? `Demandé à Claude : ${out.asked}` : `${shots.length > 1 ? 'Images rangées' : 'Image rangée'} sur la fiche de ${label}${out.note ? ` : ${out.note}` : ''}`)
+    return true
+  })
+  const many = shots.length > 1
+  return `Plugin roadmap : la personne joint ${many ? 'les images' : "l'image"} de ce message à la task ${label} depuis sa fiche ; le plugin ${many ? 'les' : 'la'} range dans ${shots.map(f => `\`${f.rel}\``).join(', ')} et l'écrit dans \`pj:\`. Rien à faire pour cela ; réponds au reste du message, s'il en a un.`
+}
+
 /** Le chemin réel (liens résolus) et ce que `openVerdict` en dit sous le dossier du projet (#349). */
 async function resolveInside($: EngineInterface, source: Source, path: string): Promise<{ verdict: ReturnType<typeof openVerdict>; real?: string }> {
   const realOf = async (p: string): Promise<string | undefined> => {
@@ -14501,18 +14980,99 @@ export async function openFile($: EngineInterface, source: Source, path: string,
   }))
 }
 
-/** La page de maquettes d'une tâche (#306) : la plus récente, relue au plus toutes les 30 s. */
-let mockupRead: { key: string; at: number; page: { path: string; name: string } | undefined } | undefined
+/** La sortie d'une commande git de lecture dans `base` ; en échec, `undefined`. */
+async function gitText($: EngineInterface, base: string, args: string[]): Promise<string | undefined> {
+  try {
+    const ran = await $.process.run(['git', '--no-optional-locks', '-C', base, ...args], { timeoutMs: GIT_TIMEOUT_MS })
+    return ran.exitCode === 0 ? ran.stdout : undefined
+  } catch {
+    return undefined
+  }
+}
 
-export async function readMockupPage($: EngineInterface, source: Source, task: Task, now: number): Promise<{ path: string; name: string } | undefined> {
+/**
+ * Le worktree où vit une task prise (#790) : celui qui tient sa `branche:`. À défaut, le dossier de sa session (RM-411) :
+ * sur le Mac, elle garde `claude/…` sur sa ligne et travaille sur une autre branche. Sa rangée est celle de la dernière
+ * liste lue, sans lecture de plus. Aucun, `undefined`.
+ */
+async function branchTree($: EngineInterface, source: Source, task: Task): Promise<Worktree | undefined> {
   const base = source.root ?? source.dir
-  const key = `${base}|${task.key}|${task.spec ?? ''}|${(task.livrable ?? []).join(',')}`
+  const trees = parseWorktrees((await gitText($, base, ['worktree', 'list', '--porcelain'])) ?? '')
+  const held = trees.find(t => t.branch === task.branche)
+  if (held) return held
+  const session = task.id === undefined ? undefined : taskSessionRow({ id: task.id }, sessionRows, source.match)
+  if (!session || session.isArchived) return undefined
+  const cwd = (sessionRow(session.sessionId) as { cwd?: string }).cwd?.replace(/\/+$/, '')
+  return trees.find(t => t.path === cwd && t.path !== base)
+}
+
+/** Les noms du dossier `rel` sur la branche, lus par git : celle du Mac, puis celle de GitHub déjà rapportée (#790). */
+async function branchNames($: EngineInterface, base: string, branche: string, rel: string): Promise<{ ref: string; names: string[] } | undefined> {
+  for (const ref of [branche, `origin/${branche}`]) {
+    const listed = await gitText($, base, ['ls-tree', '--name-only', ref, `${rel}/`])
+    if (listed !== undefined) return { ref, names: listed.split('\n').map(l => l.trim().split('/').pop() ?? '') }
+  }
+  return undefined
+}
+
+/**
+ * Où lire les fichiers `paths` (relatifs au dépôt) d'une task prise, main ne les ayant pas encore : son worktree (`tree`),
+ * sinon sa branche par git (`ref`, et les `names` du dossier `rel`). `changed` : la branche a ajouté ou changé ce fichier
+ * depuis son départ de main, travail pas committé compris ; sinon sa copie est l'ancienne, et celle de main l'emporte
+ * (RM-411). Git muet là-dessus, la branche garde la main. Pas de branche à part, `undefined`.
+ */
+type BranchPlace = { branch: string; tree?: string; ref?: string; names: string[]; changed: (path: string) => boolean }
+
+async function branchPlace($: EngineInterface, source: Source, task: Task, rel: string, paths: readonly string[] = []): Promise<BranchPlace | undefined> {
+  if (!task.branche || task.done) return undefined
+  const base = source.root ?? source.dir
+  const held = await branchTree($, source, task)
+  if (held?.path === base) return undefined
+  const on = held ? undefined : await branchNames($, base, task.branche, rel)
+  if (!held && !on) return undefined
+  const [committed, pending] = await Promise.all([
+    gitText($, base, ['diff', '--name-only', '-z', `HEAD...${held?.head ?? on?.ref ?? task.branche}`, '--', rel, ...paths]),
+    held ? gitText($, held.path, ['status', '--porcelain', '-z', '--untracked-files=all', '--', rel, ...paths]) : '',
+  ])
+  const touched = committed === undefined || pending === undefined ? undefined : new Set([...committed.split('\0'), ...pending.split('\0').map(l => l.slice(3))])
+  return {
+    branch: held?.branch ?? task.branche,
+    ...(held ? { tree: held.path } : {}),
+    ...(on ? { ref: on.ref } : {}),
+    names: on?.names ?? [],
+    changed: path => touched === undefined || touched.has(path),
+  }
+}
+
+/**
+ * La page de maquettes d'une task. `root`, le dossier dont elle ne sort pas (le projet, ou le worktree de sa branche) ;
+ * `ref`, elle se lit par git (`path` relatif au dépôt), et sa copie se sert (RM-411).
+ */
+export type MockupPage = { path: string; name: string; root: string; ref?: string }
+
+/** La page de maquettes d'une tâche (#306) : la plus récente, relue au plus toutes les 30 s. */
+let mockupRead: { key: string; at: number; page: MockupPage | undefined } | undefined
+
+/**
+ * La page qu'ouvre « Maquettes » (#306). RM-411, lot B : d'une task prise, celle de sa branche d'abord (son
+ * worktree, sinon la branche par git), que main n'a pas encore ; sans page que la branche a changée, celle de main.
+ */
+export async function readMockupPage($: EngineInterface, source: Source, task: Task, now: number): Promise<MockupPage | undefined> {
+  const base = source.root ?? source.dir
+  const key = `${base}|${task.key}|${task.spec ?? ''}|${(task.livrable ?? []).join(',')}|${task.branche ?? ''}`
   if (mockupRead && mockupRead.key === key && now - mockupRead.at < FOCUS_FACTS_MS) return mockupRead.page
-  const dir = task.spec ? `${base}/${task.spec.replace(/\/+$/, '')}` : undefined
+  const page = (await branchMockup($, source, task)) ?? (await newestMockup($, base, task, rel => pathCandidates(source, rel)))
+  mockupRead = { key, at: now, page }
+  return page
+}
+
+/** La plus récente des pages de maquettes de la task sous `root` ; `at`, les chemins où chercher chacune. */
+async function newestMockup($: EngineInterface, root: string, task: Task, at: (rel: string) => readonly string[]): Promise<MockupPage | undefined> {
+  const dir = task.spec ? `${root}/${task.spec.replace(/\/+$/, '')}` : undefined
   const names = dir ? (await $.fs.list(dir).catch(() => [])).filter(e => e.kind === 'file').map(e => e.name) : []
   let best: { path: string; name: string; mtime: number } | undefined
   for (const rel of mockupPagesOf(task, names)) {
-    for (const path of pathCandidates(source, rel)) {
+    for (const path of at(rel)) {
       try {
         const st = await $.fs.stat(path)
         if (st.kind !== 'file') continue
@@ -14523,9 +15083,29 @@ export async function readMockupPage($: EngineInterface, source: Source, task: T
       }
     }
   }
-  const page = best ? { path: best.path, name: best.name } : undefined
-  mockupRead = { key, at: now, page }
-  return page
+  return best ? { path: best.path, name: best.name, root } : undefined
+}
+
+async function branchMockup($: EngineInterface, source: Source, task: Task): Promise<MockupPage | undefined> {
+  if (!task.spec) return undefined
+  const base = source.root ?? source.dir
+  const on = await branchPlace($, source, task, task.spec.replace(/\/+$/, ''), mockupPagesOf(task, []).filter(p => !p.startsWith('/')))
+  if (!on) return undefined
+  const tree = on.tree
+  if (tree) {
+    const found = await newestMockup($, tree, task, r => (r.startsWith('/') || !on.changed(r) ? [] : [`${tree}/${r}`]))
+    // Un `spec:` avec `..`, ou un lien, ne sort pas du worktree (F356) : le vrai chemin y est, et c'est lui qui se sert.
+    if (!found) return undefined
+    const [real, inside] = await Promise.all([found.path, tree].map(p => $.fs.stat(p, { resolve: true }).then(st => st.realPath, () => undefined)))
+    return real !== undefined && inside !== undefined && real.startsWith(`${inside}/`) ? { ...found, path: real, root: inside } : undefined
+  }
+  const ref = on.ref!
+  const pages = mockupPagesOf({ ...task, livrable: undefined }, on.names).filter(on.changed)
+  if (pages.length === 0) return undefined
+  // Plusieurs pages : la dernière committée, comme la plus récente d'un dossier.
+  const dates = pages.length > 1 ? await Promise.all(pages.map(async p => Number((await gitText($, base, ['log', '-1', '--format=%ct', ref, '--', p]))?.trim() || 0))) : [0]
+  const path = pages[dates.indexOf(Math.max(...dates))]!
+  return { path, name: baseName(path), root: base, ref }
 }
 
 /** Le serveur de maquettes de la skill mockups (#369), dans la copie installée du plugin. */
@@ -14580,10 +15160,24 @@ async function mockupCall($: EngineInterface, call: { tool: string } & Record<st
  * serveur de `serve.py` (#401). Il ne replie plus la barre latérale de l'app, et ne ferme rien : le volet
  * se ferme par sa croix (BBR, 2026-11-10). En mode auto, l'ouverture refusée, ou la session hors de toute fenêtre vue du panneau
  * (#401), la demande passe par Claude (#248), avec l'url seule. La trace de chaque clic se lit au store,
- * clé `mockup-click`.
+ * clé `mockup-click`. Une page lue par git (RM-411) se copie d'abord dans le dossier de la session,
+ * `.claude/a-valider/<id>/` : c'est la copie qui se sert.
  */
-export async function openMockup($: EngineInterface, path: string, root: string): Promise<void> {
+export async function openMockup($: EngineInterface, page: MockupPage, id: string): Promise<void> {
   await setView($, () => ({ openAt: '', openNote: '' }))
+  let { path, root } = page
+  if (page.ref) {
+    const cwd = (await $.session.cwd()).replace(/\/+$/, '')
+    const text = await gitText($, root, ['show', `${page.ref}:${path}`])
+    const copy = docCopyPath(cwd, id, path)
+    try {
+      if (text === undefined) throw new Error('illisible')
+      if (!(await writeUnder($, cwd, copy, text))) throw new Error('pas écrite')
+    } catch {
+      return void (await setView($, () => ({ openAt: '', openNote: `Maquettes illisibles sur la branche ${page.ref}.` })))
+    }
+    ;[path, root] = [copy, cwd]
+  }
   const steps: MockupStep[] = []
   try {
     await mockupGesture($, path, root, call => mockupCall($, call, steps))
@@ -15006,6 +15600,26 @@ export async function sessionPrefsBlock($: EngineInterface): Promise<string | un
   }
 }
 
+/** Le bloc du démarrage (RM-879) : les mêmes règles, chacune une seule fois ; une panne de lecture : rien, comme le bloc entier. */
+export async function sessionPrefsStartBlock($: EngineInterface): Promise<string | undefined> {
+  try {
+    const { prefs, error, project, design, roadmap, travail, boite } = await readSessionPrefs($)
+    return sessionPrefsStartText(prefs, error, project, design, roadmap, travail, boite)
+  } catch {
+    return undefined
+  }
+}
+
+/** La règle entière des maquettes (RM-879), à la première skill de design de la conversation ; vide ensuite. */
+export async function mockupRuleOnce($: EngineInterface, skill: string): Promise<string> {
+  const { design, travail } = await readSessionPrefs($)
+  if (!isDesignSkill(skill, designSkills(design)) || skill.endsWith('web-design-guidelines')) return ''
+  return onceGiven($, raw => {
+    const r = onceBlocks(raw, [{ key: 'maquettes', full: mockupRuleText(design, travail), short: '' }])
+    return { text: r.texts[0], next: r.next }
+  })
+}
+
 /** Le bloc court des réglages, donné après une compaction (#665) ; une panne de lecture : rien, comme le bloc entier. */
 export async function sessionPrefsShortBlock($: EngineInterface): Promise<string | undefined> {
   try {
@@ -15082,12 +15696,14 @@ export function setSkillPrompted(v: typeof skillPrompted): typeof skillPrompted 
 }
 
 /** Une skill lancée, par quelque chemin que ce soit : une skill de méthode ou `swiftui-pro` compte pour le rappel. */
-export function noteSkill(name: string): void {
-  if (capture && isMethodSkill(name)) capture.methodUsed = true
-  if (capture && isSwiftUISkill(name)) capture.swiftUIUsed = true
-  const review = reviewSkillOf(name)
-  if (capture && review) capture.reviewUsed.add(review)
-  if (capture && isDesignSkill(name, designSkills(capture.source.design))) capture.designUsed = true
+export function noteSkill($: EngineInterface, name: string): Promise<void> {
+  return markCapture($, c => {
+    if (isMethodSkill(name)) c.methodUsed = true
+    if (isSwiftUISkill(name)) c.swiftUIUsed = true
+    const review = reviewSkillOf(name)
+    if (review) c.reviewUsed.add(review)
+    if (isDesignSkill(name, designSkills(c.source.design))) c.designUsed = true
+  })
 }
 
 /**
@@ -15244,7 +15860,8 @@ async function maestroTasksOf(
   // #384 : une seule lecture de la note par session ; sa question et son verdict disent l'état à l'arrêt.
   const notes = new Map(await Promise.all(found.map(async f => [f.sessionId, await readSteps($, f.sessionId)] as const)))
   const asking = new Map([...notes].map(([sid, n]) => [sid, n?.question !== undefined] as const))
-  const merged = await mergedIdsOf($, source, found.map(f => f.task))
+  const sidOf = new Map(found.map(f => [f.task.id, f.sessionId] as const))
+  const prOf = await localPrsOf($, source, found.map(f => f.task), t => sidOf.get(t.id))
   return maestroBrandTasks(
     found.map(({ task: t, sessionId: sid }) => ({
       id: t.id as string,
@@ -15260,7 +15877,7 @@ async function maestroTasksOf(
       launchedAt: launchOf(t, sid, now),
       ...(aheadBySession.get(sid)?.ahead !== undefined ? { ahead: aheadBySession.get(sid)?.ahead as number } : {}),
       asking: asking.get(sid) === true,
-      ...(merged.has(t.id as string) ? { merged: true } : {}),
+      ...(prOf.get(t.id as string) === 'merged' ? { merged: true } : prOf.get(t.id as string) === 'open' ? { opened: true } : {}),
       ...(notes.get(sid) ? { status: notes.get(sid) as ChildStatus } : {}),
       ...(sinceOf(sid, live[liveKeyOf(source, t)]) !== undefined ? { since: sinceOf(sid, live[liveKeyOf(source, t)]) as number } : {}),
     })),
@@ -15302,17 +15919,18 @@ export async function projectBandOthers($: EngineInterface, data: NonNullable<Aw
   await behindDraw($, learnCreated($, found.map(f => f.sessionId), now))
   await behindDraw($, refreshAhead($, data.source, found.map(f => f.sessionId), now))
   const notes = await Promise.all(found.map(f => readSteps($, f.sessionId)))
-  const merged = await mergedIdsOf($, data.source, found.map(f => f.task))
+  const sidOf = new Map(found.map(f => [f.task.id, f.sessionId] as const))
+  const prOf = await localPrsOf($, data.source, found.map(f => f.task), t => sidOf.get(t.id))
   const local: BrandTask[] = found.map(({ task: t, entry, inferred, sessionId: sid }, i) => {
     const status = notes[i]
     const since = sinceOf(sid, entry, inferred)
     // #468 : à l'arrêt, sans question, sa PR fusionnée : « fusionnée · suite de main », pas « t'attend ».
-    const isMerged = runningBySession.get(sid) === false && status?.question === undefined && merged.has(t.id as string)
+    const isMerged = runningBySession.get(sid) === false && status?.question === undefined && prOf.get(t.id as string) === 'merged'
     return {
       id: t.id as string,
       ...(t.prefix ? { prefix: t.prefix } : {}),
       label: sessionName(rowTitle(sid) ?? '') ?? data.short(t),
-      state: isMerged ? 'live' : runningBySession.get(sid) === false ? stoppedState({ asking: status?.question !== undefined, ahead: aheadBySession.get(sid)?.ahead, status }) : 'live',
+      state: isMerged ? 'live' : runningBySession.get(sid) === false ? stoppedState({ asking: status?.question !== undefined, ahead: aheadBySession.get(sid)?.ahead, status, opened: prOf.get(t.id as string) === 'open' }) : 'live',
       ...(isMerged ? { merged: true as const } : {}),
       sessionId: sid,
       launchedAt: launchOf(t, sid, now),
@@ -15516,6 +16134,8 @@ export function brandTree(
   slots?: {
     title?: RenderElement
     pills?: (p: { axis: RenderElement; meta: RenderElement[]; pill: (label: string) => RenderElement }) => RenderElement
+    /** Au bout de la première ligne, à droite : la pastille de l'ordinateur (RM-874). */
+    top?: RenderElement
   },
 ): RenderElement {
   const { Box, Text, Button } = $.ui.resolve(e)
@@ -15714,6 +16334,7 @@ export function brandTree(
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text size="footnote" color={palette.text2} wrap="truncate-end">{words.sub}</Text>
         </Box>
+        {slots?.top}
       </Box>
       {titleEnd ? (
         // Toute la largeur : la durée de la fiche se cale au bord droit (#341, capture de BBR en 0.236.0).
@@ -16030,8 +16651,7 @@ export async function refreshAhead($: EngineInterface, source: Source, sessionId
       aheadBySession.set(sid, { at: now, ahead: known?.ahead })
       let ahead: number | undefined
       try {
-        const row = sessionRows.find(r => typeof r === 'object' && r !== null && (r as { sessionId?: unknown }).sessionId === sid) as { branch?: unknown } | undefined
-        const branch = typeof row?.branch === 'string' && row.branch !== '' ? row.branch : undefined
+        const branch = sessionBranch(sid)
         const fiche = await childFiche($, sid)
         if (branch && fiche.remote !== true && branch !== fiche.base) {
           const r = await gitIn($, root, 'rev-list', '--count', `${fiche.base}..${branch}`)
@@ -16063,6 +16683,11 @@ async function stepsMoved($: EngineInterface): Promise<boolean> {
   for (const entry of sessionMatches.values()) if (entry.sessionId) ids.add(entry.sessionId)
   for (const entry of Object.values(await loadLive($).catch(() => ({}) as Record<string, LiveEntry>))) if (entry.sessionId) ids.add(entry.sessionId)
   if (ownSession?.id) ids.add(ownSession.id)
+  // RM-411, lot F : chaque session d'un lot, dont la fiche montre l'étape et compte les agents.
+  for (const raw of sessionRows) {
+    const r = raw as { sessionId?: unknown; title?: unknown; isArchived?: unknown } | null
+    if (typeof r?.sessionId === 'string' && typeof r.title === 'string' && r.isArchived !== true && oneLotTitle(r.title) && sessionTitleId(r.title) !== undefined) ids.add(r.sessionId)
+  }
   const statuses: Record<string, ChildStatus | undefined> = {}
   await Promise.all([...ids].map(async id => (statuses[id] = await readSteps($, id))))
   const stamp = stepsStamp(statuses)
@@ -16135,8 +16760,7 @@ export async function openDoc($: EngineInterface, source: Source, task: Task, do
   if (typeof text !== 'string') return void (await say(`Document introuvable sur la branche ${doc.from.branch}.`))
   const copy = docCopyPath(cwd, task.id ?? 'task', doc.path)
   try {
-    await $.process.run(['mkdir', '-p', copy.slice(0, copy.lastIndexOf('/'))]).catch(() => undefined)
-    await $.fs.write(copy, text)
+    if (!(await writeUnder($, cwd, copy, text))) throw new Error('pas écrite')
   } catch {
     return void (await say("Copie impossible dans le dossier de la session : le document reste sur sa branche."))
   }
@@ -16152,29 +16776,17 @@ export async function readFicheDocs($: EngineInterface, source: Source, task: Ta
   if (ficheDocs && ficheDocs.key === key && now - ficheDocs.at < FOCUS_FACTS_MS) return ficheDocs.docs
   const docs: FicheDoc[] = []
   // #790 : une task prise a son dossier sur sa branche ; il se lit d'abord là (son worktree, sinon la branche par
-  // git, celle du Mac puis celle de GitHub déjà rapportée), la copie de main ne servant qu'à défaut.
+  // git, celle du Mac puis celle de GitHub déjà rapportée), la copie de main servant à défaut, ou quand la branche
+  // n'a pas changé le document (RM-411, `branchPlace`).
   if (task.spec && task.branche && !task.done) {
     const rel = task.spec.replace(/\/+$/, '')
-    const git = async (args: string[]) => {
-      try {
-        const ran = await $.process.run(['git', '--no-optional-locks', '-C', base, ...args], { timeoutMs: GIT_TIMEOUT_MS })
-        return ran.exitCode === 0 ? ran.stdout : undefined
-      } catch {
-        return undefined
-      }
-    }
-    const tree = parseWorktreePaths((await git(['worktree', 'list', '--porcelain'])) ?? '').get(task.branche)
-    if (tree && tree !== base) {
-      const found = await Promise.all(ficheDocNames(['spec.md', 'plan.md', 'maquettes.html']).map(async d => ((await $.fs.stat(`${tree}/${rel}/${d.name}`).then(st => st.kind === 'file', () => false)) ? d : undefined)))
-      for (const d of found) if (d) docs.push({ label: d.label, path: `${tree}/${rel}/${d.name}`, from: { branch: task.branche, tree } })
-    } else if (!tree) {
-      for (const ref of [task.branche, `origin/${task.branche}`]) {
-        const listed = await git(['ls-tree', '--name-only', ref, `${rel}/`])
-        if (listed === undefined) continue
-        const names = listed.split('\n').map(l => l.trim().split('/').pop() ?? '')
-        for (const d of ficheDocNames(names)) docs.push({ label: d.label, path: `${rel}/${d.name}`, from: { branch: task.branche, ref } })
-        break
-      }
+    const on = await branchPlace($, source, task, rel)
+    const tree = on?.tree
+    if (on && tree) {
+      const found = await Promise.all(ficheDocNames(['spec.md', 'plan.md', 'maquettes.html']).map(async d => (on.changed(`${rel}/${d.name}`) && (await $.fs.stat(`${tree}/${rel}/${d.name}`).then(st => st.kind === 'file', () => false)) ? d : undefined)))
+      for (const d of found) if (d) docs.push({ label: d.label, path: `${tree}/${rel}/${d.name}`, from: { branch: on.branch, tree } })
+    } else if (on) {
+      for (const d of ficheDocNames(on.names)) if (on.changed(`${rel}/${d.name}`)) docs.push({ label: d.label, path: `${rel}/${d.name}`, from: { branch: on.branch, ref: on.ref! } })
     }
   }
   if (task.spec) {
@@ -16192,12 +16804,13 @@ export async function readFicheDocs($: EngineInterface, source: Source, task: Ta
 }
 
 /** Les lots écrits dans la fiche de la tâche (#774) : lus seulement si la ligne a `lots:` et `fiche:`, relus au plus toutes les 30 s. */
-let ficheLots: { key: string; at: number; lots: ReturnType<typeof parseLots> } | undefined
+const ficheLots = new Map<string, { at: number; lots: ReturnType<typeof parseLots> }>()
 
 export async function readFicheLots($: EngineInterface, source: Source, task: Task, now: number) {
   if (!task.lots || !task.fiche) return undefined
   const key = `${source.root ?? source.dir}|${source.dir}|${task.fiche}`
-  if (ficheLots && ficheLots.key === key && now - ficheLots.at < FOCUS_FACTS_MS) return ficheLots.lots
+  const kept = ficheLots.get(key)
+  if (kept && now - kept.at < FOCUS_FACTS_MS) return kept.lots
   let lots: ReturnType<typeof parseLots>
   for (const path of pathCandidates(source, task.fiche)) {
     // Hors du projet (chemin absolu, `..`, lien) : la fiche s'affiche sans ses lots (F345).
@@ -16207,15 +16820,15 @@ export async function readFicheLots($: EngineInterface, source: Source, task: Ta
     lots = parseLots(text)
     if (lots) break
   }
-  ficheLots = { key, at: now, lots }
+  ficheLots.set(key, { at: now, lots })
   return lots
 }
 
 /** Une pièce jointe de la ligne (`pj:`, #204) : son nom, le chemin trouvé (absent : introuvable), son aperçu. */
 export type Attachment = { name: string; written: string; kind: 'image' | 'pdf' | 'file'; path?: string; thumb?: string }
 
-/** La vignette d'une image dans la fiche (#204, maquette B en plus petit) : 48 × 64 px, tirée à 2× par `sips`. */
-export const THUMB = { width: 48, height: 64, px: 128 }
+/** Une vignette (`THUMB`) est tirée à 2× par `sips`. */
+const THUMB_PX = THUMB.width * 2
 /** Au-delà, un `Svg` est refusé (131 072 caractères) : l'image garde sa ligne, sans aperçu. */
 const THUMB_SVG_MAX = 120_000
 
@@ -16502,7 +17115,7 @@ async function thumbOf($: EngineInterface, path: string, mtime: number): Promise
     const dir = await privateThumbDir($)
     if (dir === undefined) return undefined
     const out = `${dir}/${hashLabel(key)}.jpg`
-    const ran = await $.process.run(['sips', '-Z', String(THUMB.px), '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', path, '--out', out], { timeoutMs: 10_000 })
+    const ran = await $.process.run(['sips', '-Z', String(THUMB_PX), '-s', 'format', 'jpeg', '-s', 'formatOptions', '70', path, '--out', out], { timeoutMs: 10_000 })
     if (ran.exitCode === 0) {
       const { base64 } = await $.fs.read(out, { as: 'bytes' })
       const drawn = thumbSvg(base64, THUMB.width, THUMB.height)

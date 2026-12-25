@@ -53,7 +53,7 @@ export function compactFloorAfter(floor: number, tokens: number | undefined): nu
 export function compactArgs(role: CompactRole): string {
   const base =
     "Garde : la tâche (#id, ligne de roadmap, branche), l'étape en cours et les suivantes, les décisions prises et par qui, les fichiers touchés, ce qui attend une réponse. Le reste se relit : roadmap, spec, plan, liste d'étapes, commits."
-  return role === 'tache' ? base : `${base} En plus : les sessions ouvertes et leur état, les PR en attente et l'ordre des fusions.`
+  return role === 'tache' ? base : `${base} En plus : les sessions ouvertes et leur état, les PR en attente et l'ordre des fusions. Un fichier \`references/\` de la skill maestro lu avant ce compactage ne compte plus : relis en entier celui du geste avant de le faire (RM-879).`
 }
 
 /** Des jetons en milliers entiers : 362 400 → « 362 k ». */

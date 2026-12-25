@@ -1,6 +1,6 @@
 // RM-873, lot H : le contrôle à date d'un projet sans code, que sa tâche planifiée portera
 // (docs/plans/feat-controle-a-date/spec.md). Les règles et les textes, purs ; les effets restent dans `socle.tsx`.
-// Importe `lecture.ts` et `parse.ts`, jamais l'inverse. Le nom « controle » seul est pris par le centre de contrôle.
+// Importe `lecture.ts` et `parse.ts`, jamais l'inverse. Le nom « controle » seul est pris par l’écran « Ordinateur ».
 
 import { DATE_RE, isThirdParty, parseRoadmap } from './lecture'
 import type { Task } from './lecture'

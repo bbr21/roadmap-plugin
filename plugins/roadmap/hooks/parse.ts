@@ -1,4 +1,4 @@
-// Le haut de parse.ts : les arbres, les briefs, Maestro, le cloud, la file et le Centre de contrôle. Son bas est
+// Le haut de parse.ts : les arbres, les briefs, Maestro, le cloud, la file et l’écran « Ordinateur ». Son bas est
 // dans lecture.ts (#646), réexporté ici : un import depuis './parse' trouve les deux.
 
 import { PX } from './tokens'
@@ -8,11 +8,15 @@ import {
   ARCHIVE_BOX,
   CHANGES_BLOCK_RULE,
   CLOUD_LANGUAGE_RULE,
+  CLOUD_CHECK_RULE,
   CLOUD_LAUNCH_RULE,
   CLOUD_OFF_PR_RULE,
   CLOUD_PERSON_BULLET_RULE,
   CLOUD_RELAY_RULE,
   CLOUD_REPORT_BLOCK_RULE,
+  DO_CHECKS_RULE,
+  OWN_SPLIT_RULE,
+  PROJECT_SPLIT_RULE,
   CONCLUSION_MAX,
   DATE_RE,
   DECLARED_KEY_RE,
@@ -2405,7 +2409,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
       `- ${maestroHand(travail)}`,
       `- ${MAESTRO_CADRAGE}`,
       '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à clore » (le document est livré), « Livrable prêt : il reste ton envoi » (un envoi de ' + person() + ' reste à faire : ta ligne reste ouverte jusque-là), « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
-      '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : …`, `- Où : <dossier ou document>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
+      '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : <une dizaine de mots, finie par « ? »>`, `- Où : <dossier ou document>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
       `- ${maestroMockups('à côté du document')}`,
       `- ${reviewLinkChild()}`,
       '- Ne coche pas ta ligne : Maestro la coche, avec son bilan. Ton dernier compte rendu dit ce qui a été fait et le souci rencontré.',
@@ -2425,7 +2429,7 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
     `- ${maestroHand()}`,
     `- ${MAESTRO_CADRAGE}`,
     '- La première phrase de chaque compte rendu de fin de tour dit ton état, avec ton étape : « en cours : étape 3/7 … », « prête à fusionner (tests : …) », « attend le simulateur », « attend une réponse : … » ou « bloquée : … ». Tiens ta liste d\'étapes (update_plan) : c\'est par elle que Maestro voit où tu en es.',
-    '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : …`, `- Où : <branche ou dossier>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
+    '- Quand un message attend ' + person() + ' (« À toi », « Une question », un formulaire, « attend une réponse »), finis-le par un bloc `**Point de reprise**` de trois puces : `- Question : <une dizaine de mots, finie par « ? »>`, `- Où : <branche ou dossier>`, `- Ensuite : <l\'étape suivante>`. Sans réponse après 1 h, Maestro met ta session en sommeil (il l\'archive) et une session neuve repart de ce point (#678).',
     '- Maestro peut te demander de mettre ta branche à jour après une autre fusion : merge de main dans ta branche, jamais de rebase d\'une branche poussée.',
     `- ${maestroMockups('dans le dossier du chantier, `docs/plans/<type>-<slug>/maquettes.html`')}`,
     `- ${reviewLinkChild()}`,
@@ -2771,6 +2775,32 @@ export function backgroundWork(o: { stopTasks?: unknown; agents?: unknown; comma
   return agents + commands > 0 ? { agents, commands } : undefined
 }
 
+/**
+ * Combien d'agents travaillent en ce moment dans une session (RM-411, lot F), d'après `$.agent.list()` : ceux qui tournent
+ * ou partent, leurs enfants compris ; un agent au repos, ou qui en attend un autre, ne compte pas. Illisible : rien.
+ */
+export function agentsAtWork(agents: unknown): number | undefined {
+  if (!Array.isArray(agents)) return undefined
+  return agents.filter(a => isRecord(a) && (a.status === 'running' || a.status === 'pending')).length
+}
+
+/** Le compte d'une session se réécrit à cette cadence tant que des agents tournent ; plus vieux que `AGENTS_STALE_MS`, il ne vaut plus. */
+export const AGENTS_AGAIN_MS = 5 * 60_000
+const AGENTS_STALE_MS = 12 * 60_000
+
+/** Les agents au travail sur une task : la somme des comptes frais de ses sessions. */
+export function agentsNow(notes: readonly (ChildStatus | undefined)[], now: number): number {
+  return notes.reduce((sum, s) => {
+    const a: unknown = s?.agents
+    return isRecord(a) && typeof a.n === 'number' && a.n > 0 && typeof a.at === 'number' && now - a.at < AGENTS_STALE_MS ? sum + a.n : sum
+  }, 0)
+}
+
+/** « 3 agents au travail » ; vide sans agent. */
+export function agentsText(n: number): string {
+  return n <= 0 ? '' : `${n} agent${n > 1 ? 's' : ''} au travail`
+}
+
 /** Les commandes de fond restantes une fois la notification d'une tâche reçue : celles qu'elle cite sont finies. */
 export function shellsAfterNotice(shells: ReadonlyMap<string, number>, text: string): Map<string, number> {
   const out = new Map<string, number>()
@@ -2840,7 +2870,7 @@ export function childWakeText(w: ChildWake, child: { id: string; title: string; 
       // #537 : le gardien fusionne, le bloc du compte rendu lui revient comme à Maestro.
       ...(travail === 'code' ? reportBlockNews(w) : []),
       `Ce message vient du panneau Roadmap, pas de ${person()} : tu es le gardien de son Maestro (#528), la session te prévient elle-même de ce qui est à livrer.`,
-      `À toi, gardien, dès maintenant (skill roadmap:maestro, « Le gardien ») : ${wakeTodo(w, id, travail)} La ligne close, écris à Maestro (SendMessage, ${gardien.maestro}) une seule ligne : « ${done} : ce qui change »${travail === 'code' ? ' (sans publication, « fusionnée »)' : ''}. Puis mets ta liste d'étapes à jour.`,
+      `À toi, gardien, dès maintenant (skill roadmap:maestro, « Le gardien ») : ${wakeTodo(w, id, travail)} La ligne close, dis-la à Maestro (${gardien.maestro}) en une seule ligne : « ${done} : ce qui change »${travail === 'code' ? ' (sans publication, « fusionnée »)' : ''}, dans ta réponse de fin s'il t'a lancé et n'a rien à faire (l'app la lui porte), par SendMessage si un geste lui revient ou si c'est un autre Maestro (RM-879). Puis mets ta liste d'étapes à jour.`,
     ].join('\n')
   }
   return [
@@ -2857,7 +2887,8 @@ export function childWakeText(w: ChildWake, child: { id: string; title: string; 
  */
 export type ChildStatus = {
   steps: ChildStep[]
-  question?: { text: string; since: number; from?: 'box' }
+  /** `short` (RM-411, lot H) : la même en une phrase, quand elle est longue ; la fiche de la session la montre. */
+  question?: { text: string; short?: string; since: number; from?: 'box' }
   recap?: string
   context?: ContextUse
   /** Le dernier tour a fini sur « Prête à fusionner » (#384) ; absent sur une note d'avant, qui se lit par son `recap`. */
@@ -2866,9 +2897,13 @@ export type ChildStatus = {
   waits?: string
   /** Les autres tasks que le dernier tour dit attendre (F340) : tant que l'une est ouverte, le repos n'est pas un arrêt. */
   after?: string[]
+  /** Le dernier tour dit attendre une publication ou une fusion, sans numéro de task (F363). */
+  release?: boolean
   /** Le début et la fin de son dernier tour (F358) : la date de l'app bouge sans elle, celles-ci non. */
   began?: number
   ended?: number
+  /** Ses agents au travail et l'heure du compte (RM-411, lot F), écrits par la minuterie sans changer `at` ; absents sans agent. */
+  agents?: { n: number; at: number }
   at: number
 }
 
@@ -3236,12 +3271,12 @@ export function stepsView(steps: readonly ChildStep[], opts: { now: number; at: 
 }
 
 /** La note d'étapes avec le verdict et l'attente de fond du dernier tour (#384) ; la note elle-même si rien ne change. */
-export function withWake(s: ChildStatus, w: ChildWake | undefined, after: readonly string[] = []): ChildStatus {
+export function withWake(s: ChildStatus, w: ChildWake | undefined, after: readonly string[] = [], release = false): ChildStatus {
   const ready = w?.kind === 'ready'
   const waits = w?.kind === 'background' ? w.waits : undefined
-  if (s.ready === ready && s.waits === waits && (s.after ?? []).join() === after.join()) return s
-  const { waits: _old, after: _before, ...rest } = s
-  return { ...rest, ready, ...(waits !== undefined ? { waits } : {}), ...(after.length > 0 ? { after: [...after] } : {}) }
+  if (s.ready === ready && s.waits === waits && (s.after ?? []).join() === after.join() && (s.release ?? false) === release) return s
+  const { waits: _old, after: _before, release: _was, ...rest } = s
+  return { ...rest, ready, ...(waits !== undefined ? { waits } : {}), ...(after.length > 0 ? { after: [...after] } : {}), ...(release ? { release } : {}) }
 }
 
 /** Les étapes avant « Fusionner » sont au moins une et toutes cochées (#384). */
@@ -3263,21 +3298,23 @@ export function mergeReady(s: ChildStatus): boolean {
 }
 
 /**
- * L'état d'une session à l'arrêt (#384), la seule règle de la fiche, de la bande, de la pastille et du centre de
- * contrôle : une question la fait attendre, du travail de fond la garde en session, la branche en avance et prête
+ * L'état d'une session à l'arrêt (#384), la seule règle de la fiche, de la bande, de la pastille et de l’écran
+ * « Ordinateur » : une question la fait attendre, du travail de fond la garde en session, la branche en avance et prête
  * (ou sans liste d'étapes, #191) la donne à fusionner.
  */
-export function stoppedState(o: { asking: boolean; ahead?: number; status?: ChildStatus }): 'wait' | 'live' | 'merge' {
+export function stoppedState(o: { asking: boolean; ahead?: number; status?: ChildStatus; opened?: boolean }): 'wait' | 'live' | 'merge' {
   if (o.asking) return 'wait'
   if (o.status?.waits) return 'live'
   // #510 (C9) : une session de projet prête à clore n'a pas de branche en avance ; elle est prête quand même.
   if (o.status && o.status.ready !== false && closeVerdict(o.status.recap)) return 'merge'
+  // RM-411, lot A : sa PR est ouverte, hors brouillon : son travail est rendu, Maestro fusionne.
+  if (o.opened) return 'merge'
   if ((o.ahead ?? 0) <= 0) return 'wait'
   if (!o.status || o.status.steps.length === 0) return 'merge'
   return mergeReady(o.status) ? 'merge' : 'wait'
 }
 
-/** L'état unique d'une session (#383) : ce que lisent le centre de contrôle, la ligne En cours, la bande et la fiche. */
+/** L'état unique d'une session (#383) : ce que lisent l’écran « Ordinateur », la ligne En cours, la bande et la fiche. */
 export type TaskSessionState =
   | { kind: 'done' }
   | { kind: 'paused' }
@@ -3293,7 +3330,7 @@ export type TaskSessionState =
  * (verdict, étapes cochées, clôture partielle ou « fini ») ; sinon elle t'attend. Avec l'avance de sa branche connue
  * (`ahead`), la règle de #384 décide de « prête ».
  */
-export function taskSessionState(o: { closed?: boolean; running?: boolean; pause?: SessionPause; asking?: boolean; ahead?: number; status?: ChildStatus; merged?: boolean }): TaskSessionState {
+export function taskSessionState(o: { closed?: boolean; running?: boolean; pause?: SessionPause; asking?: boolean; ahead?: number; status?: ChildStatus; merged?: boolean; opened?: boolean }): TaskSessionState {
   if (o.closed) return { kind: 'done' }
   if (o.pause?.state === 'paused') return { kind: 'paused' }
   if (o.pause?.state === 'asked') return { kind: 'pausing', mode: o.pause.mode }
@@ -3303,6 +3340,7 @@ export function taskSessionState(o: { closed?: boolean; running?: boolean; pause
   if (o.asking) return { kind: 'wait' }
   // #468 (BBR) : sa PR fusionnée, sa ligne encore ouverte : rien n'attend BBR, Maestro rejoue la suite et publie.
   if (o.merged) return { kind: 'merged' }
+  if (o.opened) return { kind: 'merge' }
   if (o.ahead !== undefined) return stoppedState({ asking: false, ahead: o.ahead, ...(o.status ? { status: o.status } : {}) }) === 'merge' ? { kind: 'merge' } : { kind: 'wait' }
   const kind = o.status?.recap ? childWake({ recap: o.status.recap }).kind : 'other'
   return (o.status !== undefined && mergeReady(o.status)) || kind === 'partial' || kind === 'done' ? { kind: 'merge' } : { kind: 'wait' }
@@ -3321,7 +3359,7 @@ export function stepsStamp(statuses: Record<string, ChildStatus | undefined>): s
       .sort()
       .map(id => {
         const s = statuses[id]
-        return [id, s ? s.at : null, s ? s.steps.map(x => x.status[0]).join('') : null, s?.question?.since ?? null, s?.ready ?? null, s?.waits ?? null]
+        return [id, s ? s.at : null, s ? s.steps.map(x => x.status[0]).join('') : null, s?.question?.since ?? null, s?.ready ?? null, s?.waits ?? null, s?.agents?.n ?? 0]
       }),
   )
 }
@@ -3381,9 +3419,40 @@ export function finishedCheck(f: FinishedFacts): { ok: boolean; why?: string } {
  * réponse », la forme que donne la clause de Maestro. Rien sinon : au repos n'est pas en attente.
  */
 export function boxQuestion(ask: unknown, recap: unknown): string | undefined {
-  if (typeof ask === 'string' && ask.trim() !== '' && !/archiver cette session/i.test(ask)) return clip(ask.trim(), 160)
-  if (typeof recap === 'string' && /^\s*attend une réponse/i.test(recap)) return clip(recap.trim(), 160)
+  const asked = boxAsked(ask, recap)
+  return asked === undefined ? undefined : clip(asked, 160)
+}
+
+/** La même, entière : sa version courte se lit avant la coupe (RM-411, lot H). */
+export function boxAsked(ask: unknown, recap: unknown): string | undefined {
+  if (typeof ask === 'string' && ask.trim() !== '' && !/archiver cette session/i.test(ask)) return ask.trim()
+  if (typeof recap === 'string' && /^\s*attend une réponse/i.test(recap)) return recap.trim()
   return undefined
+}
+
+/** Une question tient telle quelle dans la fiche jusque-là ; au-delà, sa phrase en « ? », puis une coupe à deux lignes. */
+const SHORT_QUESTION = { whole: 90, cut: 120 } as const
+
+/**
+ * La question en court (RM-411, lot H, maquette « Une fiche, deux vues ») : entière quand elle est courte ; sinon sa
+ * dernière phrase finie par « ? » ; sinon son début. Un point sans espace derrière (« 0.397.0 », « parse.ts ») ne finit rien.
+ */
+export function shortQuestion(text: string): string {
+  const flat = text
+    .replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/^ ?attend une réponse ?: ?/i, '')
+    .trim()
+  if (flat.length <= SHORT_QUESTION.whole) return flat
+  const asked = flat.split(/(?<=[.!?…])\s+(?=\S)/).filter(x => x.endsWith('?') && x.length > 2)
+  return clip(asked[asked.length - 1] ?? flat, SHORT_QUESTION.cut)
+}
+
+/** La question d'une session, telle que sa note la garde : coupée à 160, et `short` quand la courte dit autre chose. */
+export function questionNote(text: string, since: number, from?: 'box'): NonNullable<ChildStatus['question']> {
+  const kept = clip(text.trim(), 160)
+  const short = shortQuestion(text)
+  return { text: kept, ...(short !== '' && short !== kept ? { short } : {}), since, ...(from ? { from } : {}) }
 }
 
 /** Un enfant vu par son parent, d'après sa rangée de `list_sessions` ; `pinned`, épinglé dans la barre latérale. */
@@ -3457,21 +3526,43 @@ export type ChildAlert = {
   step?: string
   question?: string
   why?: string
-  /** Déjà relancé pour ce point : même attente (même `lastActivityAt`), ou même étape qu'à la relance. */
+  /** Le parent lui a vraiment écrit (F363) : depuis son dernier mouvement, ou à cette même étape. */
   relaunched: boolean
-  /** Relancé, il a répondu (son activité a bougé) sans avancer d'étape. */
+  /** Relancé, il a répondu (un tour depuis) sans avancer d'étape. */
   answered: boolean
+  /** Un silence qui a sa cause : il attend une publication ou une fusion, depuis plus de deux heures. */
+  release?: true
 }
 
-/** Une relance faite par le parent : l'attente relancée (`lastActivityAt`) et l'étape de l'enfant à ce moment. */
-export type ChildRelaunch = { at: number; step?: string }
+/**
+ * Ce que le parent a déjà lu du silence d'un enfant : l'arrêt dit (`at`, voir `childStop`), son étape, s'il était alors
+ * dit relancé (`said`), et l'heure du dernier message que le parent lui a vraiment envoyé (`sent`, F363).
+ */
+export type ChildRelaunch = { at: number; step?: string; said?: 'sent' | 'answered'; sent?: number }
+
+/** Une publication attendue se redit au bout de deux heures : elle a pu se faire, ou se perdre. */
+export const RELEASE_WAIT_MS = 2 * 60 * 60_000
+
+/** Ce qui date l'arrêt d'un enfant : le bord de son dernier tour, qu'il note lui-même (F358) ; sans lui, la date de l'app. */
+export function childStop(status: ChildStatus | undefined, child: ChildRow): number {
+  return Math.max(status?.began ?? 0, status?.ended ?? 0) || child.lastActivityAt
+}
+
+/** Où en est la relance d'un enfant muet : jamais écrite, sans réponse, ou répondue sans avancer d'étape. */
+export function relaunchState(last: ChildRelaunch | undefined, status: ChildStatus | undefined, child: ChildRow): 'sent' | 'answered' | undefined {
+  if (last?.sent === undefined) return undefined
+  // La date de l'app bouge aussi à l'arrivée du message : une minute de marge.
+  const dated = status?.began !== undefined || status?.ended !== undefined
+  if (childStop(status, child) <= last.sent + (dated ? 0 : 60_000)) return 'sent'
+  return (last.step ?? '') === (stepLabel(status?.steps ?? []) ?? '') ? 'answered' : undefined
+}
 
 const ALERT_ORDER: readonly ChildAlert['kind'][] = ['archive', 'sleep', 'question', 'partial', 'ready', 'silent']
 
 /**
  * Les enfants qui coincent ou sont finis, rien pour ceux qui avancent : fini vérifié, à archiver tout
  * de suite ; une question notée depuis 15 min, que l'enfant tourne ou non ; sinon inactif depuis
- * 15 min, prêt (toutes ses étapes faites) ou silencieux. Les plus urgents d'abord, puis la plus
+ * 15 min, prêt (toutes ses étapes faites) ou silencieux, dit une fois par arrêt et par relance (F363). Les plus urgents d'abord, puis la plus
  * longue attente.
  */
 export function childAlerts(o: {
@@ -3498,8 +3589,8 @@ export function childAlerts(o: {
     // Une relance réveille l'enfant, qui répond : son attente change. Sans étape nouvelle, c'est le même
     // point, et il n'est pas relancé encore (la relance tournerait en boucle).
     const last = o.alerted[child.id]
-    const relaunched = last !== undefined && (last.at === child.lastActivityAt || (last.step ?? '') === (step ?? ''))
-    const base = { child, relaunched, answered: relaunched && last?.at !== child.lastActivityAt, ...(step ? { step } : {}) }
+    const state = relaunchState(last, status, child)
+    const base = { child, relaunched: state !== undefined, answered: state === 'answered', ...(step ? { step } : {}) }
     const finished = o.finished[child.id]
     const question = liveQuestion(status, child)
     const point = o.points?.[child.id]
@@ -3523,7 +3614,18 @@ export function childAlerts(o: {
       if (!ready && status?.waits !== undefined && idle < SLEEP_AFTER_MS) continue
       // #245 : finie, sa ligne attend un tiers : la clôture partielle tout de suite, sans attendre 15 min.
       if (ready && tiers) out.push({ ...base, ...line, kind: 'partial', since: idle })
-      else if (idle >= STUCK_MS) out.push(ready ? { ...base, ...line, kind: 'ready', since: idle, ...(finished?.why ? { why: finished.why } : {}) } : { ...base, kind: 'silent', since: idle })
+      else if (ready) {
+        if (idle >= STUCK_MS) out.push({ ...base, ...line, kind: 'ready', since: idle, ...(finished?.why ? { why: finished.why } : {}) })
+      } else {
+        // F358 : son silence part de la fin de son tour, quand il l'a notée ; la date de l'app bouge sans lui.
+        const ended = status?.ended !== undefined && status.ended >= (status.began ?? 0) ? status.ended : child.lastActivityAt
+        const quiet = o.now - ended
+        if (quiet < STUCK_MS || (status?.release && quiet < RELEASE_WAIT_MS)) continue
+        // F363 : un silence se dit une fois ; relancé, il a quinze minutes pour répondre, puis se redit une fois.
+        if (state === 'sent' && o.now - (last?.sent ?? 0) < STUCK_MS) continue
+        if (last?.at === childStop(status, child) && last.said === state) continue
+        out.push({ ...base, kind: 'silent', since: quiet, ...(status?.release ? { release: true as const } : {}) })
+      }
     }
   }
   return out.sort((a, b) => ALERT_ORDER.indexOf(a.kind) - ALERT_ORDER.indexOf(b.kind) || b.since - a.since)
@@ -3534,8 +3636,10 @@ function waitsOpenTask(o: { lines?: Readonly<Record<string, { id: string; attend
   if (!o.openIds) return false
   const own = o.lines?.[child.id]?.id ?? sessionTitleId(child.title)
   const attend = o.lines?.[child.id]?.attend
-  const said = status?.recap && childWake({ recap: status.recap }).kind !== 'answer' ? firstSentence(status.recap) : ''
-  const waits = [...(attend ? waitedTasks(`attend ${attend}`, o.prefix) : []), ...waitedTasks(said, o.prefix)]
+  const answer = status?.recap !== undefined && childWake({ recap: status.recap }).kind === 'answer'
+  const said = status?.recap && !answer ? firstSentence(status.recap) : ''
+  // F363 : et par tout son dernier message (`after`), sauf une « prête », que Maestro doit voir.
+  const waits = [...(attend ? waitedTasks(`attend ${attend}`, o.prefix) : []), ...waitedTasks(said, o.prefix), ...(answer || status?.ready ? [] : (status?.after ?? []))]
   return waits.some(id => id !== own && o.openIds?.has(id))
 }
 
@@ -3583,7 +3687,7 @@ export function childAlertText(alerts: readonly ChildAlert[], travail: Travail =
       if (a.kind === 'partial') return `${name}finie${step}, sa ligne ${a.line?.id ? sessionTitleRef(a.child.title) ?? taskLabel(a.line.id) : '#?'} attend encore ${a.line?.tiers ?? 'un tiers'} : clôture partielle`
       if (a.kind === 'ready') return `${name}prête${step}, depuis ${durationLabel(a.since)}${a.why ? ` : ${a.why}` : ''}${a.line && !a.why ? ` ; ligne ${sessionTitleRef(a.child.title) ?? taskLabel(a.line.id)} encore ouverte` : ''}`
       const relaunch = a.relaunched ? (a.answered ? ', relancée, a répondu, toujours au même point' : ', déjà relancée sans réponse') : ''
-      return `${name}silencieuse depuis ${durationLabel(a.since)}${step || ', état inconnu'}${relaunch}`
+      return `${name}${a.release ? 'attend toujours une publication ou une fusion' : 'silencieuse'} depuis ${durationLabel(a.since)}${step || ', état inconnu'}${relaunch}`
     }),
     '',
     'Ce que tu fais :',
@@ -3894,16 +3998,41 @@ export function rowPills(task: Task, today: string, me: readonly string[]): Pill
   return pills
 }
 
+/** La session d'un seul lot (RM-411, lot F). */
+export type LotSession = { letter: string; sessionId: string; title: string; link?: string }
+
 /**
- * Les pastilles des lots d'une ligne (#774, maquette validée) : « Lot C · 3/6 » tant qu'un lot reste (la lettre
- * et le rang se tirent du compte de `lots:`), puis « À toi » quand le geste attendu est celui de la personne.
- * Rien pour une tâche faite ou sans `lots:`.
+ * Les sessions qui mènent chacune un lot d'une task (RM-411, lot F) : leur titre dit « #N · lot X · … », dans un dossier du
+ * projet, pas archivées, au travail ou au repos depuis moins de `RESUME_LOTS_MS`. Une par lot : celle qui a bougé en dernier.
  */
-export function lotPills(task: Task, me: readonly string[]): Pill[] {
+export function lotSessions(id: string | undefined, rows: readonly unknown[], prefixes: readonly string[], now: number): LotSession[] {
+  if (id === undefined) return []
+  const found = new Map<string, LotSession & { at: number }>()
+  for (const r of rows) {
+    if (!isRecord(r) || typeof r.sessionId !== 'string' || typeof r.title !== 'string' || typeof r.cwd !== 'string' || r.isArchived === true) continue
+    const { cwd, title } = { cwd: r.cwd, title: r.title }
+    const letter = lotLetter(title)
+    if (letter === undefined || sessionTitleId(title) !== id || !prefixes.some(p => cwd.startsWith(p))) continue
+    const at = typeof r.lastActivityAt === 'string' ? Date.parse(r.lastActivityAt) || 0 : 0
+    if (r.isRunning !== true && now - at >= RESUME_LOTS_MS) continue
+    if ((found.get(letter)?.at ?? -1) < at) found.set(letter, { letter, sessionId: r.sessionId, title, ...(typeof r.link === 'string' ? { link: r.link } : {}), at })
+  }
+  return [...found.values()].map(({ at: _, ...s }) => s)
+}
+
+/**
+ * Les pastilles des lots d'une ligne (#774, maquette validée) : les lots en cours par leur lettre (`now.letters`, RM-411 lot F),
+ * « Lot C » ou « Lots C et D » ; sinon « Lot C · 3/6 » tant qu'un lot reste, sa lettre lue dans la fiche (`now.next`) ou
+ * tirée du compte de `lots:`. Puis « À toi » quand le geste attendu est celui de la personne. Rien pour une tâche faite ou
+ * sans `lots:`.
+ */
+export function lotPills(task: Task, me: readonly string[], now?: { letters: readonly string[]; next?: string }): Pill[] {
   if (task.done || !task.lots) return []
   const pills: Pill[] = []
   const { done, total } = task.lots
-  if (done < total) pills.push({ kind: 'lot', text: `Lot ${String.fromCharCode(65 + done)} · ${done + 1}/${total}` })
+  const running = now?.letters ?? []
+  if (running.length > 0) pills.push({ kind: 'lot', text: running.length === 1 ? `Lot ${running[0]}` : `Lots ${running.slice(0, -1).join(', ')} et ${running.at(-1)}` })
+  else if (done < total) pills.push({ kind: 'lot', text: `Lot ${now?.next ?? String.fromCharCode(65 + done)} · ${done + 1}/${total}` })
   if (task.attend !== undefined && me.includes(attendWho(task.attend))) pills.push({ kind: 'toi', text: 'À toi' })
   return pills
 }
@@ -5444,7 +5573,7 @@ export function closeWithParentInTexts(
  * Un champ que la fiche d'une tâche modifie (#161) : le libellé, l'axe, une clé de la grammaire, ou
  * `cle:<k>`, une clé que le projet déclare dans `cles`.
  */
-export type EditField = 'nom' | 'label' | 'axis' | 'due' | 'resp' | 'qui' | 'attend' | 'apres' | 'parent' | 'prio' | 'tous' | 'livrable' | `cle:${string}`
+export type EditField = 'nom' | 'label' | 'axis' | 'due' | 'resp' | 'qui' | 'attend' | 'apres' | 'parent' | 'prio' | 'tous' | 'pj' | 'livrable' | `cle:${string}`
 /** Les changements d'une tâche (#161) : un champ absent ne change pas, une valeur vide retire le champ. */
 export type TaskEdit = Partial<Record<EditField, string>>
 
@@ -5569,8 +5698,8 @@ export function editInTexts(
   }
   // RM-833 : la task a changé, la phrase de son thème (l'ancien et le nouveau) part.
   const parentAt = (text: readonly string[]) => parseRoadmap(text[at] ?? '', 'ROADMAP.md')[0]?.parent
-  // Un fichier rattaché (RM-299) n'y change rien : le plugin l'écrit seul, souvent juste après la phrase.
-  if (Object.keys(edit).some(k => k !== 'livrable')) cascade.push(...dropStates(lines, [parentAt(open.split('\n')), parentAt(lines)]))
+  // Un fichier rattaché (RM-299) ou joint (RM-411) n'y change rien : le plugin l'écrit seul, souvent juste après la phrase.
+  if (Object.keys(edit).some(k => k !== 'livrable' && k !== 'pj')) cascade.push(...dropStates(lines, [parentAt(open.split('\n')), parentAt(lines)]))
   const after = lines.join('\n')
   const axes = rules.axes ?? declaredAxes(open)
   const ofLine = (text: string) => lintRoadmap(text, false, { ...rules, axes }).filter(p => p.line === at + 1)
@@ -6213,10 +6342,16 @@ export function parseBilans(text: string): Map<string, Bilan> {
     const get = (name: string) => (at(name) >= 0 ? (r[at(name)] ?? '').trim() : '')
     // La clé est le numéro nu : le log s'écrit `816` ou `RM-816` (#813).
     const id = idRef(get('id'))?.num ?? get('id')
+    // Une dizaine d'anciennes lignes, mal coupées, ont du texte dans ces colonnes : seul un nombre se lit.
+    const number = (name: string) => (/^\d+(?:\.\d+)?$/.test(get(name)) ? Number(get(name)) : undefined)
+    const tokens = number('tokens')
+    const sonnet = number('sonnet')
     if (id) {
       out.set(id, {
         date: get('date'), id, fait: get('fait'), souci: get('souci'),
         ressenti: get('ressenti'), cause: get('cause'), corrections: get('corrections'), note: get('note'),
+        ...(tokens ? { tokens } : {}),
+        ...(tokens && sonnet !== undefined && sonnet <= 100 ? { sonnet: Math.round(sonnet) } : {}),
       })
     }
   }
@@ -6686,6 +6821,14 @@ function mockupText(design?: Design, travail: Travail = 'code'): string {
   return "- **Maquettes avant un choix visuel** (avec ou sans code) : tout choix dont le résultat se voit (dans un projet de code : un écran, une vue, un panneau, un volet, un composant, une mise en page, un graphique ; sans code : la mise en page d'un document, d'un tableau ou d'une présentation) passe par 2 ou 3 maquettes simples, jamais par une description seule. Chacune a un parti net et son compromis, ta recommandation en premier ; " + person() + " choisit, et alors seulement tu codes ou tu décides. Tu ne codes que la version exacte qu'il a vue et validée d'un oui : une correction de sa part (« plutôt X », « plus petit ») n'est pas un oui, elle donne une nouvelle maquette, montrée, puis la question « Je code cette version ? » ; le plugin rappelle une édition d'un fichier de rendu faite sans oui depuis la dernière maquette dessinée (#322). Prends le support le plus léger qui permet de décider : l'aperçu de chaque option du formulaire à choix (champ `preview`) pour un petit choix (une disposition, un ordre, un libellé), jamais un texte à relire ; sinon une page HTML interactive (elle se clique : survol, onglets, dépli, états vide et plein ; script en ligne ou à côté), posée dans le dossier du projet (dans un projet de code : `docs/plans/<type>-<slug>/maquettes.html`), servie par `python3 <skill mockups>/scripts/serve.py <page>` (le `serve.py` du plugin roadmap, skill `mockups`, dossier `scripts/`) et ouverte dans le volet navigateur par l'url `http://127.0.0.1:…` qu'il écrit (`preview_start`), jamais par le chemin du fichier (le volet n'y montre qu'une copie figée : aucun fichier lié, aucun rechargement). **Une forme à trouver passe par une planche** (#671) : quand la forme elle-même est ouverte (un graphique, une carte, un composant, la mise en page d'un bloc), pas 2 ou 3 maquettes mais une planche : une seule page, tout visible sans cliquer, 8 à 20 versions. Chaque version porte un numéro et un titre, pour que " + person() + " réponde « la 4 » ou « la 11 avec les points de la 2 ». Toutes montrent les mêmes données, une seule chose change de l'une à l'autre, et elles sont rangées par familles nommées. Une phrase sous chacune dit ce qu'elle apporte et ce qu'elle coûte. Avant de dessiner, reformule le cahier des charges en trois lignes (ce que la forme doit dire, ce qui est interdit, la référence qui plaît) et fais-le confirmer. Jamais d'essai une version à la fois dans l'écran final : il ne reçoit que la version retenue, après un oui explicite. Après un refus, ne corrige pas de détails : demande ce qui déplaît, puis élargis la planche. Après deux refus sur le même sujet, arrête-toi et demande une capture de référence, ou repars d'une planche large. La planche se publie, son lien se donne dans le message qui demande le choix, et elle reste dans le dépôt (`docs/plans/<type>-<slug>/planche-<sujet>.html`) comme trace du choix. Le plugin rappelle en fin de tour un choix demandé sur une page sans lien ou sans versions numérotées. Les 2 ou 3 maquettes restent pour un écran entier ou un parcours ; la version retenue d'une planche entre ensuite dans la maquette finale cliquable (#369). Un choix découpé en plusieurs maquettes finit par une maquette finale cliquable qui réunit les éléments validés (#369) : " + person() + " l'essaie dans le volet, et seul son oui à « Je code cette version ? » sur elle ouvre le code. " + designSkillText(design) + " " + designText(design) + "" + (travail === 'code' ? " Dans un projet de code, le rendu codé se compare à la maquette validée (#357), sur la version publiée, la seule que le panneau montre (#396) : prête, demande toi-même la fusion et la publication (sous Maestro, « fusionne et publie #N » par message), jamais à " + person() + " de tester un rendu non publié ; après la publication, la capture du vrai rendu, prise par " + person() + " sur ta consigne exacte (la version que doit afficher le pied du panneau, fenêtre, onglet, état, zone) et collée dans le chat, posée à côté d'elle par `fidelite.py poser --capture` (skill `roadmap:maestro`, dossier du chantier, #377), les écarts listés, chacun ouvrant sa tâche de correctif, `fidelite.py verifier` vert ; la tâche se clôt à sa publication et sa preuve se fait dans une tâche à part, « Prouver la fidélité de #N » (attend:" + person() + ", après:-), qui ne retient aucune autre tâche (#455)." : "") + " Un choix visuel revient toujours à " + person() + ". Sans personne pour répondre, garde les maquettes dans le dossier du chantier, suis ta recommandation et dis-le. Pas pour un choix sans rendu (une règle, un format, un correctif de logique), ni pour un rendu déjà choisi sur maquette."
 }
 
+/**
+ * La règle entière des maquettes, donnée avec la skill de design (RM-879) : le bloc du démarrage n'en porte que la forme
+ * courte, et 5 400 caractères sur les maquettes n'accompagnent plus une session qui n'en dessine aucune.
+ */
+export function mockupRuleText(design?: Design, travail: Travail = 'code'): string {
+  return `Règle du plugin roadmap, en entier, à suivre pour ces maquettes :\n${mockupText(design, travail)}`
+}
+
 /** La skill de design dans la règle des maquettes (#292) : avant la première maquette, puis la relecture. */
 function designSkillText(design?: Design): string {
   const own = designSkills(design)
@@ -6706,7 +6849,7 @@ function designText(design?: Design): string {
 
 function proposeRule(cloud = false, travail: Travail = 'code'): string {
   if (cloud) return proposeRuleCloud(travail)
-  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${person()} ou de toi, devient une task proposée dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours : transmettre son résultat à qui il revient (l'email qui annonce le résultat d'un contrôle, le récap au client) et tout ce que ${person()} y demande pour finir se font dans la session, même ligne déjà close ; ni pour une décision sans action (elle va dans la mémoire du projet) ; un sujet qui a déjà sa task : étoffe-la et dis-le en une ligne. Les règles du projet (\`ROADMAP-REGLES.md\`, ou le fichier \`regles\` de \`.claude/roadmap.json\`) passent en premier. Une carte par idée, sans doublon : relis la roadmap et les sessions liées (\`list_sessions\` avec \`linked: true\`) avant. Lancer une idée garde le clic de ${person()} sur Start.`
+  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${person()} ou de toi, devient une task proposée dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une vérification que la tâche en cours rend utile ou une correction dans son périmètre (elles s'y font, sans demander) ; ni pour la suite directe de la tâche en cours : transmettre son résultat à qui il revient (l'email qui annonce le résultat d'un contrôle, le récap au client) et tout ce que ${person()} y demande pour finir se font dans la session, même ligne déjà close ; ni pour une décision sans action (elle va dans la mémoire du projet) ; un sujet qui a déjà sa task : étoffe-la et dis-le en une ligne. Les règles du projet (\`ROADMAP-REGLES.md\`, ou le fichier \`regles\` de \`.claude/roadmap.json\`) passent en premier. Une carte par idée, sans doublon : relis la roadmap et les sessions liées (\`list_sessions\` avec \`linked: true\`) avant. Lancer une idée garde le clic de ${person()} sur Start.`
 }
 
 /**
@@ -6715,7 +6858,7 @@ function proposeRule(cloud = false, travail: Travail = 'code'): string {
  */
 function proposeRuleCloud(travail: Travail = 'code'): string {
   const p = person()
-  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une correction dans le périmètre de la tâche en cours (elle s'y fait) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ${travail === 'code' ? 'ton commentaire de PR' : 'ton compte rendu'}, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Jamais de carte de lancement (#757) : ni \`spawn_task\` ni \`start_session\`, même à la demande de ${p} ; Maestro ouvre la ligne et pose la carte, pour que la nouvelle session soit sa fille directe. Une demande « lance … » de ${p} s'écrit en finding et, dans le même ${travail === 'code' ? 'commentaire' : 'compte rendu'}, en \`Pour Maestro : lancement demandé par ${p} : <l'idée>\`.`
+  return `une idée neuve qui demande du travail (outil, règle, document, réglage), ou une action à faire hors du périmètre de la tâche en cours, qu'elle vienne de ${p} ou de toi, devient un finding proposé dans le tour même, sans attendre qu'on la demande. Rien pour une réflexion, une question répondue, une explication ; ni pour une vérification que la tâche en cours rend utile ou une correction dans son périmètre (elles s'y font, sans demander) ; ni pour la suite directe de la tâche en cours (transmettre son résultat, ce que ${p} y demande pour finir : elle se fait dans la session) ; ni pour une décision sans action. En cloud, tu n'écris ni la ligne d'une roadmap ni un fichier d'idées : la proposition est une ligne de ${travail === 'code' ? 'ton commentaire de PR' : 'ton compte rendu'}, une par finding : \`> **Hors de ma tâche :** finding · <sorte> · <lieu> · <ce qui a été vu, sa preuve>\` (sorte : gain, panne, piège, dette ou idée ; « · geste de ${p} » en dernier champ si la suite demande son geste) ; Maestro la relève, puis ouvre la ligne, la rattache à une ligne qui couvre déjà le sujet, ou l'écarte avec sa raison. Ne corrige pas en passant. Jamais de carte de lancement (#757) : ni \`spawn_task\` ni \`start_session\`, même à la demande de ${p} ; Maestro ouvre la ligne et pose la carte, pour que la nouvelle session soit sa fille directe. Une demande « lance … » de ${p} s'écrit en finding et, dans le même ${travail === 'code' ? 'commentaire' : 'compte rendu'}, en \`Pour Maestro : lancement demandé par ${p} : <l'idée>\`.`
 }
 
 /** La règle entière, avec la variante de la session, jointe à chaque message d'un projet à roadmap (#216). `cloud` : sa version de la VM (#484). */
@@ -6760,6 +6903,14 @@ export function reviewLinkText(kind: ProposeKind, cloud = false, travail: Travai
   ].join(' ')
 }
 
+/**
+ * Après une compaction (RM-879) : ce que ni le bloc court ni la ligne des règles fixes ne disent, la variante de la
+ * session pour « Proposer une task » et l'endroit où vit un document à valider.
+ */
+export function variantRulesText(kind: ProposeKind): string {
+  return `Proposer une task, dans cette session : ${proposeHow(kind)}\nDocument à valider (#587) : un lien cliquable qui l'ouvre à côté du chat, jamais un chemin du scratchpad, de \`/tmp\` ni de \`side-session-notes\`. ${reviewWhere(kind)}`
+}
+
 // Finding cross-projet (#670, BBR le 2026-11-27, cas AAFES #805 du 2026-11-26) : un défaut qui se corrige dans un
 // autre projet arrivait en une ligne `attend:<projet>` chez la session, sans rien chez le projet cible, et BBR
 // devait demander lui-même où lancer, puis le prompt. Règle fixe : le prompt prêt à coller arrive dans le même message.
@@ -6771,7 +6922,7 @@ function crossProjectRule(cloud = false, travail: Travail = 'code'): string {
 
 /** Le finding cross-projet dans une VM cloud (#484, `docs/session-cloud.md`, « Ce qui reste au Mac ») : la VM ne voit ni l'annuaire ni les dossiers du Mac. */
 function crossProjectRuleCloud(travail: Travail = 'code'): string {
-  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; la voie est le Maestro de ta session (\`send_message\`) ou ${travail === 'code' ? 'ton commentaire de PR' : 'ton compte rendu'}. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
+  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; il part ${travail === 'code' ? 'en commentaire de ta PR, sous « Pour Maestro », la voie qui arrive toujours (#720)' : 'dans ton compte rendu, sous « Pour Maestro »'} ; le message direct à ton Maestro (\`send_message\`) n'en est que le doublon. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
 }
 
 /** La règle fixe du finding cross-projet (#670), jointe à chaque message dû d'un projet à roadmap. `cloud` : sa version de la VM (#484). */
@@ -7331,7 +7482,7 @@ export function onceClock(raw: string, ms: number, timeZone?: string): { text: s
 
 /** Le rappel d'un réveil de Maestro : entier à sa première fois et quand les questions en attente changent. */
 export function onceWake(raw: string, pending: readonly string[], travail: Travail = 'code'): { text: string; next: string } {
-  const r = onceBlocks(raw, [{ key: 'wake', full: maestroWakeReminder(pending, travail), short: `Maestro, tour réveillé par une de tes sessions (#133) : la consigne donnée plus haut vaut, inchangée.` }])
+  const r = onceBlocks(raw, [{ key: 'wake', full: maestroWakeReminder(pending, travail), short: `Maestro, tour réveillé par une de tes sessions (#133) : la consigne donnée plus haut vaut, inchangée ; rien à faire : finis sans aucun outil.` }])
   return { text: r.texts[0], next: r.next }
 }
 
@@ -7757,14 +7908,20 @@ export function voiceRepeatReminder(said: readonly string[], last: string | unde
 /** Sans code (RM-873), le verdict « prête » : le livrable est là, et ce qui attend la personne. */
 const PROJECT_READY = '`**Prête à clore : le document est livré.**` quand rien ne reste à faire, ou `**Livrable prêt : il reste ton envoi.**` quand un envoi de la personne reste à faire, et la ligne reste ouverte jusqu\'à l\'envoi (ce qui est livré, puis ce qui attend la personne)'
 
+/** `DO_CHECKS_RULE` et `OWN_SPLIT_RULE` en bref, pour le bloc court (RM-857). */
+const DO_IT_SHORT = 'une vérification utile sans effet au dehors, un petit correctif et le découpage de ta task se font dans le tour, jamais « réponds X et je commence » ; « plus simple ? » : réponds et applique'
+
+/** Défaire un choix de la personne l'attend toujours, avant `RESERVED_CHOICES` (RM-857). */
+const UNDO_CHOICE = 'retirer ce qui a été demandé ou validé'
+
 /** « Après le cadrage » d'un projet de code : jusqu'à la publication, fusion comprise (RM-857). */
 function afterFramingText(): string {
-  return "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi. Un choix d'architecture sans effet sur ce qui a été cadré (un contrat entre composants, le format d'un fichier, une dépendance) se tranche aussi, et s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par décision dans `docs/decisions/`, ou une entrée datée). Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + " ; " + APPROVED_RENDER + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
+  return "- **Après le cadrage** (avec ou sans code, RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'à la publication, quitte à corriger après. Une question technique, un outil, un défaut raisonnable se tranche : suis ta recommandation, dis-la en une ligne. Un choix d'architecture sans effet sur le cadrage (contrat, format, dépendance) aussi, écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier dans `docs/decisions/`, ou une entrée datée). " + DO_CHECKS_RULE + " " + OWN_SPLIT_RULE + " Un vrai choix structurel découvert en route se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + UNDO_CHOICE + ", " + RESERVED_CHOICES + " ; " + APPROVED_RENDER + ". La fusion d'une branche prête et la publication (release d'un plugin, déploiement, push de `main`) sont autorisées d'avance. Ne lui demande ni de fusionner ni de publier, ni par question ni par bouton : fais-le, par la règle du projet, puis dis en une ligne ce que tu as fusionné ou publié. Une skill de publication qui demande de valider le fond avec lui : la tâche qu'il a lancée vaut cette validation. Maestro fusionne seul la branche prête d'une de ses sessions (tests verts sur la branche à jour de main, ou dernière CI de PR verte sans conflit avec main, #431 ; diff relu par lui, qui ne l'a pas écrit), une branche à la fois, la CI de main lue après la fusion ou la série, et donne seul la main sur une ressource unique, publication comprise, à une session à la fois. Une task prête part seule quand le plugin le dit à Maestro (« Départ seul ») ; tout autre lancement (une idée qu'une session propose) et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
 }
 
 /** Sans code (RM-873) : jusqu'au livrable ; rien à fusionner, et Maestro clôt sur preuve. */
 function projectAfterFramingText(): string {
-  return "- **Après le cadrage** (RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'au livrable, quitte à corriger après. Une question technique, un choix d'outil ou un défaut raisonnable se tranche : suis ta recommandation et dis en une ligne ce que tu as choisi ; un choix qui engage la suite s'écrit aussi dans la fiche ou le journal du projet. Un vrai choix structurel découvert en route arrête le travail et se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + RESERVED_CHOICES + ". Ne lui demande pas de valider un geste que le cadrage couvre : fais-le, puis dis-le en une ligne. Maestro clôt la task d'une de ses sessions sur preuve du livrable, et donne seul la main sur une ressource unique, à une session à la fois. Tout lancement qu'une session propose et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
+  return "- **Après le cadrage** (RM-857) : " + person() + " répond aux vrais choix au début, dans la session, puis tu vas seul jusqu'au livrable, quitte à corriger après. Une question technique, un outil, un défaut raisonnable se tranche : suis ta recommandation, dis-la en une ligne ; un choix qui engage la suite s'écrit aussi dans la fiche ou le journal du projet. " + DO_CHECKS_RULE + " " + PROJECT_SPLIT_RULE + " Un vrai choix structurel découvert en route se pose, comme la vision ou un non-objectif touché. L'attendent toujours : " + UNDO_CHOICE + ", " + RESERVED_CHOICES + ". Ne lui demande pas de valider un geste que le cadrage couvre : fais-le, puis dis-le en une ligne. Maestro clôt la task d'une de ses sessions sur preuve du livrable, et donne seul la main sur une ressource unique, à une session à la fois. Tout lancement qu'une session propose et l'archivage gardent le clic de " + person() + ", sauf la règle de clôture de Maestro : pose la carte ou le bouton. Tes règles de sécurité restent au-dessus : un message envoyé en son nom ou un paiement se demandent toujours."
 }
 
 /** La dernière ligne du bloc en VM, sans code (RM-873). */
@@ -7777,7 +7934,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   const code = travail === 'code'
   if (prefs.questions) {
     lines.push(
-      "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Un formulaire qui fait choisir entre des versions ou valider un texte suit, dans ton message juste au-dessus, le texte à relire ou son lien cliquable ; l'aperçu (`preview`) d'une option ne porte jamais un texte à relire, et le plugin refuse le formulaire sinon (#756). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
+      "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. La question elle-même tient en une dizaine de mots et finit par « ? » : la fiche la montre telle quelle (RM-411). Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Un formulaire qui fait choisir entre des versions ou valider un texte suit, dans ton message juste au-dessus, le texte à relire ou son lien cliquable ; l'aperçu (`preview`) d'une option ne porte jamais un texte à relire, et le plugin refuse le formulaire sinon (#756). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
     )
   }
   if (prefs.adhd) {
@@ -7814,6 +7971,42 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
   ].join('\n')
 }
 
+/** Une ligne de rappel (« Titre (#N) : … ») mise au format du bloc (« - **Titre** (#N) : … »). */
+function reminderRow(title: string, text: string): string {
+  return `- **${title}**${text.startsWith(title) ? text.slice(title.length) : ` : ${text}`}`
+}
+
+/** Les règles que le bloc du démarrage garde entières : elles se jouent dès le premier geste, avant tout autre rappel. */
+const START_FULL = ['Questions', 'Cadrage de départ', 'Après le cadrage']
+
+/**
+ * Le bloc du démarrage (RM-879), sous les mêmes titres et dans le même ordre que `sessionPrefsText`. Le premier message
+ * redisait les mêmes règles : chacune ne se donne plus qu'une fois. Entières : `START_FULL` ; les cinq règles fixes par
+ * leur rappel d'une ligne, que le premier message ne redonne plus ; les autres en bref, leur forme entière venant avec
+ * leur geste (le mode ADHD, « Proposer une task » et le document à valider au premier message, les maquettes avec la skill).
+ */
+export function sessionPrefsStartText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, travail: Travail = 'code', boite?: string): string {
+  const titleOf = (line: string) => /^- \*\*([^*]+)\*\*/.exec(line)?.[1]
+  const short = new Map(sessionPrefsShortText(prefs, error, project, design, roadmap, false, travail).split('\n').map(l => [titleOf(l), l] as const))
+  const fixed: Record<string, string> = {
+    "Le modèle simple d'abord": simpleModelReminder(),
+    'Lire la source, jamais la mémoire': sourceFirstReminder(),
+    "La voix n'est pas une source": voiceCallReminder(boite),
+    'Le tableau avant/après': optimizationTableReminder(),
+    'Un défaut bloquant livre son plan': blockingPlanReminder(),
+  }
+  return sessionPrefsText(prefs, error, project, design, roadmap, false, travail)
+    .split('\n')
+    .map((line, i) => {
+      if (i === 0) return `${line} Une règle écrite ici en bref tient sa forme entière, que la skill reglages-session redonne (les maquettes : la skill de design).`
+      const title = titleOf(line)
+      if (title === undefined || START_FULL.includes(title)) return line
+      if (fixed[title] !== undefined) return reminderRow(title, fixed[title])
+      return short.get(title) ?? line
+    })
+    .join('\n')
+}
+
 /** En VM cloud (#484), la dernière ligne du bloc : `docs/session-cloud.md` l'emporte sur les gestes du Mac que le bloc dit plus haut. */
 const CLOUD_NOTE =
   "- **En VM cloud** (claude.ai) : `docs/session-cloud.md` l'emporte sur ce qui précède pour les gestes propres au Mac. La liste d'étapes passe par `TaskCreate` et `TaskUpdate` (pas d'`update_plan`) ; la boîte de fin et le bouton d'archivage sont remplacés par ton commentaire de PR, le bloc fixe `**Compte rendu**` et le bloc de fin de trois lignes ; la conclusion et `archive_session` ne viennent qu'après le commentaire de PR « ligne close par Maestro » (#709). Ni fusion, ni publication, ni écriture dans `roadmap/` : c'est Maestro."
@@ -7828,7 +8021,7 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   const p = person()
   const code = travail === 'code'
   const lines: string[] = []
-  if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, 2 à 4 options, ta recommandation en premier « (recommandé) » ; le texte à relire et son lien dans ton message au-dessus, jamais dans l'aperçu (#756) ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
+  if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, en une dizaine de mots finis par « ? », 2 à 4 options, ta recommandation en premier « (recommandé) » ; le texte à relire et son lien dans ton message au-dessus, jamais dans l'aperçu (#756) ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
   if (prefs.adhd) {
     const end = cloud && !code
       ? "pas de boîte de fin en cloud : ton dernier message est ton compte rendu"
@@ -7847,8 +8040,8 @@ export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, proje
   lines.push(`- **Un défaut bloquant livre son plan** : un défaut bloquant, ou une fin sur « ne marche pas », écrit son plan dans le même tour (maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), son lien dans le message, et \`Pour Maestro : lance #N, plan ici\` (#811).`)
   lines.push(
     code
-      ? `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la fusion et la publication ; ne demande ni de fusionner ni de publier ; un choix d'architecture s'écrit au journal des décisions, comme le dit la tête de \`docs/decisions.md\` (un fichier par décision dans \`docs/decisions/\`, ou une entrée datée) ; un vrai choix structurel découvert en route se pose. Une task prête part seule par la consigne « Départ seul ». Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro. Mais ${APPROVED_RENDER}.`
-      : `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'au livrable ; un geste que le cadrage couvre se fait sans redemander ; un vrai choix structurel découvert en route se pose. Attendent toujours ${p} : ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro.`,
+      ? `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'à la publication ; ne demande ni de fusionner ni de publier ; ${DO_IT_SHORT} ; une seule PR par défaut, mêmes fichiers, même PR ; un choix d'architecture s'écrit dans \`docs/decisions/\` (voir \`docs/decisions.md\`) ; un vrai choix structurel découvert en route se pose sans retenir le reste. Une task prête part par « Départ seul ». Attendent toujours ${p} : ${UNDO_CHOICE}, ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro. Mais ${APPROVED_RENDER}.`
+      : `- **Après le cadrage** : une question technique se tranche et se dit en une ligne, jusqu'au livrable ; un geste que le cadrage couvre se fait sans redemander ; ${DO_IT_SHORT} ; un vrai choix structurel découvert en route se pose sans retenir le reste. Attendent toujours ${p} : ${UNDO_CHOICE}, ${RESERVED_CHOICES} ; lancer une idée qu'une session propose, archiver hors de la règle de clôture de Maestro.`,
   )
   lines.push(`- **Liste d'étapes** : une tâche de plus d'un geste tient sa liste (${cloud ? '`TaskCreate`, puis `TaskUpdate` pour cocher' : '`update_plan`'}), trois à sept étapes de 2 à 4 mots, jamais renommées, jamais recopiée dans le message.`)
   lines.push(`- **Gestes hors du code** : un geste hors du dépôt se fait par toi (connecteur, API, volet navigateur), jamais par un texte que ${p} recopie ; sans demander ; tes règles de sécurité restent au-dessus : envoyer un message en son nom, payer, valider un formulaire que son message ne demandait pas se demandent quand même.`)
@@ -8183,13 +8376,25 @@ export function rulesDue(given: { kind: string; count: number } | undefined, kin
 }
 
 /**
+ * Ce que le démarrage vient de donner (RM-879) : `bloc`, le bloc du démarrage, qui porte les règles fixes ; `bref`, le
+ * bloc court d'une compaction ou la ligne d'une reprise. Le message suivant n'ajoute que ce qui manque, au lieu de tout redire.
+ */
+export type RulesStart = 'bloc' | 'bref'
+
+/** Ce que l'atome des règles garde après un démarrage ; `rulesPlan` le lit au message suivant. */
+export function rulesAfterStart(start: RulesStart): string {
+  return JSON.stringify({ depuis: start })
+}
+
+/**
  * La décision des règles d'un message : `raw` est ce que l'atome garde (JSON `{kind, count}`, vide au départ,
  * après une compaction ou un /clear), `kind` la variante de la session ; `next` est ce qu'il garde ensuite.
  */
-export function rulesPlan(raw: string, kind: string): { full: boolean; next: string } {
+export function rulesPlan(raw: string, kind: string): { full: boolean; next: string; after?: RulesStart } {
   let given: { kind: string; count: number } | undefined
   try {
-    const v = JSON.parse(raw) as { kind?: unknown; count?: unknown }
+    const v = JSON.parse(raw) as { kind?: unknown; count?: unknown; depuis?: unknown }
+    if (v.depuis === 'bloc' || v.depuis === 'bref') return { full: false, next: JSON.stringify({ kind, count: 1 }), after: v.depuis }
     if (typeof v.kind === 'string' && typeof v.count === 'number') given = { kind: v.kind, count: v.count }
   } catch {
     // vide ou illisible : les règles se redonnent
@@ -8248,7 +8453,7 @@ const quoted = (asks: readonly string[]) => asks.map(a => `« ${a} »`).join(', 
 /** Le rappel d'un tour de Maestro réveillé par une de ses sessions, à la place du rappel du mode ADHD. */
 export function maestroWakeReminder(pending: readonly string[], travail: Travail = 'code'): string {
   const ask = pending.length === 0 ? '' : ` ${pending.length > 1 ? 'Ces questions attendent' : 'La question'} ${quoted(pending)} ${pending.length > 1 ? 'déjà sa réponse : ne les repose pas' : 'attend déjà sa réponse : ne la repose pas'}, même reformulée.`
-  return `Maestro, tour réveillé par une de tes sessions, pas par ${person()} (#133). Fais avancer : lis, débloque, relance, ${travail === 'code' ? 'fusionne' : 'clos ce qui est prouvé'}, tiens ta liste d'étapes. N'écris rien à ${person()}, même quand une note de l'app te dit de le lui dire en une ligne, sauf un besoin de lui : ${NEEDS}. Alors une ligne par besoin, sans en-tête ni bloc de fin. Rien pour lui : ni texte ni boîte de fin (pas de wrap_up : il cocherait toute ta liste d'étapes, qui suit des sessions encore en cours).${ask}`
+  return `Maestro, tour réveillé par une de tes sessions, pas par ${person()} (#133). Fais avancer : lis, débloque, relance, ${travail === 'code' ? 'fusionne' : 'clos ce qui est prouvé'}, tiens ta liste d'étapes. Rien à faire de cette nouvelle : finis ce tour tout de suite, sans aucun outil, liste d'étapes comprise (RM-879). N'écris rien à ${person()}, même quand une note de l'app te dit de le lui dire en une ligne, sauf un besoin de lui : ${NEEDS}. Alors une ligne par besoin, sans en-tête ni bloc de fin. Rien pour lui : ni texte ni boîte de fin (pas de wrap_up : il cocherait toute ta liste d'étapes, qui suit des sessions encore en cours).${ask}`
 }
 
 /** Le rappel du mode ADHD chez Maestro, aux tours que lance la personne : un en-tête stable. */
@@ -9538,14 +9743,19 @@ export function isOptimLine(line: string): boolean {
 
 // #774, le même texte que brief_cloud.py (REGLE_LOTS) : la consigne d'une task à lots, sur une ligne qui porte `lots:<n>/<n>`.
 export const LOTS_RULE =
-  "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots, un par un ou en parallèle par des sous-agents, une branche et une PR par lot, titrée « #N · <nom> · lot <lettre> (<n>/<total>) ». Au départ, pose le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par lot ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Le plan de la task se valide une seule fois, celui d'un lot jamais. Avant chaque lot, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis le lot en cours, n'en commence aucun et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque lot et lance `lot-done` (skill `tasks`), qui compte le lot sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot. Si la section « Lots » de ta fiche dit de quel lot dépend chacun (`— après : A`), la task est en lots parallèles (#793) : Maestro lance une session par lot, deux au plus ; tu ne mènes que le premier lot prêt, sans épingle ni réveil horaire, et tu laisses les suivants à Maestro."
+  "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots. Un lot est un résultat à livrer, pas une PR : au départ, une fois, décide par ta règle de découpage en combien de PR ils partent (une seule par défaut) ; une PR en porte un ou plusieurs, titrée « #N · <nom> · lots A, D et F (1/3) », ses lots puis son rang parmi tes PR. Ton plan dit pour chaque lot sa PR et sa preuve, et ne se fait pas valider : seuls ses vrais choix se posent, au cadrage. Pose alors le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par PR, ses lots nommés ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Avant chaque PR, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis celle en cours, n'en commence aucune et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque PR et lance `lot-done` (skill `tasks`) pour chaque lot qu'elle porte, sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot. Si la section « Lots » de ta fiche dit de quel lot dépend chacun (`— après : A`), la task est en lots parallèles (#793) : Maestro lance une session par lot, deux au plus ; tu ne mènes que le premier lot prêt, sans épingle ni réveil horaire, et tu laisses les suivants à Maestro."
 
 /** Le début de `LOTS_RULE` : un brief écrit par une autre version du plugin la porte déjà, même si sa suite a changé. */
 export const LOTS_RULE_HEAD = 'Une task à lots (#774)'
 
 /** La session d'un seul lot, en lots parallèles (#793) : « #N · lot X · … ». Sa consigne est celle de son lot, pas `LOTS_RULE`. */
 export function oneLotTitle(title: string): boolean {
-  return /·\s*lot\s+[A-Z]{1,2}\s*(?:·|$)/.test(title)
+  return lotLetter(title) !== undefined
+}
+
+/** La lettre du lot que dit ce titre. */
+export function lotLetter(title: string): string | undefined {
+  return /·\s*lot\s+([A-Z]{1,2})\s*(?:·|$)/.exec(title)?.[1]
 }
 
 /** La ligne brute porte un champ `lots:<n>/<n>` (#774), jumelle de `est_lots` de `brief_cloud.py`. */
@@ -9668,6 +9878,9 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
     '',
     // #761 : rien hors de la PR, mot pour mot comme brief_cloud.py.
     CLOUD_OFF_PR_RULE,
+    '',
+    // RM-857 : une vérification utile se fait, mot pour mot comme brief_cloud.py.
+    CLOUD_CHECK_RULE,
     ...(modelLines ? ['', modelLines.para] : []),
     '',
     // #642 : le sous-agent dont la demande de permission attend la personne, mot pour mot comme brief_cloud.py.
@@ -10096,12 +10309,41 @@ export function cloudTakenAt(stdout: string): number | undefined {
 }
 
 /**
- * Les tâches ouvertes du Mac (pas `lieu:cloud`) dont la PR de la branche (`branche:`) est fusionnée (#468) : leur session
- * dit « fusionnée · suite de main » au lieu de « t'attend » tant que leur ligne est ouverte. Illisible : rien.
+ * L'état de la PR de chaque task ouverte du Mac (#468, RM-411) : `merged`, sa session dit « fusionnée · suite de main » ;
+ * `open`, « prête, PR ouverte » ; jamais « t'attend ». La PR est celle de sa `branche:`, sinon celle de la branche de la
+ * session qui la suit (`sessionOf`), sinon la PR « #N · … » de son titre, l'ouverte d'abord, puis la plus récente de moins
+ * de 7 jours (#533 : une ligne sans `branche:`, sa PR fusionnée, la fiche disait « t'attend »). Sans session suivie, seule
+ * sa `branche:` compte : une PR au titre d'une task que personne ne tient revient à `cloudAdopted`. Un brouillon n'est pas
+ * une session finie ; la PR fusionnée d'un lot ne dit rien d'une task qui a encore des lots. Illisible : rien.
  */
-export function mergedLocalIds(tasks: readonly Task[], prs: unknown): Set<string> {
-  const out = new Set<string>()
-  for (const t of tasks) if (!t.done && t.id !== undefined && t.branche && t.lieu !== 'cloud' && cloudPrOf(prs, t.branche).state === 'merged') out.add(t.id)
+export function localPrStates(tasks: readonly Task[], prs: unknown, now: number, sessionOf: (t: Task) => { branch?: string } | undefined = () => undefined): Map<string, 'open' | 'merged'> {
+  const out = new Map<string, 'open' | 'merged'>()
+  let list: unknown = prs
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      return out
+    }
+  }
+  if (!Array.isArray(list)) return out
+  const raw = list.filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null && (p as { isCrossRepository?: unknown }).isCrossRepository !== true)
+  const at = (p: Record<string, unknown>) => (typeof p.createdAt === 'string' && Number.isFinite(Date.parse(p.createdAt)) ? Date.parse(p.createdAt) : -Infinity)
+  const best = (ps: readonly Record<string, unknown>[]) => {
+    const opened = ps.filter(p => p.state === 'OPEN')
+    const from = opened.length > 0 ? opened : ps
+    return from.length > 0 ? from.reduce((a, b) => (at(b) > at(a) ? b : a)) : undefined
+  }
+  for (const t of tasks) {
+    if (t.done || t.id === undefined || t.lieu === 'cloud') continue
+    const session = sessionOf(t)
+    const heads = [t.branche, session?.branch].filter((b): b is string => b !== undefined && b !== '')
+    const pr =
+      heads.map(b => best(raw.filter(p => p.headRefName === b))).find(p => p !== undefined) ??
+      (session ? best(raw.filter(p => cloudTitleId(p.title) === t.id && (p.state === 'OPEN' || now - at(p) <= CLOUD_ADOPT_MS))) : undefined)
+    if (pr?.state === 'OPEN' && pr.isDraft !== true) out.set(t.id, 'open')
+    else if (pr?.state === 'MERGED' && !(t.lots && t.lots.done < t.lots.total)) out.set(t.id, 'merged')
+  }
   return out
 }
 
@@ -10189,7 +10431,7 @@ export function cloudAdopted(tasks: readonly Task[], prs: unknown, now: number, 
  * prise de sa ligne (`takenAt`, le commit qui a posé `branche:`, #426), sinon l'ouverture de sa PR ; jamais après `now`,
  * jamais `ouvert:` (la ligne peut dormir des jours avant d'être prise : #319 disait « 6 j » prise à l'instant) ; rien
  * plutôt qu'une durée fausse. Rangées par lancement, les sans-date à la fin.
- * #632 : le bloc et la bande en écartent la fusionnée et la livrée (et la carte retirée du Centre de contrôle),
+ * #632 : le bloc et la bande en écartent la fusionnée et la livrée (et la carte retirée de l’écran « Ordinateur »),
  * `runningCloudTasksOf` ; ce qui est dit de la fusionnée ou de la livrée ci-dessus vaut pour la fiche d'une tâche.
  */
 export function cloudBrandTasks(open: readonly Task[], prs: unknown, now: number, takenAt: (branche: string) => number | undefined = () => undefined, closed: readonly Task[] = [], held: ReadonlySet<string> = new Set()): BrandTask[] {
@@ -10403,6 +10645,8 @@ export function maestroBrandTasks(
     fait?: string
     /** Sa PR fusionnée, sa ligne encore ouverte (#468) : « fusionnée · suite de main », jamais « t'attend ». */
     merged?: boolean
+    /** Sa PR ouverte, hors brouillon (RM-411) : « prête », jamais « t'attend ». */
+    opened?: boolean
   }[],
 ): BrandTask[] {
   // Par premier lancement, la plus ancienne en haut, closes à leur place (#143, #195, demande de
@@ -10421,7 +10665,7 @@ export function maestroBrandTasks(
       ...(e.resumed ? { resumed: true as const } : {}),
       // À l'arrêt : prête, c'est Maestro qui fusionne (#191) ; sinon elle attend ou travaille encore (#384).
       // #383 : l'état unique (`taskSessionState`) ; l'avance de la branche décide de « prête », comme #384.
-      state: (e.done || !e.open ? 'done' : brandStateOf(taskSessionState({ running: e.running === true, asking: e.asking === true, ahead: e.ahead ?? 0, ...(e.status ? { status: e.status } : {}), ...(e.merged ? { merged: true } : {}) }))) as BrandTask['state'],
+      state: (e.done || !e.open ? 'done' : brandStateOf(taskSessionState({ running: e.running === true, asking: e.asking === true, ahead: e.ahead ?? 0, ...(e.status ? { status: e.status } : {}), ...(e.merged ? { merged: true } : {}), ...(e.opened ? { opened: true } : {}) }))) as BrandTask['state'],
       ...(!e.done && e.open && e.merged && taskSessionState({ running: e.running === true, asking: e.asking === true, merged: true }).kind === 'merged' ? { merged: true as const } : {}),
       ...(e.sessionId ? { sessionId: e.sessionId } : {}),
       ...(e.done ? { closed: true as const } : {}),
@@ -10630,46 +10874,6 @@ export function taskBrandOf(
   }
 }
 
-/** Les cartes de la fiche d'une tâche (#142, maquette C), dans l'ordre où elles se lisent. */
-export type FicheCard = 'avancement' | 'lancer' | 'chaine' | 'details' | 'livrables' | 'pj'
-
-/**
- * Ce que montre la fiche d'une tâche selon où on la lit (`session` : la session lancée pour elle ;
- * `roadmap` : au clic dans la roadmap) et son état : les cartes qui ont quelque chose à dire. Avancement : dans sa session, le dossier, la
- * branche et l'attente ; dans la roadmap, l'attente, le blocage, la session qui y travaille ou celle,
- * encore ouverte, d'une faite, et le dossier (Spec, Plan, Maquettes : #144). Lancer : dans la roadmap, une ouverte sans session.
- */
-export function ficheCards(o: {
-  context: 'session' | 'roadmap'
-  done: boolean
-  live: boolean
-  blocked: boolean
-  kept: boolean
-  attend: boolean
-  docs: number
-  branch: number
-  links: number
-  details: number
-  /** Les pièces jointes de la ligne (`pj:`, #204) : leur carte vient après Détails. */
-  attachments?: number
-  /** Les livrables de la ligne (`livrable:`, #234) : leur carte vient avant les pièces jointes. */
-  deliverables?: number
-  /** Les passes de ses livraisons (#480), dès la deuxième : la carte Avancement revient, pour elles seules. */
-  deliveries?: number
-  /** En édition (#161, #342) : les cartes du pied qui portent un champ, Sa chaîne et Détails. */
-  editing?: boolean
-}): { cards: FicheCard[] } {
-  if (o.editing) return { cards: ['chaine', 'details'] }
-  // #291 (fiche finale) : le geste (Lancer, Ouvrir la session) monte en tête de fiche, la chaîne descend en
-  // jauge au pied, et ce que disait Avancement (dossier, branche, attente) rejoint la carte Détails.
-  const cards: FicheCard[] = []
-  if ((o.deliveries ?? 0) > 0) cards.push('avancement')
-  if (o.details > 0 || o.docs > 0 || o.attend || (o.context === 'session' && o.branch > 0)) cards.push('details')
-  if ((o.deliverables ?? 0) > 0) cards.push('livrables')
-  if ((o.attachments ?? 0) > 0) cards.push('pj')
-  return { cards }
-}
-
 /**
  * Ce qui manque à une close « à relancer » (#487) : le texte après « à relancer : » dans le libellé, puis dans la
  * note, jusqu'au « ; » suivant ou la fin, sans le « en #N » final que `tasks.py handoff` ajoute. Insensible à la
@@ -10689,7 +10893,7 @@ export function relaunchOf(t: Pick<Task, 'label' | 'note' | 'done'>): string | u
  * La bande d'état de la fiche (#199, sous l'en-tête, hors de la ligne « Tâche lancée par Maestro ») : le
  * mot de la pastille de Maestro, pourquoi, l'icône devant et sa teinte. Une close dit « livrée », une annulée « annulée », sans icône.
  */
-export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; question?: string; ahead?: number; fait?: string; abandoned?: boolean; merged?: boolean; relaunch?: string }): {
+export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; question?: string; ahead?: number; fait?: string; abandoned?: boolean; merged?: boolean; opened?: boolean; relaunch?: string }): {
   word: string
   why: string
   mark?: 'person' | 'spinner' | 'merge' | 'check' | 'bell'
@@ -10704,10 +10908,24 @@ export function stateBand(o: { state: 'wait' | 'live' | 'merge' | 'done'; questi
   // L'étape en cours se lit dans « Avancement », une seule fois (RM-398).
   if (o.state === 'live') return { word: STATE_WORDS.live, why: '', mark: 'spinner', tone: 'live' }
   if (o.state === 'merge') {
-    const commits = o.ahead ? `${o.ahead} commit${o.ahead > 1 ? 's' : ''}, ` : ''
+    const commits = o.opened ? 'PR ouverte, ' : o.ahead ? `${o.ahead} commit${o.ahead > 1 ? 's' : ''}, ` : ''
     return { word: STATE_WORDS.ready, why: `${commits}Maestro fusionne`, mark: 'merge', tone: 'merge' }
   }
   return { word: STATE_WORDS.done, why: o.fait ? `close le ${shortDate(o.fait)}` : '', mark: 'check', tone: 'done' }
+}
+
+/**
+ * L'appel en tête de fiche (RM-411, lot H, maquette « Une fiche, deux vues ») : la même task se lit autrement selon l'endroit.
+ * Dans Maestro (ou toute autre session), où aller : un seul bouton, orange quand sa session attend, bleu quand elle travaille.
+ * Dans la session elle-même, quoi répondre : la question en court, ou comment la reprendre ; au travail, `none`, rien à dire.
+ * `undefined` : cet état garde sa bande (`stateBand`), prête, fusionnée, close.
+ */
+export type SessionCall = { tone: 'ask' | 'run'; word: string; sub?: string; opens: boolean }
+export function sessionCall(o: { state: 'wait' | 'live' | 'merge' | 'done' | undefined; inSession: boolean; question?: string; check?: boolean; merged?: boolean }): SessionCall | 'none' | undefined {
+  if (o.merged || (o.state !== 'wait' && o.state !== 'live')) return undefined
+  if (o.state === 'live') return o.inSession ? 'none' : { tone: 'run', word: o.check ? 'Ouvrir la vérification' : 'Ouvrir la session', opens: true }
+  if (!o.inSession) return { tone: 'ask', word: "La session t'attend, ouvre", opens: true }
+  return o.question ? { tone: 'ask', word: "La session t'attend", sub: o.question, opens: false } : { tone: 'ask', word: "La session s'est arrêtée, écris-lui pour reprendre", opens: false }
 }
 
 /** Le verdict d'`openFile` sur un fichier cliqué (#349). */
@@ -10750,42 +10968,6 @@ export function toggleFold(id: string, v: { foldedCards?: string[]; openedCards?
   const folded = (v.foldedCards ?? []).filter(x => x !== id)
   const opened = (v.openedCards ?? []).filter(x => x !== id)
   return cardFolded(id, v) ? { foldedCards: folded, openedCards: [...opened, id] } : { foldedCards: [...folded, id], openedCards: opened }
-}
-
-/** Le résumé d'une ligne sur la tête d'une carte de la fiche (#199) : ce qu'elle garde, repliée. */
-export function cardSummary(
-  card: FicheCard | 'fin',
-  o: {
-    branch?: string[]
-    attend?: string
-    after?: string[]
-    unlocks?: string[]
-    parent?: string
-    /** La mère d'une fille et son avancement (#246) : « #549 · 3/6 », avant tout le reste. */
-    mother?: { id: string; done: number; total: number }
-    details?: number
-    when?: string
-    attachments?: number
-    deliverables?: number
-    /** Les passes de ses livraisons (#480), dès la deuxième : « 2 livraisons » à la place du reste. */
-    deliveries?: number
-  },
-): string {
-  const files = (n?: number) => (n ? `${n} fichier${n > 1 ? 's' : ''}` : '')
-  if (card === 'pj') return files(o.attachments)
-  if (card === 'livrables') return files(o.deliverables)
-  if (card === 'avancement' && o.deliveries) return `${o.deliveries} livraisons`
-  if (card === 'avancement') return o.branch?.[0] ?? (o.attend ? `attend ${o.attend}` : '')
-  if (card === 'chaine') {
-    const ids = (list: string[]) => list.map(n => `#${n}`).join(', ')
-    if (o.mother) return `#${o.mother.id} · ${o.mother.done}/${o.mother.total}`
-    if (o.after?.length) return `après ${ids(o.after)}`
-    if (o.unlocks?.length) return `débloque ${ids(o.unlocks)}`
-    return o.parent ? `thème #${o.parent}` : ''
-  }
-  if (card === 'details') return o.details ? `${o.details} champ${o.details > 1 ? 's' : ''}` : ''
-  if (card === 'fin') return o.when ?? ''
-  return ''
 }
 
 /**
@@ -13259,7 +13441,7 @@ export function cloudCardKeepsModel<T extends Record<string, unknown>>(card: T, 
  * personne, pas à la session, et y attend sans limite ; la session la voit (notice, `pending_actions` de
  * get_session) et `TaskStop` la retire. Même texte que REGLE_SOUS_AGENT de brief_cloud.py.
  */
-export const CLOUD_SUBAGENT_RULE = 'Un sous-agent bloqué sur une permission (#642) : sa demande part à l\'app de la personne, pas chez toi, et y attend sans limite ; aucun message ne l\'accorde, et le sous-agent ne sait pas qu\'il a attendu. Avant de confier une étape, relis les règles `ask` de `.claude/settings.json` : une étape qui lance une commande qu\'elles retiennent reste chez toi. Dès la notice « … is waiting for permission » (ou un `agent_id` dans les `pending_actions` de `get_session` sans `session_id`), dis la commande et pourquoi dans un commentaire de ta PR qui commence par « attend une réponse : permission … » ; sans réponse quand le reste est fait, arrête le sous-agent (`TaskStop`, qui retire sa demande) et fais l\'étape toi-même sans cette commande, ou reste « attend une réponse ». Aucun sous-agent en cours ni en attente avant « prête ». Un réglage qui élargit les permissions se propose à la personne par le formulaire, avec ce qu\'il ouvre exactement, jamais écrit par toi. Détail : `docs/session-cloud.md`, « Un sous-agent bloqué sur une permission ».'
+export const CLOUD_SUBAGENT_RULE = 'Un sous-agent bloqué sur une permission (#642) : sa demande part à l\'app de la personne, pas chez toi, et y attend sans limite ; aucun message ne l\'accorde, et le sous-agent ne sait pas qu\'il a attendu. Un geste irréparable ne pose plus de carte : le garde du dépôt le refuse et donne la commande à écrire, que le sous-agent suit seul. Seule la carte native de Claude Code (un `rm` large, un outil MCP hors de la liste `allow`, la publication d\'un Artifact) peut encore l\'arrêter : une étape qui en a besoin reste chez toi. Dès la notice « … is waiting for permission » (ou un `agent_id` dans les `pending_actions` de `get_session` sans `session_id`), dis la commande et pourquoi dans un commentaire de ta PR qui commence par « attend une réponse : permission … » ; sans réponse quand le reste est fait, arrête le sous-agent (`TaskStop`, qui retire sa demande) et fais l\'étape toi-même sans cette commande, ou reste « attend une réponse ». Aucun sous-agent en cours ni en attente avant « prête ». Un réglage qui élargit les permissions se propose à la personne par le formulaire, avec ce qu\'il ouvre exactement, jamais écrit par toi. Détail : `docs/session-cloud.md`, « Un sous-agent bloqué sur une permission ».'
 export const CLOUD_ECONOMY ='Économie (#327) : le cadrage, la spec et le plan se font ici ; chaque étape du plan part chez un sous-agent avec `model: "sonnet"` passé à l\'outil Agent. Tu relis le diff de chaque étape et reprends la main sur un test rouge qui résiste à deux essais.'
 
 /**
@@ -13343,7 +13525,7 @@ export type GlobalQueued = QueuedLaunch & {
   /** En vol (#374) : le message de départ est parti, la session n'a pas encore démarré. */
   launching?: { at: number }
   /**
-   * Le dernier départ raté (#374) : son heure et le motif de l'app, lisibles au centre de contrôle. `remote` : retenue jusqu'au
+   * Le dernier départ raté (#374) : son heure et le motif de l'app, lisibles à l’écran « Ordinateur ». `remote` : retenue jusqu'au
    * prochain mot de la personne ; `words` avec lui : pas par Remote Control, parce que le tour n'était pas le sien (F338).
    */
   failed?: { at: number; reason: string; remote?: true; words?: true }
@@ -13675,12 +13857,12 @@ export function queueAtBetween(before: number | undefined, after: number | undef
 /** Le message qui fait reprendre une session mise en pause (#367). */
 export function resumeText(by: 'prio' | 'order' | 'hand', forId?: string): string {
   return by === 'hand'
-    ? 'Tu as été mise en pause depuis le centre de contrôle. Reprends où tu en étais.'
+    ? "Tu as été mise en pause depuis l'écran « Ordinateur ». Reprends où tu en étais."
     : `Tu as été mise en pause pour laisser passer #${forId ?? ''}. Reprends où tu en étais.`
 }
 
 /**
- * Une carte du volet Centre de contrôle (#367) : une session de tâche qui tourne ou attend, ou une entrée de la file.
+ * Une carte de l’écran « Ordinateur » (#367) : une session de tâche qui tourne ou attend, ou une entrée de la file.
  * `state` : `run` tourne, `wait` t'attend, `pausing` se met en pause, `paused` en pause (dans la file), `queued` pas
  * encore lancée, `done` finie (sa tâche est close, ou sa note dit prête, partielle ou finie : elle n'attend plus que
  * son archivage). `tone` : l'index d'axe (couleur du tag), stable d'après le nom du projet.
@@ -13716,7 +13898,7 @@ export type ControlCard = {
   cloud?: { word: string; tone: 'run' | 'wait' | 'done' | 'quiet'; session?: string; pr?: { number?: number; url?: string }; /** #629 : le dernier mouvement de la tâche cloud, pour la marque « retirée ». */ movedAt?: number }
 }
 
-/** #583 : une tâche cloud à montrer au Centre de contrôle, d'après la ligne de ROADMAP et sa PR. */
+/** #583 : une tâche cloud à montrer à l’écran « Ordinateur », d'après la ligne de ROADMAP et sa PR. */
 export type CloudControlInput = { root: string; id: string; title: string; word: string; tone: 'run' | 'wait' | 'done' | 'quiet'; session?: string; pr?: { number?: number; url?: string }; launchedAt?: number; /** #629 : le dernier mouvement de la tâche cloud, pour la marque « retirée ». */ movedAt?: number }
 
 /** L'index d'axe d'un nom (#367) : la somme de ses codes modulo 8, la même couleur d'un dessin à l'autre. */
@@ -13757,7 +13939,7 @@ function doneSteps(status: ChildStatus | undefined): ControlCard['steps'] {
 }
 
 /**
- * Ce que montre le volet Centre de contrôle (#367) : `running`, les sessions de tâche ouvertes (ni Maestro, ni
+ * Ce que montre l’écran « Ordinateur » (#367) : `running`, les sessions de tâche ouvertes (ni Maestro, ni
  * archivée, ni en pause exécutée), les prioritaires en tête puis par création ; `queued`, la file commune dans l'ordre
  * de lancement (`globalQueueOrder`), une entrée `resume` étant une session « en pause ». `projectOf` donne la racine
  * du projet d'un `cwd` (celle des sources connues), sinon le dossier avant `/.claude/worktrees` ; la marque de
@@ -13960,7 +14142,7 @@ export function cloudCardKey(root: string, id: string): string {
 }
 
 /**
- * #632 : la règle commune au Centre de contrôle, au bloc « En cours » et à la bande : une tâche cloud sort des
+ * #632 : la règle commune à l’écran « Ordinateur », au bloc « En cours » et à la bande : une tâche cloud sort des
  * tâches en cours quand sa PR est livrée, sa mission faite, ou sa PR fusionnée hors mission.
  */
 export function cloudLeavesRunning(t: { cloud?: CloudPr; mission?: { state: MissionState } }): boolean {
@@ -14082,7 +14264,7 @@ export function remotePill(o: { remote: boolean; mode: string | undefined; waiti
   return { text: `Tape go dans Maestro : #${first.id}${name ? ` ${name}` : ''} attend (${because(false)})`, bypass: false }
 }
 
-/** La ligne d'une entrée en file au centre de contrôle (#374) : en file, en vol, carte posée (#393), ou ratée avec son heure et son motif. */
+/** La ligne d'une entrée en file à l’écran « Ordinateur » (#374) : en file, en vol, carte posée (#393), ou ratée avec son heure et son motif. */
 export function queuedLine(c: { launching?: boolean; held?: { at: number; reason: string; cause: 'refused' }; failed?: { at: number; reason: string; remote?: true; words?: true }; carded?: { at: number } }): string {
   if (c.launching) return "démarre… · la session va s'ouvrir"
   if (c.held) return "retenue · ne repart qu'à ton « Lancer »"
@@ -14416,7 +14598,7 @@ export function childNoteStale(at: unknown, now: number): boolean {
   return !(typeof at === 'number' && now - at <= CHILD_NOTE_MAX_MS)
 }
 
-/** Les champs de `gh pr list` que lisent `cloudPrOf`, `cloudAdopted` et `mergedLocalIds` (#408, #445, #468). */
+/** Les champs de `gh pr list` que lisent `cloudPrOf`, `cloudAdopted` et `localPrStates` (#408, #445, #468). */
 const CLOUD_PR_KEPT = ['headRefName', 'title', 'number', 'url', 'state', 'isDraft', 'mergeable', 'createdAt', 'updatedAt', 'isCrossRepository'] as const
 
 /**

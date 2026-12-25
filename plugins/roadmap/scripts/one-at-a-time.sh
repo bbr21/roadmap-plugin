@@ -26,7 +26,7 @@
 # `lock-2`… `lock-N` (ROADMAP_QUEUE_SLOTS, 1 par défaut). Voies : 0 prioritaire (branche `main` du dossier testé,
 # ROADMAP_QUEUE_DIR ; du dossier du shell s'il manque ou ne se lit pas, RM-872), 1, 2 ordinaire ;
 # ROADMAP_QUEUE_LANE force la voie. Un ticket s'appelle <voie>-<horodatage>-<pid> : la
-# tête de la liste triée prend la première place libre, sans jamais en chasser un qui tourne. Place rapide
+# tête de la liste triée (ou le suivant, RM-878) prend la première place libre, sans jamais en chasser un qui tourne. Place rapide
 # `lock-0` (#521) : réservée à la voie 1 (tests ciblés), que prend le premier ticket de voie 1 même s'il n'est
 # pas en tête, pour qu'il parte pendant une suite entière ; ROADMAP_QUEUE_FAST=0 la coupe, et son ticket porte
 # `fast=0` : ni premier de voie 1, ni réservataire de `lock-0` (RM-872). La suite prend
@@ -41,8 +41,8 @@
 # dans un fichier, pour les tests), ROADMAP_QUEUE_MIN_FREE (%, défaut 5), ROADMAP_QUEUE_MEM_FILE (`free=` et `swap=`,
 # en %, lus dans un fichier, pour les tests).
 # Voie prio (#536) : ROADMAP_QUEUE_PRIO=1 met le ticket en voie 0 avec une ligne `prio=1`, et la tête de file
-# prend une place ordinaire ou, à défaut, `lock-0` ; tant qu'un autre ticket vivant qui peut la prendre porte
-# `prio=1`, aucun ticket non prio ne prend `lock-0`. Plafond dur de charge (#536) : ROADMAP_QUEUE_HARD_LOAD (défaut
+# prend une place ordinaire ou, à défaut, `lock-0` ; tant qu'un ticket `prio=1` qui peut la prendre est en tête
+# de file, aucun ticket non prio ne prend `lock-0` (derrière un autre, il ne l'essaie pas, donc ne la réserve pas, RM-878). Plafond dur de charge (#536) : ROADMAP_QUEUE_HARD_LOAD (défaut
 # 2 × le seuil ROADMAP_QUEUE_MAX_LOAD) ; au-dessus, le raccourci « la charge ne baisse plus » ne joue pas et l'attente va
 # jusqu'à ROADMAP_QUEUE_HARD_WAIT (s, défaut 360) au lieu de ROADMAP_QUEUE_LOAD_WAIT, puis la suite part en le disant.
 # Ce que le panneau lit (#321, #323) : <place>/owner (pid, since, branch, label, project, lane, by, run une fois
@@ -66,6 +66,14 @@
 # La publication (RM-857) : ROADMAP_QUEUE_KIND=release marque le ticket et l'owner `release=1`. En tête, elle prend une
 # place ordinaire libre, comme avant ; sinon, où qu'elle soit dans la file, sa place à elle, `lock-release`, à côté de la
 # suite en cours, que rien ne coupe. Deux publications ne tournent jamais ensemble. L'attente de calme vaut toujours.
+#
+# Passer devant (RM-878), détail : docs/plans/feat-file-des-tests-sans-bouchon/. Un ticket retenu par sa sorte (`build`
+# ou `types` pendant qu'une commande à sorte tourne, `types` sans place à côté d'une autre place tenue, publication
+# pendant une autre) garde son rang, et le suivant qui peut partir prend la place ordinaire. Il pose alors sur chaque
+# `build` ou `types` doublé la marque <file>/passed-<pid du doublé>, qui porte son PID : marqué, le ticket ne se fait
+# plus doubler. La marque tombe quand le doublé part ou meurt, et quand la suite rend sa place, ou meurt, en ayant
+# tourné moins de ROADMAP_QUEUE_LONG s (120), l'attente de calme à part. Un `types` ne prend pas `lock-types` devant un ticket à sorte plus
+# ancien qui est marqué ou pourrait partir.
 set -u
 
 usage() {
@@ -105,6 +113,8 @@ release=0
 [[ "${ROADMAP_QUEUE_KIND:-}" == release ]] && release=1
 release_place="$dir/lock-release"
 sizes="$dir/types-memory.tsv"
+long_after="${ROADMAP_QUEUE_LONG:-120}"
+[[ "$long_after" =~ ^[0-9]+$ ]] || long_after=120
 mkdir -p "$queue" || exit 0
 
 # Les places : lock, lock-2, … lock-N.
@@ -192,6 +202,19 @@ learn_size() {
   return 0
 }
 
+# La suite du shell <$1>, partie à <$2> (vide : jamais partie), a tourné moins de long_after s (RM-878) : ses marques
+# tombent, elle n'a pas compté. Après la place rendue : avant, un autre passerait entre les deux.
+forget_passes() {
+  local f who
+  [[ "$2" =~ ^[0-9]+$ ]] && (( $(now) - $2 >= long_after )) && return 0
+  for f in "$dir"/passed-*; do
+    who=""
+    { read -r who < "$f"; } 2>/dev/null
+    [[ -n "$who" && "$who" == "$1" ]] && rm -f "$f"
+  done
+  return 0
+}
+
 if [[ "$action" == give ]]; then
   for p in $(all_places); do
     if [[ "$(field "$p/owner" pid)" == "$pid" ]]; then
@@ -201,11 +224,13 @@ if [[ "$action" == give ]]; then
         [[ -f "$dir/peak-$pid" ]] && peak="$(< "$dir/peak-$pid")"
         learn_size "$(field "$p/owner" key)" "$peak"
       fi
+      run="$(field "$p/owner" run)"
       rm -rf "$p"
       rm -f "$dir/peak-$pid"
+      forget_passes "$pid" "$run"
     fi
   done
-  rm -f "$queue"/*-"$pid"
+  rm -f "$queue"/*-"$pid" "$dir/passed-$pid"
   exit 0
 fi
 
@@ -296,6 +321,12 @@ for f in "$dir"/peak-*; do
   o="${f##*/peak-}"
   alive "${o%.tmp}" || rm -f "$f"
 done
+# De même la marque d'un ticket mort (RM-878), et celle qu'une commande passée de ce shell aurait laissée.
+for f in "$dir"/passed-*; do
+  [[ -f "$f" ]] || continue
+  alive "${f##*/passed-}" || rm -f "$f"
+done
+rm -f "$dir/passed-$pid"
 
 # La clé d'un contrôle de types (RM-839) : « <dossier principal du dépôt>/<dossier dans le dépôt> », hors git
 # « <dossier>/ » ; vide si le dossier testé est inaccessible (une variable dans le `cd`).
@@ -334,18 +365,25 @@ write_ticket() {
   } > "$ticket_tmp"
   mv -f "$ticket_tmp" "$ticket"
 }
-trap 'rm -f "$ticket" "$ticket_tmp"' EXIT
+trap 'rm -f "$ticket" "$ticket_tmp" "$dir/passed-$pid"' EXIT
 trap 'exit 143' TERM INT HUP
 write_ticket
 
 # Un verrou mort se lève : son PID n'existe plus, ou il est tenu depuis trop longtemps. Un verrou sans
 # owner est en train d'être pris ; vieux de plus de 10 s, il est abandonné.
+# Le propriétaire se lit d'un seul geste (F368) : en deux, la place rendue entre-temps n'avait plus de date, passait
+# pour trop vieille, et la marque d'une suite longue tombait avec elle.
 lift_stale() {
   local lock="$1"
   [[ -d "$lock" ]] || return 0
-  local opid since reason=""
-  opid="$(field "$lock/owner" pid)"
-  since="$(field "$lock/owner" since)"
+  local opid="" since="" run="" reason="" line
+  while IFS= read -r line; do
+    case "$line" in
+      pid=*) [[ -n "$opid" ]] || opid="${line#pid=}" ;;
+      since=*) [[ -n "$since" ]] || since="${line#since=}" ;;
+      run=*) [[ -n "$run" ]] || run="${line#run=}" ;;
+    esac
+  done 2>/dev/null < "$lock/owner"
   if [[ -z "$opid" ]]; then
     local made
     # GNU d'abord : sous Linux, `stat -f` lit le système de fichiers et rend « File: … » (CI #407).
@@ -358,6 +396,7 @@ lift_stale() {
   fi
   [[ -n "$reason" ]] || return 0
   rm -rf "$lock"
+  [[ -n "$opid" ]] && forget_passes "$opid" "$run"
   echo "roadmap : verrou des tests lourds levé ($reason)."
 }
 
@@ -487,7 +526,7 @@ total_mb() {
 room_why=""
 room_note=""
 room_beside() {
-  local max mem free swap total size known need avail
+  local key="${1-$size_key}" max mem free swap total size known need avail
   room_why=""
   read_load
   [[ -n "$load" ]] || return 1
@@ -498,7 +537,7 @@ room_beside() {
   free="${mem%% *}" swap="${mem##* }"
   total="$(total_mb)"
   [[ -n "$total" ]] || return 1
-  known="$([[ -n "$size_key" ]] && known_size "$size_key")"
+  known="$([[ -n "$key" ]] && known_size "$key")"
   size="${known:-8192}"
   need=$(( size + 2048 ))
   avail=$(( total * free / 100 ))
@@ -514,7 +553,7 @@ room_beside() {
 }
 
 # Un contrôle de types peut-il partir à côté des places ordinaires tenues, hors la place <$1> ? Il en faut une,
-# chacune avec sa suite partie depuis SIDE_AFTER s, et la place sur le Mac.
+# chacune avec sa suite partie depuis SIDE_AFTER s, et la place sur le Mac pour le contrôle de clé <$2> (la sienne).
 side_ok() {
   local p run after="${ROADMAP_QUEUE_SIDE_AFTER:-30}" held
   [[ "$after" =~ ^[0-9]+$ ]] || after=30
@@ -524,7 +563,7 @@ side_ok() {
     run="$(field "$p/owner" run)"
     [[ "$run" =~ ^[0-9]+$ ]] && (( $(now) - run >= after )) || return 1
   done <<< "$held"
-  room_beside
+  room_beside "${2-$size_key}"
 }
 
 # Le relevé de mémoire d'un contrôle de types (RM-839), en arrière-plan : le plus haut des Mo que prennent les
@@ -608,6 +647,7 @@ wait_for_calm() {
     # Le shell est mort pendant l'attente : sa place est rendue, sans ligne d'historique (#521).
     if ! alive "$pid"; then
       rm -rf "$lock"
+      forget_passes "$pid" ""
       exit 0
     fi
     sleep "$poll"
@@ -632,6 +672,92 @@ slept_ms=0
 next_say_ms=0
 said=0
 
+# Passer devant (RM-878). `queue_names` : les tickets du tour de boucle, triés. `overtaken` : les PID à marquer.
+queue_names=""
+overtaken=""
+overtaken_label=""
+kept_for=""
+
+# Pose t_kind, t_key, t_release et t_label du ticket <$1>, sans lancer de processus ; 1 s'il n'est plus là.
+read_ticket() {
+  local line
+  t_kind="" t_key="" t_release=0 t_label=""
+  [[ -f "$1" ]] || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      kind=*) t_kind="${line#kind=}" ;;
+      key=*) t_key="${line#key=}" ;;
+      release=1) t_release=1 ;;
+      label=*) t_label="${line#label=}" ;;
+    esac
+  done 2>/dev/null < "$1"
+  return 0
+}
+
+# Tout ticket devant soi est-il retenu pour la place <$1>, et sans marque ? Une commande à sorte ne double jamais un
+# ticket retenu par celle qui tourne : elle l'est aussi.
+ahead_held() {
+  local place="$1" t p
+  overtaken="" overtaken_label=""
+  for t in $queue_names; do
+    [[ "$t" == "$ticket_name" ]] && return 0
+    read_ticket "$queue/$t" || continue
+    # Une publication retenue a sa place à elle : ni limite ni marque.
+    if (( t_release )); then
+      place_marked release "$place" && continue
+      return 1
+    fi
+    [[ -n "$t_kind" ]] || return 1
+    if kind_running "$place"; then
+      [[ -z "$cmd_kind" ]] || return 1
+    else
+      [[ "$t_kind" == types && -n "$(ordinary_held "$place")" ]] || return 1
+      (side_ok "$place" "$t_key") && return 1
+    fi
+    p="${t##*-}"
+    if [[ -e "$dir/passed-$p" ]]; then
+      kept_for="${t_label:-la commande de devant}"
+      return 1
+    fi
+    overtaken="$overtaken $p"
+    [[ -n "$overtaken_label" ]] || overtaken_label="${t_label:-la commande de devant}"
+  done
+  return 1
+}
+
+# La place prise, revoir ceux de devant puis les marquer, chaque marque d'un seul geste : 1 si l'un d'eux a retrouvé
+# son tour, ou si une autre suite l'a marqué avant.
+overtake() {
+  local p posed=""
+  ahead_held "$lock" || return 1
+  for p in $overtaken; do
+    if ! ( set -C; echo "$pid" > "$dir/passed-$p" ) 2>/dev/null; then
+      for p in $posed; do rm -f "$dir/passed-$p"; done
+      return 1
+    fi
+    posed="$posed $p"
+  done
+  [[ -z "$overtaken" ]] || echo "roadmap : $overtaken_label ne peut pas encore partir : cette suite passe devant."
+  return 0
+}
+
+# Un ticket à sorte plus ancien garde-t-il la sorte : marqué, ou qui pourrait partir maintenant ?
+kind_ahead() {
+  local t i
+  for t in $queue_names; do
+    [[ "$t" == "$ticket_name" ]] && return 1
+    read_ticket "$queue/$t" || continue
+    [[ -n "$t_kind" ]] || continue
+    [[ -e "$dir/passed-${t##*-}" ]] && return 0
+    if [[ "$t_kind" == types ]]; then
+      (side_ok "" "$t_key") && return 0
+    else
+      for i in $(seq 1 "$slots"); do [[ -d "$(place_path "$i")" ]] || return 0; done
+    fi
+  done
+  return 1
+}
+
 # Prendre la place <chemin> si elle est libre : le propriétaire est posé, le ticket ôté, la suite attend le calme et part.
 # <$2> = side : à côté d'une suite (RM-839), tout vient d'être vérifié, sans attente de calme.
 take_place() {
@@ -649,7 +775,12 @@ take_place() {
     lock=""
     return 1
   fi
-  rm -f "$ticket"
+  if [[ -n "$overtaken" ]] && ! overtake; then
+    rm -rf "$lock"
+    lock=""
+    return 1
+  fi
+  rm -f "$ticket" "$dir/passed-$pid"
   trap - EXIT
   taken_at="$(now)"
   (( said )) && echo "roadmap : tests lourds, à ton tour après $(span $(( taken_at - start )))."
@@ -673,8 +804,22 @@ take_place() {
 take_beside() {
   [[ "$cmd_kind" == types ]] || return 0
   kind_running && return 0
-  side_ok && take_place "$types_place" side
+  side_ok && ! kind_ahead && take_place "$types_place" side
   lock=""
+}
+
+# La première place ordinaire libre, pour la tête de file, ou quand tous ceux de devant sont retenus (RM-878).
+take_ordinary() {
+  local i place
+  for i in $(seq 1 "$slots"); do
+    place="$(place_path "$i")"
+    ahead_held "$place" || continue
+    candidate=1
+    # Une autre place ordinaire tenue : un contrôle de types n'en prend une qu'aux conditions de la place à côté.
+    [[ "$cmd_kind" == types && -n "$(ordinary_held "$place")" ]] && ! side_ok "$place" && continue
+    take_place "$place"
+  done
+  overtaken="" lock=""
 }
 
 while :; do
@@ -688,7 +833,8 @@ while :; do
   # Un ticket perdu se réécrit, à la même place dans la file (RM-872).
   [[ -f "$ticket" ]] || write_ticket
   # Les tickets des sessions mortes s'effacent, sur le PID de leur nom : leur texte peut n'être pas encore écrit
-  # (RM-872). La tête de file seule lève un verrou mort et prend la place.
+  # (RM-872). Seul un ticket qui essaie une place ordinaire lève son verrou mort : la tête de file, ou celui qui
+  # passe devant (RM-878).
   for t in "$queue"/*; do
     [[ -f "$t" && "$t" != "$ticket" ]] || continue
     alive "${t##*-}" || rm -f "$t"
@@ -696,30 +842,24 @@ while :; do
   # En un passage : la tête de la liste triée, et (voie 1, place rapide) son premier ticket de voie 1.
   want_fast=0
   (( fast && (lane == 1 || prio) )) && want_fast=1
-  # Un ticket non prio laisse lock-0 au ticket prio vivant de la file (#536).
-  if (( want_fast && ! prio )); then
-    for t in "$queue"/*; do
-      [[ -f "$t" && "$t" != "$ticket" ]] || continue
-      # Un ticket qui ne peut pas prendre lock-0 ne la réserve pas.
-      [[ "$(field "$t" prio)" == 1 ]] && takes_fast "$t" && { want_fast=0; break; }
-    done
+  queue_names="$(ls "$queue" 2>/dev/null | sort)"
+  head_name="${queue_names%%$'\n'*}"
+  # Un ticket non prio laisse lock-0 au ticket prio en tête de file (#536). Derrière un autre, un prio ne l'essaie pas :
+  # il ne la réserve pas non plus (RM-878), comme un ticket qui la refuse.
+  if (( want_fast && ! prio )) && [[ "$(field "$queue/$head_name" prio)" == 1 ]] && takes_fast "$queue/$head_name"; then
+    want_fast=0
   fi
-  head_name="$(ls "$queue" 2>/dev/null | sort | head -1)"
   first_fast=""
   if (( want_fast )); then
-    for t in $(ls "$queue" 2>/dev/null | sort); do
+    for t in $queue_names; do
       [[ "$t" == 1-* ]] && takes_fast "$queue/$t" && { first_fast="$t"; break; }
     done
   fi
   candidate=0
+  kept_for=""
   if [[ "$head_name" == "$ticket_name" ]]; then
     candidate=1
-    for i in $(seq 1 "$slots"); do
-      place="$(place_path "$i")"
-      # Une autre place ordinaire tenue : un contrôle de types n'en prend une qu'aux conditions de la place à côté.
-      [[ "$cmd_kind" == types && -n "$(ordinary_held "$place")" ]] && ! side_ok "$place" && continue
-      take_place "$place"
-    done
+    take_ordinary
     (( want_fast )) && take_place "$fast_place"
     lock=""
   elif (( want_fast )) && [[ "$first_fast" == "$ticket_name" ]]; then
@@ -738,6 +878,9 @@ while :; do
     candidate=1
     take_beside
   fi
+  # Sa place à soi d'abord, puis l'ordinaire si tous ceux de devant sont retenus (RM-878). Une publication ne double
+  # jamais : elle a toujours sa place à elle.
+  [[ "$head_name" != "$ticket_name" ]] && (( ! release )) && take_ordinary
   if (( slept_ms >= next_say_ms )); then
     ahead="$(ls "$queue" 2>/dev/null | sort | awk -v me="$ticket_name" '$0 < me' | wc -l | tr -d ' ')"
     # Le titulaire à nommer : la première place occupée, la place rapide d'abord pour un test ciblé (#521).
@@ -756,6 +899,7 @@ while :; do
       behind="derrière une autre session"
     fi
     echo "roadmap : tests lourds en file depuis $(span $(( $(now) - start ))), $behind, $ahead devant."
+    [[ -z "$kept_for" ]] || echo "roadmap : la place est gardée pour $kept_for, déjà doublé."
     # La raison propre à une commande à sorte (RM-839).
     if [[ -n "$cmd_kind" ]]; then
       if kind_running; then

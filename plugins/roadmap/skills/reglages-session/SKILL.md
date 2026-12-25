@@ -14,7 +14,8 @@ account, where its start hook is skipped (#116), the text goes with the first me
 the message that follows a compaction, which the plugin detects from the shrinking context (#119).
 A setting changed during a session (the pane, this skill, another session of the project) comes
 back at the next message of every open session of the project: the block given again replaces the
-previous one (#119). A reminder line for ADHD mode comes with every message. Three settings,
+previous one (#119). Since RM-879 the start block states each rule once, some in short; when the
+full form of a rule is needed, it is below, or in the `roadmap:mockups` skill for the mockups. A reminder line for ADHD mode comes with every message. Three settings,
 all on when the file does not exist. The old `autonome` setting is gone (RM-857): its behaviour is everyone's, its value
 in a file is ignored.
 
@@ -26,10 +27,13 @@ in a file is ignored.
 
 **After the framing** (« Après le cadrage », RM-857; the old `autonome` setting, now stated in every session, not a setting):
 the person answers the real choices at the start, in the task's session, then the session goes alone until the publication.
-A technical question, a tool or a reasonable default follows Claude's recommendation, said in one line; an architecture choice
+A technical question, a tool or a reasonable default follows Claude's recommendation, said in one line; a read or a check the work makes useful, with no outside effect
+(nothing sent, spent, deleted or written in production), and a small fix in the task's own files are done in the turn, never
+offered (« réponds X et je commence »); how the task is split is Claude's call, said in one line (one PR by default; same files, same PR), and « plus simple ? »
+is answered and applied in the same turn; an architecture choice
 with no effect on what was framed is settled too and written in the decision log, the way the head of `docs/decisions.md` says
 (one file per decision in `docs/decisions/`, or a dated entry); a real structural choice found on the way,
-the vision or a non-goal touched, stops the work and is asked. What always waits for the person: a visual choice not validated yet (a render validated on its mockup merges and publishes
+the vision or a non-goal touched, is asked and holds back only the piece it touches. What always waits for the person: removing what they asked for or validated, a visual choice not validated yet (a render validated on its mockup merges and publishes
 without a second yes: the session's form or the PR text is the trace, RM-871), a spend or a campaign,
 a message in their name, a secret, a deletion with no way back, Claude's permissions. Merging and publishing (a plugin release,
 a deployment, a push of `main`) are allowed in advance: no session asks « je fusionne ? » or « je publie ? »; it does it, by the

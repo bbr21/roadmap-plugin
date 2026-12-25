@@ -2074,6 +2074,35 @@ def _cloud_permis(home):
     return cloud_permis is None or cloud_permis.permis(os.path.join(home, ".claude", "reglages-session.json"))
 
 
+def _regles_cloud(clone, depot):
+    """(ce qui ne va pas, le geste) des règles communes de `clone` (RM-870), ou None si elles sont à jour, ou plus
+    récentes que ce plugin (posées depuis un autre poste)."""
+    e = ob.etat_regles_cloud(clone)
+    if e["etat"] in ("a_jour", "plus_recent"):
+        return None
+    if e["etat"] == "casse":
+        return ("%s : les marqueurs des règles communes de docs/session-cloud.md sont abîmés" % depot,
+                "réparer ou retirer les lignes « <!-- roadmap:regles-cloud … --> » de %s" % e["chemin"])
+    quoi = {"absent": "sans docs/session-cloud.md : une session cloud n'y trouve pas ses règles",
+            "sans_bloc": "docs/session-cloud.md sans les règles communes du plugin",
+            "en_retard": "règles communes de docs/session-cloud.md en retard (v%s, le plugin a la v%d)" % (e["version"], e["modele"]),
+            "modifie": "règles communes de docs/session-cloud.md retouchées sur place"}[e["etat"]]
+    return ("%s, %s" % (depot, quoi) if e["etat"] == "absent" else "%s : %s" % (depot, quoi),
+            "python3 %s cloud %s --appliquer (la partie du projet est gardée), puis committer et pousser" % (
+                os.path.abspath(ob.__file__), clone))
+
+
+def controles_du_projet(main):
+    """RM-870 : un projet de code sans `controles` ne dit pas à ses sessions quel contrôle lancer avant « prête » ;
+    une liste vide est une réponse. Un projet sans code n'a pas de ligne."""
+    cfg = ob._reglages_du_dossier(main)
+    if not cfg or "controles" in cfg or ob.nature_du_projet(main)[0] == "projet":
+        return None
+    return ligne(VOIR, "Contrôles", "controles non déclaré : ni la carte d'impact ni une session cloud ne savent quel "
+                 "contrôle du projet lancer avant « prête »",
+                 "ajouter à .claude/roadmap.json \"controles\": [\"<la commande>\"], ou [] s'il n'y en a aucun")
+
+
 def cloud_du_projet(main, home):
     """Le cloud du projet (#453, #482, #508) : ouvert à tout projet, sans réglage ; la ligne dit ce qu'il y faut selon
     la nature (`travail`). Projet : le dépôt porte (`depot` ou origine git), sans lui « À voir » (le ▶ Cloud
@@ -2088,8 +2117,14 @@ def cloud_du_projet(main, home):
     nature, _ = ob.nature_de_reglages(eff, lambda: ob.detecter_travail(main))
     depot_declare = depot_de(eff.get("depot"))
     depot = depot_declare or _origine(main)
+    candidats = [main] + [m for e in ([entree] if entree else entrees_du_projet(main, home)) for m in _matchs(e)]
     if nature == "projet":
         if depot:
+            # Un projet sans code dont le dépôt porte quand même des règles cloud (adBricks) les garde à jour.
+            clone = clone_local(depot, candidats)
+            souci = _regles_cloud(clone, depot) if clone and os.path.isfile(os.path.join(clone, ob.DOC_CLOUD)) else None
+            if souci:
+                return ligne(VOIR, "Cloud", "missions cloud depuis %s" % souci[0], souci[1])
             return ligne(OK, "Cloud", "missions cloud depuis le dépôt porte %s : ni branche, ni PR, ni "
                          "docs/session-cloud.md (réglage lu dans %s)" % (depot, ou))
         return ligne(VOIR, "Cloud", "projet sans dépôt porte sur GitHub (ni depot, ni origine git) : le ▶ Cloud refusera, "
@@ -2103,20 +2138,17 @@ def cloud_du_projet(main, home):
     if not depot:
         return ligne(OK, "Cloud", "local seulement : pas de dépôt GitHub, rien à cloner%s" % (
             " (une ligne travail:projet a besoin d'un dépôt pour partir en mission)" if nature == "hybride" else ""))
-    candidats = [main] + [m for e in ([entree] if entree else entrees_du_projet(main, home)) for m in _matchs(e)]
     if depot_declare:
         clone = clone_local(depot, candidats)
     else:
         clone = main
-    doc = clone and os.path.isfile(os.path.join(clone, "docs", "session-cloud.md"))
     if not clone:
         return ligne(VOIR, "Cloud", "cloud ouvert sur %s : aucun clone local, docs/session-cloud.md non vérifié%s" % (depot, mission),
-                     "vérifier que %s a docs/session-cloud.md à sa racine (copie de celui de bbr21/roadmap)" % depot)
-    if not doc:
-        return ligne(VOIR, "Cloud", "cloud ouvert sur %s, sans docs/session-cloud.md : une session cloud n'y trouve pas ses "
-                     "règles%s" % (depot, mission),
-                     "copier docs/session-cloud.md de bbr21/roadmap dans %s/docs/, l'adapter au projet, committer et pousser" % clone)
-    return ligne(OK, "Cloud", "cloud ouvert sur %s, docs/session-cloud.md présent%s (réglage lu dans %s)" % (depot, mission, ou))
+                     "cloner %s, puis python3 %s cloud <le clone>" % (depot, os.path.abspath(ob.__file__)))
+    souci = _regles_cloud(clone, depot)
+    if souci:
+        return ligne(VOIR, "Cloud", "cloud ouvert sur %s%s" % (souci[0], mission), souci[1])
+    return ligne(OK, "Cloud", "cloud ouvert sur %s, docs/session-cloud.md à jour%s (réglage lu dans %s)" % (depot, mission, ou))
 
 
 def depots_cloud(main, home):
@@ -2301,7 +2333,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
     lignes += [a_froid_du_projet(main)] if a_froid else []
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),
-                           cloud_du_projet(main, home), permissions_cloud(main, home), reglages_masques(main, home),
+                           controles_du_projet(main), cloud_du_projet(main, home), permissions_cloud(main, home), reglages_masques(main, home),
                            annuaire_du_projet(main, home, reparer)] if l]
     lignes.append(design_system(main))
     lignes.append(prefixe_du_projet(main))

@@ -303,13 +303,34 @@ def commentaire_maestro(corps):
                 or re.match(r"(?:#|[a-z]{2,4}-)\d+\s+publiee\b", t))
 
 
+_NUMERO_EN_TETE = re.compile(r"^(?:#|[a-z]{2,4}-)\d+\s*[·:-]?\s*")
+
+
+def _ligne_etat(corps):
+    """La ligne d'un commentaire qui porte son état, sans Markdown ni accents : la première ; sinon (RM-870, PR 320),
+    sous un verdict tout en gras qui ne dit pas d'état, la suivante, quand elle s'ouvre par un état suivi d'un « : »,
+    d'une parenthèse ou de sa fin. Un verdict « En cours » a déjà dit l'état ; une ligne citée (`>`) ne compte pas.
+    Jumelle de `stateLine` de hooks/reveil-cloud.ts."""
+    premiere = _tete(corps)
+    lignes = [l.strip() for l in (corps or "").split("\n") if l.strip()]
+    if len(lignes) < 2 or not re.match(r"\*\*[^*]+\*\*$", lignes[0]) or lignes[1].startswith(">"):
+        return premiere
+    dit = _NUMERO_EN_TETE.sub("", premiere)
+    if dit.startswith(("en cours",) + tuple(MOTS_ETAT)):
+        return premiere
+    seconde = _tete(lignes[1])
+    if re.match(r"(?:%s)\s*(?:[:,.(]|$)" % "|".join(MOTS_ETAT), _NUMERO_EN_TETE.sub("", seconde)):
+        return seconde
+    return premiere
+
+
 def mot_du_compte_rendu(corps):
-    """L'état que dit la session en tête de son compte rendu : « prête », « bloquée », « attend une réponse », ou None.
+    """L'état que dit la session en tête de son compte rendu (`_ligne_etat`) : « prête », « bloquée », « attend une réponse », ou None.
     Un « #N » de tête se tolère (« #576 attend une réponse, PR 164 »). Sinon (#621), la dernière ligne ENTIÈRE du bloc de
     fin de la forme « #N prête à fusionner, PR M » (ou « bloquée », « attend une réponse »), sans Markdown ni accents :
     la première phrase d'un compte rendu ne dit pas toujours l'état (« L'étude #428 est livrée … »). Une ligne citée
     (`>`) ne compte pas. Jumelle de `wakeWordOf` de reveil-cloud.ts."""
-    t = re.sub(r"^(?:#|[a-z]{2,4}-)\d+\s*[·:-]?\s*", "", _tete(corps))
+    t = _NUMERO_EN_TETE.sub("", _ligne_etat(corps))
     for debut, mot in (("attend une reponse", "attend une réponse"), ("bloquee", "bloquée"),
                        ("prete a fusionner", "prête")):
         if t.startswith(debut):
@@ -331,11 +352,11 @@ CLOTURE_DEMANDEE = re.compile(r"(?:^|[^a-z])cloture de la ligne (?:#(?:[a-z]{2,4
 def id_cloture_demandee(corps):
     """#782 (cas #738 d'adBricks, 2026-12-17) : le numéro de la ligne dont un commentaire demande la clôture, « attend une
     réponse : clôture de la ligne #N » (la forme que donne le brief, #761). Il faut le mot « attend une réponse »
-    (`mot_du_compte_rendu`) et la demande sur la première ligne, sans accents ni majuscules ; « #N » sans chiffres (le
+    (`mot_du_compte_rendu`) et la demande sur la ligne qui le porte (`_ligne_etat`), sans accents ni majuscules ; « #N » sans chiffres (le
     gabarit) ne compte pas. None sinon. Jumelle de `closureAskId` de hooks/reveil-cloud.ts."""
     if mot_du_compte_rendu(corps) != "attend une réponse":
         return None
-    m = CLOTURE_DEMANDEE.search(_tete(corps))
+    m = CLOTURE_DEMANDEE.search(_ligne_etat(corps))
     return int(m.group(1)) if m else None
 
 

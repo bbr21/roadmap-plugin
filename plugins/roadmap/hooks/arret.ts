@@ -4,7 +4,7 @@
 // la liste des sessions et envoie.
 import { durationLabel, person } from './lecture'
 import { isGardienSession } from './gardien'
-import { sessionTitleId } from './parse'
+import { RELEASE_WAIT_MS, sessionTitleId } from './parse'
 
 /** Arrêtée depuis moins longtemps, une session ne compte pas. */
 export const STOPPED_MS = 15 * 60_000
@@ -14,19 +14,28 @@ export type StallKind = 'asks' | 'paused' | 'failed' | 'idle'
 /**
  * `since` : sa dernière activité d'après l'app, qui la rafraîchit même sans rien de la session (F358) ; `stop` : ce que la
  * session date elle-même de cet arrêt, sa question ou un bord de son tour (0 : rien) ; `loose` : cette date ne changerait
- * pas à l'arrêt suivant (une carte d'autorisation, une session sans note).
+ * pas à l'arrêt suivant (une carte d'autorisation, une session sans note) ; `release` : elle attend une publication (F363).
  */
-export type Stall = { sessionId: string; title: string; kind: StallKind; minutes: number; since: string; stop: number; loose: boolean; maestro?: string }
+export type Stall = { sessionId: string; title: string; kind: StallKind; minutes: number; since: string; stop: number; loose: boolean; release?: true; maestro?: string }
 /** L'arrêt déjà dit d'une session. */
 export type ToldStall = { since: string; stop: number; loose?: true }
 /** Ce que la session a laissé en fin de tour : ce qu'elle attend de la personne, si elle s'est dite prête, les tasks qu'elle dit attendre, et si ses commandes de fond tournent (F340) ; l'heure de sa question, du début et de la fin de son dernier tour (F358). */
-export type StallNote = { waits?: string; ready?: boolean; after?: readonly string[]; background?: boolean; asked?: number; began?: number; ended?: number }
+export type StallNote = { waits?: string; ready?: boolean; after?: readonly string[]; release?: boolean; background?: boolean; asked?: number; began?: number; ended?: number }
 
 /** Une commande de fond sans un mot depuis deux heures est tenue pour figée. */
 const BACKGROUND_MAX_MIN = 120
 
 type Row = { sessionId?: unknown; pid?: unknown; title?: unknown; cwd?: unknown; isArchived?: unknown; isRunning?: unknown; live?: unknown; state?: unknown; lastActivityAt?: unknown; startedBy?: unknown }
 const rowOf = (raw: unknown): Row => (typeof raw === 'object' && raw !== null ? (raw as Row) : {})
+
+/** L'heure de la question en attente ; une question d'avant ce tour est un reste (l'app morte pendant un formulaire). */
+const askedOf = (note: StallNote): number | undefined => (note.asked !== undefined && note.asked >= (note.began ?? 0) ? note.asked : undefined)
+
+/** Depuis quand elle est arrêtée : sa question, sinon la fin de son tour ; au milieu d'un tour (carte d'autorisation, échec), seule l'app le sait. */
+function stoppedSince(kind: StallKind, byState: StallKind | undefined, note: StallNote, since: unknown): number {
+  const ended = byState === 'asks' || byState === 'failed' || (note.ended ?? 0) < (note.began ?? 0) ? undefined : note.ended
+  return (kind === 'asks' ? askedOf(note) : undefined) ?? ended ?? (typeof since === 'string' ? Date.parse(since) : NaN)
+}
 
 /** Les minutes depuis la dernière activité, `STOPPED_MS` passé ; sinon rien, date illisible comprise. */
 function quietMinutes(r: Row, now: number): number | undefined {
@@ -44,12 +53,13 @@ function stoppedKind(r: Row): Exclude<StallKind, 'idle'> | undefined {
 /**
  * La session est-elle arrêtée : une demande sans réponse, un échec, ou coupée par l'app ? Un test long ou une attente dans
  * la file (« working ») n'est pas un arrêt, le repos non plus. Une app qui ne dit pas l'état : on ne sait pas, rien.
+ * Sa durée part de ce que la session a daté (`note`), l'app rafraîchissant sa propre date (F360).
  */
-export function sessionStopped(raw: unknown, now: number): { kind: Exclude<StallKind, 'idle'>; minutes: number } | undefined {
+export function sessionStopped(raw: unknown, now: number, note: StallNote = {}): { kind: Exclude<StallKind, 'idle'>; minutes: number } | undefined {
   const r = rowOf(raw)
   const kind = stoppedKind(r)
-  const minutes = kind === undefined ? undefined : quietMinutes(r, now)
-  return kind !== undefined && minutes !== undefined ? { kind, minutes } : undefined
+  const age = kind === undefined ? NaN : now - stoppedSince(kind, kind, note, r.lastActivityAt)
+  return kind !== undefined && age >= STOPPED_MS ? { kind, minutes: Math.floor(age / 60_000) } : undefined
 }
 
 type Watch = { match: readonly string[]; taken: ReadonlySet<string>; told: Record<string, unknown> }
@@ -106,8 +116,7 @@ export function stalls(rows: readonly unknown[], o: Watch & { now: number; held:
   const out: Stall[] = []
   for (const { r, sessionId, title, since, gardien, id } of restingSessions(rows, o)) {
     const note = o.notes[sessionId] ?? {}
-    // Une question d'avant ce tour est un reste (l'app morte pendant un formulaire).
-    const asked = note.asked !== undefined && note.asked >= (note.began ?? 0) ? note.asked : undefined
+    const asked = askedOf(note)
     let kind: StallKind | undefined = stoppedKind(r)
     const byState = kind
     if (gardien) {
@@ -119,15 +128,16 @@ export function stalls(rows: readonly unknown[], o: Watch & { now: number; held:
       else kind = 'idle'
     }
     if (kind === undefined) continue
-    // Au milieu d'un tour (carte d'autorisation, échec), seule l'app sait depuis quand.
-    const ended = byState === 'asks' || byState === 'failed' || (note.ended ?? 0) < (note.began ?? 0) ? undefined : note.ended
-    const from = (kind === 'asks' ? asked : undefined) ?? ended ?? Date.parse(since)
+    const from = stoppedSince(kind, byState, note, since)
     if (!(o.now - from >= STOPPED_MS)) continue
+    // F363 : elle a dit attendre une publication ou une fusion ; au bout de deux heures, elle a pu se perdre.
+    const release = kind === 'idle' && note.release === true
+    if (release && o.now - from < RELEASE_WAIT_MS) continue
     const stop = Math.max(note.began ?? 0, note.ended ?? 0, asked ?? 0)
     const told = toldStall(o.told[sessionId])
     if (told !== undefined && told.stop === stop) continue
     const loose = stop === 0 || (byState === 'asks' && asked === undefined)
-    out.push({ sessionId, title, kind, minutes: Math.floor((o.now - from) / 60_000), since, stop, loose, ...(typeof r.startedBy === 'string' ? { maestro: r.startedBy } : {}) })
+    out.push({ sessionId, title, kind, minutes: Math.floor((o.now - from) / 60_000), since, stop, loose, ...(release ? { release: true as const } : {}), ...(typeof r.startedBy === 'string' ? { maestro: r.startedBy } : {}) })
   }
   return out
 }
@@ -159,7 +169,8 @@ export function queuedSessions(rows: readonly unknown[], pids: readonly number[]
 
 const PHRASES: Record<StallKind, string> = { asks: 'attend une réponse', paused: 'est en pause', failed: 'est en échec', idle: "est à l'arrêt" }
 const plain = (title: string): string => title.replace(/[`\s]+/g, ' ').trim().slice(0, 80)
-const line = (s: Stall): string => `${plain(s.title)} (${s.sessionId}) ${PHRASES[s.kind]} depuis ${durationLabel(s.minutes * 60_000)}.`
+const RELEASE_PHRASE = 'attend toujours une publication ou une fusion'
+const line = (s: Stall): string => `${plain(s.title)} (${s.sessionId}) ${s.release ? RELEASE_PHRASE : PHRASES[s.kind]} depuis ${durationLabel(s.minutes * 60_000)}.`
 
 /** Le message à Maestro : une ligne par arrêt, puis le geste. */
 export function stallText(list: readonly Stall[]): string {
@@ -169,6 +180,11 @@ export function stallText(list: readonly Stall[]): string {
   if (list.some(s => s.kind !== 'asks' && !isGardienSession(s.title))) out.push('Une task arrêtée sans rien demander : relance-la par un message qui dit la suite de son travail, ou dis ce qui la retient.')
   if (list.some(s => isGardienSession(s.title))) out.push(`Le gardien arrêté : teste, fusionne et publie à sa place ses PR prêtes, chacune prise d'abord (\`prise_pr.py prendre … --par maestro --reprendre\`). Ne rejoue pas la commande qui attend sur sa carte : elle attend ${person()}. Une PR qui touche les permissions des sessions reste à ${person()} (#807).`)
   return out.join('\n')
+}
+
+/** Ce message dit-il déjà que cette session est à l'arrêt (F363) ? Maestro ne la relit pas « silencieuse » juste dessous. */
+export function stallSaid(text: string, sessionId: string): boolean {
+  return [PHRASES.idle, PHRASES.paused, RELEASE_PHRASE].some(p => text.includes(`(${sessionId}) ${p} depuis`))
 }
 
 /** La notification, pour les seules sessions qui attendent la personne ; sinon rien. */

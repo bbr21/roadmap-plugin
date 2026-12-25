@@ -17,7 +17,7 @@ machine), vérifié à chaque version : [SECURITE.md](SECURITE.md).
 |---|---|---|
 | `/roadmap` | le panneau de la roadmap du projet | |
 | `/roadmap settings` | le volet Réglages, dans tout projet | `/reglages` |
-| `/roadmap control` | le centre de contrôle des sessions de tâche du Mac | `/controle` |
+| `/roadmap control` | l’écran « Ordinateur » : ce qui occupe le Mac | `/controle` |
 | `/roadmap bar` | la barre de Maestro au-dessus de la saisie : sa ligne, ou pourquoi rien | `/maestro-bar` |
 | `/roadmap help` | la liste des sous-commandes | |
 
@@ -612,7 +612,7 @@ porte la roadmap. Le réglage `capture` coupe les deux.
 
 ## Document à valider ouvert d'un clic (#587)
 
-Règle fixe, jointe aux messages d'un projet à roadmap avec « Proposer une task » (en entier au premier message, après une compaction et tous les 15 messages, une ligne courte entre-temps, #654) : tout document qu'une
+Règle fixe, jointe aux messages d'un projet à roadmap avec « Proposer une task » (en entier au premier message et tous les 15 messages, une ligne courte entre-temps et après une compaction, #654, RM-879) : tout document qu'une
 session demande à lire ou à valider (note, task file, email, plan, classeur, PDF, maquette, fichier MD) arrive
 avec un lien Markdown, `[le nom du document](chemin)`, qui l'ouvre à côté du chat dans la session où la
 personne lit. Le document vit dans le dossier du projet, jamais dans le scratchpad, `/tmp`,
@@ -624,7 +624,7 @@ son rappel (`reviewLinkGap`). La matrice des essais : `docs/plans/feat-document-
 
 ## Finding cross-projet : prompt à coller (#670)
 
-Règle fixe, jointe aux messages d'un projet à roadmap avec « Proposer une task » (en entier au premier message, après une compaction et tous les 15 messages, une ligne courte entre-temps, #654), et dans le bloc des réglages et son bloc court (#665) : un finding ou une task dont le travail se fait dans un autre projet se dit en une ligne, `Cross-projet : <projet cible>`. La session cherche en lecture seule une task du même sujet dans la roadmap de la cible (ouvertes et closes), cite la plus proche avec ce qui la distingue, puis rend dans le même message, sans qu'on le demande, un prompt prêt à coller dans le Maestro de la cible, dans un bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à ne pas confondre, demande de renvoyer le numéro de la task ouverte. Jamais d'écriture dans la roadmap d'un autre projet : chez elle, une seule ligne `attend:<cible>`, complétée du numéro quand la personne le donne ; une session ouverte de la cible peut recevoir le prompt, sur le oui de la personne.
+Règle fixe, jointe aux messages d'un projet à roadmap avec « Proposer une task » (en entier au premier message et tous les 15 messages, une ligne courte entre-temps et après une compaction, #654, RM-879), et dans le bloc des réglages et son bloc court (#665) : un finding ou une task dont le travail se fait dans un autre projet se dit en une ligne, `Cross-projet : <projet cible>`. La session cherche en lecture seule une task du même sujet dans la roadmap de la cible (ouvertes et closes), cite la plus proche avec ce qui la distingue, puis rend dans le même message, sans qu'on le demande, un prompt prêt à coller dans le Maestro de la cible, dans un bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à ne pas confondre, demande de renvoyer le numéro de la task ouverte. Jamais d'écriture dans la roadmap d'un autre projet : chez elle, une seule ligne `attend:<cible>`, complétée du numéro quand la personne le donne ; une session ouverte de la cible peut recevoir le prompt, sur le oui de la personne.
 
 En fin de tour, un message qui porte un signal net sans aucun bloc de code (une ligne `Cross-projet : <cible>`, ou un champ `attend:<X>` où X est un projet connu autre que celui de la session ; jamais un mot dans une phrase) reçoit son rappel (`crossProjectGap`). Les projets se lisent dans les clés de `projets` de `~/.claude/reglages-session.json` (#102), la roadmap d'un dossier dans son `.claude/roadmap.json` : aucun fichier de plus, un projet absent se demande une fois.
 
@@ -649,7 +649,10 @@ non, le plugin lit `~/.claude/reglages-session.json` et donne au modèle, en con
 les réglages allumés (sur un compte Team ou Enterprise : au premier message, et au message qui suit
 une compaction, voir plus haut). Un réglage changé en cours de session (le volet, la skill, une autre
 session du projet) revient au message suivant de chaque session ouverte du projet, le nouveau bloc
-remplaçant le précédent (#119) :
+remplaçant le précédent (#119). Depuis RM-879, chaque règle ne se dit qu'une fois : le bloc du
+démarrage garde entières les questions, le cadrage et l'après-cadrage, dit les autres en bref, et le
+premier message n'ajoute que ce que le bloc ne porte pas ; la règle entière des maquettes vient avec
+la skill de design :
 
 - `questions` : toute question à Bertrand par l'outil AskUserQuestion, jamais en texte libre, et
   jamais pour un geste qu'un outil fait : un volet de l'app fermé ou masqué (navigateur, fichier,
@@ -714,8 +717,9 @@ remplaçant le précédent (#119) :
 - « Après le cadrage » (#77, #105, RM-857, avec ou sans code, dit à toute session, pas un réglage : l'ancienne option
   `autonome` a disparu, sa valeur dans un fichier est ignorée) : après le cadrage de départ
   (#303, ci-dessous), Claude suit sa recommandation sur le technique au lieu de poser la question, jusqu'à la
-  publication ; un vrai choix structurel découvert en route arrête et se pose, comme ce qui
-  attend toujours Bertrand (un choix visuel pas encore validé et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
+  publication ; elle découpe sa task seule et fait les vérifications utiles sans les proposer ; un vrai choix structurel
+  découvert en route se pose sans retenir ce qui n'en dépend pas, comme ce qui
+  attend toujours Bertrand (retirer ce qu'il a demandé ou validé, un choix visuel pas encore validé et la liste de RM-857, plus haut) ; un choix d'architecture sans effet sur le cadrage se tranche et
   s'écrit au journal des décisions, comme le dit la tête de `docs/decisions.md` (un fichier par
   décision dans `docs/decisions/`, ou une entrée datée). Fusionner
   et publier (release d'un plugin, déploiement, push de `main`) sont autorisés d'avance : aucune session ne
@@ -795,7 +799,8 @@ Dans cet ordre, pour le projet de la session (un worktree remonte à son dossier
    réglages : `travail` (`code`, `projet` ou `hybride`, la nature déclarée, #508 ; les anciens `mode`, `sessions: "cloud"` et `cloud: "missions"` sont des anciennes formes), `requis`, `requis_sur`, `cles`, `impact`
    (#418, les tests que la carte d'impact cite pour un fichier qui ne les nomme pas, voir la skill `impact`), `controles`
    (RM-623, les commandes qu'une session lance avant de se dire prête : `[{ "commande": "npm run lint", "fichiers": ["src/*"], "pourquoi": "…" }]` ;
-   sans `fichiers`, à chaque changement), et `rangement`
+   sans `fichiers`, à chaque changement), `claude_md` (RM-879, `{ "caracteres": 15000, "zones": "docs/regles/" }` : `check.mjs`
+   refuse un `CLAUDE.md` plus long, ou qui ne cite pas un fichier de ce dossier ; absent, rien), et `rangement`
    (#101) : `{ "skill": "aafes-memory", "ligne": "Rangé dans" }`, la tâche de la session cochée,
    la fin de tour ne propose l'archivage qu'une fois la ligne de rangement (ou « Rien à ranger »)
    écrite dans une réponse de la session, et rappelle sinon la règle de rangement de la skill ;
@@ -834,9 +839,9 @@ tes projets, il ne vit pas dans les options du plugin mais dans `~/.claude/regla
 de Maestro lisent aussi. Éteint, plus rien du cloud ne se montre ni ne part : ni choix Cloud | Local ni conseil dans la fiche, ni
 carte cloud de Maestro, et la suite de `main` passe par la file du Mac. Une task déjà dans le cloud reste suivie jusqu'à sa fin.
 `pruneBranches` (« Branches nettoyées », défaut oui, #313) : dans un projet de code, les branches fusionnées sur main que rien ne tient (ni un worktree, ni une ligne ouverte, ni la pointe de main) partent, sur le Mac par `git branch -d` et sur GitHub par un seul `git push origin :refs/heads/…`, après l'archivage d'une session et au démarrage d'une session (au plus toutes les 10 minutes) ; « Rouvrir la session » recrée la branche depuis main.
-`launchQueue` (« File de lancement », défaut oui, #372) : chez Maestro, les lancements passent par la file commune au Mac de #345 (plafonds `projectSessions` et `macSessions`, sessions vivantes du Mac au plafond `macSessions`, mémoire tendue et charge, #403) ; éteint, plus de plafond ni d'attente, chaque carte et chaque ▶ partent tout de suite et les tâches déjà en file démarrent. Allumée, une entrée d'un autre Maestro qui peut partir et ne part pas en deux minutes ne retient plus la file, et le premier Maestro qui tourne la reprend et la lance (#374) ; une tâche en file part seule à son tour, qu'elle vienne d'un ▶ ou d'une carte de Maestro, et un départ refusé reste en file, avec son motif et son heure au centre de contrôle.
+`launchQueue` (« File de lancement », défaut oui, #372) : chez Maestro, les lancements passent par la file commune au Mac de #345 (plafonds `projectSessions` et `macSessions`, sessions vivantes du Mac au plafond `macSessions`, mémoire tendue et charge, #403) ; éteint, plus de plafond ni d'attente, chaque carte et chaque ▶ partent tout de suite et les tâches déjà en file démarrent. Allumée, une entrée d'un autre Maestro qui peut partir et ne part pas en deux minutes ne retient plus la file, et le premier Maestro qui tourne la reprend et la lance (#374) ; une tâche en file part seule à son tour, qu'elle vienne d'un ▶ ou d'une carte de Maestro, et un départ refusé reste en file, avec son motif et son heure à l’écran « Ordinateur ».
 
-`testSlots` (« Suites de tests sur le Mac », défaut 1, #323) : combien de suites de tests lourdes tournent en même temps sur le Mac, tous projets confondus. La file des tests est une seule pour le Mac (`~/.claude/locks/heavy-tests/mac`) : une suite qui teste `main`, de Maestro, de son gardien ou de `release.py release` passe devant, puis `tools/un_test.sh` (un fichier de test seul), qui a en plus une place à lui et part ainsi en quelques secondes même pendant une suite entière (#521), puis le reste, sans couper celle qui tourne ; chaque suite tourne en priorité basse (`renice` 10). Sa place prise, une suite attend aussi, 3 min au plus, que la charge retombe (elle part dès que la charge ne baisse plus) et que la mémoire se détende (moins de 5 % libres, ou swap à 90 % et plus avec moins de 10 % libres, #403), en disant laquelle la retient ; une attente dont la session est morte quitte la file. Les contrôles de types (`npm run typecheck`, `tsc`) et les builds complets (`npm run build`, `next build`) passent aussi par la file, jamais deux ensemble ; un contrôle de types seul part à côté de la suite en cours quand la mémoire libre couvre ce qu'il a déjà pris sur ce projet plus 2 Go (un contrôle jamais vu compte pour 8 Go) et que la charge est sous le seuil (RM-839). Une suite se reconnaît aussi lancée par `npx`, `--prefix`, `pnpm` ou `yarn` ; un `vitest` limité à des fichiers nommés part tout de suite, hors file (RM-865).
+`testSlots` (« Suites de tests sur le Mac », défaut 1, #323) : combien de suites de tests lourdes tournent en même temps sur le Mac, tous projets confondus. La file des tests est une seule pour le Mac (`~/.claude/locks/heavy-tests/mac`) : une suite qui teste `main`, de Maestro, de son gardien ou de `release.py release` passe devant, puis `tools/un_test.sh` (un fichier de test seul), qui a en plus une place à lui et part ainsi en quelques secondes même pendant une suite entière (#521), puis le reste, sans couper celle qui tourne ; chaque suite tourne en priorité basse (`renice` 10). Sa place prise, une suite attend aussi, 3 min au plus, que la charge retombe (elle part dès que la charge ne baisse plus) et que la mémoire se détende (moins de 5 % libres, ou swap à 90 % et plus avec moins de 10 % libres, #403), en disant laquelle la retient ; une attente dont la session est morte quitte la file. Les contrôles de types (`npm run typecheck`, `tsc`) et les builds complets (`npm run build`, `next build`) passent aussi par la file, jamais deux ensemble ; un contrôle de types seul part à côté de la suite en cours quand la mémoire libre couvre ce qu'il a déjà pris sur ce projet plus 2 Go (un contrôle jamais vu compte pour 8 Go) et que la charge est sous le seuil (RM-839). Le premier de la file, retenu par un contrôle de types ou un build en cours, laisse passer la suite d'après et garde son rang ; une suite de 2 min ou plus ne le double qu'une fois (RM-878). Une suite se reconnaît aussi lancée par `npx`, `--prefix`, `pnpm` ou `yarn` ; un `vitest` limité à des fichiers nommés part tout de suite, hors file (RM-865).
 `idleMinutes` (« Repos avant de rendre sa place », défaut 10, #374) : les minutes après lesquelles une session de tâche au repos rend sa place dans la file, et une carte posée pas encore démarrée cesse de réserver la sienne ; avant, 15 min fixes.
 
 `autoCompact` (« Compactage automatique », défaut oui, #664) : au-delà du seuil de contexte, une session se compacte d'elle-même à la fin de son tour (#657) ; éteint, aucune ne le fait, sur aucun projet (l'app compacte encore près du plafond de sa fenêtre). `compactAt` (« Seuil de compactage d'une tâche », défaut 350, en milliers de jetons : 200 à 500) et `compactAtLead` (« Seuil de compactage de Maestro et du gardien », défaut 250 : 150 à 350) règlent le seuil. Le volet Réglages les range dans la section « Compactage », sous « Sessions lancées », avec la ligne « Cette session » (On | Off) qui coupe le compactage de la session seule, jusqu'à sa fin.
@@ -900,6 +905,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.397.0 (2026-12-25)** : maestro : fiche d'une task revue, écran de la file, file des tests sans bouchon, task prête qui part seule, suivi des sessions, règles allégées, règles du cloud partout (RM-411, RM-874, RM-878, RM-857, RM-732, RM-879, RM-870)
 - **0.396.2 (2026-12-25)** : maestro : la fiche d'une task, étapes, lettres et échéance justes, sans les trois points blancs (RM-411, lot G)
 - **0.396.1 (2026-12-24)** : maestro : un arrêt de session est dit une seule fois, avec sa vraie durée (RM-857)
 - **0.396.0 (2026-12-24)** : maestro : écran « Ordinateur », tasks en sommeil, finitions du panneau, documents hors du projet jamais lus (RM-874, RM-873, RM-867)

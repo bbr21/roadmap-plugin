@@ -38,7 +38,7 @@ import { isWordsRefusal, wordsHeldText } from './tour-accepte'
 import { cardAsked, cardAskedText, launchAsked, launchAskedText, launchNewAsked, launchNewText, launchRefused, launchRefusedText, launchTakenBack, placeAsked, whichCardText } from './depart-seul'
 import { bindPrRefusal } from './epingle'
 import { endTyping, keepTyping, noteTyped } from './frappe'
-import { gardienDeliveryNote, isGardienSession, mergeClosingNote } from './gardien'
+import { gardienDeliveryNote, gardienDeliveryShort, isGardienSession, mergeClosingNote, mergeClosingShort } from './gardien'
 import { CONTROL_PANE, drawControl, openControl, redrawControl } from './controle'
 import { MISSING_OPTIONS_KEY, SETTINGS_PANE, cloudAllowedNow, drawSettings, openSettings, redrawSettings, rememberLoadedOptions, watchSettings } from './reglages'
 import {
@@ -54,6 +54,12 @@ import {
   responseTexts,
   freshFormTrail,
   reviewLinkText,
+  rulesAfterStart,
+  type RulesStart,
+  onceBlocks,
+  sessionPrefsShortReminder,
+  fixedRulesLine,
+  variantRulesText,
   crossProjectText,
   PANEL_SKILL,
   pinnedPaneToast,
@@ -132,7 +138,8 @@ import {
   withWake,
   applyPlan,
   boxSteps,
-  boxQuestion,
+  boxAsked,
+  questionNote,
   reportQuestions,
   reportRefusal,
   reportReminder,
@@ -142,7 +149,7 @@ import {
   runsCode,
   taskLabel,
 } from './parse'
-import { isMother, tasksAwaited } from './parse'
+import { isMother, releaseAwaited, tasksAwaited } from './parse'
 import type { Task, ChildWake } from './parse'
 import {
   endTri,
@@ -159,6 +166,7 @@ import {
   PANE_DEADLINE_MS,
   PANE_MAX_KB,
   PANE_TARGET_KB,
+  lighterCap,
   PERF_BENCH_KEY,
   PRESS,
   START_SESSION_TOOL,
@@ -177,6 +185,7 @@ import {
   brandTree,
   capture,
   childAlertContext,
+  noteSentTo,
   lotsOver,
   pinAsk,
   archiveOrdered,
@@ -289,6 +298,7 @@ import {
   notePress,
   noteScroll,
   noteSkill,
+  markCapture,
   noteTiming,
   noteWelcomeCard,
   noticeTurn,
@@ -389,6 +399,8 @@ import {
   sessionDeadline,
   sessionPrefsBlock,
   sessionPrefsShortBlock,
+  sessionPrefsStartBlock,
+  mockupRuleOnce,
   setAutoModeRefusal,
   setBackgroundShells,
   setBandAsked,
@@ -470,6 +482,7 @@ import {
   shownTitle,
   skillPaneNote,
   catchUpContext,
+  joinCapture,
   noteSaid,
   skillPrompted,
   sourceNow,
@@ -539,6 +552,7 @@ import {
   withinMs,
   withoutQuestion,
   archiveClosedSessions,
+  lookForAgents,
   writePerf,
   written,
   yesNote,
@@ -664,7 +678,7 @@ export const register: Register = (on, options) => {
     // La version de ce module, avant qu'une synchro de l'app ne réécrive son plugin.json (#138).
     void loadSessionVersion($).catch(() => undefined)
     // #378 : tout passe par /roadmap et son argument (settings, control, bar, help) ; les anciens noms restent,
-    // marqués anciens. Réglages et centre de contrôle valent dans tout projet, roadmap ou non.
+    // marqués anciens. Réglages et « Ordinateur » valent dans tout projet, roadmap ou non.
     await $.command.register({ name: 'roadmap', description: ROADMAP_COMMAND_DESCRIPTION })
     for (const c of LEGACY_COMMANDS) await $.command.register({ name: c.name, description: c.description })
     // Un rechargement (une option changée dans le volet, une mise à jour) garde le volet dessiné avec
@@ -723,7 +737,10 @@ export const register: Register = (on, options) => {
       // #665 : une compaction, dont le résumé ne garde pas les réglages fidèlement : le bloc court, une ligne par réglage.
       const source = (e as { source?: string }).source
       const id = startSessionId(e)
-      let text = block
+      // RM-879 : le bloc du démarrage porte les règles fixes une seule fois ; le message suivant ne les redit pas.
+      const start = block === undefined ? undefined : ((await sessionPrefsStartBlock($)) ?? block)
+      let text = start
+      let after: RulesStart = 'bloc'
       if (block !== undefined) {
         try {
           const given = await readPrefsGivenAtom($).catch(() => '')
@@ -732,6 +749,7 @@ export const register: Register = (on, options) => {
           if (kind === 'short') text = resumePrefsLine()
           else if (kind === 'change') text = prefsChangeText(given, block)
           else if (kind === 'compact') text = (await sessionPrefsShortBlock($)) ?? block
+          if (kind !== 'full') after = 'bref'
           if (id !== undefined) await storeSet($, PREFS_START_KEY, prefsStartMemoAfter(memo, id, prefsHash(block), await $.clock.now().catch(() => Date.now())))
         } catch {
           // store illisible : le bloc entier, comme avant
@@ -739,7 +757,7 @@ export const register: Register = (on, options) => {
       }
       try {
         await updatePrefsGivenAtom($, () => block ?? '')
-        await updateRulesGivenAtom($, () => '')
+        await updateRulesGivenAtom($, () => (block === undefined ? '' : rulesAfterStart(after)))
         await updateFindingsGivenAtom($, () => '')
         await forgetBlocks($)
       } catch {
@@ -880,6 +898,13 @@ export const register: Register = (on, options) => {
     } catch {
       // file illisible : le message passe sans le départ
     }
+    // RM-411, lot D : l'image collée après « + Capture » rejoint sa task ; ses octets ne se lisent que pendant ce message.
+    try {
+      const joined = typed ? await joinCapture($, e as { text?: string; attachments?: readonly { type: string; id?: string }[] }) : undefined
+      if (joined !== undefined) texts.push(joined)
+    } catch {
+      // image illisible : le message passe, la case attend encore
+    }
     // #366 : dans une session « Tester #N · X.Y.Z », chaque message de la personne reçoit la consigne de relais.
     try {
       const test = await testSessionText($)
@@ -926,6 +951,12 @@ export const register: Register = (on, options) => {
           if (reminder !== undefined) texts.push(reminder)
           texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(current.boite), optimizationTableReminder(), blockingPlanReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
+        } else if (plan.after !== undefined) {
+          // RM-879 : juste après un démarrage, ce que son bloc ne porte pas ; chez Maestro, la forme de son verdict revient entière.
+          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : plan.after === 'bloc' ? sessionPrefsReminder(current.prefs, current.travail) : sessionPrefsShortReminder(current.prefs, current.travail)
+          if (reminder !== undefined) texts.push(reminder)
+          if (current.roadmap) texts.push(...(plan.after === 'bloc' ? [proposeTaskText(kind), reviewLinkText(kind)] : [variantRulesText(kind)]))
+          texts.push(fixedRulesLine(current.roadmap))
         } else texts.push(...shortRules(maestro, current.prefs, current.roadmap, false, current.travail))
       }
     } catch {
@@ -963,7 +994,7 @@ export const register: Register = (on, options) => {
     if (relay !== undefined) texts.push(relay)
     // Nouvelles des enfants qui coincent ou sont à archiver (#84).
     try {
-      const children = await childAlertContext($)
+      const children = await childAlertContext($, e.text)
       if (children !== undefined) texts.push(await onceGiven($, raw => onceChildAlert(raw, children)))
     } catch {
       // liste ou store illisible : pas de nouvelles ce tour-ci
@@ -1092,6 +1123,7 @@ export const register: Register = (on, options) => {
     const gate = cadrageGate(e)
     if (gate) return gate
     if (!fromAgent(e)) delegation.agentCalls += 1
+    lookForAgents()
     return next(e)
   })
   // RM-873 : une carte retirée n'attend plus de Start.
@@ -1265,7 +1297,7 @@ export const register: Register = (on, options) => {
   for (const tool of MOCKUP_TOOLS) {
     on('tool.call', { tool }, async ($, e, next) => {
       if (await inCloud($)) return next(e)
-      if (capture && !fromAgent(e) && isMockupCall(tool, e)) capture.mockupShown = true
+      if (!fromAgent(e) && isMockupCall(tool, e)) await markCapture($, c => void (c.mockupShown = true))
       // #292 : un widget après un read_me du module mockup est une maquette dessinée.
       if (capture && !fromAgent(e) && tool === VISUALIZE_WIDGET && capture.mockupModule) {
         capture.mockupDrawn ??= 'un widget de maquette'
@@ -1290,6 +1322,8 @@ export const register: Register = (on, options) => {
       const ran = await next(e)
       if (!fromModel || ran.deny !== undefined) return ran
       const said = ran.text ?? JSON.stringify(ran.result ?? '')
+      // F363 : une session n'est « relancée » que d'un message vraiment parti.
+      if (ran.isError !== true && !heldByMode(said)) await noteSentTo($, (e as { to?: unknown }).to ?? (e as { session_id?: unknown }).session_id)
       const held = heldByMode(said) ? [cloudMailText('held', { to: '' }, person())] : []
       if (fromAgent(e)) return held.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...held] }
       const body = (e as { message?: unknown }).message
@@ -1343,12 +1377,12 @@ export const register: Register = (on, options) => {
     // « T'attendent » passe par ce formulaire (#244).
     reportTurn.asked = true
     if (capture && isMockupCall(ASK_TOOL, e)) {
-      capture.mockupShown = true
+      await markCapture($, c => void (c.mockupShown = true))
       awaitYes('les aperçus du formulaire')
     }
     const first = (e as { questions?: { question?: unknown }[] }).questions?.[0]?.question
     const text = clip(typeof first === 'string' ? first : '', 160)
-    await noteChild($, (s, now) => ({ ...s, question: { text, since: now } }))
+    await noteChild($, (s, now) => ({ ...s, question: questionNote(typeof first === 'string' ? first : '', now) }))
     // #678 : le formulaire attend la personne au milieu du tour : son point de reprise s'écrit maintenant.
     await noteResumePoint($, turnText, true, typeof first === 'string' ? first : undefined)
     // La question attend dans un transcript que Bertrand ne regarde pas : Maestro l'apprend tout de suite (#131).
@@ -1396,13 +1430,13 @@ export const register: Register = (on, options) => {
     const recap = (e as { recap?: unknown }).recap
     if (!fromAgent(e)) setWakeBox({ ...(typeof recap === 'string' ? { recap } : {}), ...(typeof ask === 'string' ? { ask } : {}) })
     // La question de la boîte, ou « attend une réponse : … » en tête du récap, attend jusqu'au tour suivant (#121).
-    const asked = boxQuestion((e as { ask?: unknown }).ask, recap)
+    const asked = boxAsked((e as { ask?: unknown }).ask, recap)
     if (!fromAgent(e)) setTimingAsked(asked !== undefined)
     if (!fromAgent(e)) {
       await noteChild($, (s, now) => ({
         ...withoutQuestion(s),
         ...(typeof recap === 'string' ? { recap: clip(recap, 200) } : {}),
-        ...(asked !== undefined ? { question: { text: asked, since: now, from: 'box' as const } } : {}),
+        ...(asked !== undefined ? { question: questionNote(asked, now, 'box') } : {}),
       }))
     }
     const ran = await next(e)
@@ -1503,7 +1537,16 @@ export const register: Register = (on, options) => {
       const test = maestro && kinds.includes('publication')
         ? await testAfterRelease($, e.command, typeof said === 'string' ? said : (ran.text ?? '')).catch(() => undefined)
         : undefined
-      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...(gardien ? [gardienDeliveryNote(gardienFor)] : []), ...((maestro || isGardienSession(ownSession?.title ?? '')) && kinds.includes('fusion') ? [mergeClosingNote()] : [])] }
+      // RM-879 : la consigne entière une fois par conversation (rendue après une compaction), puis sa ligne ; 85 à 121 fois en trois jours.
+      const notes = [
+        ...(gardien ? [{ key: 'gardien-livre', full: gardienDeliveryNote(gardienFor), short: gardienDeliveryShort() }] : []),
+        ...((maestro || isGardienSession(ownSession?.title ?? '')) && kinds.includes('fusion') ? [{ key: 'fusion-close', full: mergeClosingNote(), short: mergeClosingShort() }] : []),
+      ]
+      const rules = notes.length === 0 ? [] : [await onceGiven($, raw => {
+        const r = onceBlocks(raw, notes)
+        return { text: r.texts.join('\n'), next: r.next }
+      })]
+      return { ...ran, context: [...(ran.context ?? []), deliveryReminder(kinds, maestro, false, closingTurn.wake), ...(test ? [test] : []), ...rules] }
     } catch {
       return ran
     }
@@ -1606,6 +1649,7 @@ export const register: Register = (on, options) => {
     }
     // Cette session reprend la main : sa tâche passe à la roue sans attendre la relecture.
     if (e.agentId === undefined) await markOwnRunning($, true)
+    if (e.agentId === undefined) lookForAgents()
     // La réponse est arrivée (de Bertrand ou de Maestro) : la question de sa boîte de fin tombe (#121).
     if (e.agentId === undefined) {
       await noteChild($, s => (s.question?.from === 'box' ? withoutQuestion(s) : s))
@@ -1624,6 +1668,7 @@ export const register: Register = (on, options) => {
     // La fin du tour relit git une fois (#523) : un commit fait hors des outils (un terminal) se voit.
     forgetGit()
     await markOwnRunning($, false)
+    lookForAgents()
     noteLaunchTurnEnd(e.isAborted === true)
     // #383 : la relève finie sans lancement : l'entrée est retenue, au lieu de revenir à chaque pas.
     if (releaseTurn && !releaseTurn.tried) await holdUnlaunched($, releaseTurn.id).catch(() => undefined)
@@ -1663,8 +1708,10 @@ export const register: Register = (on, options) => {
     try {
       const wake = e.isAborted ? undefined : (await ownParent($)) ? await wakeNow() : undefined
       // F340 : les autres tasks que ce tour dit attendre ; Maestro ne se fait pas réveiller tant qu'elles sont ouvertes.
-      const after = wake ? tasksAwaited(`${wakeBox.recap ?? ''}\n${e.answer ?? ''}`, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
-      await noteChild($, (s, now) => ({ ...withWake(s, wake, after), ended: now }), { keepAt: true })
+      // F363 : et la publication qu'il attend ; le message d'avant un rappel de fin de tour compte aussi.
+      const said = [wakeBox.recap, stopTurn.id === e.turnId ? stopTurn.said : undefined, e.answer].filter((t): t is string => typeof t === 'string').join('\n')
+      const after = wake ? tasksAwaited(said, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
+      await noteChild($, (s, now) => ({ ...withWake(s, wake, after, wake !== undefined && releaseAwaited(said)), ended: now }), { keepAt: true })
     } catch {
       // réveil illisible : la note garde son dernier verdict
     }
@@ -1690,7 +1737,7 @@ export const register: Register = (on, options) => {
     on('skill.prompt', async ($, e, next) => {
       if (await inCloud($)) return cloudSkill($, e, next)
       setSkillPrompted(true)
-      noteSkill(e.skill)
+      await noteSkill($, e.skill)
       return next(e)
     })
   }
@@ -1698,7 +1745,7 @@ export const register: Register = (on, options) => {
   // aussi, et l'outil ouvre le volet des skills Réglages et panneau, la note dans le contexte du résultat.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (await inCloud($)) return cloudSkill($, e, next)
-    noteSkill(e.skill)
+    await noteSkill($, e.skill)
     setSkillPrompted(false)
     const result = await next(e)
     if (result.deny !== undefined || result.isError === true) return result
@@ -1710,11 +1757,14 @@ export const register: Register = (on, options) => {
     }
     const pane = skillPrompted ? undefined : await skillPaneNote($, e.skill)
     if (pane !== undefined) notes.push(pane)
+    // RM-879 : la règle entière des maquettes vient avec la skill de design, une fois par conversation.
+    const mockups = await mockupRuleOnce($, e.skill).catch(() => '')
+    if (mockups !== '') notes.push(mockups)
     return notes.length === 0 ? result : { ...result, context: [...(result.context ?? []), ...notes] }
   })
   on('command.run', async ($, e, next) => {
     if (await inCloud($)) return cloudSkill($, e, next)
-    noteSkill(e.command)
+    await noteSkill($, e.command)
     return next(e)
   })
 
@@ -1734,6 +1784,7 @@ export const register: Register = (on, options) => {
       // La conclusion se garde ici (#307) : si ce Stop relance Claude, la fin de tour ne lira que la réponse relancée.
       await saveEndFiche($, e.last_assistant_message)
       stopTurn.awaits = awaitsPerson(e.last_assistant_message, wakeBox.ask)
+      stopTurn.said = [stopTurn.said, e.last_assistant_message].filter(t => typeof t === 'string').join('\n')
       await savePitches($, e.last_assistant_message)
       await saveWhys($, e.last_assistant_message)
       const result = await next(e)
@@ -2049,7 +2100,7 @@ export const register: Register = (on, options) => {
       weighed = weighTree(tree)
       let weight = weighed.kb
       for (; again < 2 && weight > PANE_TARGET_KB && paneLineCap > LINE_CAP_MIN; again++) {
-        setPaneLineCap(Math.max(LINE_CAP_MIN, Math.floor(((paneLineCap * PANE_TARGET_KB) / weight) * 0.9)))
+        setPaneLineCap(lighterCap(paneLineCap, weight))
         setPaneStage('un dessin plus léger')
         const lighter = lighterDrawOf(whole)?.() ?? (await withinMs($, drawPane($, e), PANE_DEADLINE_MS))
         if (lighter === 'late') return paneFailure($, e, { kind: 'timeout', message: '', stage: paneStage })

@@ -26,7 +26,7 @@
   "relecture": {
     "skills": [
       {"skill": "web-design-guidelines", "quand": "toujours", "sur": "un écran",
-       "installer": "mkdir -p ~/.claude/skills/web-design-guidelines && curl -fsSL https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/web-design-guidelines/SKILL.md -o ~/.claude/skills/web-design-guidelines/SKILL.md"},
+       "installer": "mkdir -p ~/.claude/skills/web-design-guidelines/references && curl -fsSL https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/web-design-guidelines/SKILL.md -o ~/.claude/skills/web-design-guidelines/SKILL.md && curl -fsSL https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/web-design-guidelines/references/command.md -o ~/.claude/skills/web-design-guidelines/references/command.md"},
       {"skill": "vercel-react-best-practices", "quand": "react", "sur": "des composants React",
        "installer": "claude.ai, Réglages, Plugins : ajouter vercel-react-best-practices au compte"},
       {"skill": "supabase-postgres-best-practices", "quand": "base", "sur": "la base de données",

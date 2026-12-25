@@ -426,7 +426,9 @@ Every operation, and a question (the keys of each are below):
   missing) and leaves with `commit --ids`; another fiche is committed by its path. A label that lists at least two lots
   of its own task (« lot A … ; lot B … ») that no fiche shows is refused, on `add`, `update` (`append`) and `handoff`. Another
   task's lot passes: name it with its number (« attend le lot D de #774 »). An `add` poured into another task, or
-  relayed to its session (`relay.lots`), keeps its lots.
+  relayed to its session (`relay.lots`), keeps its lots. A lot is a result to deliver with its « fini quand », not a PR:
+  the task's session decides how many PRs carry them (RM-857). When old tasks are gathered into one, write a few results
+  regrouped by goal and by files, never one lot per old task.
 - **questions** (#232, optional): every question of « What gets asked » below, in the audit's
   format (`ROADMAP-questions.json`, #159), so the report lists them under « T'attendent ».
   `key` (unique), `kind` (`conflict`, `undated`, `partial_proof`, `rhythm`, `reopen`, or one of
@@ -522,7 +524,10 @@ Every operation, and a question (the keys of each are below):
   be done; `aucun`, `rien` or `-` say that nothing is missing; **not a journal column**, it only
   decides `done` and `handoff`), and in a **countable journal** (#460: its header carries `type`, as `ROADMAP-bilans.csv` of
   Roadmap) `type` (`code`, `doc`, `rendu`, `sans-code`) and optionally `lieu` (`cloud`, `mac`;
-  default: `cloud` when the line carries `lieu:cloud`, else `mac`). Written by the journal's own
+  default: `cloud` when the line carries `lieu:cloud`, else `mac`), and `fiche` (RM-732: where the
+  tool's lesson is filed, a file of the project folder, relative, `#anchor` allowed, or « rien à
+  ranger »; **required** with `bug-outil` and `environnement`, checked whenever given; a journal of
+  `cowork.json` without that column gets it at the end of `note`). Written by the journal's own
   columns; `lieu` and `type` are ignored by a journal without those columns. The journal is
   `bilan.log` of the folder's `cowork.json` (its allowed values come from that log's columns),
   else `ROADMAP-bilans.csv` next to the roadmap. **Required** in a Cowork folder whose
@@ -546,8 +551,9 @@ Every operation, and a question (the keys of each are below):
   which is the task's) and `version` (the published version). After the write, never in a dry run, it posts on the
   lot's PR « lot C compté par Maestro le AAAA-MM-JJ, version X.Y.Z, lots:3/6 » (« sans version » without `version`),
   ending with the invisible mark `<!-- roadmap:maestro -->` (#795): the lot's cloud session waits for it to finish.
-  The PR is `pr`, else the PR of `branch`, else the newest PR whose title carries « #N » and « lot C »
-  (`#N · <name> · lot C`, `#N · lot C · …`). Not posted again when a comment already opens with « lot C compté par
+  One PR may carry several lots (RM-857): one `lot-done` per letter, in the same write, each with that `pr`.
+  The PR is `pr`, else the PR of `branch`, else the newest PR whose title carries « #N » and lot C, alone or among
+  others (`#N · <name> · lot C`, `#N · lot C · …`, `#N · <name> · lots A, C et F (1/3)`, `… · lots A à C`). Not posted again when a comment already opens with « lot C compté par
   Maestro ». Never blocking: when it fails or finds no PR, the output says « Mot du lot C NON posté (<reason>) » with
   the exact `gh pr comment` command to run.
   The sheet's section is a Markdown heading `Lots` (any level `#` to `######`) up to the next heading. A lot line is

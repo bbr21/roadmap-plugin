@@ -4,7 +4,7 @@
 // dessiné en image ne connaît pas `currentColor`, d'où la couleur passée à chaque dessin.
 
 import { activityCount, type ActivityMode } from './parse'
-import type { Pass } from './parse'
+import type { Verdict } from './ordinateur'
 import type { BandGlyph, DurationKind, GaugeKind, SisterState, StepSegment, ViewIcon } from './parse'
 import { FONT, MIX, PALETTES, veiled, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
 
@@ -482,7 +482,7 @@ export function liveDotIcon(hex: string, size = 14, title?: string): string {
   return svg(size, 14, `<circle cx="7" cy="7" r="3.5" fill="${hex}"/>`, title)
 }
 
-// --- Le centre de contrôle (#367, maquette jouable docs/plans/feat-centre-controle/interactive.html) ---
+// --- L’écran « Ordinateur » (#367, maquette jouable docs/plans/feat-centre-controle/interactive.html) ---
 
 /** Pause : deux barres, le bouton « Pause ». */
 export function pauseIcon(hex: string, size = 14, width = 2): string {
@@ -504,7 +504,7 @@ export function gripIcon(hex: string, size = 14): string {
   return svg(size, 24, `<g fill="${hex}"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>`)
 }
 
-/** Le centre de contrôle : trois curseurs, l'icône de la ligne des compteurs et du volet. */
+/** L’écran « Ordinateur » : trois curseurs, l'icône de la ligne des compteurs et du volet. */
 export function controlIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/><path d="M4 12h5M13 12h7"/><circle cx="11" cy="12" r="2"/>')
 }
@@ -571,11 +571,15 @@ function pillIconRaw(o: {
   weight?: 500 | 600
   /** Taille du texte, 12 px par défaut. */
   size?: number
+  /** Un point de 8 px de cette couleur devant le texte, à 6 px (la pastille de l'ordinateur, RM-874). */
+  dot?: string
+  /** La marge de côté, sinon celle de la hauteur. */
+  padX?: number
 }): { source: string; width: number; height: number } {
   const height = o.height ?? SIZE.pill.row
   const size = o.size ?? TEXT.pill
-  const padX = height <= 18 ? (size < 12 ? 6 : 7) : 8
-  const icon = o.mark ? 12 + 4 - 2 : 0
+  const padX = o.padX ?? (height <= 18 ? (size < 12 ? 6 : 7) : 8)
+  const icon = o.mark ? 12 + 4 - 2 : o.dot ? 8 + 6 : 0
   const width = padX * 2 + icon + textWidth(o.text, size, (o.weight ?? 600) === 600)
   const mid = height / 2
   const x0 = padX - (o.mark ? 2 : 0)
@@ -583,15 +587,37 @@ function pillIconRaw(o: {
     o.mark === undefined
       ? ''
       : `<g transform="translate(${x0} ${mid - 6}) scale(0.5)" fill="none" stroke="${o.fg}" stroke-width="${STROKE.pill}" stroke-linecap="round" stroke-linejoin="round">${MARK_PATHS[o.mark]}</g>`
+  const dot = o.dot === undefined ? '' : `<circle cx="${padX + 4}" cy="${mid}" r="4" fill="${o.dot}"/>`
   const text = `<text x="${padX + icon}" y="${mid}" dominant-baseline="central" font-family="${FONT}" font-size="${size}" font-weight="${o.weight ?? 600}" fill="${o.fg}" style="font-variant-numeric:tabular-nums">${escapeXml(o.text)}</text>`
   return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${mid}" fill="${o.bg}"/>${mark}${text}</svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" rx="${mid}" fill="${o.bg}"/>${mark}${dot}${text}</svg>`,
     width,
     height,
   }
 }
 
 export const pillIcon = memo(pillIconRaw)
+
+/** La case « + Capture » de la fiche (RM-411, lot D) : la taille d'une vignette, un trait en tirets, un plus au-dessus de son mot. */
+export function captureTileIcon(palette: Pick<Palette, 'text2' | 'text3'>, w: number, h: number): string {
+  const x = w / 2
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect x="0.5" y="0.5" width="${w - 1}" height="${h - 1}" rx="${RADIUS.control}" fill="none" stroke="${palette.text3}" stroke-dasharray="4 3"/><path d="M${x} ${h / 2 - 15}v12M${x - 6} ${h / 2 - 9}h12" fill="none" stroke="${palette.text2}" stroke-width="1.5" stroke-linecap="round"/><text x="${x}" y="${h / 2 + 11}" dominant-baseline="central" text-anchor="middle" font-family="${FONT}" font-size="${TEXT.pill}" fill="${palette.text2}">Capture</text></svg>`
+}
+
+/**
+ * La pastille de l'ordinateur (RM-874, maquette A) : « Ordinateur · plein » sur fond rouge clair, sinon sur fond vert
+ * clair, avec son point ; sans relevé, « Ordinateur » seul, sur le fond d'un bouton.
+ */
+export function computerPillIcon(palette: Palette, verdict?: Verdict): { source: string; width: number; height: number; label: string } {
+  const label = verdict ? `Ordinateur · ${verdict}` : 'Ordinateur'
+  const tone =
+    verdict === 'plein'
+      ? { bg: palette.lateTint, fg: palette.lateOn, dot: palette.late }
+      : verdict
+        ? { bg: palette.doneTint, fg: palette.text, dot: palette.ok }
+        : { bg: palette.btn, fg: palette.text }
+  return { ...pillIcon({ text: label, ...tone, height: SIZE.pill.computer, padX: 10, weight: TEXT.weight.soft }), label }
+}
 
 /**
  * Où tournent les sessions (RM-847, maquette finale) : « ☁ 3  🖥 1 », l'icône de chaque lieu et son compte, en gris. Un lieu
@@ -1280,33 +1306,6 @@ export function stepsBarIcon(
     width,
     height,
   }
-}
-
-/** La couleur d'une passe de livraison (#480) : les tons des jauges, violet publiée, turquoise fusionnée, bleu au travail. */
-const passInk = (tone: Pass['tone'], palette: Palette) => ({ pub: palette.finished, merge: palette.wait, live: palette.live, next: palette.text3 })[tone]
-
-/** Le point d'une passe, centré en (`cx`, `cy`), 8 px : plein à son ton, cercle creux text3 de 1,5 px pour une passe à venir. */
-const passDot = (tone: Pass['tone'], cx: number, cy: number, palette: Palette) =>
-  tone === 'next'
-    ? `<circle cx="${cx}" cy="${cy}" r="3.25" fill="none" stroke="${palette.text3}" stroke-width="1.5"/>`
-    : `<circle cx="${cx}" cy="${cy}" r="4" fill="${passInk(tone, palette)}"/>`
-
-/**
- * Le fil d'une rangée « Livraison N » de la fiche (#480, maquette V2 « le fil »), 16 × 28 px, la hauteur d'une rangée
- * de champ (`SIZE.strut.field`), le filet de 1 px de la carte s'insérant entre deux : le point centré, un trait
- * de 1,5 px vers le haut (sauf `first`) et vers le bas (sauf `last`), à 70 % de text3, qui touche le bord de la rangée
- * pour rejoindre celui de la voisine à travers le filet de la carte ; pointillé vers une passe à venir (le trait du haut
- * d'une passe `next`, celui du bas quand `nextDashed`).
- */
-export function deliveryRailIcon(tone: Pass['tone'], link: 'first' | 'mid' | 'last', nextDashed: boolean, palette: Palette): { source: string; width: number; height: number } {
-  const width = 16
-  const height = SIZE.strut.field
-  const mid = height / 2
-  const rail = (y1: number, y2: number, dashed: boolean) =>
-    `<line x1="8" y1="${y1}" x2="8" y2="${y2}" stroke="${palette.text3}" stroke-width="1.5" stroke-opacity="0.7"${dashed ? ' stroke-dasharray="2 2"' : ''}/>`
-  const up = link === 'first' ? '' : rail(0, mid - 4, tone === 'next')
-  const down = link === 'last' ? '' : rail(mid + 4, height, nextDashed)
-  return { source: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${up}${down}${passDot(tone, 8, mid, palette)}</svg>`, width, height }
 }
 
 /** La marque d'une étape dans la carte (#143) : disque vert coché, roue bleue immobile, cercle à faire. */

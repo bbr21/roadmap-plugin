@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md, journal des décisions figé, taille des modules de hooks et leurs doublons, descriptions de skill, marques de conflit git, fichiers secrets suivis.
+// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md et ses fichiers de zone, journal des décisions figé, taille des modules de hooks et leurs doublons, descriptions de skill, marques de conflit git, fichiers secrets suivis.
 // Sans réseau, sans dépendance. Code de retour 1 s'il trouve une erreur.
 //   node scripts/check.mjs
 import { execFileSync } from 'node:child_process';
@@ -460,6 +460,31 @@ check('Grain de ROADMAP-REGLES.md', (err) => {
 check('CLAUDE.md sous 150 lignes', (err) => {
   const lines = read('CLAUDE.md').replace(/\n$/, '').split('\n').length;
   if (lines > 150) err('CLAUDE.md', `${lines} lignes, plafond 150`);
+});
+
+// RM-879 : `claude_md` de .claude/roadmap.json, `{ "caracteres": 15000, "zones": "docs/regles/" }`, chaque clé facultative :
+// le plafond du fichier que chaque session relit à chaque appel, et le dossier dont il cite chaque fichier de zone, qui
+// sinon ne serait lu par personne. Sans déclaration, rien : un projet existant peut avoir un CLAUDE.md plus long.
+check('CLAUDE.md court, chaque fichier de zone cité', (err) => {
+  const config = '.claude/roadmap.json';
+  let rule;
+  try { rule = JSON.parse(read(config)).claude_md; } catch { return; }
+  if (rule === undefined) return;
+  const { caracteres, zones, ...rest } = Object(rule);
+  if (rule === null || typeof rule !== 'object' || Object.keys(rest).length
+    || (caracteres !== undefined && !(Number.isInteger(caracteres) && caracteres > 0))
+    || (zones !== undefined && !(typeof zones === 'string' && zones.trim()))) {
+    err(config, 'claude_md : { "caracteres": <entier>, "zones": "<dossier>" } attendu');
+    return;
+  }
+  const text = read('CLAUDE.md');
+  const size = [...text].length;
+  if (caracteres && size > caracteres) err('CLAUDE.md', `${size} caractères, plafond ${caracteres} : déplacer le détail${zones ? ` dans ${zones}` : ''}`);
+  if (!zones) return;
+  const dir = zones.trim().replace(/^\.\//, '').replace(/\/*$/, '/');
+  for (const file of tracked.filter((f) => f.startsWith(dir) && f.endsWith('.md'))) {
+    if (!text.includes(file)) err(file, 'pas cité dans CLAUDE.md : aucune session ne le lirait');
+  }
 });
 
 // F291, RM-872 : dès que `docs/decisions/` existe, une décision y a son fichier ; `docs/decisions.md` garde ses

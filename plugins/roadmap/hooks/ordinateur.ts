@@ -195,11 +195,38 @@ export function projectTones(projects: readonly string[]): Map<string, number> {
 
 export type Verdict = 'plein' | 'de la place' | 'libre'
 
-/** L'état du Mac en un mot. Un Mac de 16 Go garde 85 à 90 % de sa mémoire prise au calme : plein commence à 92. */
-export function verdictOf(o: { memory: number; cpu: number; open: number }): Verdict {
-  if (o.memory >= 92 || o.cpu >= 85) return 'plein'
-  return o.open === 0 ? 'libre' : 'de la place'
+/**
+ * Le mot de l'état du Mac. Plein : 92 % de mémoire ou 85 % de processeur ; une fois plein, il ne se quitte que sous 90 %
+ * et sous 75 %, pour ne pas clignoter près d'un seuil (`previous`, le dernier mot partagé). Libre : rien ne tourne,
+ * aucune session au travail ni test (`busy`), des sessions au repos ou pas.
+ */
+export function verdictOf(o: { memory: number; cpu: number; busy: number }, previous?: Verdict): Verdict {
+  if (o.memory >= 92 || o.cpu >= 85 || (previous === 'plein' && (o.memory >= 90 || o.cpu >= 75))) return 'plein'
+  return o.busy === 0 ? 'libre' : 'de la place'
 }
+
+/** Ce qui tourne : les tests et les sessions au travail. */
+export const busyCount = (works: readonly { kind: string }[]): number => works.filter(w => w.kind === 'test' || w.kind === 'run').length
+
+/** Le verdict partagé par les sessions, tel que le garde le store : quand il a été lu (ou réservé), et le mot ; relevé illisible : pas de mot. */
+export type ComputerReading = { at: number; verdict?: Verdict }
+
+/** Au-delà, le verdict gardé se relit. */
+const READING_MS = 60_000
+
+/** Périmé : plus de 60 s, ou horodaté dans le futur. */
+export const readingStale = (at: number, now: number): boolean => now - at > READING_MS || at > now
+
+/** La valeur du store, relue ; illisible : rien. */
+export function computerReading(value: unknown): ComputerReading | undefined {
+  const { at, verdict } = (value ?? {}) as { at?: unknown; verdict?: unknown }
+  if (typeof at !== 'number') return undefined
+  return verdict === 'plein' || verdict === 'de la place' || verdict === 'libre' ? { at, verdict } : { at }
+}
+
+/** Ce que fait un clic sur l'accès à l'écran : le fermer s'il est montré, sinon l'ouvrir (ouvert derrière un autre : le ramener devant). */
+export const paneToggle = (panes: readonly { id: string; isShown?: boolean }[], id: string): 'open' | 'close' =>
+  panes.some(p => p.id === id && p.isShown !== false) ? 'close' : 'open'
 
 /** La phrase sous le titre : ce qui tourne de gros, puis ce qui attend. */
 export function sentenceOf(o: { heavy: number; tests: number; open: number; waitingTests: number; waitingTasks: number }): string {
