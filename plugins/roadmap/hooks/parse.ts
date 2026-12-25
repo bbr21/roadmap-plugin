@@ -2866,6 +2866,9 @@ export type ChildStatus = {
   waits?: string
   /** Les autres tasks que le dernier tour dit attendre (F340) : tant que l'une est ouverte, le repos n'est pas un arrêt. */
   after?: string[]
+  /** Le début et la fin de son dernier tour (F358) : la date de l'app bouge sans elle, celles-ci non. */
+  began?: number
+  ended?: number
   at: number
 }
 

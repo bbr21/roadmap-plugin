@@ -1607,7 +1607,11 @@ export const register: Register = (on, options) => {
     // Cette session reprend la main : sa tâche passe à la roue sans attendre la relecture.
     if (e.agentId === undefined) await markOwnRunning($, true)
     // La réponse est arrivée (de Bertrand ou de Maestro) : la question de sa boîte de fin tombe (#121).
-    if (e.agentId === undefined) await noteChild($, s => (s.question?.from === 'box' ? withoutQuestion(s) : s))
+    if (e.agentId === undefined) {
+      await noteChild($, s => (s.question?.from === 'box' ? withoutQuestion(s) : s))
+      // F358 : le tour se date dans la note ; une session sans note encore l'aura à la fin de ce tour.
+      await noteChild($, (s, now) => (s.at === 0 ? s : { ...s, began: now }), { keepAt: true })
+    }
     return next(e)
   })
 
@@ -1660,7 +1664,7 @@ export const register: Register = (on, options) => {
       const wake = e.isAborted ? undefined : (await ownParent($)) ? await wakeNow() : undefined
       // F340 : les autres tasks que ce tour dit attendre ; Maestro ne se fait pas réveiller tant qu'elles sont ouvertes.
       const after = wake ? tasksAwaited(`${wakeBox.recap ?? ''}\n${e.answer ?? ''}`, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
-      await noteChild($, s => withWake(s, wake, after), { keepAt: true })
+      await noteChild($, (s, now) => ({ ...withWake(s, wake, after), ended: now }), { keepAt: true })
     } catch {
       // réveil illisible : la note garde son dernier verdict
     }

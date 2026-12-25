@@ -106,7 +106,7 @@ import {
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { keptMaestro, withKeptMaestro } from './maestro-garde'
-import { queuedSessions, sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, type Stall, type StallNote } from './arret'
+import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallText, stalls, STOPPED_MS, toldKept, toldOf, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
@@ -10757,14 +10757,17 @@ const STALL_EVERY_MS = 3 * 60_000
 let stallNextAt: number | undefined
 let stalling = false
 
-/** Ce qu'une session arrêtée a laissé en fin de tour : une question à la personne, « prête », les tasks qu'elle attend, ses commandes de fond (F340). */
+/** Ce qu'une session arrêtée a laissé en fin de tour : une question à la personne, « prête », les tasks qu'elle attend, ses commandes de fond (F340), l'heure de sa question et de son tour (F358). */
 async function stallNoteOf($: EngineInterface, id: string): Promise<StallNote> {
-  const mark = (await storeGet($, awaitsPersonKey(id)).catch(() => undefined)) as { why?: unknown } | null | undefined
-  if (typeof mark?.why === 'string') return { waits: mark.why }
   const note = childStatusOf(await readChildNote($, id).catch(() => undefined))
+  const when = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : undefined)
+  const [asked, began, ended] = [when(note?.question?.since), when(note?.began), when(note?.ended)]
+  const dates = { ...(asked !== undefined ? { asked } : {}), ...(began !== undefined ? { began } : {}), ...(ended !== undefined ? { ended } : {}) }
+  const mark = (await storeGet($, awaitsPersonKey(id)).catch(() => undefined)) as { why?: unknown } | null | undefined
+  if (typeof mark?.why === 'string') return { ...dates, waits: mark.why }
   if (note === undefined) return {}
-  if (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) return { ready: true }
-  return { ...(note.after !== undefined ? { after: note.after } : {}), ...(note.waits !== undefined ? { background: true } : {}) }
+  if (note.ready ?? (note.recap !== undefined && childWake({ recap: note.recap }).kind === 'ready')) return { ...dates, ready: true }
+  return { ...dates, ...(note.after !== undefined ? { after: note.after } : {}), ...(note.waits !== undefined ? { background: true } : {}) }
 }
 
 /** Les sessions qui ont un test vivant dans la file du Mac (F340) ; file vide ou illisible : aucune. */
@@ -10810,23 +10813,21 @@ async function checkStalls($: EngineInterface): Promise<void> {
         rows.push({ ...own, startedBy: own.startedBy ?? own.parentSessionId })
       }
     }
-    const told = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).told) as Record<string, string>
+    const told = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).told)
     const base = { now, match: source.match, taken, told, open: openTaskIds(tasks) }
     const held = Object.values(livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))).some(h => h.par === 'gardien' && now - Date.parse(h.maj) >= STOPPED_MS)
-    // Les notes ne se lisent que pour les sessions déjà retenues : le plus souvent, aucune.
+    // Les notes ne se lisent que pour les sessions au repos dont la date a bougé depuis leur arrêt dit : le plus souvent, aucune.
     const notes: Record<string, StallNote> = {}
-    for (const s of stalls(rows, { ...base, held, notes: {} })) if (s.kind === 'idle') notes[s.sessionId] = await stallNoteOf($, s.sessionId)
+    for (const s of restingSessions(rows, base)) notes[s.sessionId] = await stallNoteOf($, s.sessionId)
     let found = stalls(rows, { ...base, held, notes })
     // La file ne se lit que s'il reste une session au repos à dire.
     if (found.some(s => s.kind === 'idle')) found = stalls(rows, { ...base, held, notes, queued: await sessionsInQueue($, rows) })
     // Un arrêt n'est noté que remis ; une session partie de la liste sort des notes.
-    const listed = new Set(rows.map(r => (r as { sessionId?: unknown } | null)?.sessionId))
-    const kept = Object.fromEntries(Object.entries(told).filter(([id]) => listed.has(id)))
-    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: kept }, lease)) || found.length === 0) return
+    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: toldKept(told, rows) }, lease)) || found.length === 0) return
     const mark = (list: readonly Stall[]) =>
       leaseAmend($, 'stall-watch', root, map => {
         const state = asMap(map[root])
-        return { ...state, told: { ...asMap(state.told), ...Object.fromEntries(list.map(s => [s.sessionId, s.since])) } }
+        return { ...state, told: { ...asMap(state.told), ...Object.fromEntries(list.map(s => [s.sessionId, toldOf(s)])) } }
       })
     const notify = async (list: readonly Stall[]) => {
       const notice = stallNotice(list)
