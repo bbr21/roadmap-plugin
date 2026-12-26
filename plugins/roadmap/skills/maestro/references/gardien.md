@@ -106,6 +106,9 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   post its step list (`update_plan`), one step per task in progress in the merge order, then handle what is already ready. Nothing ready: end the turn
   in one line; the sessions will wake it.
 
+- **A project that declares `livraison`** (RM-881): the delivery script merges, tests, publishes and closes. Follow
+  « Delivered by a script » of `references/fusionner.md`, which wins over the delivery rules below; at your start,
+  `livrer_serie.py lire` in place of `prise_pr.py lire`.
 - **Deliver in series**, « One holder per PR » and « A PR that touches the sessions' permissions »: `references/fusionner.md`,
   as soon as one is ready.
 

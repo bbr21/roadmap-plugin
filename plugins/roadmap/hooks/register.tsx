@@ -503,6 +503,7 @@ import {
   taskSourceMemo,
   noteRefusal,
   tellMaestro,
+  deliveredForMaestro,
   testAfterRelease,
   testSessionText,
   tick,
@@ -972,6 +973,9 @@ export const register: Register = (on, options) => {
     } catch {
       // réglages ou état de session illisibles : le message passe sans eux
     }
+    // RM-881 : ce que le script a livré sans réveiller personne se joint au message que la personne tape chez Maestro.
+    const delivered = typed && maestroSeen ? await deliveredForMaestro($) : undefined
+    if (delivered !== undefined) texts.push(delivered)
     // Un Maestro reçoit les propositions de ses sous-sessions que le message direct n'a pas portées.
     try {
       const proposals = await receiveProposals($)

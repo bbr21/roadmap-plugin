@@ -188,6 +188,8 @@ export type Source = {
   prodOpen?: true
   /** `axes` (#286) : la couleur et le libellé choisis pour un axe, par son slug ; sans, le rang et `axisLabel`. */
   axes?: Record<string, AxisStyle>
+  /** `livraison` (RM-881, `livraisonDeclared`) : les PR prêtes du projet se livrent par `livrer_serie.py`. */
+  livraison?: true
 }
 
 /**
@@ -4687,6 +4689,17 @@ export function depotsOf(value: unknown): string[] | undefined {
     if (r !== undefined && !out.some(o => o.toLowerCase() === r.toLowerCase())) out.push(r)
   }
   return out.length > 0 ? out : undefined
+}
+
+/**
+ * RM-881 : la clé `livraison` de `.claude/roadmap.json` est-elle bien formée (`chemins`, `suite`, `publier` avec
+ * `{niveau}` et `{message}`) ? Comme `reglages` de `livraison.py`, qui seul découpe les commandes.
+ */
+export function livraisonDeclared(said: unknown): boolean {
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return false
+  const { chemins, suite, publier } = said as { chemins?: unknown; suite?: unknown; publier?: unknown }
+  if (!Array.isArray(chemins) || chemins.length === 0 || !chemins.every(c => typeof c === 'string' && c !== '')) return false
+  return typeof suite === 'string' && suite.trim() !== '' && typeof publier === 'string' && publier.includes('{niveau}') && publier.includes('{message}')
 }
 
 /**

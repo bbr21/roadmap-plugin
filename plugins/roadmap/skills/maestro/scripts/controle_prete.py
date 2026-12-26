@@ -196,6 +196,13 @@ def controler(rapport, carte, fichiers):
             "couverts": sorted(couverts)}
 
 
+def fichiers_de(depot, avant, sha):
+    """Les fichiers que change `avant...sha`, un renommage comptant pour ses deux noms (`changed_files` ne dit que le
+    neuf) et chaque nom tel quel (sans `-z`, git met un nom accentué entre guillemets)."""
+    return impact.split_z(impact.run_git(depot, "-c", "core.hooksPath=%s" % os.devnull, "diff", "--no-renames",
+                                         "--name-only", "-z", "%s...%s" % (avant, sha)))
+
+
 def a_la_personne(depot, base, fichiers):
     """`{"pourquoi", "fichiers"}` quand la fusion revient à la personne, sinon None : le diff entier contre la
     déclaration de `base`, là où le panneau ne lit que les 100 premiers fichiers de la PR."""
@@ -350,7 +357,11 @@ def controle_de_pr(depot, repo, numero, run):
         raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
     carte, fichiers = carte_de(depot, contre, sha)
     rapport = rapport_de(comptes, sha)
-    r = dict(controler(rapport or "", carte, fichiers), personne=a_la_personne(depot, avant, fichiers), repo=repo)
+    try:
+        personne = a_la_personne(depot, avant, fichiers_de(depot, avant, sha))
+    except impact.GitError as e:
+        raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
+    r = dict(controler(rapport or "", carte, fichiers), personne=personne, repo=repo)
     return r, rapport is None
 
 

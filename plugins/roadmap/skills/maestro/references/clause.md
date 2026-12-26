@@ -20,7 +20,8 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
 - end criteria (RM-844), for a task that changes code: with the « Cadrage » line, one to six results anyone can see from
   outside, each with where it is proven; none for a doc, a rule or tests only. Use what you changed the way the person will,
   then answer each one in the « Essayé en vrai » bullet, and name every test file you ran in a « Tests lancés » fold of the PR comment;
-- do not merge into `main`: Maestro, or its gardien when it has one (#528), merges, one branch at a time; your
+- do not merge into `main`: Maestro, or its gardien when it has one (#528), merges, one branch at a time, or the
+  delivery script does (RM-881, `references/fusionner.md`, « Delivered by a script »); your
   « prête à fusionner » reaches the right one by itself;
 - a unique resource (iOS simulator, device, database, deployment, test account, publishing a
   plugin) is taken only with Maestro's go-ahead: say so at the top of your report and end your
@@ -83,6 +84,25 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   and paste that whole report as the last comment of your PR, like a cloud session, when the
   project has PRs (the text in a file, `gh pr comment <n> --body-file <file>`, never inside the
   command);
+- when `.claude/roadmap.json` declares `livraison`, add under that report, in the same PR comment, this fold, one
+  value per line (the delivery script closes your line with it, RM-881; you still do not close it yourself):
+  ```
+  <details><summary>Bilan</summary>
+
+  fait : <ce qui a été fait, 140 caractères au plus>
+  souci : <le souci, ou aucun>
+  ressenti : fluide | accroché | bloqué
+  cause : <une cause de la liste, aucune si fluide>
+  note : <une phrase>
+  type : code | doc | rendu | sans-code
+  niveau : patch | minor
+  change : <zone> : <ce qui change, pour l'historique>
+  reste : <ce qui reste à faire, ou aucun>
+  fiche : <seulement pour bug-outil ou environnement>
+
+  </details>
+  ```
+  The causes are those of the `tasks` skill;
 - the « Pour <la personne> » bullet never asks the person for a gardien or Maestro gesture (#639):
   no merge, « Ready for review », deployment check, release, branch deletion or build; those go in
   « Pour Maestro ». Before any advice on your PR, reread its comments: a PR the gardien or Maestro

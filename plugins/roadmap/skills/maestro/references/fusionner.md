@@ -3,6 +3,8 @@
 Read this file whole before the gesture, and again after a compaction. It is one part of the `roadmap:maestro` skill: « § N » cites
 another part, and the table of `SKILL.md` says which file holds it. `<skill folder>` is the skill's folder.
 
+**A project that declares `livraison`** delivers by a script: read « Delivered by a script » below before any merge.
+
 The merge order, from the first criterion to the last:
 
 1. **Ready**: tests green on its branch, diff reviewed by Maestro, up to date with `main`, or, for a
@@ -163,6 +165,41 @@ The merge itself:
   The PR ends « Merged ». Never `merge --ff-only` then a push of `main` for a branch with a PR (#428, above). A
   branch behind `main` whose last PR run is green and that merges without conflict is merged as it is (#431, § 5);
   only a conflict sends it back: ask the session by comment to merge `main` into its branch, never rebase it.
+
+## Delivered by a script (RM-881)
+
+This section holds for a project whose `.claude/roadmap.json` declares `livraison` (`chemins`, what gets published;
+`suite` and `publier`, the two commands;
+optional `relire`, fnmatch patterns of the code that does the checking or the publishing). **Without the key, nothing
+changes.** With it, a green « prête » wakes
+nobody: the session's panel (for a cloud PR, the panel that reads its comment) puts the PR in the queue of the
+delivery script, `livrer_serie.py`, which checks it, merges, runs one suite, publishes, closes the line with the
+session's `Bilan`, and the panel archives the session. A PR the script could not take (project not enrolled, deposit
+refused), a « clôture partielle » and a « prête à clore » go the usual way. Where the rest of this skill says Maestro
+or the gardien merges, runs the suite, publishes or closes, this section wins.
+
+- **The gardien is woken** (Maestro without one) for a red suite, a conflict, a PR that says « pas lancé » or « pas
+  prouvé », a PR that touches a `relire` file (read on the base, never in the PR), a refused publication or closing, and whatever else the script could not finish (the message names it).
+  A report or `Bilan` incomplete goes back to its session, not to the gardien; so does a « prête » that no longer holds
+  (a « bloquée » or « en cours » said after it, another head named, or a commit newer than it).
+- **Its gestures**, `python3 "<skill folder>/scripts/livrer_serie.py" …`:
+  - judge the PR, then `deposer <main folder> --pr N --id ID --relue SHA`, the head you judged (the message gives the
+    command): a head pushed afterwards loses the agreement;
+  - send it back to its session; after the fix the session says « prête » again and its PR goes by itself;
+  - `relancer <main folder>` when the red came from elsewhere, or after a stop or a breakdown of the script;
+  - `lire <main folder>` for the state (queue, series under way, messages);
+  - `arreter <main folder>` to hold back: no more merge nor publication after the step under way.
+- **It never merges, runs a suite by hand nor publishes while the script is at work** (`lire` shows a queue or a
+  series): one delivery at a time.
+- **The person's**: a PR that touches the sessions' permissions or a high-risk file, and any PR that changes
+  `.claude/roadmap.json`, comes to Maestro with its `gh pr merge` command. Give it to the person; once they have
+  merged, `deposer <main folder> --pr N` and the script does the rest.
+- **Maestro launches nothing again**: a delivery is attached to the person's next message, under « Livré par le script
+  depuis ton dernier message ». Say it to the person, tick its step, tell the sessions whose line carries `après:`
+  on it, and, for a render, open its proof (§ 6). A session's « fusionne et publie #N » needs no merge from you. A
+  decision of the person (« ne publie pas #N avant #M »): `arreter`, or write it to the gardien.
+- **The bilan** is the session's, in its PR comment (`references/clause.md`): you write it only when the line stays
+  open (`reste` filled, `references/clore.md`).
 
 ## Deliver in series, whoever holds the pen (§ 7)
 

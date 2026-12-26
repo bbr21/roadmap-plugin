@@ -116,6 +116,7 @@ import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { keptMaestro, withKeptMaestro } from './maestro-garde'
 import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
+import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, type Livraison, type LivraisonMessage } from './livraison'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
@@ -307,6 +308,7 @@ import {
   forcedWork,
   natureOf,
   runsCode,
+  closeVerdict,
   sessionWork,
   taskWork,
   workOf,
@@ -5731,7 +5733,18 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     }
     // #528 : le gardien ne réveille pas Maestro à chaque fin de tour ; il lui écrit lui-même ses livraisons.
     if (isGardienSession(child.title)) return
-    const travail = sessionWork(await sourceNow($).catch(() => undefined))
+    const source = await sourceNow($).catch(() => undefined)
+    const travail = sessionWork(source)
+    // RM-881 : dans un projet inscrit, une « prête à fusionner » se dépose chez le livreur et personne n'est réveillé ; tout
+    // autre code, une panne ou une branche inconnue : le chemin d'après. Une « prête à clore » n'a rien à fusionner.
+    if (wake.kind === 'ready' && delivers(source) && child.branch !== undefined && !closeVerdict(wake.said)) {
+      const root = source.root ?? source.dir
+      const id = sessionTitleId(child.title)
+      if (await runDelivery($, root, depositArgs({ root, branch: child.branch, session: me.id, maestro: me.parent, ...(id ? { id } : {}) }))) {
+        toldMaestro = wake.key
+        return
+      }
+    }
     // #528 : une livraison à faire va au gardien ouvert de son Maestro, sinon à celui du projet (RM-871) ; aucun, ou
     // message refusé : à Maestro.
     if (goesToGardien(wake.kind)) {
@@ -9322,6 +9335,8 @@ async function poll($: EngineInterface): Promise<void> {
     void checkCloudRelay($)
     // RM-857 : une session du projet arrêtée depuis plus de 15 minutes réveille Maestro ; pas attendu, comme le relais.
     void checkStalls($)
+    // RM-881 : l'état du livreur, relayé ; pas attendu, comme le relais (il ne lève jamais).
+    void checkDelivery($)
     // #581 : le rappel de Maestro tant qu'une mission cloud n'a pas de fin lue (il ne lève jamais).
     await checkMissionWake($)
     // #675 : les messages de cette session classés « undelivered », renvoyés une fois s'ils n'ont laissé aucune trace (il ne lève jamais).
@@ -10501,12 +10516,12 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
 // `cloud-wake` et `mission-wake` vivent dans leurs fichiers ; une version d'avant ne lit et n'écrit que le store, à la
 // clé du même nom (`{ [racine]: état }`). Dans le doute, une session ne prend pas : un réveil en retard vaut mieux que deux.
 
-type LeaseKind = 'cloud-wake' | 'mission-wake' | 'stall-watch'
+type LeaseKind = 'cloud-wake' | 'mission-wake' | 'stall-watch' | 'livraison'
 /** Un bail lu : son fichier (`path` absent sans HOME) et l'entrée du projet au store ; pris, l'heure de la prise. */
 export type LeaseRead = { path?: string; file: StateRead; fileAgeMs?: number; entry: unknown; takenAt?: number }
 
-const LEASE_KEYS = { 'cloud-wake': CLOUD_WAKE_KEY, 'mission-wake': MISSION_WAKE_KEY, 'stall-watch': 'stall-watch' } as const
-const LEASE_MARKS = { 'cloud-wake': 'seen', 'mission-wake': 'missions', 'stall-watch': 'told' } as const
+const LEASE_KEYS = { 'cloud-wake': CLOUD_WAKE_KEY, 'mission-wake': MISSION_WAKE_KEY, 'stall-watch': 'stall-watch', livraison: 'livraison' } as const
+const LEASE_MARKS = { 'cloud-wake': 'seen', 'mission-wake': 'missions', 'stall-watch': 'told', livraison: 'sent' } as const
 /** Au-delà de ce délai depuis sa prise, une session ne l'écrit plus : figée (veille du Mac), une autre a pu reprendre. */
 const CLAIM_HOLD_MS = 60_000
 /** L'instant du premier essai de prise, par sorte et projet, dans ce chargement. */
@@ -10521,8 +10536,9 @@ function leaseMap(kind: LeaseKind, root: string, read: LeaseRead): Record<string
 /** Un fichier qui existe mais ne se lit pas est abîmé, pas absent : seul un fichier vraiment absent l'est. */
 export async function leaseRead($: EngineInterface, kind: LeaseKind, root: string): Promise<LeaseRead> {
   const path = await stateFile($, kind, root)
-  // `stall-watch` est né au fichier (RM-857) : aucune version d'avant ne l'a écrit au store, qui ne sert que sans HOME.
-  const stored = path && kind === 'stall-watch' ? undefined : storeGet($, LEASE_KEYS[kind])
+  // `stall-watch` (RM-857) et `livraison` (RM-881) sont nés au fichier : aucune version d'avant ne les a écrits au store,
+  // qui ne sert que sans HOME.
+  const stored = path && (kind === 'stall-watch' || kind === 'livraison') ? undefined : storeGet($, LEASE_KEYS[kind])
   if (!path) return { file: { state: 'absent' }, entry: asMap(await stored?.catch(() => undefined))[root] }
   // Avec HOME, un store en panne lève : sans lui, rien ne dit qu'une version d'avant se tait.
   const entry = stored && asMap(await stored)[root]
@@ -10572,6 +10588,8 @@ export async function leaseTake($: EngineInterface, kind: LeaseKind, root: strin
   const key = `${kind}:${root}`
   let triedAt = leaseTriedAt.get(key)
   if (triedAt === undefined || triedAt > now) leaseTriedAt.set(key, (triedAt = now))
+  // RM-881 : `livraison` n'a aucune version d'avant à laisser se taire, il se prend dès le premier essai.
+  if (kind === 'livraison') triedAt = 0
   const atRead = (r: LeaseRead) => (r.file.state === 'ok' ? atOf(r.file.value) : 0)
   const open = (r: LeaseRead) => leaseView({ file: r.file, fileAgeMs: r.fileAgeMs, storedAt: atOf(r.entry), triedAt, now }) === 'open'
   if (!open(read)) return undefined
@@ -10871,6 +10889,8 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // #759 : chez Maestro, un gardien ouvert reçoit par message ses réveils (prête, PR fusionnée à clore) sans attendre
       // un tour de Maestro, qui peut être dans un formulaire : remis, ils sont vus tout de suite ; refusé ou retenu, ils
       // restent dans le réveil de Maestro.
+      // RM-881 : les prêtes partent chez le livreur avant de réveiller qui que ce soit.
+      events = await depositReady($, source, root, events, woke.seen, claimed, role === 'maestro' ? ownSession.id : gardienOfMaestro)
       const toGardien = role === 'maestro' ? events.filter(goesToGardienEvent) : []
       if (toGardien.length > 0 && ownSession.id !== undefined) {
         const rows = (await readListRows($)).rows
@@ -10899,7 +10919,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       }
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
-    const reminders = role === 'maestro' ? cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown, projectSettings(source).risk) : []
+    const reminders = role === 'maestro' ? await withoutScripted($, source, root, cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown, projectSettings(source).risk)) : []
     // RM-871 (F184) : un rappel ne se note que remis ; refusé ou perdu, son palier revient à la lecture suivante.
     const remindSaid = () => {
       remindReadAt = now
@@ -11083,11 +11103,14 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const woke = cloudWakes(tasks, wakePrs, before.seen, now, held, projectSettings(source).risk)
     if (!(await mine())) return
-    if (woke.events.length > 0) {
+    const events = await depositReady($, source, root, woke.events, woke.seen, claimed, maestro.session)
+    if (events.length > 0) {
       let told = false
-      const sentPrs = Object.keys(woke.seen).filter(n => woke.seen[n] !== before.seen[n])
+      // Une PR déposée est vue pour de bon : un relais perdu ne la rouvre pas.
+      const deposited = new Set(woke.events.filter(e => !events.includes(e)).map(wakeKey))
+      const sentPrs = Object.keys(woke.seen).filter(n => woke.seen[n] !== before.seen[n] && !deposited.has(n))
       for (const t of targets) {
-        const ran = await sendTracked($, t.id, relayPrompt(woke.events, t.role, maestro.session), { kind: 'relay', root, prs: sentPrs }).catch(() => undefined)
+        const ran = await sendTracked($, t.id, relayPrompt(events, t.role, maestro.session), { kind: 'relay', root, prs: sentPrs }).catch(() => undefined)
         // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis : cible suivante.
         if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
           told = true
@@ -11229,6 +11252,225 @@ async function checkStalls($: EngineInterface): Promise<void> {
   } finally {
     stalling = false
   }
+}
+
+// --- La livraison par script (RM-881) -------------------------------------------------------------------------------------
+// Dans un projet qui déclare `livraison`, une PR prête se dépose chez `livrer_serie.py` au lieu de réveiller qui fusionne.
+// Le script ne sait écrire à aucune session : il écrit un état, qu'un panneau éveillé du projet lit une fois par minute et
+// relaie. Un projet pas inscrit ne paie aucun appel. Les fonctions pures sont dans `livraison.ts`.
+
+/** Les projets dont les PR se livrent par script : inscrits, et avec du code. */
+function delivers(source: Source | null | undefined): source is Source {
+  return !!source?.livraison && runsCode(source)
+}
+
+/** `livrer_serie.py <args>` : son code 0 seul dit que c'est fait. Il ne lève jamais. */
+async function runDelivery($: EngineInterface, root: string, args: string[]): Promise<boolean> {
+  try {
+    return (await runPython($, [`${$.plugin.root}/skills/maestro/scripts/livrer_serie.py`, ...args], root, 10_000)).exitCode === 0
+  } catch {
+    return false
+  }
+}
+
+/** L'état du livreur d'un projet, relu seulement quand sa date ou sa taille change, comme `loadPrises`. */
+const deliveryKept = new Map<string, { stamp: string; state: Livraison }>()
+
+async function loadDelivery($: EngineInterface, root: string): Promise<Livraison> {
+  const path = `${root}/.git/${LIVRAISON_FILE}`
+  let stamp: string
+  try {
+    const st = await statOnce($, path)
+    stamp = `${st.mtimeMs}:${st.size}`
+  } catch {
+    return parseLivraison(undefined)
+  }
+  const kept = deliveryKept.get(root)
+  if (kept?.stamp === stamp) return kept.state
+  const text = await readOr($, path)
+  const state = parseLivraison(text)
+  // Illisible (lu pendant son écriture) : rien n'est gardé, le pas suivant relit.
+  if (text !== undefined) deliveryKept.set(root, { stamp, state })
+  return state
+}
+
+/** Les messages partis dont `remis` n'a pas encore réussi, par projet et clé : ils ne repartent pas. */
+const deliverySent = new Set<string>()
+const sentKey = (root: string, cle: string): string => `${root}\n${cle}`
+
+let deliveryNextAt = 0
+let delivering = false
+
+/** Les sessions finies des tasks `ids` à archiver : faux, la liste n'a pas pu se lire, le message reste dû. */
+async function archiveDelivered($: EngineInterface, source: Source, ids: readonly string[]): Promise<boolean> {
+  try {
+    // La session d'une de ces tasks s'écarte d'elle-même de la liste : elle laisse une autre l'archiver.
+    const mine = sessionTitleId(ownSession?.title ?? '')
+    if (mine !== undefined && ids.includes(mine)) return false
+    return (await archiveLines($, source, ids)) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** Note au bail les clés parties, sans toucher au reste : une autre session ne les renvoie pas. */
+async function noteDelivered($: EngineInterface, root: string, keys: readonly string[]): Promise<void> {
+  const at = await $.clock.now()
+  for (const k of keys) deliverySent.add(sentKey(root, k))
+  await leaseAmend($, 'livraison', root, map => {
+    const state = asMap(map[root])
+    return { ...state, sent: { ...asMap(state.sent), ...Object.fromEntries(keys.map(k => [k, at])) } }
+  }).catch(() => false)
+}
+
+/** Dit la clé remise au livreur. Réussi, elle s'oublie : le livreur peut redire la même clé (`redire`). */
+async function acknowledge($: EngineInterface, root: string, k: string): Promise<void> {
+  if (!(await runDelivery($, root, ['remis', root, '--cle', k]))) return
+  deliverySent.delete(sentKey(root, k))
+  await leaseAmend($, 'livraison', root, map => {
+    const state = asMap(map[root])
+    return { ...state, sent: Object.fromEntries(Object.entries(asMap(state.sent)).filter(([key]) => key !== k)) }
+  }).catch(() => false)
+}
+
+/** Le message est parti : noté, puis dit au livreur. */
+async function deliveredMessage($: EngineInterface, root: string, keys: readonly string[]): Promise<void> {
+  await noteDelivered($, root, keys)
+  for (const k of keys) await acknowledge($, root, k)
+}
+
+/** La session à qui écrire pour ce message : la sienne, le gardien ouvert, sinon Maestro. Rien : il reste dû. */
+async function deliveryTarget($: EngineInterface, source: Source, m: LivraisonMessage): Promise<string | undefined> {
+  if (m.cible === 'session') return m.session || undefined
+  const me = ownSession!.id!
+  const gardienHereNow = isGardienSession(ownSession!.title)
+  if (m.cible === 'gardien' && gardienHereNow) return me
+  const maestroHereNow = !gardienHereNow && (await isMaestroHere($))
+  const rows = (await readListRows($)).rows
+  // Le Maestro du message s'il le nomme et qu'il est ouvert, sinon cette session, sinon celui du projet.
+  const open = rows.map(r => r as { sessionId?: unknown; title?: unknown; cwd?: unknown; isArchived?: unknown }).filter(r => r.isArchived === false && typeof r.sessionId === 'string')
+  const named = open.find(r => r.sessionId === m.session)?.sessionId
+  const project = open.find(r => typeof r.title === 'string' && isMaestroSession(r.title) && typeof r.cwd === 'string' && source.match.some(p => (r.cwd as string).startsWith(p)))?.sessionId
+  const maestro = (named ?? (maestroHereNow ? me : project)) as string | undefined
+  if (m.cible === 'gardien') {
+    const gardien = relayTarget(rows, maestro ?? '', source.match).find(t => t.role === 'gardien')
+    if (gardien) return gardien.id
+  }
+  return maestro
+}
+
+/**
+ * Un pas de la minuterie, chez Maestro, un gardien ou une task du projet : une fois par minute et par projet (bail
+ * `livraison`), le livreur mort est relancé et les messages dus partent. Refusé, en erreur ou retenu : il reste dû.
+ * Il ne lève jamais.
+ */
+async function checkDelivery($: EngineInterface): Promise<void> {
+  if (delivering || !delivers(knownSource) || ownSession?.id === undefined) return
+  delivering = true
+  try {
+    const source = knownSource
+    const now = await $.clock.now()
+    // Une horloge revenue en arrière (veille, réglage) ne fige pas la garde.
+    if (now < deliveryNextAt && deliveryNextAt - now <= DELIVERY_EVERY_MS) return
+    deliveryNextAt = now + DELIVERY_EVERY_MS
+    const maestro = await isMaestroHere($)
+    if (!maestro && !isGardienSession(ownSession.title) && sessionTitleId(ownSession.title) === undefined) return
+    if (await inCloud($)) return
+    const root = source.root ?? source.dir
+    const state = await loadDelivery($, root)
+    const restart = needsRestart(state, now)
+    // Une nouvelle sans réveil attend le message de la personne (`deliveredForMaestro`).
+    const due = dueMessages(state).filter(m => !(m.cible === 'maestro' && !m.reveille))
+    if (!restart && due.length === 0) return
+    const read = await leaseRead($, 'livraison', root)
+    const last = asMap(leaseMap('livraison', root, read)[root])
+    if (now - atOf(last) >= 0 && now - atOf(last) < DELIVERY_EVERY_MS) return
+    const lease = await leaseTake($, 'livraison', root, read, now)
+    if (!lease) return
+    const sent = asMap(asMap(leaseMap('livraison', root, lease)[root]).sent)
+    // Les clés sorties de l'état ne se gardent pas.
+    const kept = Object.fromEntries(Object.entries(sent).filter(([k]) => dueMessages(state).some(m => m.cle === k)))
+    if (!(await leaseCommit($, 'livraison', root, { at: now, sent: kept }, lease))) return
+    if (restart) await runDelivery($, root, ['relancer', root])
+    const mine: LivraisonMessage[] = []
+    for (const m of due) {
+      // Déjà parti, pas encore « remis » : seul `remis` se rejoue.
+      if (deliverySent.has(sentKey(root, m.cle)) || kept[m.cle] !== undefined) {
+        await acknowledge($, root, m.cle)
+        continue
+      }
+      if (m.cible === 'panneau') {
+        if (await archiveDelivered($, source, m.clos)) await deliveredMessage($, root, [m.cle])
+        continue
+      }
+      const to = await deliveryTarget($, source, m)
+      if (to === undefined) continue
+      if (to === ownSession.id) {
+        mine.push(m)
+        continue
+      }
+      // `box` : retenu par l'app, rien ne se suit (#729), le message reste dû ici.
+      const ran = await sendTracked($, to, relayText(m), { kind: 'box' }).catch(() => undefined)
+      if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) await deliveredMessage($, root, [m.cle])
+    }
+    // Un envoi attend déjà : la minute suivante réessaie.
+    if (mine.length === 0 || wakeInFlight || wakeOutbox !== undefined || launchOutbox !== undefined) return
+    queueWake($, mine.map(relayText).join('\n\n'), () => deliveredMessage($, root, mine.map(m => m.cle)))
+    await update($, liveVersionAtom, v => v + 1)
+  } catch {
+    // un regard raté : la minute suivante réessaie
+  } finally {
+    delivering = false
+  }
+}
+
+/** Les livraisons sans réveil à joindre au message que la personne tape chez Maestro, puis dites remises. */
+export async function deliveredForMaestro($: EngineInterface): Promise<string | undefined> {
+  try {
+    const source = knownSource !== undefined ? knownSource : await sourceNow($)
+    if (!delivers(source) || (await inCloud($))) return undefined
+    const root = source.root ?? source.dir
+    const quiet = dueMessages(await loadDelivery($, root)).filter(m => m.cible === 'maestro' && !m.reveille)
+    if (quiet.length === 0) return undefined
+    const sent = asMap(asMap(leaseMap('livraison', root, await leaseRead($, 'livraison', root))[root]).sent)
+    const fresh = quiet.filter(m => !deliverySent.has(sentKey(root, m.cle)) && sent[m.cle] === undefined)
+    const text = deliveredNews(fresh)
+    if (text !== undefined) await deliveredMessage($, root, fresh.map(m => m.cle))
+    return text
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Les « prête » d'une lecture des PR cloud, déposées chez le livreur : rend les réveils qui restent à dire. Une PR déposée
+ * est marquée vue (`seen`) tout de suite et ne réveille personne ; une fusionnée à la ligne ouverte que le livreur tient
+ * non plus. Une PR d'un dépôt secondaire (#722) garde son chemin : `deposer` ne nomme pas de dépôt.
+ */
+async function depositReady($: EngineInterface, source: Source, root: string, events: WakeEvent[], seen: Record<string, string>, claimed: CloudWakeState, maestro: string | undefined): Promise<WakeEvent[]> {
+  if (!delivers(source) || events.length === 0 || (await inCloud($))) return events
+  const prises = await loadPrises($, root).catch(() => ({}) as Record<string, PrHold>)
+  const left: WakeEvent[] = []
+  const marks: Record<string, string> = {}
+  for (const e of events) {
+    const scripted = e.repo === undefined && prises[String(e.pr)]?.par === 'script'
+    if (scripted && e.word === 'merged' && !e.after) continue
+    if (e.word === 'ready' && !e.merged && e.repo === undefined && (await runDelivery($, root, depositArgs({ root, pr: e.pr, id: e.id, ...(maestro ? { maestro } : {}) })))) {
+      const key = wakeKey(e)
+      if (seen[key] !== undefined) marks[key] = seen[key]
+      continue
+    }
+    left.push(e)
+  }
+  if (Object.keys(marks).length > 0) await markSeen($, root, marks, claimed)
+  return left
+}
+
+/** Les rappels des prêtes (#621), sans les PR que tient le livreur. */
+async function withoutScripted<T extends { pr: number; repo?: string }>($: EngineInterface, source: Source, root: string, list: T[]): Promise<T[]> {
+  if (!delivers(source) || list.length === 0) return list
+  const prises = await loadPrises($, root).catch(() => ({}) as Record<string, PrHold>)
+  return list.filter(r => r.repo !== undefined || prises[String(r.pr)]?.par !== 'script')
 }
 
 // --- Maestro rappelé pendant une mission cloud (#581) -----------------------------------------------------------------
@@ -12326,6 +12568,83 @@ export async function noteResumePoint($: EngineInterface, text: string | undefin
 }
 
 /**
+ * La partie de l'archivage à la clôture (#669) commune à l'écriture de `tasks.py` et au livreur (RM-881) : les sessions
+ * finies des lignes `ids` vraiment closes, sauf rendu (#455), message qui attend la personne (#674), épinglée ou autre
+ * projet. Rien quand la roadmap ou la liste ne se lit pas ; lève comme ses appels.
+ */
+async function archiveLines($: EngineInterface, source: Source, ids: readonly string[]) {
+  const [openTasks, doneTasks] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), load($, files(source).done, 'ROADMAP-fait.md')])
+  if (typeof openTasks === 'string' || typeof doneTasks === 'string') return undefined
+  const openIds = new Set(openTasks.map(t => t.id).filter((x): x is string => x !== undefined))
+  const closed = doneTasks.filter(t => t.id !== undefined && ids.includes(t.id) && !openIds.has(t.id))
+  if (closed.length === 0) return { archived: [], asModel: [], refused: [] }
+  // #455 : une tâche de rendu (une page de maquettes dans son chantier) donne la consigne de capture après la publication :
+  // sa session reste ouverte, au clic de BBR.
+  const rendu = new Set<string>()
+  for (const t of closed) {
+    if (!t.spec) continue
+    const page = `${source.root ?? source.dir}/${t.spec.replace(/\/+$/, '')}/maquettes.html`
+    if (await $.fs.exists(page).catch(() => false)) rendu.add(t.id!)
+  }
+  const listed = await sessionCall($, { tool: LIST_SESSIONS_TOOL, limit: listLimit })
+  if (listed.deny !== undefined || listed.isError || !listed.text) return undefined
+  const rows: unknown = JSON.parse(listed.text)
+  if (!Array.isArray(rows)) return undefined
+  const own = await readOwnSession($).catch(() => undefined)
+  // RM-871 : une session épinglée par le plugin pour ses lots, sa ligne close, se désépingle et se range comme les autres.
+  for (const r of rows as { sessionId?: unknown; title?: unknown; pinned?: unknown; isRunning?: unknown }[]) {
+    const id = r?.pinned === true && r.isRunning === false && typeof r.title === 'string' ? sessionTitleId(r.title) : undefined
+    if (id !== undefined && ids.includes(id) && typeof r.sessionId === 'string' && (await dropLotsPin($, r.sessionId))) r.pinned = false
+  }
+  const all = finishedOpenSessions(rows, { done: new Set(closed.map(t => t.id!)), open: openIds, match: source.match, selfId: own?.id })
+  if (all.length === 0) return { archived: [], asModel: [], refused: [] }
+  const refused: { title: string; why: string; sessionId?: string }[] = all
+    .filter(s => rendu.has(s.id))
+    .map(s => ({ title: s.title, why: 'task de rendu, elle donne la consigne de capture après la publication (#455)' }))
+  // #674 : une session dont le dernier message attend encore la personne reste ouverte (le repère de sa fin de tour).
+  const waiting = new Map<string, string>()
+  for (const s of all) {
+    if (rendu.has(s.id)) continue
+    const mark = await storeGet($, awaitsPersonKey(s.sessionId)).catch(() => undefined)
+    const why = mark && typeof mark === 'object' ? (mark as { why?: unknown }).why : undefined
+    if (typeof why === 'string') waiting.set(s.sessionId, why)
+  }
+  for (const s of all) {
+    const why = waiting.get(s.sessionId)
+    if (why !== undefined) refused.push({ title: s.title, sessionId: s.sessionId, why: `son dernier message attend ${person()} (${why})` })
+  }
+  const found = all.filter(s => !rendu.has(s.id) && !waiting.has(s.sessionId))
+  const asModel: typeof found = []
+  const archived: string[] = []
+  const viaModel =
+    (autoModeRefusal !== undefined && tick() - autoModeRefusal.at < AUTO_MODE_SKIP_MS) || (await ownMode($)) === 'auto'
+  if (viaModel) asModel.push(...found)
+  else {
+    for (const s of found) {
+      // RM-857 : livrée et close, la session n'est plus suivie du téléphone ; un refus ne retient pas l'archivage.
+      await $.tool.call({ tool: SET_REMOTE_TOOL, session_id: s.sessionId, enabled: false }).catch(() => undefined)
+      const ran = await $.tool.call({ tool: ARCHIVE_SESSION_TOOL, session_id: s.sessionId })
+      if (ran.deny !== undefined || ran.isError) {
+        const why = ran.deny ?? ran.text ?? ''
+        if (isAutoModeRefusal(why)) {
+          autoModeRefusal = { at: tick(), text: why }
+          asModel.push(s)
+        } else refused.push({ title: s.title, why: archiveRefusalWhy(why) })
+        continue
+      }
+      archivedSessionIds.add(s.sessionId)
+      for (const [k, v] of sessionMatches) if (v.sessionId === s.sessionId) sessionMatches.delete(k)
+      archived.push(s.title)
+    }
+    if (archived.length > 0) {
+      sweepAfterArchive($, source)
+      await update($, liveVersionAtom, v => v + 1)
+    }
+  }
+  return { archived, asModel, refused }
+}
+
+/**
  * #669 : à la clôture de lignes par `tasks.py write --apply`, archive d'office, sans tour de modèle, les sessions finies de ces
  * seules lignes (`finishedOpenSessions`). Rend les lignes de contexte à joindre au résultat de la commande : ce qui a été
  * archivé, et, quand le plugin ne peut pas archiver lui-même (mode Auto, refus du contrôle du mode auto), la consigne qui
@@ -12343,75 +12662,9 @@ export async function archiveClosedSessions($: EngineInterface, ids: readonly st
     const written = tasksWriteDirs(command, await $.session.cwd(), home)
     const mine = new Set([source.dir, source.root ?? source.dir, source.dir.replace(/\/[^/]+$/, '')].map(d => d.replace(/\/+$/, '')))
     if (written.length === 0 || written.some(d => !mine.has(d.replace(/\/+$/, '')))) return []
-    const [openTasks, doneTasks] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), load($, files(source).done, 'ROADMAP-fait.md')])
-    if (typeof openTasks === 'string' || typeof doneTasks === 'string') return []
-    const openIds = new Set(openTasks.map(t => t.id).filter((x): x is string => x !== undefined))
-    const closed = doneTasks.filter(t => t.id !== undefined && ids.includes(t.id) && !openIds.has(t.id))
-    if (closed.length === 0) return []
-    // #455 : une tâche de rendu (une page de maquettes dans son chantier) donne la consigne de capture après la publication :
-    // sa session reste ouverte, au clic de BBR.
-    const rendu = new Set<string>()
-    for (const t of closed) {
-      if (!t.spec) continue
-      const page = `${source.root ?? source.dir}/${t.spec.replace(/\/+$/, '')}/maquettes.html`
-      if (await $.fs.exists(page).catch(() => false)) rendu.add(t.id!)
-    }
-    const listed = await sessionCall($, { tool: LIST_SESSIONS_TOOL, limit: listLimit })
-    if (listed.deny !== undefined || listed.isError || !listed.text) return []
-    const rows: unknown = JSON.parse(listed.text)
-    if (!Array.isArray(rows)) return []
-    const own = await readOwnSession($).catch(() => undefined)
-    // RM-871 : une session épinglée par le plugin pour ses lots, sa ligne close, se désépingle et se range comme les autres.
-    for (const r of rows as { sessionId?: unknown; title?: unknown; pinned?: unknown; isRunning?: unknown }[]) {
-      const id = r?.pinned === true && r.isRunning === false && typeof r.title === 'string' ? sessionTitleId(r.title) : undefined
-      if (id !== undefined && ids.includes(id) && typeof r.sessionId === 'string' && (await dropLotsPin($, r.sessionId))) r.pinned = false
-    }
-    const all = finishedOpenSessions(rows, { done: new Set(closed.map(t => t.id!)), open: openIds, match: source.match, selfId: own?.id })
-    if (all.length === 0) return []
-    const refused: { title: string; why: string; sessionId?: string }[] = all
-      .filter(s => rendu.has(s.id))
-      .map(s => ({ title: s.title, why: 'task de rendu, elle donne la consigne de capture après la publication (#455)' }))
-    // #674 : une session dont le dernier message attend encore la personne reste ouverte (le repère de sa fin de tour).
-    const waiting = new Map<string, string>()
-    for (const s of all) {
-      if (rendu.has(s.id)) continue
-      const mark = await storeGet($, awaitsPersonKey(s.sessionId)).catch(() => undefined)
-      const why = mark && typeof mark === 'object' ? (mark as { why?: unknown }).why : undefined
-      if (typeof why === 'string') waiting.set(s.sessionId, why)
-    }
-    for (const s of all) {
-      const why = waiting.get(s.sessionId)
-      if (why !== undefined) refused.push({ title: s.title, sessionId: s.sessionId, why: `son dernier message attend ${person()} (${why})` })
-    }
-    const found = all.filter(s => !rendu.has(s.id) && !waiting.has(s.sessionId))
-    const asModel: typeof found = []
-    const archived: string[] = []
-    const viaModel =
-      (autoModeRefusal !== undefined && tick() - autoModeRefusal.at < AUTO_MODE_SKIP_MS) || (await ownMode($)) === 'auto'
-    if (viaModel) asModel.push(...found)
-    else {
-      for (const s of found) {
-        // RM-857 : livrée et close, la session n'est plus suivie du téléphone ; un refus ne retient pas l'archivage.
-        await $.tool.call({ tool: SET_REMOTE_TOOL, session_id: s.sessionId, enabled: false }).catch(() => undefined)
-        const ran = await $.tool.call({ tool: ARCHIVE_SESSION_TOOL, session_id: s.sessionId })
-        if (ran.deny !== undefined || ran.isError) {
-          const why = ran.deny ?? ran.text ?? ''
-          if (isAutoModeRefusal(why)) {
-            autoModeRefusal = { at: tick(), text: why }
-            asModel.push(s)
-          } else refused.push({ title: s.title, why: archiveRefusalWhy(why) })
-          continue
-        }
-        archivedSessionIds.add(s.sessionId)
-        for (const [k, v] of sessionMatches) if (v.sessionId === s.sessionId) sessionMatches.delete(k)
-        archived.push(s.title)
-      }
-      if (archived.length > 0) {
-        sweepAfterArchive($, source)
-        await update($, liveVersionAtom, v => v + 1)
-      }
-    }
-    return [autoArchivedNote(archived), autoArchiveText(asModel, refused)].filter((l): l is string => l !== undefined)
+    const done = await archiveLines($, source, ids)
+    if (!done) return []
+    return [autoArchivedNote(done.archived), autoArchiveText(done.asModel, done.refused)].filter((l): l is string => l !== undefined)
   } catch (err) {
     return []
   }
@@ -13121,7 +13374,6 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const gardienOpen = me === 'gardien' || gardien !== undefined
     // RM-857 : un gardien arrêté depuis plus de 15 minutes laisse sa PR ; Maestro la prend d'abord par écrit.
     const stopped = gardien === undefined ? undefined : (await stoppedRow($, rows, gardien, await $.clock.now()))?.minutes
-    if (me === 'maestro' && !gardienOpen) return undefined
     const otherOpen = me === 'maestro' ? gardienOpen : maestroOpenFor(rows, typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined, source.match)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return undefined

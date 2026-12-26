@@ -2,12 +2,12 @@
 """Qui tient la PR : la trace des prises entre Maestro et son gardien (#723).
 
 Une PR prête n'est tenue que par une session, le gardien s'il est ouvert, sinon Maestro. Qui la tient s'écrit ici
-avant de fusionner ; le panneau lit ce fichier, refuse `gh pr merge N` à l'autre et réveille la tenante coupée.
+avant de fusionner (le livreur de `livrer_serie.py` aussi, `par: "script"`, RM-881) ; le panneau lit ce fichier, refuse `gh pr merge N` à l'autre et réveille la tenante coupée.
 
-  python3 prise_pr.py prendre DOSSIER --pr N --id ID --par gardien|maestro [--reprendre]
+  python3 prise_pr.py prendre DOSSIER --pr N --id ID --par gardien|maestro|script [--reprendre]
   python3 prise_pr.py etape DOSSIER --pr N fusionnee|publiee
   python3 prise_pr.py lacher DOSSIER --pr N
-  python3 prise_pr.py lire DOSSIER [--par gardien|maestro]
+  python3 prise_pr.py lire DOSSIER [--par gardien|maestro|script]
 
 Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roadmap-prises-pr.json` :
 `{"prises": {"<pr>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
@@ -35,7 +35,7 @@ import numeros  # noqa: E402
 
 FICHIER = "roadmap-prises-pr.json"  # lu par le panneau (PRISES_PR_FILE de hooks/prise-pr.ts)
 FORMAT_DATE = "%Y-%m-%dT%H:%M:%SZ"
-NOMS = {"gardien": "le gardien", "maestro": "Maestro"}
+NOMS = {"gardien": "le gardien", "maestro": "Maestro", "script": "le livreur"}
 
 # #808 : la même règle que `permissionFile` de hooks/prise-pr.ts (#807), `.claude/settings.json` ou
 # `.claude/settings.local.json` à la racine comme dans un sous-dossier, et `managed-settings.json`.
@@ -43,9 +43,14 @@ REGLAGES = ".claude/roadmap.json"
 PERMISSIONS = re.compile(r"(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json)\Z")
 
 
+def plie(chemin):
+    """Le chemin sans sa casse : sur un disque de Mac, `.claude/Settings.json` écrase `.claude/settings.json` (RM-881)."""
+    return chemin.casefold()
+
+
 def fichier_de_permissions(chemin):
     """Le fichier règle-t-il ce que les sessions Claude ont le droit de faire ? Pas une chaîne : non."""
-    return isinstance(chemin, str) and PERMISSIONS.search(chemin) is not None
+    return isinstance(chemin, str) and PERMISSIONS.search(plie(chemin)) is not None
 
 
 def touche_permissions(pr):
@@ -80,7 +85,8 @@ def a_risque(chemin, motifs):
     def regle(motif):
         return "".join({"*": r"[\s\S]*", "?": r"[\s\S]"}.get(m[:1], re.escape(m))
                        for m in re.split(r"(\*+|\?)", motif))
-    return isinstance(chemin, str) and any(re.match(regle(m) + r"(?:/[\s\S]*)?\Z", chemin) for m in motifs)
+    return isinstance(chemin, str) and any(
+        re.match(regle(plie(m)) + r"(?:/[\s\S]*)?\Z", plie(chemin)) for m in motifs)
 
 
 def revient_a_la_personne(pr, motifs=()):
@@ -180,7 +186,7 @@ def parseur():
     commun(a)
     a.add_argument("--pr", type=entier_positif, required=True)
     a.add_argument("--id", type=chiffres, required=True)
-    a.add_argument("--par", choices=("gardien", "maestro"), required=True)
+    a.add_argument("--par", choices=tuple(NOMS), required=True)
     a.add_argument("--reprendre", action="store_true", help="prend la PR de l'autre, dont la tenante est fermée, ou arrêtée depuis plus de 15 min")
     e = sous.add_parser("etape", help="avance l'étape d'une prise")
     commun(e)
@@ -191,7 +197,7 @@ def parseur():
     la.add_argument("--pr", type=entier_positif, required=True)
     li = sous.add_parser("lire", help="écrit les prises en JSON")
     commun(li)
-    li.add_argument("--par", choices=("gardien", "maestro"))
+    li.add_argument("--par", choices=tuple(NOMS))
     return p
 
 

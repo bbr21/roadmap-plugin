@@ -32,6 +32,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import livraison  # noqa: E402
 import modeles  # noqa: E402
 import reco_cloud  # noqa: E402
 
@@ -69,7 +70,7 @@ def brief_code(depot, a_maestro):
     prise = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prise_pr.py")
     serie = os.path.join(os.path.dirname(os.path.abspath(__file__)), "serie_main.py")
     controle = os.path.join(os.path.dirname(os.path.abspath(__file__)), "controle_prete.py")
-    return "\n".join([
+    lignes = [
         f"Mission : Tenir la livraison des tâches de ce Maestro (gardien, #528) : relire, fusionner en série toutes les PR prêtes, publier et clore les lignes, pendant que Maestro garde la conversation.",
         f"Fichiers : le dossier principal {depot} (sa roadmap, ses branches, ses PR) ; aucun fichier de code à toi.",
         "Fini quand : tu ne finis pas tant que Maestro a des tâches en route ; chaque tâche prête est fusionnée, publiée, sa ligne close avec son bilan, et dite à Maestro en une ligne.",
@@ -95,7 +96,37 @@ def brief_code(depot, a_maestro):
         "Tu n'as pas le contexte de Maestro : lis la roadmap, les PR, git et les comptes rendus des sessions. Ce que l'utilisateur décide avec Maestro et qui touche une livraison t'arrive par message de Maestro.",
         "",
         f"Pour commencer : lis ce que tu tiens déjà, `python3 \"{prise}\" lire {depot} --par gardien` : finis d'abord ce qu'il te reste (le panneau te le redit, « Reprends #N »). Puis lis « En cours » de la roadmap et `list_sessions` (`linked: true`), pose ta liste d'étapes (`update_plan`), une étape par tâche en route dans l'ordre de fusion, puis traite ce qui est déjà prêt. Rien de prêt : finis ton tour en une ligne, les sessions te réveilleront.",
-    ])
+    ]
+    if livraison.reglages(depot):
+        lignes = livre_par_script(depot, lignes)
+    return "\n".join(lignes)
+
+
+def livre_par_script(depot, lignes):
+    """Le brief d'un projet inscrit (RM-881) : ce que fait le livreur prend la place de la prise, du contrôle et de la
+    livraison en série, et de ce qu'on lit au départ."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "livrer_serie.py")
+    livreur = f'python3 "{script}"'
+    retirees = ("- avant de fusionner une PR", "- puis tu contrôles", "- tu livres en série")
+    gestes = [
+        "- ce projet se livre par script (RM-881) : une « prête » verte ne te réveille pas, le livreur contrôle, fusionne, teste, publie et clôt avec le `Bilan` de la session ; lis « Delivered by a script » de `fusionner.md`, qui l'emporte sur la livraison en série ;",
+        "- tu es réveillé pour une suite rouge, un conflit, une PR qui dit « pas lancé » ou « pas prouvé », une publication ou une clôture refusée ;",
+        f"- tes gestes : juger la PR puis `{livreur} deposer {depot} --pr N --id ID --relue SHA` (la tête que tu juges, donnée par le message) ; la renvoyer à sa session, qui redit « prête » après son correctif et dont la PR repasse d'elle-même ; `{livreur} relancer {depot}` quand le rouge venait d'ailleurs ; `{livreur} lire {depot}` pour l'état ; `{livreur} arreter {depot}` pour retenir ;",
+        "- tant que le livreur est en marche, tu ne lances toi-même ni fusion, ni suite de main, ni publication : une seule livraison à la fois ; permissions, fichier à haut risque et `.claude/roadmap.json` reviennent à la personne, puis, la PR fusionnée, `deposer --pr N` ;",
+    ]
+    neuves, mises = [], False
+    for ligne in lignes:
+        if ligne.startswith(retirees):
+            if not mises:
+                neuves += gestes
+                mises = True
+            continue
+        if ligne.startswith("Mission : "):
+            ligne = "Mission : Tenir la livraison des tâches de ce Maestro (gardien, #528) : juger et débloquer ce que le livreur ne livre pas seul, pendant que Maestro garde la conversation."
+        if ligne.startswith("Pour commencer : "):
+            ligne = f"Pour commencer : lis l'état du livreur, `{livreur} lire {depot}`, et « En cours » de la roadmap, pose ta liste d'étapes (`update_plan`), puis traite les messages qui t'attendent ; une PR prête qui n'est pas en file se dépose (`deposer`). Rien à faire : finis ton tour en une ligne."
+        neuves.append(ligne)
+    return neuves
 
 
 def brief_projet(depot, a_maestro):

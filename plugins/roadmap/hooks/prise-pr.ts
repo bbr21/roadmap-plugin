@@ -7,16 +7,17 @@ import { taskLabel } from './lecture'
 
 export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
 
-export type HoldRole = 'gardien' | 'maestro'
+/** `script` : le livreur (`livrer_serie.py`, RM-881), qui fusionne, publie et clôt seul la PR qu'il tient. */
+export type HoldRole = 'gardien' | 'maestro' | 'script'
 export type HoldStep = 'prise' | 'fusionnee' | 'publiee'
 export type PrHold = { id: string; par: HoldRole; depuis: string; etape: HoldStep; maj: string; reprise?: HoldRole }
 
 /** Une prise sans nouvelle étape depuis ce délai se redit à sa tenante (« Reprends »). */
 export const RESUME_MS = 20 * 60_000
 
-const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro'
+const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro' || v === 'script'
 const isStep = (v: unknown): v is HoldStep => v === 'prise' || v === 'fusionnee' || v === 'publiee'
-const nameOf = (r: HoldRole): string => (r === 'gardien' ? 'le gardien' : 'Maestro')
+const nameOf = (r: HoldRole): string => (r === 'gardien' ? 'le gardien' : r === 'script' ? 'le livreur' : 'Maestro')
 
 /** Le fichier des prises : `{ "prises": { "<pr>": {...} } }`. Illisible : `{}` ; une entrée invalide est sautée. */
 export function parsePrises(text: unknown): Record<string, PrHold> {
@@ -142,6 +143,13 @@ export function mergeHoldRefusal(o: {
   /** Le préfixe du projet (#813) : la task se nomme `RM-700` dans le refus ; la commande garde le numéro. */
   prefix?: string
 }): string | undefined {
+  // RM-881 : la PR que tient le livreur n'est à personne d'autre, gardien ouvert ou non ; elle ne se reprend pas.
+  for (const pr of o.prs) {
+    const h = o.prises[String(pr)]
+    if (h?.par === 'script') {
+      return `Refusé (RM-881) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par le livreur depuis ${h.depuis} (étape ${h.etape}) : il la fusionne, la publie et clôt sa ligne seul. Ne la fusionne pas, ne fais rien.`
+    }
+  }
   if (o.me === 'maestro' && !o.gardienOpen) return undefined
   const other: HoldRole = o.me === 'maestro' ? 'gardien' : 'maestro'
   const take = (pr: number, id: string, reprendre: boolean): string =>
@@ -170,6 +178,7 @@ export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRol
   if (h) {
     const since = `depuis ${h.depuis} (étape ${h.etape})`
     if (h.par === me) return ` ; tenue par toi ${since}`
+    if (h.par === 'script') return ` ; tenue par le livreur ${since} : il la livre, n'en fais rien`
     // Chez Maestro, le gardien qui la tient est fermé : la PR lui revient, par une reprise notée.
     if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé ou arrêté : reprends-la (prise_pr.py prendre --reprendre) avant de fusionner`
     return ` ; tenue par ${nameOf(h.par)} ${since} : ne la fusionne pas`
@@ -181,12 +190,18 @@ export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRol
 // --- #807 : une PR qui touche les permissions des sessions revient à la personne -----------------------------------------
 
 /**
+ * Le chemin sans sa casse : sur un disque de Mac, `.claude/Settings.json` écrase `.claude/settings.json` (RM-881). L'aller
+ * par les majuscules plie aussi une lettre comme « ſ ». Jumelle de `plie` (`prise_pr.py`).
+ */
+const foldPath = (path: string): string => path.toUpperCase().toLowerCase()
+
+/**
  * Un fichier qui règle ce que les sessions Claude ont le droit de faire : `.claude/settings.json` ou
  * `.claude/settings.local.json`, à la racine comme dans un sous-dossier, et `managed-settings.json`. Le gardien refuse
  * d'en fusionner un changement (on n'élargit pas seul les permissions des sessions) : cas de la PR bbr21/adbricks#1039.
  */
 export function permissionFile(path: unknown): boolean {
-  return typeof path === 'string' && /(?:^|\/)(?:\.claude\/settings(?:\.local)?\.json|managed-settings\.json)$/.test(path)
+  return typeof path === 'string' && /(?:^|\/)(?:\.claude\/settings(?:\.local)?\.json|managed-settings\.json)$/.test(foldPath(path))
 }
 
 /** La PR (`gh pr list --json files` : `files: [{ path }]`) touche-t-elle un fichier de permissions ? Illisible : non. */
@@ -202,7 +217,7 @@ export type PersonGate = 'permissions' | 'risk'
 function matchesRisk(path: string, patterns: readonly string[]): boolean {
   const rule = (p: string) =>
     p.split(/(\*+|\?)/).map(m => (m.startsWith('*') ? '[\\s\\S]*' : m === '?' ? '[\\s\\S]' : m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')
-  return patterns.some(p => new RegExp(`^${rule(p)}(?:/[\\s\\S]*)?$`).test(path))
+  return patterns.some(p => new RegExp(`^${rule(foldPath(p))}(?:/[\\s\\S]*)?$`).test(foldPath(path)))
 }
 
 /** `risk` : `riskPatterns` des réglages du dossier principal. Jumelle de `revient_a_la_personne` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`). */

@@ -16,6 +16,9 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   list of the `tasks` skill (never « autre »); `lieu` comes from the line's `lieu:cloud`. With the cause `bug-outil`
   or `environnement`, its `fiche` takes the report's « Rangé dans … » or « Rien à ranger » line (RM-732). If the
   report has neither, ask the session before closing, and never make up « rien à ranger ».
+- **A project that declares `livraison`** (RM-881, `references/fusionner.md`, « Delivered by a script »): the script
+  writes the bilan from the session's `Bilan` fold and closes the line. You write it only for a line it left open
+  (`reste` filled, closed by `handoff`) or a task it did not deliver (project not enrolled, closed by hand).
 - **The closing's simple conclusion** (#779, the person's decision of 2026-12-17): the task's session archives on
   its own (#669, #769) and is often silent after the closing (2026-12-17: 64 of 171 closed tasks had their
   conclusion in their session; seven cloud sessions archived without one), so its conclusion lives here. For each

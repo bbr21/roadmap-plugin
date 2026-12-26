@@ -792,7 +792,11 @@ Dans cet ordre, pour le projet de la session (un worktree remonte à son dossier
    (#418, les tests que la carte d'impact cite pour un fichier qui ne les nomme pas, voir la skill `impact`), `controles`
    (RM-623, les commandes qu'une session lance avant de se dire prête : `[{ "commande": "npm run lint", "fichiers": ["src/*"], "pourquoi": "…" }]` ;
    sans `fichiers`, à chaque changement), `claude_md` (RM-879, `{ "caracteres": 15000, "zones": "docs/regles/" }` : `check.mjs`
-   refuse un `CLAUDE.md` plus long, ou qui ne cite pas un fichier de ce dossier ; absent, rien), et `rangement`
+   refuse un `CLAUDE.md` plus long, ou qui ne cite pas un fichier de ce dossier ; absent, rien), `livraison`
+   (RM-881, `{ "chemins": ["src/"], "suite": "npm test", "publier": "outil {niveau} {message}" }` : une PR prête et verte
+   est fusionnée, testée, publiée et close par un script, sans réveiller personne ; `chemins`, ce qui se publie ;
+   `relire`, facultatif, des motifs de fichiers dont une PR attend d'être relue par le gardien ; absent,
+   rien ne change), et `rangement`
    (#101) : `{ "skill": "aafes-memory", "ligne": "Rangé dans" }`, la tâche de la session cochée,
    la fin de tour ne propose l'archivage qu'une fois la ligne de rangement (ou « Rien à ranger »)
    écrite dans une réponse de la session, et rappelle sinon la règle de rangement de la skill ;
@@ -897,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.404.0 (2026-12-26)** : maestro : une série de PR prêtes se livre par un script, sans réveiller une IA (RM-881)
 - **0.403.0 (2026-12-26)** : panneau : la roadmap s'écrit sans cowork, et cowork ne lit plus aucune roadmap (RM-702)
 - **0.402.1 (2026-12-26)** : cloud : origin/HEAD se pose au départ de la session, et security-review se lance (RM-870)
 - **0.402.0 (2026-12-26)** : panneau : ne committe que ce qu'il a écrit ; garde-fou : deux faux refus levés, un secret ne s'affiche plus, un test livré changé se signale (RM-740)

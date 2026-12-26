@@ -55,6 +55,7 @@ import {
   declaredAxes,
   depotOf,
   depotsOf,
+  livraisonDeclared,
   riskPatterns,
   designLead,
   dueLabel,
@@ -111,6 +112,7 @@ import {
   waitingCount,
   isSafeMailName,
 } from './lecture'
+import { BILAN_FOLD } from './livraison'
 import { SLEEP_AFTER_MS } from './sommeil'
 import type {
   BackgroundWork,
@@ -2403,7 +2405,8 @@ export function remoteOffAllowed(mode: string | undefined): boolean {
 /** La ligne de la clause de Maestro (#811) : un défaut bloquant livre son plan, et le dit à Maestro. */
 const BLOCKING_PLAN_CHILD = "Un défaut bloquant (ou une fin sur « ne marche pas ») livre son plan dans le même tour (#811) : lis dans le code ou la source ce qui manque, écris le plan dans le dossier du projet (un tableau maillon / aujourd'hui / à faire, ce qu'on réutilise, ce que veut dire fini), donne son lien et finis par `Pour Maestro : lance #N, plan ici, ordre avec les autres tasks` ; « ne rien corriger » interdit de coder la correction, pas d'écrire ce plan."
 
-export function maestroClause(maestro: string, travail: Travail = 'code'): string[] {
+/** `scripted` (RM-881) : le projet déclare `livraison`, la session écrit son repli `Bilan` pour le livreur. */
+export function maestroClause(maestro: string, travail: Travail = 'code', scripted = false): string[] {
   // Sans code (#76, #176) : ni branche, ni PR, ni fusion ; la session se dit « prête à clore ».
   if (travail === 'projet') {
     return [
@@ -2444,6 +2447,9 @@ export function maestroClause(maestro: string, travail: Travail = 'code'): strin
     // RM-844 : les critères de fin, avant le bloc qui y répond.
     `- ${criteriaRule()}`,
     `- Ton compte rendu « prête à fusionner » s'ouvre par le bloc fixe que Maestro lit sans ouvrir ta session (#537) : ${reportBlockRule()}. Colle ce compte rendu entier en dernier commentaire de ta PR, comme une session cloud, si le projet en a (le texte écrit dans un fichier, puis \`gh pr comment <numéro> --body-file <fichier>\`, jamais dans la commande).`,
+    ...(scripted
+      ? [`- Ce projet se livre par script (RM-881) : sous ce compte rendu, dans le même commentaire de PR, ajoute ce repli, une valeur par ligne (les causes : celles de la skill \`tasks\`). Le livreur fusionne, teste, publie et clôt ta ligne avec lui, toi jamais :\n${BILAN_FOLD}`]
+      : []),
     `- Ton compte rendu « prête à fusionner » finit par le bloc « Ce qui a changé », que la fiche de ta tâche montre (#269) : ${CHANGES_BLOCK_RULE}.`,
     `- ${personBulletRule()}`,
     `- ${PARTIAL_CLOSE_CHILD}`,
@@ -4680,7 +4686,7 @@ export function launchBrief(
       ? [`En prenant la ligne, pose ${listFr(requis.map(k => `\`${k}:\``))}${requis.includes('après') ? ' (`après:-` si rien ne la précède)' : ''} : une tâche lancée est tracée.`]
       : []
   const ending = maestro
-    ? maestroClause(maestro, travail)
+    ? maestroClause(maestro, travail, source.livraison === true)
     : [
         'À la fin, mets à jour la ligne de la roadmap selon les règles du dossier : cochée et déplacée si elle est finie, réécrite si elle avance seulement.',
         ...(travail === 'projet' ? ["La task se ferme par sa ligne cochée et son bilan."] : []),
@@ -4832,7 +4838,7 @@ export function routineBrief(
 export function parseProjectConfig(text: string, base: string, defaults: { name: string; me: string[] }): Source | undefined {
   const data: unknown = JSON.parse(text)
   if (typeof data !== 'object' || data === null) return undefined
-  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; risque?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown; boite?: unknown }
+  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; risque?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown; boite?: unknown; livraison?: unknown }
   const dir = typeof c.dir === 'string' && c.dir !== '' ? (c.dir.startsWith('/') ? c.dir : `${base}/${c.dir}`) : base
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   // Une valeur inconnue ou d'un mauvais type prend le défaut : le panneau s'ouvre quand même. `auto`
@@ -4910,6 +4916,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(depotsOf(c.depots) ? { depots: depotsOf(c.depots) } : {}),
     ...(c.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
     ...(risk.length > 0 ? { risk } : {}), // RM-844
+    ...(livraisonDeclared(c.livraison) ? { livraison: true as const } : {}), // RM-881
     ...((c.risque as { prod_ouverte?: unknown } | null | undefined)?.prod_ouverte === true ? { prodOpen: true as const } : {}),
   }
 }
