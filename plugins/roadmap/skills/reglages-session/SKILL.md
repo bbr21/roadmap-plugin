@@ -29,7 +29,7 @@ in a file is ignored.
 the person answers the real choices at the start, in the task's session, then the session goes alone until the publication.
 A technical question, a tool or a reasonable default follows Claude's recommendation, said in one line; a read or a check the work makes useful, with no outside effect
 (nothing sent, spent, deleted or written in production), and a small fix in the task's own files are done in the turn, never
-offered (« réponds X et je commence »); how the task is split is Claude's call, said in one line (one PR by default; same files, same PR), and « plus simple ? »
+offered (« réponds X et je commence »); how the task is split is Claude's call, said in one line (one PR by default whatever its size, any cut with its written reason; same files, same PR), and « plus simple ? »
 is answered and applied in the same turn; an architecture choice
 with no effect on what was framed is settled too and written in the decision log, the way the head of `docs/decisions.md` says
 (one file per decision in `docs/decisions/`, or a dated entry); a real structural choice found on the way,

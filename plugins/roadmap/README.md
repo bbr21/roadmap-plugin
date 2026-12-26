@@ -905,6 +905,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.401.1 (2026-12-26)** : maestro : une task part en bloc, la taille seule ne la coupe plus, et couper se justifie (RM-879)
 - **0.401.0 (2026-12-25)** : maestro : une PR qui touche un fichier à haut risque se fusionne par la personne, et une bande prévient quand « Lancer en bypass » vise une prod ouverte (RM-844)
 - **0.400.1 (2026-12-25)** : panneau : la tête à plat d'une section se clique dans le design system, et les cartes passent par son contrôle (RM-868)
 - **0.400.0 (2026-12-25)** : maestro : la carte d'impact n'oublie plus les tests d'un fichier relais ni d'un dessin (RM-844) ; panneau : dessiné avec les mêmes briques que le design system (RM-868)

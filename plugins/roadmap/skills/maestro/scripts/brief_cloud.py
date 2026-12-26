@@ -145,7 +145,7 @@ PHRASE_PARALLELE = (
 # #774 : la consigne d'une task à lots (champ `lots:<n>/<n>` de la ligne), après le cadre d'optimisation. Même texte
 # que `LOTS_RULE` du panneau.
 REGLE_LOTS = (
-    "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots. Un lot est un résultat à livrer, pas une PR : au départ, une fois, décide par ta règle de découpage en combien de PR ils partent (une seule par défaut) ; une PR en porte un ou plusieurs, titrée « #N · <nom> · lots A, D et F (1/3) », ses lots puis son rang parmi tes PR. Ton plan dit pour chaque lot sa PR et sa preuve, et ne se fait pas valider : seuls ses vrais choix se posent, au cadrage. Pose alors le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par PR, ses lots nommés ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Aucun plafond de quota : va jusqu'au bout. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque PR et lance `lot-done` (skill `tasks`) pour chaque lot qu'elle porte, sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
+    "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots. Un lot est un résultat à livrer, pas une PR : au départ, une fois, décide par ta règle de découpage en combien de PR ils partent (une seule par défaut, chaque PR de plus avec sa raison écrite) ; une PR en porte un ou plusieurs, titrée « #N · <nom> · lots A, D et F (1/3) », ses lots puis son rang parmi tes PR. Ton plan dit pour chaque lot sa PR et sa preuve, et ne se fait pas valider : seuls ses vrais choix se posent, au cadrage. Pose alors le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par PR, ses lots nommés ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Aucun plafond de quota : va jusqu'au bout. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque PR et lance `lot-done` (skill `tasks`) pour chaque lot qu'elle porte, sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
     + PHRASE_PARALLELE
 )
 LOTS_CHAMP = re.compile(r"\|\s*lots:\d+/\d+\s*(?=[|\]`])")
@@ -253,14 +253,15 @@ REGLE_VERIFIER = (
     "utile, sans effet au dehors (rien d'envoyé, de dépensé, de supprimé ni d'écrit en production), se "
     "fait dans le tour, puis son résultat se dit ; un petit correctif dans les fichiers de ta task aussi."
     " Jamais « réponds X et je commence », ni deux options dont l'une est ta recommandation sans risque. "
-    "Le découpage de ta task est à toi, dès le cadrage, et vise le plus rapide sans erreur : une seule PR par "
-    "défaut. Coupe seulement un morceau qui sert ou débloque sans les autres et doit sortir avant, qui attend une personne ou qui "
-    "porte un risque à isoler (permissions, effacement, migration), ou un tout qui dépasse environ 1 500 lignes "
-    "changées. Mêmes fichiers, même PR ; un morceau de moins de 200 lignes se joint à un autre, sauf urgence. Les "
-    "morceaux aux fichiers distincts se codent en même temps par des sous-agents, sur une branche testée une "
-    "fois. Dis-le en une ligne (« 8 résultats, 3 PR ») et commence. À « plus simple ? », réponds et applique ta "
-    "réponse dans le même tour. Une vraie question qui ne touche qu'un morceau ne retient pas les autres : "
-    "pose-la à côté, commence par ce qui n'en dépend pas. "
+    "Le découpage de ta task est à toi, dès le cadrage, et vise le plus rapide sans erreur : en bloc, une seule PR "
+    "par défaut, quelle que soit sa taille. Coupe seulement un morceau qui sert ou débloque sans les autres et doit "
+    "sortir avant, qui attend une personne ou qui porte un risque à isoler (permissions, effacement, migration). "
+    "Mêmes fichiers, même PR ; un morceau de moins de 200 lignes se joint à un autre, sauf urgence. Les morceaux aux "
+    "fichiers distincts se codent en même temps par des sous-agents, sur une branche testée une fois. Dis-le en une "
+    "ligne et commence (« 8 résultats, une PR ») ; si tu coupes, écris ta raison avec (« 2 PR, car la migration se "
+    "teste seule ») : Maestro renvoie un découpage sans raison. À « plus simple ? », réponds et applique ta réponse "
+    "dans le même tour. Une vraie question qui ne touche qu'un morceau ne retient pas les autres : pose-la à côté, "
+    "commence par ce qui n'en dépend pas. "
     "Attendent toujours la personne : retirer ce qui a été demandé ou validé, un choix visuel pas encore validé, une dépense ou une campagne, un "
     "message en son nom, un secret, une suppression sans retour, les permissions de Claude ; une vraie "
     "tâche à part reste un finding."

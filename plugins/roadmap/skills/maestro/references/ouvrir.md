@@ -77,7 +77,11 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   same time: the second one carries `après:` and starts from `main` once the first is merged.
 - **Lots are results, not PRs** (RM-857, the person's request of 2026-12-25): you write what the task must deliver, one
   lot per result with its « fini quand »; the task's session, which reads the code, decides once, at the start, how many
-  PRs carry them (one by default). Never write a number of PRs in a line, a fiche or a brief. Gathering several old
+  PRs carry them (one by default, whatever its size: the block first, the person's choice of 2026-12-25, RM-879). It cuts
+  only a piece that is useful without the others and must ship first, that waits on someone, or that carries a risk to
+  isolate, and writes that reason with its split (« 2 PR, car … »). **A split without its reason goes back**: one line to
+  the session, « ta raison de couper, ou une seule PR »; a PR already « prête » still merges, what is left goes in one.
+  Never write a number of PRs in a line, a fiche or a brief. Gathering several old
   tasks into one: regroup their content by goal and by files, a few results, never one lot per old task (on
   2026-12-23, 110 tasks became 15 with one lot per old task; the 58 PRs merged on the Mac since cost 14 h of tests and
   26 h of queue). A session already under way
