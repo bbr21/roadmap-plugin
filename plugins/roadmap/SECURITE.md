@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.399.0
+Version décrite : roadmap 0.399.1
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -140,6 +140,7 @@ cloud, sur ton compte, et le lancement nomme ces documents.
 | l'état du serveur de maquettes, dans `$TMPDIR/roadmap-maquettes/` (dossier privé en 0700, qui t'appartient ; dossier, port, PID, jeton, écrit en 0600) | `skills/mockups/scripts/serve.py` | quand une maquette est montrée en http, effacé à l'arrêt du serveur |
 | `~/.claude/locks/heavy-tests/` | `scripts/one-at-a-time.sh` | autour d'une suite de tests lourde, d'un contrôle de types ou d'un build complet ; `types-memory.tsv` y garde, pour chaque projet et dossier contrôlé, la mémoire la plus haute vue, en Mo (RM-839) ; `passed-<PID>`, le temps de l'attente, y dit quelle suite est passée devant une commande retenue (RM-878) |
 | `roadmap-frictions.json`, dans le dossier `.git` du projet (sinon `~/.claude/`) : la date de la dernière lecture de la semaine et les frictions écartées, rien de tes bilans | `skills/audit/scripts/frictions.py` | quand Maestro fait la lecture des frictions de la semaine, ou que tu réponds « Pas maintenant » à une friction proposée (#462) |
+| `~/.claude/roadmap-redites.json` : la date de la dernière lecture et les points que tu redis d'une conversation à l'autre, chacun en une phrase avec son sort ; aucun de tes messages | `skills/audit/scripts/redites.py` | une fois par semaine pour tous tes projets, quand un Maestro relit ce que tu as tapé depuis 28 jours dans tes conversations Claude Code de cet ordinateur, tous projets confondus ; la lecture reste dans sa conversation (RM-732) |
 | la roadmap du projet, après une copie de sauvegarde à côté d'elle | `skills/audit/scripts/audit.py` | quand tu valides un audit, ou une écriture de la skill tasks, qui passe par lui |
 | une roadmap synthétique (`ROADMAP.md`, `ROADMAP-fait.md`, `ROADMAP-bilans.csv`, `.claude/roadmap.json`), aucune donnée réelle, dans un dossier temporaire neuf, effacé à la fin ; ou dans celui que nomme `--dossier`, gardé à la fin, et refusé s'il n'est pas vide | `skills/tasks/scripts/banc_tasks.py` | quand on chronomètre `tasks.py write` sur une grosse roadmap, à la main ou par son test (#649) |
 | les fichiers que pose l'onboarding dans le projet (`CLAUDE.md`, `docs/`, `roadmap/`, `scripts/`, `.claude/roadmap.json`…) | `skills/onboarding/scripts/onboarding.py` | quand tu lances l'onboarding et valides son plan |
