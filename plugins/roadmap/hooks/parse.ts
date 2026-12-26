@@ -1399,15 +1399,14 @@ export function addedOpenTasks(before: string | undefined, after: string): Task[
 }
 
 /**
- * Une commande Bash qui peut écrire la roadmap : elle nomme ROADMAP.md (casse ignorée, comme le
- * disque du Mac), ou lance cowork.py, par lequel la skill cowork-roadmap ajoute une ligne depuis le
- * dossier sans le nommer. Une autre commande n'ajoute aucune ligne de la session : celle qui
+ * Une commande Bash qui peut écrire la roadmap : elle nomme ROADMAP.md (casse ignorée, comme le disque
+ * du Mac), ou lance un script qui l'écrit sans la nommer. Une autre commande n'ajoute aucune ligne de la session : celle qui
  * apparaît pendant qu'elle tourne vient d'une autre session (#89).
  */
 export function writesRoadmap(command: string, tool?: string): boolean {
   // #244 : aussi les scripts du plugin qui l'écrivent sans la nommer, ses questions en attente, et
   // l'outil que le projet déclare par `ecriture`, quand il en déclare un.
-  if (/roadmap\.md|cowork\.py|tasks\.py|audit\.py|roadmap-questions\.json/i.test(command)) return true
+  if (/roadmap\.md|tasks\.py|audit\.py|roadmap-questions\.json/i.test(command)) return true
   const name = tool?.split('/').pop()?.trim()
   return name !== undefined && name !== '' && command.includes(name)
 }
@@ -5143,15 +5142,13 @@ export function donutPartAt(shares: readonly number[], x: number, y: number): nu
 }
 
 // --- Bilan de clôture ------------------------------------------------------------------------
-// Toute roadmap tient un bilan de chaque task close (#264) : celui que nomme cowork.json « bilan »
-// (le log CSV et la date d'entrée en vigueur), sinon le journal par défaut, à côté de ROADMAP.md.
+// Toute roadmap tient un bilan de chaque task close (#264) dans un journal CSV à côté de ROADMAP.md.
 // Le panneau le montre en tête du détail (la boîte « Conclusion ») et le rappelle quand une session
-// coche une task sans lui ; l'écriture passe par `cowork.py roadmap close --bilan-b64`, ou à la main
-// dans un projet sans cowork.py (Splitmybill).
+// coche une task sans lui.
 
 export type BilanConfig = { log: string; depuis: string; ressentis: string[]; causes: string[] }
 
-/** Le journal d'une roadmap sans « bilan » dans cowork.json, mêmes colonnes que cowork.py ; ses causes sont `CAUSES` de `tasks.py`. */
+/** Le journal des bilans d'une roadmap ; ses causes sont `CAUSES` de `tasks.py`. */
 export const DEFAULT_BILAN: BilanConfig = {
   log: 'ROADMAP-bilans.csv',
   depuis: '2026-10-25',
@@ -5159,44 +5156,6 @@ export const DEFAULT_BILAN: BilanConfig = {
   causes: ['aucune', 'spec-floue', 'attente-tiers', 'bug-outil', 'refait', 'périmètre-élargi', 'charge-mac', 'conflit-parallèle', 'environnement'],
 }
 const BILAN_HEADER = 'date,id,fait,souci,ressenti,cause,corrections,note'
-
-/** La configuration du bilan dans un cowork.json, ou rien quand le dossier n'en demande pas. */
-export function bilanConfig(cowJson: string): BilanConfig | undefined {
-  try {
-    const cfg = JSON.parse(cowJson) as { bilan?: unknown; logs?: Record<string, { columns?: { name?: string; enum?: unknown }[] }> }
-    const b = cfg.bilan as { log?: unknown; depuis?: unknown } | undefined
-    if (!b || typeof b.log !== 'string' || typeof b.depuis !== 'string' || !DATE_RE.test(b.depuis)) return undefined
-    const enumOf = (name: string): string[] => {
-      const values = cfg.logs?.[b.log as string]?.columns?.find(c => c.name === name)?.enum
-      return Array.isArray(values) ? values.map(String) : []
-    }
-    return { log: b.log, depuis: b.depuis, ressentis: enumOf('ressenti'), causes: enumOf('cause') }
-  } catch {
-    // cowork.json illisible : pas de bilan
-  }
-  return undefined
-}
-
-/** Ce que dit `cowork.json` d'un dossier Cowork qui confie sa roadmap au plugin (#262), comme `cowork.py` 1.6.0. */
-const COWORK_PLUGIN = 'plugin-roadmap'
-
-/**
- * `_cowork/cowork.py` écrit la roadmap du dossier (clôture, édition) : il est là, et `cowork.json` ne la
- * confie pas au plugin (`"roadmap": "plugin-roadmap"`, #262). Un `cowork.json` illisible laisse la main à cowork.py.
- */
-export function coworkPyWrites(tool: boolean, cowJson: string | undefined): boolean {
-  if (!tool) return false
-  try {
-    return (JSON.parse(cowJson ?? '{}') as { roadmap?: unknown }).roadmap !== COWORK_PLUGIN
-  } catch {
-    return true
-  }
-}
-
-/** Le bilan d'une roadmap : celui de son cowork.json, sinon le journal par défaut. */
-export function bilanConfigFor(cowJson: string | undefined): BilanConfig {
-  return (cowJson === undefined ? undefined : bilanConfig(cowJson)) ?? DEFAULT_BILAN
-}
 
 /** Une raison d'annulation sur une ligne de roadmap : ni retour à la ligne, ni accent grave (le bloc de métadonnées en dépend). */
 function flatReason(reason: string): string {
@@ -5209,7 +5168,7 @@ export type CloseKind = 'done' | 'abandon'
 /** Ce que dit, au bout de sa note, une tâche marquée faite depuis le panneau. */
 const DONE_NOTE = 'marquée faite depuis le panneau Roadmap'
 
-/** Annule une tâche ouverte d'un projet sans cowork.py : `closeInTexts` en mode annulée. */
+/** Annule une tâche ouverte : `closeInTexts` en mode annulée. */
 export function abandonInTexts(
   open: string,
   done: string,
@@ -5222,9 +5181,8 @@ export function abandonInTexts(
 }
 
 /**
- * Clôt une tâche ouverte d'un projet sans cowork.py, sur le texte des deux fichiers : la même ligne
- * que `cowork.py roadmap close` (cochée, `fait:` après `ouvert:`, sans `attend:`), numérotée si elle
- * ne l'était pas, en tête de `## Fait`. Annulée : « (abandonné) » au bout du libellé et la raison au
+ * Clôt une tâche ouverte sur le texte des deux fichiers : sa ligne cochée, `fait:` après `ouvert:`,
+ * sans `attend:`, numérotée si elle ne l'était pas, en tête de `## Fait`. Annulée : « (abandonné) » au bout du libellé et la raison au
  * bout de sa note (`--abandon`) ; faite : « marquée faite depuis le panneau Roadmap » au bout de sa note.
  * La ligne doit être encore celle affichée (`task.key`) : sinon rien ne change. La ligne close se
  * contrôle avec les axes de la roadmap et les clés déclarées par le projet (`cles`, #155).
@@ -5542,17 +5500,6 @@ export function dropBilanCsv(existing: string | undefined, id: string, date: str
 }
 
 /**
- * Le numéro du parent ouvert dont `task`, faite, serait le dernier enfant ouvert (#125) ; rien pour
- * une tâche récurrente (elle se reconduit et reste ouverte), sans parent, ou qui a des sœurs ouvertes.
- */
-export function parentLeftAlone(open: string, task: Task): string | undefined {
-  if (task.parent === undefined || task.tous !== undefined) return undefined
-  const tasks = parseRoadmap(open, 'ROADMAP.md')
-  if (!tasks.some(t => !t.done && t.id === task.parent)) return undefined
-  return tasks.some(t => !t.done && t.parent === task.parent && t.key !== task.key) ? undefined : task.parent
-}
-
-/**
  * Clôt une tâche (`closeInTexts`) et, quand c'était le dernier enfant ouvert de son parent et qu'elle
  * est faite, son parent dans la même écriture (#125) : fermé, ou reconduit s'il est récurrent
  * (`parent.next`, sa nouvelle échéance). Un enfant récurrent qui se reconduit reste ouvert, et son
@@ -5725,11 +5672,10 @@ export function editInTexts(
 }
 
 /**
- * Qui écrit une clôture ou une édition demandée au panneau (#164) : `cowork.py` dans un dossier
- * Cowork, sinon Claude quand le projet déclare `ecriture` (le panneau envoie `text` dans la session,
+ * Qui écrit une clôture ou une édition demandée au panneau (#164) : Claude quand le projet déclare `ecriture` (le panneau envoie `text` dans la session,
  * la skill tasks écrit par l'outil du projet), sinon le panneau lui-même.
  */
-export type WriteRoute = { via: 'cowork' } | { via: 'panel' } | { via: 'claude'; text: string; note: string }
+export type WriteRoute = { via: 'panel' } | { via: 'claude'; text: string; note: string }
 
 /** Ce que dit le panneau d'un projet qui écrit sa roadmap par son propre outil (#164). */
 export function entrustedNote(e: Ecriture): string {
@@ -5741,8 +5687,7 @@ function taskRef(task: { id?: string; label: string; prefix?: string }): string 
   return task.id !== undefined ? taskLabel(task.id, task.prefix) : `« ${clip(task.label, 80)} »`
 }
 
-function writeRoute(o: { ecriture?: Ecriture; cowork: boolean }, text: () => string): WriteRoute {
-  if (o.cowork) return { via: 'cowork' }
+function writeRoute(o: { ecriture?: Ecriture }, text: () => string): WriteRoute {
   if (o.ecriture === undefined) return { via: 'panel' }
   return { via: 'claude', text: text(), note: entrustedNote(o.ecriture) }
 }
@@ -5765,7 +5710,7 @@ function sentSay(sent: SentByClick | undefined): string {
 }
 
 /** « Marquer faite » et « Annuler la tâche » (#164) : « Coche #N par la skill tasks », ou « Abandonne #N : <raison> ». */
-export function closeRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; kind: CloseKind; reason: string; sent?: SentByClick | undefined }): WriteRoute {
+export function closeRoute(o: { ecriture?: Ecriture; task: { id?: string; label: string }; kind: CloseKind; reason: string; sent?: SentByClick | undefined }): WriteRoute {
   return writeRoute(o, () => {
     if (o.kind === 'done') return `Coche ${taskRef(o.task)} par la skill tasks${sentSay(o.sent)}`
     const reason = clip(o.reason.replace(/\s+/g, ' ').trim(), 300)
@@ -5775,10 +5720,10 @@ export function closeRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id
 
 /**
  * La case d'une ligne de l'arbre (#163) prend la voie de « Marquer faite » (#164) : le panneau écrit,
- * `cowork.py` écrit, ou, avec `ecriture`, Claude par la skill tasks : cocher, rouvrir (décocher), ou
+ * ou, avec `ecriture`, Claude par la skill tasks : cocher, rouvrir (décocher), ou
  * « Tout clore » une mère et ses `open` étapes ouvertes.
  */
-export function checkRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; action: 'done' | 'reopen' | 'family'; open?: number; sent?: SentByClick | undefined }): WriteRoute {
+export function checkRoute(o: { ecriture?: Ecriture; task: { id?: string; label: string }; action: 'done' | 'reopen' | 'family'; open?: number; sent?: SentByClick | undefined }): WriteRoute {
   return writeRoute(o, () => {
     const ref = taskRef(o.task)
     if (o.action === 'reopen') return `Rouvre ${ref} par la skill tasks`
@@ -5788,17 +5733,10 @@ export function checkRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id
 }
 
 /**
- * Le renommage d'un axe (#286) : le panneau l'écrit dans un projet ordinaire ; dans un dossier Cowork
- * (cowork.py n'a pas de renommage) ou un projet qui déclare `ecriture`, il part à Claude.
+ * Le renommage d'un axe (#286) : le panneau l'écrit ; dans un projet qui déclare `ecriture`, il part à Claude.
  */
-export function renameAxisRoute(o: { ecriture?: Ecriture; cowork: boolean; from: string; to: string }): WriteRoute {
-  if (!o.cowork && o.ecriture === undefined) return { via: 'panel' }
-  const tool = o.ecriture ? `par ${o.ecriture.outil}` : 'par cowork.py, ligne par ligne'
-  return {
-    via: 'claude',
-    text: `Renomme l'axe \`${o.from}\` en \`${o.to}\` dans la roadmap : le premier champ de chaque ligne ouverte et faite qui le porte, et sa déclaration d'en-tête, ${tool}, par la skill tasks.`,
-    note: o.ecriture ? entrustedNote(o.ecriture) : 'Confié à Claude : ce dossier écrit sa roadmap par cowork.py',
-  }
+export function renameAxisRoute(o: { ecriture?: Ecriture; from: string; to: string }): WriteRoute {
+  return writeRoute(o, () => `Renomme l'axe \`${o.from}\` en \`${o.to}\` dans la roadmap : le premier champ de chaque ligne ouverte et faite qui le porte, et sa déclaration d'en-tête, par ${o.ecriture?.outil}, par la skill tasks.`)
 }
 
 /**
@@ -6096,18 +6034,18 @@ export function checkMoveAt(move: CheckMove | undefined, done: boolean, now: num
 }
 
 /** La légende de l'encart de clôture : ce qui va se passer, et, avec `ecriture` (#164), à qui c'est confié. */
-export function closeCaption(kind: CloseKind, o: { ecriture?: Ecriture; cowork: boolean }): string {
-  if (o.cowork || o.ecriture === undefined) {
+export function closeCaption(kind: CloseKind, o: { ecriture?: Ecriture }): string {
+  if (o.ecriture === undefined) {
     return kind === 'done'
-      ? `Elle descend en tête des faites, avec le bilan « Marquée faite depuis le panneau Roadmap ».${o.cowork ? '' : ' Dans git : commit et push sur main.'}`
-      : `Elle ne s'efface pas : cochée « (abandonné) », elle descend en tête des faites, avec son bilan.${o.cowork ? '' : ' Dans git : commit et push sur main.'}`
+      ? 'Elle descend en tête des faites, avec le bilan « Marquée faite depuis le panneau Roadmap ». Dans git : commit et push sur main.'
+      : "Elle ne s'efface pas : cochée « (abandonné) », elle descend en tête des faites, avec son bilan. Dans git : commit et push sur main."
   }
   const what = kind === 'done' ? 'Claude la coche par la skill tasks, sur preuve, avec son bilan.' : "Claude l'abandonne par la skill tasks : cochée « (abandonné) », avec son bilan."
   return `${what} ${entrustedNote(o.ecriture)}.`
 }
 
 /** « Enregistrer » de la fiche (#164) : « Modifie #N par la skill tasks : due:…, sans attend », les seuls champs changés. */
-export function editRoute(o: { ecriture?: Ecriture; cowork: boolean; task: { id?: string; label: string }; edit: TaskEdit }): WriteRoute {
+export function editRoute(o: { ecriture?: Ecriture; task: { id?: string; label: string }; edit: TaskEdit }): WriteRoute {
   return writeRoute(o, () => `Modifie ${taskRef(o.task)} par la skill tasks : ${editChanges(o.edit)}`)
 }
 
@@ -6158,18 +6096,18 @@ export function batchAskText(asks: readonly BatchAsk[]): string | undefined {
 
 /**
  * Le report des étapes de journée (#277), au démarrage, sans geste de personne : le panneau écrit
- * lui-même, sinon Claude, pour `cowork.py` comme pour l'outil d'`ecriture` (aucun script du projet
+ * lui-même, sinon Claude avec `ecriture` (aucun script du projet
  * ne se lance seul ; Claude passe par ses permissions). Le texte ne porte que des numéros et des
  * dates, jamais un libellé de la roadmap ; sans étape numérotée, rien à demander (`undefined`).
  */
-export function rollRoute(o: { ecriture?: Ecriture; cowork: boolean; moves: readonly DayStepMove[]; prefix?: string }): WriteRoute | undefined {
-  if (!o.cowork && o.ecriture === undefined) return { via: 'panel' }
+export function rollRoute(o: { ecriture?: Ecriture; moves: readonly DayStepMove[]; prefix?: string }): WriteRoute | undefined {
+  if (o.ecriture === undefined) return { via: 'panel' }
   const moves = o.moves.filter(m => m.id !== undefined && /^\d+$/.test(m.id) && /^\d{4}-\d{2}-\d{2}$/.test(m.to))
   if (moves.length === 0) return undefined
   return {
     via: 'claude',
     text: `Reporte par la skill tasks les étapes de journée passées : ${moves.map(m => `${taskLabel(m.id as string, o.prefix)} au ${m.to}`).join(', ')}`,
-    note: o.ecriture ? entrustedNote(o.ecriture) : 'Confié à Claude : ce projet écrit sa roadmap par cowork.py',
+    note: entrustedNote(o.ecriture),
   }
 }
 
@@ -6238,11 +6176,6 @@ export function editDiff(specs: readonly EditSpec[], drafts: Readonly<Record<str
   return { edit, count: Object.keys(edit).length }
 }
 
-/** Un chemin relatif qui reste dans son dossier (le journal nommé par cowork.json) : ni absolu, ni `..`, ni `~`, ni barre inverse. */
-export function isInsideRelative(path: string): boolean {
-  return path !== '' && !/^[/~]/.test(path) && !path.includes('\\') && !path.split('/').includes('..')
-}
-
 /** Le bilan d'une annulation : rien n'a été fait, la raison dit pourquoi. */
 export function abandonBilan(reason: string): Omit<Bilan, 'date' | 'id' | 'corrections'> & { corrections: number } {
   const why = flatReason(reason)
@@ -6274,27 +6207,6 @@ export function bilanCsvRow(date: string, id: string, b: ReturnType<typeof aband
 export function appendBilanCsv(existing: string | undefined, row: string): string {
   if (existing === undefined || existing.trim() === '') return `${BILAN_HEADER}\n${row}\n`
   return `${existing.replace(/\n*$/, '')}\n${row}\n`
-}
-
-const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
-
-/** Le base64 des octets UTF-8 d'un texte (le module n'a ni Buffer ni TextEncoder) : ce qu'attend `cowork.py --…-b64`. */
-export function utf8Base64(text: string): string {
-  const bytes: number[] = []
-  for (const ch of text) {
-    const c = ch.codePointAt(0) ?? 0
-    if (c < 0x80) bytes.push(c)
-    else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63))
-    else if (c < 0x10000) bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
-    else bytes.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63))
-  }
-  let out = ''
-  for (let i = 0; i < bytes.length; i += 3) {
-    const [a, b, c] = [bytes[i] ?? 0, bytes[i + 1], bytes[i + 2]]
-    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0)
-    out += B64.charAt(n >> 18) + B64.charAt((n >> 12) & 63) + (b === undefined ? '=' : B64.charAt((n >> 6) & 63)) + (c === undefined ? '=' : B64.charAt(n & 63))
-  }
-  return out
 }
 
 /** Le nombre d'octets UTF-8 d'un texte (le module n'a ni Buffer ni TextEncoder) : la taille que dirait un `stat` (#523). */
@@ -6389,23 +6301,19 @@ export function missingBilans(doneText: string | undefined, before: Set<string>,
 }
 
 /**
- * Le rappel donné au modèle : quelles tasks, quel format, quelle écriture. `viaCowork` : le dossier
- * a `_cowork/cowork.py`, qui valide la ligne ; sinon (Splitmybill) le CSV s'écrit à la main.
+ * Le rappel donné au modèle : quelles tasks, quel format, quelle écriture.
  */
-export function bilanReminder(source: Source, config: BilanConfig, tasks: readonly Task[], viaCowork = true): string {
+export function bilanReminder(source: Source, config: BilanConfig, tasks: readonly Task[]): string {
   const path = `${source.dir}/${config.log}`
   const fields = `"fait": "une ligne sur ce qui a été fait", "souci": "une ligne sur le souci rencontré, vide si tout a roulé", "ressenti": "${config.ressentis.join('|')}", "cause": "${config.causes.join('|')}", "corrections": N, "note": "une phrase"`
   return [
     `Plugin roadmap : ${tasks.length === 1 ? 'une task vient d\'être cochée' : `${tasks.length} tasks viennent d'être cochées`} sans bilan complet, que ${source.name} tient à chaque clôture (\`${path}\`), avant de proposer l'archivage :`,
     ...tasks.map(t => `- ${taskLabel(t.id as string, t.prefix)} ${clip(t.label, 100)}`),
-    viaCowork
-      ? `Ajoute une ligne par task au log : \`cd "${source.dir}" && python3 _cowork/cowork.py log add . ${config.log} --rows-b64 <B64 d'une liste JSON>\`, chaque objet {"date": "AAAA-MM-JJ", "id": N, ${fields}}.`
-      : `Ajoute une ligne CSV par task à \`${path}\` (crée-le avec l'en-tête \`${BILAN_HEADER}\` s'il n'existe pas ; un champ qui porte une virgule ou un guillemet se met entre guillemets doubles), selon les règles du projet pour sa roadmap (le même commit qu'elle si elle vit dans git) : {"date": "AAAA-MM-JJ", "id": N, ${fields}}.`,
+    `Ajoute une ligne CSV par task à \`${path}\` (crée-le avec l'en-tête \`${BILAN_HEADER}\` s'il n'existe pas ; un champ qui porte une virgule ou un guillemet se met entre guillemets doubles), selon les règles du projet pour sa roadmap (le même commit qu'elle si elle vit dans git) : {"date": "AAAA-MM-JJ", "id": N, ${fields}}.`,
     `fait et souci tiennent chacun en une ligne de ${CONCLUSION_MAX} caractères au plus : le panneau les montre en tête de la task faite, dans la boîte « Conclusion » (« Feature Venmo implémentée »). Souci obligatoire sauf ressenti fluide.`,
     'Un souci demande sa cause, et ressenti fluide va avec cause aucune, sans souci. Cause bug-outil ou environnement : la note finit par « Leçon : <chemin> », où elle est rangée, ou « Leçon : rien à ranger ».',
-    ...(viaCowork ? [] : ["Si l'en-tête porte `lieu` et `type`, remplis-les aussi : mac ou cloud ; code, doc, rendu ou sans-code."]),
+    "Si l'en-tête porte `lieu` et `type`, remplis-les aussi : mac ou cloud ; code, doc, rendu ou sans-code.",
     'Corrections : les retours ou reprises que ' + person() + ' a dû demander pendant le travail. Juge-toi honnêtement : ce bilan sert à voir où le travail coince.',
-    ...(viaCowork ? ['Pour une prochaine clôture, `roadmap close --bilan-b64` écrit le bilan avec la ligne.'] : []),
   ].join('\n')
 }
 
@@ -12386,7 +12294,7 @@ export function handWritesRoadmap(tool: string, input: unknown): boolean {
   }
   if (tool !== 'Bash') return false
   const command = str('command')
-  if (!/roadmap\.md/i.test(command) || /tasks\.py|audit\.py|cowork\.py/.test(command)) return false
+  if (!/roadmap\.md/i.test(command) || /tasks\.py|audit\.py/.test(command)) return false
   return (
     />>?\s*['"]?[^\s'"|;&<>]*roadmap\.md/i.test(command) ||
     /\btee\b[^|;&]*roadmap\.md/i.test(command) ||

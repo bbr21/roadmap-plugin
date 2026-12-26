@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.402.1
+Version décrite : roadmap 0.403.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -58,7 +58,7 @@ réserve (`session.*`, `turn.*`, `skill.prompt`) ; le plugin a alors un secours 
 | `env` | `hooks/socle.tsx` | poser `LC_ALL=C` devant une seule commande, `git rev-parse --git-dir`, pour lire en anglais la réponse de git : le garde-fou du dossier principal ne laisse passer une commande que si git dit que son dossier n'est dans aucun dépôt (RM-740) |
 | `curl` | `hooks/socle.tsx`, `skills/doctor/scripts/doctor.py` | quand tu cliques sur Rafraîchir dans le panneau : lire la dernière version publiée du plugin, pour te dire qu'une mise à jour existe ; dans le doctor, lire les empreintes publiées de ta version pour vérifier ta copie (voir plus bas) |
 | `gh` | `hooks/socle.tsx`, `skills/doctor/scripts/doctor.py`, `skills/onboarding/scripts/onboarding.py`, `skills/tasks/scripts/tasks.py` | la même lecture de version quand `curl` manque ; dans le doctor, vérifier que GitHub CLI est connecté (voir plus bas) ; à l'onboarding, lire les pull requests du projet pour en tirer la roadmap ; à la clôture d'une tâche cloud ou rattachée à une pull request (`tasks.py write --apply`), trouver sa pull request, lire ses commentaires et y poster « ligne close par Maestro le … » s'il n'y est pas déjà (#588) ; dans le panneau de Maestro, lire les pull requests des tâches cloud et, sur celle d'une session cloud ouverte depuis moins d'un jour qui rend compte sans avoir dit son cadrage, poster une fois « Maestro → session de #N : cadrage de départ manquant … » (#710) ; sans shell, les arguments en liste |
-| `python3` | `hooks/socle.tsx`, `skills/mockups/scripts/serve.py` | lancer `commit_exact.py`, isolé par `-I`, qui committe les textes que le panneau vient d'écrire dans la roadmap (RM-740) ; cocher une tâche dans un dossier Cowork qui déclare son propre outil d'écriture (voir plus bas), isolé par `-I` ; et `serve.py` se relance lui-même, isolé par `-I`, en petit serveur local pour montrer une maquette dans le volet navigateur (#369) : il n'écoute que sur 127.0.0.1, ne répond que sous un jeton aléatoire placé dans l'adresse, ne sert que les fichiers web du dossier du projet (liste d'extensions : pages, styles, scripts, images, polices, texte), refuse tout chemin qui commence par un point (`.env`, `.git`) et tout en-tête Host étranger, ne signale un processus que si son serveur a prouvé qu'il détient le jeton, et s'arrête seul après 2 h sans requête ; et, à ton clic sur sa ligne « Maquettes » dans une fiche, le panneau lance `serve.py <page> --root <dossier de la page>`, isolé par `-I`, les chemins en arguments et sans shell : il réutilise le serveur de ce dossier, ou en démarre un, le même petit serveur local, qui ne sert alors que le dossier de la page, jamais le reste du projet ; une page hors du projet s'ouvre en fichier, sans serveur (#401) ; et, pour une capture que tu joins à une task, `python3 -I -c` crée le fichier de l'image dans le projet, les octets reçus sur son entrée standard, sans jamais remplacer un fichier (RM-411) |
+| `python3` | `hooks/socle.tsx`, `skills/mockups/scripts/serve.py` | lancer `commit_exact.py`, isolé par `-I`, qui committe les textes que le panneau vient d'écrire dans la roadmap (RM-740) ; et `serve.py` se relance lui-même, isolé par `-I`, en petit serveur local pour montrer une maquette dans le volet navigateur (#369) : il n'écoute que sur 127.0.0.1, ne répond que sous un jeton aléatoire placé dans l'adresse, ne sert que les fichiers web du dossier du projet (liste d'extensions : pages, styles, scripts, images, polices, texte), refuse tout chemin qui commence par un point (`.env`, `.git`) et tout en-tête Host étranger, ne signale un processus que si son serveur a prouvé qu'il détient le jeton, et s'arrête seul après 2 h sans requête ; et, à ton clic sur sa ligne « Maquettes » dans une fiche, le panneau lance `serve.py <page> --root <dossier de la page>`, isolé par `-I`, les chemins en arguments et sans shell : il réutilise le serveur de ce dossier, ou en démarre un, le même petit serveur local, qui ne sert alors que le dossier de la page, jamais le reste du projet ; une page hors du projet s'ouvre en fichier, sans serveur (#401) ; et, pour une capture que tu joins à une task, `python3 -I -c` crée le fichier de l'image dans le projet, les octets reçus sur son entrée standard, sans jamais remplacer un fichier (RM-411) |
 | `open` | `hooks/socle.tsx` | ouvrir un lien ou un fichier que tu as cliqué dans le panneau, avec l'app par défaut du Mac ; un fichier seulement s'il est rangé dans ton projet (chemin réel, liens résolus), ordinaire (jamais un dossier ni une app) et d'une extension de document : jamais un programme (#349) |
 | `sips`, `mktemp`, `rm` | `hooks/socle.tsx` | faire la vignette d'une pièce jointe dans un dossier privé de `$TMPDIR`, puis la retirer |
 | `sips`, `magick`, `convert` | `skills/maestro/scripts/fidelite.py` | seulement quand `fidelite.py poser --zone` recadre l'image que tu as collée dans le chat pour prouver qu'un rendu est fidèle à sa maquette (#357, #377) : `sips` sur le Mac, sinon ImageMagick (`magick`, puis `convert`) s'il est installé, dans une session cloud (#409) ; le script ne capture jamais l'écran ; rien ne sort de la machine |
@@ -183,7 +183,7 @@ sont des fichiers de ton projet, que tu lis avant de les committer. Trois sont d
 
 Les mêmes interdits valent pour eux : le test les vérifie aussi.
 
-## Cinq choses à expliquer
+## Quatre choses à expliquer
 
 - **Le doctor et l'onboarding lisent ce que tes sessions ont chargé** (#328), sur ta machine seulement. Dans les fiches
   de session de l'app de bureau (`~/Library/Application Support/Claude/claude-code-sessions`), ils ne gardent que le nom,
@@ -191,9 +191,6 @@ Les mêmes interdits valent pour eux : le test les vérifie aussi.
   outils et des skills annoncés. Aucun message, aucun jeton ; rien n'est envoyé.
 - **Le doctor demande à `gh` son jeton** (`gh auth token`), pour savoir si GitHub CLI est connecté. Il ne
   lit que le code de retour : le jeton n'est ni affiché, ni gardé, ni envoyé.
-- **Un dossier Cowork peut déclarer son propre outil d'écriture** (`_cowork/cowork.py`). Le panneau le
-  lance alors pour cocher une tâche, avec `python3 -I`. C'est un script de ton dossier, pas du plugin : le
-  plugin n'en lance aucun autre.
 - **La ligne « Maquettes » de la fiche démarre le serveur de maquettes et lit son adresse, jeton compris** (#401). À ton
   clic, `serve.py <page> --root <son dossier>` réutilise le serveur de ce dossier s'il prouve qu'il détient son jeton (état privé dans
   `$TMPDIR/roadmap-maquettes/`, en 0700), ou en démarre un, qui s'arrête seul après 2 h sans requête, puis rend

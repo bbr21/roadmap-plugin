@@ -228,9 +228,9 @@ writes `me` into it if missing. Both keys are optional.
 - « Ouvrir la fiche » opens the Mac's default app: the file is not in a folder of the session,
   which the Files panel of Claude Code does not display.
 - « Annuler la tâche » refuses and says so under the confirmation, without writing anything:
-  `cowork.py` refused (label contained in that of another open task, invalid bilan), the
-  repository is not on main, ROADMAP has uncommitted changes there, `git pull` failed, or the line
-  moved since it was displayed. « Annulée, mais pas committée » or « pas poussée »: the line has
+  the closed line would not fit the grammar, `ROADMAP-fait.md` is missing or does not have exactly
+  one « ## Fait » section, the repository is not on main, ROADMAP has uncommitted changes there,
+  `git pull` failed, or the line moved since it was displayed. « Annulée, mais pas committée » or « pas poussée »: the line has
   already gone down, the commit or the push remains to be done by hand.
 - Clicks are slow: each session records its last 40 renders under the `perf` key of the plugin's
   store (`~/.claude/plugins/store/roadmap_inline-*.json`, 120 records in all, `mod` says which

@@ -76,8 +76,7 @@ OPS = {
                 "missing", "version", "holds", "resume", "notes"},
     "state": {"op", "id", "text"},
 }
-# Le bilan d'une clôture (#262), au contrat de `cowork.py roadmap close --bilan-b64` : ses colonnes, les
-# valeurs admises du journal par défaut, la borne d'une ligne de conclusion.
+# Le bilan d'une clôture (#262) : les colonnes du journal, les valeurs admises, la borne d'une ligne de conclusion.
 BILAN_COLS = ("date", "id", "fait", "souci", "ressenti", "cause", "corrections", "note", "tokens", "sonnet")
 BILAN_CLES = {"fait", "souci", "ressenti", "cause", "corrections", "note", "lieu", "type", "manque", "fiche"}
 # RM-732 : la cause qui dit un outil ou l'environnement en défaut demande où la leçon est rangée : `fiche`, un
@@ -108,7 +107,7 @@ CAUSES = ["aucune", "spec-floue", "attente-tiers", "bug-outil", "refait", "péri
 # Un journal comptable (#460) : son en-tête porte `type`, que pose `tools/ranger_bilans.py`. Le bilan y est
 # exigé, avec son type ; le lieu vient de la ligne (`lieu:cloud`, sinon mac) quand le bilan ne le dit pas.
 # Un journal qui n'a pas ces colonnes les reçoit au premier bilan donné, et devient comptable (`a_compter`,
-# RM-732) ; un journal absent, ou que déclare `cowork.json`, reste tel quel.
+# RM-732) ; un journal absent reste absent.
 BILAN_COMPTE = ("lieu", "type")
 LIEUX = ["cloud", "mac"]
 TYPES = ["code", "doc", "rendu", "sans-code"]
@@ -118,8 +117,6 @@ CONCLUSION_MAX = 140
 REGISTRE_FINDINGS = "ROADMAP-findings.json"
 PR_FINIE = ("MERGED", "CLOSED")
 PR_RATTACHE_JOURS = 7  # RM-551 : au-delà, une PR close ne rattache plus une ligne (`CLOUD_ADOPT_MS`, hooks/parse.ts)
-# Un dossier Cowork dont `cowork.json` confie la roadmap au plugin (`"roadmap": "plugin-roadmap"`, #262).
-COWORK_PLUGIN = "plugin-roadmap"
 # La section où part une tâche en pause (#159) : sa date de reprise la range, aucune clé nouvelle.
 SECTION_PAUSE = "Plus tard"
 # Ce que `fields` ne pose jamais : le numéro, la session, la clôture ; `parent` d'un ajout passe par `parent`.
@@ -231,8 +228,8 @@ def _jj_mm(iso):
 
 def _aparte(libelle, texte):
     """#285 : un texte ajouté par l'écriture va dans le libellé, entre parenthèses (un aparté, que la
-    règle « une ligne, une action » de #289 ne compte pas), jamais après le bloc de champs, que le
-    doctor de cowork refuse hors grammaire."""
+    règle « une ligne, une action » de #289 ne compte pas), jamais après le bloc de champs, où la
+    grammaire n'admet pas de texte."""
     texte = audit._propre(texte)
     return "%s (%s)" % (libelle, texte) if texte else libelle
 
@@ -274,41 +271,11 @@ def _court(libelle, n=LIBELLE_COURT):
     return libelle[:n].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
 
 
-def _cowork(dossier):
-    """Le `cowork.json` du dossier, ou None."""
-    try:
-        with open(os.path.join(dossier, "cowork.json"), encoding="utf-8") as f:
-            cfg = json.load(f)
-        return cfg if isinstance(cfg, dict) else None
-    except (OSError, ValueError):
-        return None
-
-
 def journal_de_bilan(dossier, rdir):
-    """Le journal des bilans (#262) : `bilan.log` de `cowork.json`, à côté de lui, et les valeurs
-    admises de ses colonnes ; sinon `ROADMAP-bilans.csv` à côté de la roadmap. `exige` : un dossier
-    Cowork qui confie sa roadmap au plugin demande un bilan à chaque clôture, comme `cowork.py`."""
-    cfg = _cowork(dossier) or {}
+    """Le journal des bilans (#262), `ROADMAP-bilans.csv` à côté de la roadmap, et ses valeurs admises.
+    `comptable` (et `exige`) : son en-tête porte `type` ; `a_compter` : il existe sans lui (RM-732)."""
     out = {"chemin": os.path.join(rdir, JOURNAL_DEFAUT), "ressentis": RESSENTIS, "causes": CAUSES,
-           "exige": cfg.get("roadmap") == COWORK_PLUGIN, "comptable": False, "a_compter": False,
-           "declare": False, "colonnes": []}
-    b = cfg.get("bilan")
-    if isinstance(b, dict) and isinstance(b.get("log"), str) and b["log"].strip():
-        log = b["log"].strip()
-        racine = os.path.realpath(dossier)
-        chemin = os.path.realpath(os.path.join(racine, log))
-        if os.path.isabs(log) or ".." in log.replace("\\", "/").split("/") or not chemin.startswith(racine + os.sep):
-            raise Erreur("le journal des bilans « %s » de cowork.json sort du dossier : rien ne s'écrit" % log)
-        out["chemin"] = os.path.join(dossier, log)
-        spec = (cfg.get("logs") or {}).get(b["log"]) if isinstance(cfg.get("logs"), dict) else None
-        colonnes = spec.get("columns") if isinstance(spec, dict) else None
-        out["declare"] = True
-        out["colonnes"] = [c.get("name") for c in colonnes or [] if isinstance(c, dict)]
-        for cle, nom in (("ressentis", "ressenti"), ("causes", "cause")):
-            enum = next((c.get("enum") for c in colonnes or [] if isinstance(c, dict) and c.get("name") == nom), None)
-            if isinstance(enum, list) and enum:
-                out[cle] = [str(x) for x in enum]
-        return out
+           "exige": False, "comptable": False, "a_compter": False}
     entete = next(csv.reader(io.StringIO(audit._lire_fichier(out["chemin"]) or "")), None) or []
     if "type" in entete:
         out.update(comptable=True, exige=True)
@@ -2525,8 +2492,7 @@ class _Tenue(audit._Preparation):
         return date
 
     def bilan_de(self, op, quoi, ident):
-        """Le bilan entier d'une clôture (#262), contrôlé comme `cowork.py` ; exigé dans un dossier
-        Cowork qui confie sa roadmap au plugin."""
+        """Le bilan entier d'une clôture (#262), contrôlé ; exigé quand le journal est comptable (#460)."""
         b = op.get("bilan")
         compte = self.journal["comptable"] or self.journal["a_compter"]
         if b is None:
@@ -2659,19 +2625,12 @@ class _Tenue(audit._Preparation):
             return {}
 
     def rendre_bilans(self, chemin):
-        """Les bilans au bout du journal, rangés par ses colonnes (#262) ; un journal absent ne se crée
-        que quand le dossier exige le bilan."""
+        """Les bilans au bout du journal, rangés par ses colonnes (#262) ; un journal absent ne se crée pas."""
         texte = audit._lire_fichier(chemin)
-        if not self.bilans or (texte is None and not self.journal["exige"]):
+        if not self.bilans or texte is None:
             return texte
-        texte = texte if texte is not None else ",".join(BILAN_COLS) + "\n"
         entete = next(csv.reader(io.StringIO(texte)), None) or list(BILAN_COLS)
         rangs = self.bilans
-        # Un journal que déclare `cowork.json` a ses colonnes, que l'outil du dossier contrôle : sans colonne
-        # `fiche`, la réponse va au bout de la note.
-        if self.journal["declare"] and "fiche" not in entete + self.journal["colonnes"]:
-            rangs = [dict(r, note=("%s Leçon : %s" % (r.get("note") or "", r["fiche"])).lstrip(), fiche="")
-                     if r.get("fiche") else r for r in rangs]
         neuves = [c for c in (*BILAN_COLS, *BILAN_COMPTE, "fiche") if c not in entete and any(r.get(c) for r in rangs)]
         if neuves:
             entete = entete + neuves

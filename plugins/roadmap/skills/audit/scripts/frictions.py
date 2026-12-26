@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """La lecture des frictions (#462) : ce qui revient dans les bilans devient une tâche proposée.
 
-Chaque clôture laisse son bilan (`ROADMAP-bilans.csv`, ou le journal que déclare `cowork.json`), avec sa
+Chaque clôture laisse son bilan (`ROADMAP-bilans.csv`), avec sa
 cause, prise dans la liste fermée de `tasks.py` (#460), son lieu (cloud, mac) et son type (code, doc, rendu,
 sans-code). La lecture croise les trois sur une fenêtre (28 jours par défaut) : dès qu'un même croisement
 revient trois fois, elle propose sa tâche, sous la forme d'une question de l'audit (`kind` « friction »), la

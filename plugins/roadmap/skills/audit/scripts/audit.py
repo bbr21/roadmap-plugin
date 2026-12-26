@@ -2629,21 +2629,11 @@ def preparer(releve, props, maintenant=None):
     return ecrits, prep.bilan
 
 
-# Où va la sauvegarde d'un dossier Cowork sans `_to_delete/` : hors du dossier, où son doctor la
-# prendrait pour une fiche (#262).
-SAUVEGARDES = "~/.claude/roadmap-sauvegardes"
-
-
 def lieu_de_sauvegarde(dossier, rdir):
-    """Où se sauvegarde la roadmap avant d'écrire (audit, tasks ; #262) : `_to_delete/` s'il existe ;
-    hors du dossier pour un dossier Cowork (un `cowork.json`), dont le doctor prendrait la sauvegarde
-    pour une fiche ; sinon à côté d'elle."""
+    """Où se sauvegarde la roadmap avant d'écrire (audit, tasks ; #262) : `_to_delete/` s'il existe,
+    sinon à côté d'elle."""
     corbeille = os.path.join(dossier, "_to_delete")
-    if os.path.isdir(corbeille):
-        return corbeille
-    if os.path.isfile(os.path.join(dossier, "cowork.json")):
-        return os.path.join(os.path.expanduser(SAUVEGARDES), os.path.basename(os.path.normpath(dossier)))
-    return rdir
+    return corbeille if os.path.isdir(corbeille) else rdir
 
 
 def _sauvegarder(rdir, maintenant, chemins, prefixe="sauvegarde-audit-", noms=None):

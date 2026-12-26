@@ -276,7 +276,6 @@ import {
   undoDue,
   UNDO_MS,
   DONE_DAYS_STEP,
-  parentLeftAlone,
   closeRoute,
   isRoutine,
   nextDue,
@@ -380,9 +379,8 @@ import {
   depotOf,
   isOverdue,
   newProblems,
-  bilanConfigFor,
-  coworkPyWrites,
   parseBilans,
+  DEFAULT_BILAN,
   doneIds,
   occurrencesBySrc,
   occurrenceClosedSince,
@@ -599,8 +597,6 @@ import {
   doneBilan,
   bilanCsvRow,
   appendBilanCsv,
-  utf8Base64,
-  isInsideRelative,
   isAutoModeRefusal,
   viaClaudeNote,
   AUTO_VIA_CLAUDE,
@@ -3144,20 +3140,14 @@ async function crossProjectNote($: EngineInterface, last: string | undefined): P
   return gap === undefined ? undefined : crossProjectReminder(gap)
 }
 
-type BilanData = { config: BilanConfig; bilans: Map<string, Bilan>; viaCowork: boolean }
+type BilanData = { config: BilanConfig; bilans: Map<string, Bilan> }
 
 /**
- * Le bilan de clôture de la roadmap : sa configuration (cowork.json « bilan », sinon le journal par
- * défaut), les bilans déjà écrits, et si `_cowork/cowork.py` les écrit (pas quand cowork.json confie
- * la roadmap au plugin, #262).
+ * Le bilan de clôture de la roadmap : le journal et les bilans déjà écrits.
  */
 async function loadBilan($: EngineInterface, source: Source): Promise<BilanData> {
-  const [cow, tool] = await Promise.all([
-    readOr($, `${source.dir}/cowork.json`),
-    $.fs.exists(`${source.dir}/_cowork/cowork.py`).catch(() => false),
-  ])
-  const config = bilanConfigFor(cow)
-  return { config, bilans: parseBilans((await readOr($, `${source.dir}/${config.log}`)) ?? ''), viaCowork: coworkPyWrites(tool, cow) }
+  const config = DEFAULT_BILAN
+  return { config, bilans: parseBilans((await readOr($, `${source.dir}/${config.log}`)) ?? '') }
 }
 
 /** Les tasks cochées depuis `before` (texte de ROADMAP-fait.md) qui n'ont pas leur bilan : le rappel, ou rien. */
@@ -3165,7 +3155,7 @@ async function bilanNote($: EngineInterface, source: Source, before: string | un
   if (after === undefined || after === before) return undefined
   const b = await loadBilan($, source)
   const missing = missingBilans(after, doneIds(before), b.bilans, b.config)
-  return missing.length > 0 ? bilanReminder(source, b.config, missing, b.viaCowork) : undefined
+  return missing.length > 0 ? bilanReminder(source, b.config, missing) : undefined
 }
 
 /**
@@ -3768,20 +3758,6 @@ export function files(source: Source): { open: string; done: string } {
 }
 
 /**
- * Le nom du journal des bilans d'un dossier (lu dans `cowork.json`), gardé par dossier : la minuterie ne
- * relit plus `cowork.json` toutes les 3 s (#337, O1) ; le pas complet de 15 s (`refresh`) l'oublie.
- */
-const bilanLogs = new Map<string, string>()
-
-async function bilanLogOf($: EngineInterface, source: Source): Promise<string> {
-  const kept = bilanLogs.get(source.dir)
-  if (kept !== undefined) return kept
-  const log = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`)).log
-  bilanLogs.set(source.dir, log)
-  return log
-}
-
-/**
  * Les `fs.stat` d'un pas de minuterie, mis en commun (#337, O1) : `matchSessions` et `stampOf` regardent les
  * mêmes fichiers dans le même pas. Hors d'un pas (`poll`), chaque appel lit.
  */
@@ -3806,7 +3782,7 @@ async function stampOf($: EngineInterface, source: Source): Promise<number> {
   let sum = 0
   const { open, done } = files(source)
   // Le log des bilans aussi : un bilan écrit redessine le détail de sa task.
-  const bilans = `${source.dir}/${await bilanLogOf($, source)}`
+  const bilans = `${source.dir}/${DEFAULT_BILAN.log}`
   for (const path of [open, done, bilans]) {
     // RM-843 : ce détail ne se voit que dans le panneau ; hors de l'écran, un pas court garde la date connue.
     const kept = shortStep && path === bilans ? bilanDates.get(path) : undefined
@@ -7194,8 +7170,6 @@ async function refresh($: EngineInterface): Promise<void> {
   const before = knownSource?.dir
   const source = await sourceNow($)
   if (!source) return
-  // Le pas complet relit `cowork.json` : un journal des bilans renommé se voit dans les 15 s.
-  bilanLogs.delete(source.dir)
   if (before !== undefined && before !== source.dir) await stepUpdate($, 'themeStamp', v => v + 1)
   await refreshSessions($, source, false)
   const stamped = await restamp($, source)
@@ -11515,14 +11489,13 @@ function macLayer($: EngineInterface, brief: LaunchBrief, launch: { modelId?: st
  * de Maestro quand la session qui lance en est un (elle ne fusionne pas).
  */
 async function workBrief($: EngineInterface, source: Source, task: Task, shortTitle: string): Promise<{ title: string; prompt: string; background: string }> {
-  const bilanLog = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`)).log
   const own = await readOwnSession($, true)
   const maestro = own && (await ownIsMaestro($, own)) ? own.title || 'Maestro' : undefined
   const found = await briefFound($, source, task)
   // #194 : les fichiers que nomment la spec et la fiche ouvrent le brief, sous la mission.
   const named: string[] = []
   for (const doc of briefDocs(source, task, found)) for (const f of namedFiles((await readInside($, source, doc)) ?? '')) if (!named.includes(f)) named.push(f)
-  return launchBrief(source, task, shortTitle, bilanLog, maestro, found, named, await treeFor($, source, task), await folderFor($, source), codeModelOf(settings.codeModel, launchModelOf(settings.launchModel)))
+  return launchBrief(source, task, shortTitle, DEFAULT_BILAN.log, maestro, found, named, await treeFor($, source, task), await folderFor($, source), codeModelOf(settings.codeModel, launchModelOf(settings.launchModel)))
 }
 
 /**
@@ -13397,20 +13370,10 @@ async function pendingRefusal($: EngineInterface, source: Source, names: readonl
   return `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.`
 }
 
-/** `_cowork/cowork.py` écrit la roadmap de ce dossier, sauf quand son `cowork.json` la confie au plugin (#262). */
-async function coworkPyFor($: EngineInterface, source: Source): Promise<boolean> {
-  const [tool, cow] = await Promise.all([
-    $.fs.exists(`${source.dir}/_cowork/cowork.py`).catch(() => false),
-    readOr($, `${source.dir}/cowork.json`),
-  ])
-  return coworkPyWrites(tool, cow)
-}
-
 /**
  * Clôt une tâche ouverte : faite (« Marquer faite », #73) ou annulée (« Annuler la tâche », décision
  * de Bertrand du 2026-10-26, cochée « (abandonné) »), en tête de ROADMAP-fait.md, avec son bilan.
- * Dossier Cowork : par `cowork.py roadmap close` (`--abandon` pour une annulée), qui valide et écrit
- * dans l'ordre. Projet sans cowork.py : le panneau écrit les deux fichiers et le journal ; dans git,
+ * Le panneau écrit les deux fichiers et le journal ; dans git,
  * seulement sur main, sans modification en attente sur ces fichiers, puis il les committe seuls et
  * les pousse (règle de Splitmybill). Rend le numéro de la tâche et, quand tout n'est pas allé au
  * bout, ce qui reste à faire.
@@ -13496,27 +13459,7 @@ async function writeClose(
   const abandon = kind === 'abandon'
   const bilan = abandon ? abandonBilan(reason) : doneBilan()
   const closed = abandon ? 'Annulée' : 'Faite'
-  if (await coworkPyFor($, source)) {
-    // cowork.py ne ferme pas le parent d'un dernier enfant (#125) : la note le dit.
-    const alone = abandon ? undefined : parentLeftAlone(await readOr($, files(source).open) ?? '', task)
-    const out = await runPython(
-      $,
-      [
-        `${source.dir}/_cowork/cowork.py`, 'roadmap', 'close', source.dir, '--match-b64', utf8Base64(task.label), '--fait', day,
-        ...(abandon ? ['--abandon'] : []),
-        '--bilan-b64', utf8Base64(JSON.stringify(bilan)),
-      ],
-      source.dir,
-    )
-    if (out.exitCode !== 0) return { error: `cowork.py a refusé, rien n'a été écrit : ${lastLine(out.stderr || out.stdout)}` }
-    // Le numéro sur la ligne close qu'imprime cowork.py, pas dans les avertissements qui la précèdent.
-    const id = /- \[x\][^\n]*\bid:(?:[A-Z]{2,4}-)?(\d+)/.exec(out.stdout)?.[1] ?? task.id
-    // cowork.py ne connaît pas `tous:` (#99) : il ferme la récurrente, et le panneau le dit.
-    if (task.tous !== undefined && !abandon) return { id, note: 'récurrence non reconduite par cowork.py' }
-    return alone ? { id, note: `thème ${taskLabel(alone, source.prefix)} à cocher : cowork.py ne le ferme pas` } : { id }
-  }
-  const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
-  if (!isInsideRelative(config.log)) return { error: `Le journal des bilans « ${config.log} » sort du dossier de la roadmap : rien n'a été écrit.` }
+  const config = DEFAULT_BILAN
   const written = ['ROADMAP.md', 'ROADMAP-fait.md', ...(day >= config.depuis ? [config.log] : [])]
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
   const head = await git('rev-parse', '--abbrev-ref', 'HEAD')
@@ -13578,8 +13521,8 @@ async function writeClose(
 }
 
 /**
- * Le ▶ d'une routine (#280) : due, il coche son occurrence par la voie de « Marquer faite » (le panneau
- * ou `cowork.py` ; avec `ecriture`, la coche ouvre le brief, Claude seul écrivant par cet outil), puis
+ * Le ▶ d'une routine (#280) : due, il coche son occurrence par la voie de « Marquer faite » (le panneau ;
+ * avec `ecriture`, la coche ouvre le brief, Claude seul écrivant par cet outil), puis
  * pose la carte de sa session au brief léger. Pas due (déjà faite aujourd'hui), la carte seule.
  */
 export async function launchRoutine($: EngineInterface, source: Source, task: Task, shortTitle: string): Promise<void> {
@@ -13626,9 +13569,8 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
     // #556 : « Marquer faite » ne s'écrit qu'à la fin du sursis de 10 s ; l'abandon reste immédiat.
     // `settled` : l'écriture du sursis (`flushUndo`, via `fiche`) ; elle ne rouvre pas la fiche.
     if (kind === 'done' && !settled) return void (await startUndo($, source, [taskKey(task)], 'fiche'))
-    const cowork = await coworkPyFor($, source)
     const sent = source.ecriture !== undefined && kind === 'done' ? await sentByClick($, source, [task]) : undefined
-    const route = closeRoute({ ecriture: source.ecriture, cowork, task, kind, reason: kind === 'abandon' ? cancelReason : '', sent })
+    const route = closeRoute({ ecriture: source.ecriture, task, kind, reason: kind === 'abandon' ? cancelReason : '', sent })
     if (route.via === 'claude') {
       if (kind === 'done' && task.id !== undefined) askedByClick.add(task.id)
       cancelReason = ''
@@ -13666,17 +13608,12 @@ export async function confirmClose($: EngineInterface, source: Source, task: Tas
 /**
  * Rouvre une tâche faite ou annulée (#163, sa case décochée dans l'arbre) : `reopenInTexts`, sa
  * mère faite comprise, et son bilan (et celui de sa mère) retiré du journal. Mêmes gardes que
- * `closeTask` : sur main, sans modification en attente, committé seul et poussé. Un dossier Cowork
- * n'a pas de réouverture dans `cowork.py` : rien ne s'écrit, la note le dit.
+ * `closeTask` : sur main, sans modification en attente, committé seul et poussé.
  */
 async function reopenTask($: EngineInterface, source: Source, task: Task): Promise<{ id?: string; note?: string } | { error: string }> {
   await afterBackgroundWrites()
-  if (await coworkPyFor($, source)) {
-    return { error: `cowork.py ne sait pas rouvrir une task : demande-le à Claude (« rouvre ${task.id ? taskLabel(task.id, source.prefix) : '#'} »). Rien n'a été écrit.` }
-  }
   const day = (task.fait ?? '').slice(0, 10)
-  const config = bilanConfigFor(await readOr($, `${source.dir}/cowork.json`))
-  if (!isInsideRelative(config.log)) return { error: `Le journal des bilans « ${config.log} » sort du dossier de la roadmap : rien n'a été écrit.` }
+  const config = DEFAULT_BILAN
   const written = ['ROADMAP.md', 'ROADMAP-fait.md', config.log]
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
   // Les gardes de `closeTask` : sur main, rien en attente, à jour de l'amont.
@@ -13740,9 +13677,8 @@ let checking = false
  * par `applyBatch` (la boîte d'envoi n'a qu'une place).
  */
 async function checkByClaude($: EngineInterface, source: Source, task: Task, action: 'done' | 'reopen' | 'family', open = 0, asks?: BatchAsk[], kids: readonly Task[] = []): Promise<boolean> {
-  const cowork = await coworkPyFor($, source)
   const sent = source.ecriture !== undefined && action !== 'reopen' ? await sentByClick($, source, [...kids, task]) : undefined
-  const route = checkRoute({ ecriture: source.ecriture, cowork, task, action, open, sent })
+  const route = checkRoute({ ecriture: source.ecriture, task, action, open, sent })
   if (route.via !== 'claude') return false
   if (action !== 'reopen') for (const t of [...kids, task]) if (t.id !== undefined) askedByClick.add(t.id)
   if (asks !== undefined && action !== 'family') {
@@ -13819,7 +13755,7 @@ export async function clearPick($: EngineInterface): Promise<void> {
  */
 export const undoWriting = new Set<string>()
 /**
- * Les tâches d'un sursis confiées à Claude (`ecriture`, `cowork.py`, #164) : la demande est partie, la roadmap
+ * Les tâches d'un sursis confiées à Claude (`ecriture`, #164) : la demande est partie, la roadmap
  * n'est pas encore écrite. Leur ligne reste cochée jusqu'à ce que la roadmap les montre faites, au plus
  * `CHECK_WAIT_MS` (l'échéance, par clé) ; passé ce délai encore ouvertes, la coche se retire et un toast le dit.
  */
@@ -13931,10 +13867,9 @@ export async function flushUndo($: EngineInterface, source: Source, force = fals
     } finally {
       // Ce que Claude écrit pour le panneau n'est pas encore dans la roadmap : la coche tient jusqu'à son écriture.
       try {
-        const cowork = await coworkPyFor($, source)
         const still = (await batchTasks($, source)).filter(t => !t.done && undo.keys.includes(taskKey(t)))
         const until = (await $.clock.now()) + CHECK_WAIT_MS
-        for (const t of still) if (checkRoute({ ecriture: source.ecriture, cowork, task: t, action: 'done', open: 0 }).via === 'claude') undoAwaiting.set(taskKey(t), until)
+        for (const t of still) if (checkRoute({ ecriture: source.ecriture, task: t, action: 'done', open: 0 }).via === 'claude') undoAwaiting.set(taskKey(t), until)
       } catch {
         // la roadmap ne se relit pas : les lignes reviennent ouvertes, le bilan a dit ce qui s'est passé
       }
@@ -13967,7 +13902,7 @@ export async function cancelSentClose($: EngineInterface, source: Source): Promi
   checking = true
   try {
     await setView($, () => ({ sentClosed: undefined }))
-    if (closed.next !== undefined || source.ecriture !== undefined || (await coworkPyFor($, source))) {
+    if (closed.next !== undefined || source.ecriture !== undefined) {
       const text = reopenAskText({ ...closed, prefix: source.prefix })
       queueSubmit($, text)
       sayToast($, `Demandé à Claude : ${text}`)
@@ -14071,7 +14006,7 @@ export async function endTri($: EngineInterface): Promise<void> {
   if (source) await flushTri($, source, true)
 }
 
-/** L'écriture des gestes du tri, par les voies existantes : le panneau, `cowork.py`, ou Claude avec `ecriture`, en une demande. */
+/** L'écriture des gestes du tri, par les voies existantes : le panneau, ou Claude avec `ecriture`, en une demande. */
 async function writeTri($: EngineInterface, source: Source, gestures: readonly TriGesture[]): Promise<{ asked: boolean; notes: string[] }> {
   await afterBackgroundWrites()
   const notes: string[] = []
@@ -14081,10 +14016,9 @@ async function writeTri($: EngineInterface, source: Source, gestures: readonly T
     if (why !== undefined && why !== '') notes.push(`${name(key)} : ${why}`)
   }
   const failed = (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) })
-  const cowork = await coworkPyFor($, source)
   const dates = gestures.filter(g => g.due !== undefined)
   const fresh = async (key: string) => (await batchTasks($, source)).find(t => !t.done && taskKey(t) === key)
-  if (dates.length > 0 && !cowork && source.ecriture === undefined) {
+  if (dates.length > 0 && source.ecriture === undefined) {
     // Rejouée après un rebase, l'écriture repart de zéro : les refus se disent une fois, à la fin.
     let moved: Task[] = []
     let refused: { key: string; why: string }[] = []
@@ -14101,13 +14035,13 @@ async function writeTri($: EngineInterface, source: Source, gestures: readonly T
     }
   }
   for (const g of gestures) {
-    if (g.due !== undefined && !cowork && source.ecriture === undefined) continue
+    if (g.due !== undefined && source.ecriture === undefined) continue
     const task = await fresh(g.key)
     if (task === undefined) say(g.key, 'a quitté la roadmap')
     else if (g.due !== undefined) {
       const out = await saveEdit($, source, task, { due: g.due }, asks).catch(failed)
       say(g.key, 'error' in out ? out.error : out.note)
-    } else if (closeRoute({ ecriture: source.ecriture, cowork, task, kind: 'abandon', reason: TRI_REASON }).via === 'claude') asks.push({ kind: 'abandon', task })
+    } else if (closeRoute({ ecriture: source.ecriture, task, kind: 'abandon', reason: TRI_REASON }).via === 'claude') asks.push({ kind: 'abandon', task })
     else {
       const out = await closeTask($, source, task, 'abandon', TRI_REASON).catch(failed)
       say(g.key, 'error' in out ? out.error : out.note)
@@ -14289,8 +14223,7 @@ export function batchDueWord(day: string): string {
 
 /**
  * « Tout clore » (#163, règle choisie par Bertrand) : les filles ouvertes d'abord, une par une par
- * `closeTask` (qui ferme la mère avec la dernière), puis la mère si elle reste ouverte (un dossier
- * Cowork ne la ferme pas). Chaque tâche est relue avant sa clôture : les lignes bougent.
+ * `closeTask` (qui ferme la mère avec la dernière), puis la mère si elle reste ouverte. Chaque tâche est relue avant sa clôture : les lignes bougent.
  */
 async function closeFamily($: EngineInterface, source: Source, mother: Task): Promise<void> {
   if (checking) return
@@ -14421,7 +14354,7 @@ async function editRules($: EngineInterface, source: Source): Promise<Partial<Li
 
 /**
  * Réécrit la ligne d'une tâche ouverte depuis sa fiche (#161), par le chemin de « Marquer faite »
- * (`closeTask`) : `cowork.py roadmap update` dans un dossier Cowork ; sinon le panneau écrit
+ * (`closeTask`) : le panneau écrit
  * ROADMAP.md, dans git seulement sur main, sans modification en attente, puis commit et push. La
  * ligne se contrôle d'abord (`editInTexts`, règles du projet) : refusée, rien ne s'écrit. Un projet
  * qui déclare `ecriture` (#164) : la ligne contrôlée, la demande part à Claude (`asked`), rien ne s'écrit ici.
@@ -14437,8 +14370,7 @@ async function saveEdit(
 ): Promise<{ id?: string; warnings: string[]; note?: string; asked?: string } | { error: string; field?: EditField }> {
   const { open } = files(source)
   const rules = await editRules($, source)
-  const cowork = await coworkPyFor($, source)
-  const route = editRoute({ ecriture: source.ecriture, cowork, task, edit })
+  const route = editRoute({ ecriture: source.ecriture, task, edit })
   if (route.via === 'claude') {
     // `ecriture` (#164) : la ligne se contrôle ici, puis Claude l'écrit par l'outil du projet ; refusée, rien ne part.
     const out = editInTexts(await $.fs.read(open), task, edit, rules)
@@ -14448,21 +14380,6 @@ async function saveEdit(
     if (asks !== undefined) asks.push({ kind: 'edit', task, edit })
     else queueSubmit($, route.text)
     return { ...(task.id ? { id: task.id } : {}), warnings: out.warnings, asked: route.text }
-  }
-  if (route.via === 'cowork') {
-    const out = editInTexts(await $.fs.read(open), task, edit, rules)
-    if ('error' in out) return out
-    if (!out.changed) return { ...(task.id ? { id: task.id } : {}), warnings: [] }
-    const writeLine = (label: string, line: string) =>
-      runPython($, [`${source.dir}/_cowork/cowork.py`, 'roadmap', 'update', source.dir, '--match-b64', utf8Base64(label), '--line-b64', utf8Base64(line)], source.dir)
-    const run = await writeLine(task.label, out.line)
-    if (run.exitCode !== 0) return { error: `cowork.py a refusé, rien n'a été écrit : ${lastLine(run.stderr || run.stdout)}` }
-    // Les autres lignes changées (axe emmené, #190 ; phrase d'état retirée, RM-833), une à la fois.
-    for (const child of out.cascade ?? []) {
-      const sub = await writeLine(child.label, child.line)
-      if (sub.exitCode !== 0) return { error: `Task écrite, mais cowork.py a refusé la ligne « ${clip(child.label, 60)} » qui suivait : ${lastLine(sub.stderr || sub.stdout)}` }
-    }
-    return { ...(task.id ? { id: task.id } : {}), warnings: out.warnings }
   }
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
   const head = await git('rev-parse', '--abbrev-ref', 'HEAD')
@@ -14630,7 +14547,7 @@ export async function saveOutputs(
   try {
     await afterBackgroundWrites()
     // Aucun script du projet ne part sans geste (#277).
-    if (source.ecriture !== undefined || (await coworkPyFor($, source))) return { error: "ce projet écrit sa roadmap par son propre outil" }
+    if (source.ecriture !== undefined) return { error: "ce projet écrit sa roadmap par son propre outil" }
     // Ce que la capture savait avant notre écriture : elle seule dit si la session avait touché la roadmap.
     const c = capture?.source.dir === source.dir ? capture : undefined
     const before = c ? joined(await roadmapNow($, c.source)) : undefined
@@ -14674,7 +14591,7 @@ export async function saveOutputs(
 
 /**
  * Enregistre l'édition d'un axe (#286) : le renommage d'abord, quand le slug du nom change (le panneau écrit
- * ROADMAP.md et ROADMAP-fait.md ; Cowork et `ecriture` : la demande part à Claude), puis la couleur et le
+ * ROADMAP.md et ROADMAP-fait.md ; avec `ecriture` : la demande part à Claude), puis la couleur et le
  * libellé dans la config. Un refus connu d'avance (nom sans slug, axe déjà pris) se dit sous le champ, l'édition
  * reste ouverte. Le reste s'affiche aussitôt et s'écrit en fond (#354) : l'édition se ferme, le nouveau nom est
  * dessiné ; un échec remet l'ancien nom, rouvre l'édition avec le brouillon et l'erreur, et le dit en toast.
@@ -14693,7 +14610,7 @@ export async function saveAxisEdit($: EngineInterface, source: Source, from: str
     const shown = await shownTexts($, source)
     const check = to !== from ? renameAxisInTexts(shown.open, shown.done, from, to) : undefined
     if (check && 'error' in check) return void (await fail(check.error))
-    const route = to !== from ? renameAxisRoute({ ecriture: source.ecriture, cowork: await coworkPyFor($, source), from, to }) : undefined
+    const route = to !== from ? renameAxisRoute({ ecriture: source.ecriture, from, to }) : undefined
     // Le libellé ne se garde que s'il dit autre chose que l'axe à majuscule.
     const style: AxisStyle = { ...(color ? { color } : {}), ...(name !== axisName(to, undefined) ? { label: name } : {}) }
     const before = source.axes?.[from] ?? {}
@@ -14773,7 +14690,7 @@ function dayStepsKey(source: Source): string {
 /**
  * Les étapes de journée qui passent (#277), une fois par jour au démarrage d'une session : le jour
  * se pose au store avant d'écrire (deux sessions ouvertes ensemble n'écrivent qu'une fois), puis les
- * étapes passées avancent par la voie du projet : Claude pour `cowork.py` et l'outil d'`ecriture`
+ * étapes passées avancent par la voie du projet : Claude pour l'outil d'`ecriture`
  * (aucun script du projet ne se lance sans geste), sinon le panneau, avec les gardes de `saveEdit` (sur main, rien en
  * attente, à jour de l'amont), committé seul et poussé. Rien n'est demandé ; une panne se tait.
  */
@@ -14786,9 +14703,8 @@ export async function rollDayStepsOnStart($: EngineInterface, source: Source): P
   const first = rollDaySteps((await readOr($, open)) ?? '', today, aPreuve)
   await storeSet($, key, today)
   if (first.moves.length === 0) return
-  const cowork = await coworkPyFor($, source)
-  // Aucun script du projet ne se lance seul au démarrage : cowork.py et `ecriture` passent par Claude.
-  const route = rollRoute({ ecriture: source.ecriture, cowork, moves: first.moves, ...(source.prefix ? { prefix: source.prefix } : {}) })
+  // Aucun script du projet ne se lance seul au démarrage : `ecriture` passe par Claude.
+  const route = rollRoute({ ecriture: source.ecriture, moves: first.moves, ...(source.prefix ? { prefix: source.prefix } : {}) })
   if (route === undefined) return
   if (route.via === 'claude') return queueSubmit($, route.text)
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
@@ -14844,7 +14760,7 @@ export async function confirmField($: EngineInterface, source: Source, task: Tas
     const rules = await editRules($, source)
     const first = shown ? editInTexts(shown.open, task, edit, rules) : undefined
     if (first && 'error' in first) return void (await refuse(first))
-    const route = editRoute({ ecriture: source.ecriture, cowork: await coworkPyFor($, source), task, edit })
+    const route = editRoute({ ecriture: source.ecriture, task, edit })
     const finish = async (out: { id?: string; warnings: string[]; note?: string; asked?: string }, inFront: boolean) => {
       editDrafts.delete(draftKey)
       // En fond, l'édition a déjà avancé (peut-être rouverte sur un autre champ) : seul le toast le dit.
@@ -17191,13 +17107,12 @@ export async function unreadPrClose($: EngineInterface, source: Source, task: Ta
 /**
  * La garde de `closeTask` pour une coche confiée à Claude (`ecriture`, #164), qu'il ne voit pas : les findings
  * (`unreadPrClose`) ; la première tâche retenue de `tasks` refuse. Un email pas parti ne retient plus rien : le clic vaut
- * envoi, et la demande à Claude le dit (`sentByClick`, RM-873, qui remplace F329). Écrite par le panneau ou `cowork.py`, rien ici : `closeTask` garde.
+ * envoi, et la demande à Claude le dit (`sentByClick`, RM-873, qui remplace F329). Écrite par le panneau, rien ici : `closeTask` garde.
  */
 async function claudeHeld($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<{ refusal?: string; note?: string }> {
-  const cowork = await coworkPyFor($, source)
   let note: string | undefined
   for (const task of tasks) {
-    if (checkRoute({ ecriture: source.ecriture, cowork, task, action: 'done' }).via !== 'claude') continue
+    if (checkRoute({ ecriture: source.ecriture, task, action: 'done' }).via !== 'claude') continue
     const held = await unreadPrClose($, source, task)
     if (held.refusal) return held
     note ??= held.note

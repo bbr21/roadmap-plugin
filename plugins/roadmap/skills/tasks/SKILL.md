@@ -450,7 +450,7 @@ Every operation, and a question (the keys of each are below):
   line; it skips #288 and #320, never the theme of #438: only « Tâche à part » does), `zone` (#320: the places the action touches, files, functions, commands or an area in
   words, used to match it with the open tasks; never written), `note` (written in the label,
   between parentheses: « Réserver le studio son (demandé par Linda) », never after the field block,
-  which the cowork doctor refuses, #285), `fields`.
+  where the grammar allows no text, #285), `fields`.
   The id is the next free one. A task is written under its theme, after its other tasks, and
   takes the required fields it lacks (`après:-` otherwise) and the theme's category keys. When the
   project requires `qui:` (a code project, #255), a new line gets the person, the first `me` name
@@ -512,8 +512,7 @@ Every operation, and a question (the keys of each are below):
   skill its session loads first, and/or `fiche:<path>`, the detail; the panel's blue ▶ ticks the
   occurrence, moves the line to its next date and launches the session. Never write « tick the
   task at the end » in a routine's fiche: the panel does it.
-- **bilan** (#262, on `done`, `drop` and `handoff`), the contract of `cowork.py roadmap close
-  --bilan-b64`: `fait` (one line, 140 characters at most: what was done), `souci` (one line: the
+- **bilan** (#262, on `done`, `drop` and `handoff`): `fait` (one line, 140 characters at most: what was done), `souci` (one line: the
   problem met, empty with `fluide` and only with it; a problem told always has its cause, so a `souci` written with
   `aucune` is refused, RM-732; « aucun », « rien », « - » count as empty), `ressenti` (`fluide`, `accroché`, `bloqué`), `cause`
   (`aucune` with `fluide` and only with it, else `spec-floue`, `attente-tiers`, `bug-outil`,
@@ -529,13 +528,10 @@ Every operation, and a question (the keys of each are below):
   RM-732) `type` (`code`, `doc`, `rendu`, `sans-code`) and optionally `lieu` (`cloud`, `mac`;
   default: `cloud` when the line carries `lieu:cloud`, else `mac`), and `fiche` (RM-732: where the
   tool's lesson is filed, a file of the project folder, relative, `#anchor` allowed, or « rien à
-  ranger »; **required** with `bug-outil` and `environnement`, checked whenever given; a journal of
-  `cowork.json` without that column gets it at the end of `note`). Written by the journal's own
-  columns; a journal declared by `cowork.json` keeps its own, and ignores `lieu` and `type` without them. The journal is
-  `bilan.log` of the folder's `cowork.json` (its allowed values come from that log's columns),
-  else `ROADMAP-bilans.csv` next to the roadmap. **Required** in a Cowork folder whose
-  `cowork.json` says `"roadmap": "plugin-roadmap"` (Adbricks Cowork, AAFES Cowork): its doctor
-  checks every row. **Required** too in a countable journal, with its `type`. Elsewhere optional: without it, the row says the label and « Faite : <proof> ».
+  ranger »; **required** with `bug-outil` and `environnement`, checked whenever given). The journal
+  is `ROADMAP-bilans.csv` next to the roadmap, written by its own columns. **Required** in a
+  countable journal, with its `type`. Elsewhere optional: without it, the row says the label and
+  « Faite : <proof> ».
   A theme closed with its last task gets the task's bilan, its `fait` naming that task.
 - **done, published task** (#634): when the open line's `livré:` carries a version (`X.Y.Z@AAAA-MM-JJ`), `done`
   requires `check` (the « À vérifier : where to look → what to see » line of the report; no `|`, backtick or `]`) and the
@@ -616,9 +612,8 @@ again). Fix the operations, or ask the missing question, and run it again.
 Then:
 
 - **without `ecriture`**: run again with `--apply`. It backs the files up in
-  `sauvegarde-tasks-…/` (in the folder's `_to_delete/` when it has one; for a Cowork folder without it, outside it,
-  in `~/.claude/roadmap-sauvegardes/<folder>/`, where its doctor does not take it for a fiche;
-  else next to the roadmap, #262; older `sauvegarde-tasks-…/` there are deleted when both more than
+  `sauvegarde-tasks-…/` (in the folder's `_to_delete/` when it has one, else next to the roadmap,
+  #262; older `sauvegarde-tasks-…/` there are deleted when both more than
   7 days old and not among the 20 most recent, #413), then writes everything in one go;
 - **with `ecriture`**: `--apply` is refused. Hand the dry run's lines to the project's tool
   (`ecriture.outil`), as `ecriture.consigne` says (at Blur: `patch.py <spec>`, dry run then

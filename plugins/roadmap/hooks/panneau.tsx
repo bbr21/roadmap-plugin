@@ -3040,7 +3040,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             : `Annuler${current.id ? ` ${taskLabel(current.id, current.prefix)}` : ''} « ${s.titre} » ?`}
         </Text>
         <Text size="caption" color={palette.text2} wrap="wrap">
-          {closeCaption(closeKind, { ecriture: source.ecriture, cowork: bilanData.viaCowork })}
+          {closeCaption(closeKind, { ecriture: source.ecriture })}
         </Text>
         {(live || launched.includes(taskKey(current))) && <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>}
         {heldSay !== '' && <Text size="caption" color={palette.lateOn} wrap="wrap">{heldSay}</Text>}
@@ -3278,12 +3278,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       <Box key="edit-foot" flexDirection="column" gap={SPACE.root}>
         {card('chaine', 'Sa chaîne', '', editRows('chaine'))}
         {card('details', 'Détails', '', editRows('details'))}
-        {(live || launched.includes(editKey) || (source.ecriture && !bilanData.viaCowork)) && (
+        {(live || launched.includes(editKey) || source.ecriture) && (
           <Box key="edit-notes" flexDirection="column" gap={SPACE.tight} paddingX={SPACE.indent}>
             {(live || launched.includes(editKey)) && (
               <Text size="caption" color={palette.lateOn} wrap="wrap">Une session tient cette task : elle peut encore l'écrire.</Text>
             )}
-            {source.ecriture && !bilanData.viaCowork && <Text size="caption" color={palette.text2} wrap="wrap">{entrustedNote(source.ecriture)}</Text>}
+            {source.ecriture && <Text size="caption" color={palette.text2} wrap="wrap">{entrustedNote(source.ecriture)}</Text>}
           </Box>
         )}
       </Box>

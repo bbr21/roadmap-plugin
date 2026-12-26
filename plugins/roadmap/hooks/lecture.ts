@@ -4732,7 +4732,7 @@ export function costOf(b: Pick<Bilan, 'tokens' | 'sonnet'> | undefined): Cost | 
   return { tokens: `${millions} M de tokens`, ...(share !== undefined ? { share } : {}) }
 }
 
-/** Une ligne de conclusion : lisible d'un coup d'œil, comme cowork.py la borne. */
+/** Une ligne de conclusion : lisible d'un coup d'œil. */
 export const CONCLUSION_MAX = 140
 
 const RESSENTI_EMOJI: Record<string, string> = { fluide: '✅', accroché: '⚠️', bloqué: '⛔' }
@@ -4749,7 +4749,7 @@ export function conclusionOf(b: Bilan, abandoned = false): { emoji: string; fait
   return { emoji: RESSENTI_EMOJI[b.ressenti] ?? '📝', fait, souci, smooth }
 }
 
-/** Une tâche annulée : cochée, `annulée:oui` (#624), « (abandonné) » au bout du libellé (`cowork.py roadmap close --abandon`), ou une note qui commence par lui. */
+/** Une tâche annulée : cochée, `annulée:oui` (#624), « (abandonné) » au bout du libellé ou une note qui commence par lui. */
 export function isAbandoned(t: Task): boolean {
   return t.done && (t.annulee === true || /\(abandonnée?\)$/.test(t.label.trim()) || /^\(?abandonné/.test(t.note ?? ''))
 }

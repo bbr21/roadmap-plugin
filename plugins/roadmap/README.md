@@ -103,9 +103,7 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   les règles du projet, et la valeur montre « ✓ enregistré » ; un refus s'écrit en rouge sous le champ,
   rien n'est écrit, la saisie reste. Pas de bouton Enregistrer ni Annuler, et la bande d'état ne
   s'édite pas. L'écriture suit celle
-  de « Marquer faite » : `cowork.py roadmap update` dans un dossier Cowork (sauf celui dont `cowork.json`
-  confie la roadmap au plugin, `"roadmap": "plugin-roadmap"`, #262), sinon, avec `ecriture`,
-  la demande à Claude (#164, voir « Les règles du projet »), sinon le panneau écrit ROADMAP.md, sur
+  de « Marquer faite » : avec `ecriture`, la demande à Claude (#164, voir « Les règles du projet »), sinon le panneau écrit ROADMAP.md, sur
   main seulement dans git, puis `roadmap: edit #N`, commit et push ;
 - dans la fiche d'une tâche, la flèche retour `←` en tête, à la place de la marque (#165) : elle
   ramène à la roadmap entière, filtres gardés, dans la session de la tâche comme au clic dans la
@@ -118,20 +116,16 @@ les sessions toutes les 3 s (le dossier de la roadmap toutes les 15 s), et montr
   ROADMAP-fait.md avec le bilan « Marquée faite depuis le panneau Roadmap » ; « Annuler la tâche »
   ne l'efface pas : après une confirmation et une raison facultative, elle est cochée
   « (abandonné) », marquée `annulée:oui` (#624), et descend en tête de ROADMAP-fait.md avec son bilan (« Annulée : <raison> ») ;
-  les deux passent par `cowork.py roadmap close` (`--abandon` pour une annulation) dans un dossier
-  Cowork (Python isolé, `-I`), sauf quand son `cowork.json` confie la roadmap au plugin
-  (`"roadmap": "plugin-roadmap"`, #262) ; ailleurs le panneau écrit les deux fichiers et le journal, et dans
+  le panneau écrit les deux fichiers et le journal, et dans
   git il ne le fait que sur main, sans modification en attente sur ces fichiers, puis les committe
   seuls (`roadmap: done #N` ou `roadmap: abandon #N`) et les pousse ; le détail la montre « faite »
   ou « annulée » ; une tâche faite s'ouvre sur sa boîte « Conclusion » (#264) : une
   ligne sur ce qui a été fait, une ligne sur le souci rencontré ou « Tout a roulé, aucun souci 🎉 »,
   l'emoji du ressenti ; « Tout voir » (un bouton de l'app, sans zone de clic) ajoute cause,
-  corrections et la note. Toute roadmap tient ce bilan : le log que nomme cowork.json « bilan »,
-  sinon `ROADMAP-bilans.csv` à côté de `ROADMAP.md` (tâches closes depuis le 2026-10-25, colonnes
+  corrections et la note. Toute roadmap tient ce bilan : `ROADMAP-bilans.csv` à côté de `ROADMAP.md` (tâches closes depuis le 2026-10-25, colonnes
   `date,id,fait,souci,ressenti,cause,corrections,note`). Une ligne d'avant `fait` montre le début
   de sa note. Le brief de lancement dit où écrire le bilan, et la fin de tour le réclame avant de
-  proposer l'archivage (écrit par `cowork.py` dans un dossier Cowork, à la main dans un projet de
-  code comme Splitmybill).
+  proposer l'archivage.
 
 Une tâche passe « en session » (un point) quand une session y travaille : lancée depuis le panneau, ou
 qui a ouvert sa ligne et elle seule (une session qui ajoute plusieurs tâches prend des notes), tant que la session n'est pas
@@ -439,8 +433,7 @@ filtres, les rangements) vaut dans tout projet.
   (« Coche #N par la skill tasks », « Abandonne #N : <raison> », « Modifie #N par la skill tasks :
   due:…, sans attend »), et l'encart dit « Confié à Claude : ce projet écrit sa roadmap par
   <outil> ». La skill `tasks` cherche la preuve, puis écrit par l'outil du projet. Une récurrente
-  seule (`tous:`) n'est alors plus reconduite par le panneau : `tasks` le dit. Dans un dossier
-  Cowork, `cowork.py` garde la main, `ecriture` posé ou non.
+  seule (`tous:`) n'est alors plus reconduite par le panneau : `tasks` le dit.
 - **La frise du temps** (RM-847, à la place de « Ma journée » et de ses compteurs, #99, #268) : une tâche sans date est
   à « plus tard », un thème à la date de sa fille la plus proche ; une tâche gardée sous un filtre garde son thème
   au-dessus d'elle, en gris s'il n'y entre pas lui-même (#125).
@@ -459,7 +452,7 @@ filtres, les rangements) vaut dans tout projet.
   `jour` chaque jour, `ouvré` du lundi au vendredi), avec `due:` à la prochaine occurrence (pastille
   rose « mensuel », ses flèches en boucle devant) ; « Marquer faite » envoie l'occurrence dans
   ROADMAP-fait sous un numéro neuf (`src:#N`) et avance `due:` d'une période, « Annuler la tâche »
-  arrête la récurrence ; `cowork.py` ne la reconduit pas encore, et le panneau le dit.
+  arrête la récurrence.
   `relance:AAAA-MM-JJ` date la dernière relance du tiers attendu ; le brief demande de la poser.
 - **Routine d'un clic** (#280) : une récurrente qui porte `skill:<nom>` (ou `plugin:nom`) ou
   `fiche:<chemin>` est une routine. Due, son ▶ est bleu : un clic coche l'occurrence (comme « Marquer
@@ -470,8 +463,7 @@ filtres, les rangements) vaut dans tout projet.
 - **La fin d'un parent** (#125) : « Marquer faite » sur son dernier enfant ouvert ferme aussi le
   parent, dans la même écriture, avec son bilan (« parent #375 fait aussi ») ; un parent `tous:`
   est reconduit à la place, depuis son `due:` écrit (« parent #411 reconduit au 10/11 »). Une
-  annulation ou un enfant récurrent ne ferment rien d'autre ; par `cowork.py`, la note dit le parent
-  à cocher.
+  annulation ou un enfant récurrent ne ferment rien d'autre.
 - **La vue** : les plus récentes à l'ouverture, dans tout projet (RM-847 ; `vue` de `.claude/roadmap.json`
   ne sert plus depuis #238, le doctor dit de la retirer) ; une icône range par axe ; la liste « Ranger… »
   propose l'échéance (en retard, cette semaine, plus tard, sans échéance), le responsable (si une tâche a
@@ -496,8 +488,7 @@ filtres, les rangements) vaut dans tout projet.
   liste « N faites » porte le même carré, qui choisit de la même façon. Un projet qui déclare
   `ecriture` (#164) : la barre n'écrit pas, elle le demande à Claude (« Coche
   #N par la skill tasks », « Rouvre #N … »). Une mère cochée aujourd'hui garde son
-  bloc jusqu'au lendemain. Un dossier Cowork ne
-  rouvre pas : `cowork.py` ne le sait pas, le toast le dit. « Déplier les sous-tasks » /
+  bloc jusqu'au lendemain. « Déplier les sous-tasks » /
   « Replier les sous-tasks », dans la liste « Ranger… » (RM-847),
   déplie ou replie toutes les mères, dans toutes les vues (#203). En vue Done, une sous-tâche
   reste sous sa mère, par jour comme par sujet, et la mère s'ouvre repliée avec « 3/3 ». Une mère bloquée dit « après #12 » à la place de sa date ; les tâches seules
@@ -541,7 +532,8 @@ s'il est bien branché.
   synchro du compte et Superpowers vient d'un autre catalogue ; une dépendance non résolue
   pourrait empêcher le plugin de se charger. Le doctor la vérifie et donne la commande.
 - **Aucune dépendance au plugin cowork** : la façon de poser une question (réglage Questions,
-  questions de l'onboarding) est écrite dans ce plugin.
+  questions de l'onboarding) est écrite dans ce plugin, et le panneau comme les skills ne lisent ni
+  `_cowork/cowork.py` ni `cowork.json` (RM-702).
 
 ## Capter les tasks
 
@@ -905,6 +897,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.403.0 (2026-12-26)** : panneau : la roadmap s'écrit sans cowork, et cowork ne lit plus aucune roadmap (RM-702)
 - **0.402.1 (2026-12-26)** : cloud : origin/HEAD se pose au départ de la session, et security-review se lance (RM-870)
 - **0.402.0 (2026-12-26)** : panneau : ne committe que ce qu'il a écrit ; garde-fou : deux faux refus levés, un secret ne s'affiche plus, un test livré changé se signale (RM-740)
 - **0.401.1 (2026-12-26)** : maestro : une task part en bloc, la taille seule ne la coupe plus, et couper se justifie (RM-879)
