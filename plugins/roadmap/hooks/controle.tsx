@@ -4,6 +4,7 @@ import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import { OCCUPANCY_BAR_PX, axisColor, chevronIcon, fullWidth, occupancyBar, pillIcon, ruleIcon, squareIcon, type Palette } from './icons'
 import { barWidths, busyCount, groupWork, levelOf, occupancy, ownPid, paneToggle, projectTones, restingGroups, sentenceOf, shareLabel, smoother, verdictOf, type Machine, type Occupancy, type OpenSession, type Verdict, type Work } from './ordinateur'
 import { CLEAR, SPACE } from './tokens'
+import { roundEdge, strutOf } from './briques'
 import {
   ZONE_VEIL_CELLS,
   bareTitle,
@@ -537,9 +538,6 @@ type Gesture = { key: string; label: string; run: () => Promise<void>; confirm?:
 /** Une ligne de l'écran : son titre, ce qu'elle dit dessous, son mot de poids à droite, ses gestes dépliés au clic. */
 type Row = { key: string; title: string; sub: string; word?: string; alert?: boolean; gestures: Gesture[] }
 
-/** Le filet invisible qui arrondit une Box (`roundEdge` de `socle.tsx`, qui importe ce fichier : jamais l'inverse). */
-const ROUND = { borderStyle: 'round', borderColor: CLEAR, paddingX: 0, paddingY: 0 } as const
-
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const giga = (bytes: number) => Math.round(bytes / 1024 ** 3)
 
@@ -554,9 +552,9 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
   watchControl($)
   const { occupied, computer } = d
   const follows = palette.clear === CLEAR
-  const rounded = follows ? ROUND : {}
+  const rounded = roundEdge(follows)
   // Tout fond coloré a un rayon, au survol compris (RM-867, lot H), quelle que soit la couleur du panneau.
-  const edge = Svg ? ROUND : {}
+  const edge = Svg ? roundEdge(true) : {}
   const Client = 'Client' in resolved ? resolved.Client : undefined
   const rowZone = Client ? await deps.rowZones() : undefined
   // La case choisie, comme les autres sélecteurs du panneau : creusée, ou relevée d'un voile quand le fond suit l'app.
@@ -599,7 +597,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
       </Box>
     )
   }
-  const strut = (tall: number) => Svg && <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${tall}"/>`} alt="espace" width={1} height={tall} />
+  const strut = (tall: number) => strutOf(Svg, tall)
   const divider = Svg && <Svg key="filet" source={ruleIcon(palette.border, wide)} alt="filet" height={1} />
   const square = (hex: string, alt: string) => Svg && <Svg source={squareIcon(hex, 14)} alt={alt} width={14} height={14} />
   const chevron = (open: boolean) => Svg && <Svg source={chevronIcon(palette.text2, true, 12, open)} alt={open ? 'replier' : 'déplier'} width={12} height={12} />
@@ -807,6 +805,7 @@ export async function drawControl($: EngineInterface, e: RenderInput<'Pane'>, pa
         : undefined
 
   const choice = (key: string, label: string, on: boolean) => (
+    // hors brique : la case d'un sélecteur
     <Box key={`choice:${key}`} {...edge} width="50%" {...(on ? { backgroundColor: chosen } : { hover: { backgroundColor: palette.hover } })}>
       {zone(
         `ctl:by:${key}`,

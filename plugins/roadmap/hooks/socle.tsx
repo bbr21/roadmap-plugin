@@ -40,6 +40,7 @@ import {
 } from './icons'
 import type { PillMark, Corner, Palette, ThemeName } from './icons'
 import { CLEAR, MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
+import { roundEdge } from './briques'
 import { sameWhen, whenOf, type When } from './frise'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
 import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
@@ -1570,12 +1571,7 @@ async function desktopAppearance($: EngineInterface): Promise<ThemeName | undefi
  */
 export const followsColor = (surface: string): boolean => surface === 'desktop'
 export const tinted = (palette: Palette, surface: string): Palette => (followsColor(surface) ? veiled(palette) : palette)
-/**
- * Les coins d'une Box à fond quand le panneau suit la couleur de l'app : un masque les peindrait d'une couleur qu'il ne
- * connaît pas ; un filet rond qui ne se voit pas arrondit le fond, dont il faut alors dire les deux marges, sinon l'app en
- * met une d'office (#352, RM-863 : la bande vide autour de Cloud | Local). Une marge voulue s'écrit après.
- */
-export const roundEdge = (follows: boolean) => (follows ? ({ borderStyle: 'round', borderColor: CLEAR, paddingX: 0, paddingY: 0 } as const) : {})
+export { roundEdge }
 
 export async function paletteOf($: EngineInterface): Promise<Palette> {
   let configured: unknown

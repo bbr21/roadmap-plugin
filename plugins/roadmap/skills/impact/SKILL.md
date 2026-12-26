@@ -53,10 +53,12 @@ found none of them; a systematic text scan found all three. Comparison:
   is looked for with its folder (`a/index`); a doc only by `folder/name`, never by its bare name.
 - **« Importent le fichier sans nommer un symbole changé : N »** (JSON: `imports_only`): tests that
   import a modified file but name none of its changed symbols are not listed; the whole suite
-  replays them on `main` (#448). A new file keeps all its importers.
+  replays them on `main` (#448). A new file keeps all its importers. Up to 8, they are named (JSON: `left_out`): open
+  them, one may measure the change without naming it (`lignes-fixes.test.tsx`, PR 473).
 - **« Le nomment sans charger son fichier : N »** (JSON: `unreached`): for a symbol of a Python or
   JS/TS file, a test that names it but neither imports nor names that file cannot reach it, and is
-  left out. Swift, Kotlin and other languages without file imports keep every test that names it.
+  left out (named up to 8 too). A test that imports it from a file that re-exports it (`export * from`,
+  `export { x } from`, two levels) does reach it (RM-844). Swift, Kotlin and other languages without file imports keep every test that names it.
 - Only real test files are tests (`*.test.*`, `test_*`, `*_test.*`, `*Tests.swift`, `__tests__/`); a
   helper under `tests/` is listed as code.
 - **« Hooks d'outil atteints »** (JSON: `hooks`, `[{key, via, tests}]`, #762): a tool hook
@@ -92,8 +94,15 @@ went red. The project lists such tests in `.claude/roadmap.json`:
 ```
 
 A changed file that matches a glob (fnmatch from the project root, `*` crosses `/`) gets those
-tests, listed under « dont par règle du projet » (JSON: `declared`, also in `tests`). A missing
-file or a malformed rule is skipped. When a test of this kind is missed, add its rule there rather
+tests, listed under « dont par règle du projet » (JSON: `declared`, also in `tests`). Tests that reach a file by what
+they do rather than by name are chosen by their content (RM-844): a pattern in `tests`, and `contient`, the text (or
+one of the texts) they hold. Give it only the files that draw, or every change names them all:
+
+```json
+{"fichiers": ["src/ui/*"], "tests": ["tests/*"], "contient": "render(", "pourquoi": "…"}
+```
+
+A missing file or a malformed rule is skipped. When a test of this kind is missed, add its rule there rather
 than a path in this script.
 
 **Controls the project declares** (RM-623): some checks read the whole project (a security page, the

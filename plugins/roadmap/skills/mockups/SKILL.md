@@ -29,6 +29,11 @@ entry's `skill` is the project's own charter: launch it too, after this one.
 Then read the screen being changed, as it renders today, and its neighbours: the cards, rows and
 bands it sits among.
 
+**The renderer's limits (RM-868).** When a constrained kit draws the screen (a Claude Code mod panel,
+a native widget set), read what the project writes about it: the « limits » part of the system's
+guide (`conventions.md` next to its `config.json`, or its README), else the project's rules on that
+screen. Note its units, the margins it adds on its own, and what it cannot do.
+
 ## 2. Take stock
 
 Write down, for this screen, before drawing:
@@ -36,6 +41,7 @@ Write down, for this screen, before drawing:
 - the tokens it may use (by name, never a raw value),
 - the patterns its neighbours already use (a card with its head, a row of label and value, a
   band, a pill, a list with rules),
+- the kit's units (cells, lines, named steps) and the margins it adds to a button or a framed box,
 - what the screen must show: its real content, short and long, empty and full.
 
 ## 3. Compose
@@ -53,6 +59,13 @@ Two or three options for a whole screen or a flow, each a clear stance with its 
 - **Real content.** The longest real case and the shortest, from the project's own data.
 - **Within the renderer's limits.** When the screen is drawn by a constrained kit (a Claude Code
   mod panel, a native widget set), an option it cannot render is not an option: name the limit.
+- **In the renderer's units (RM-868).** Every width, gap and margin is a whole number of the kit's
+  units or one of its named steps, and the margins the kit adds on its own are drawn: a free pixel
+  value makes a mockup nobody can code. Use the system's own bricks when it has them: they are what
+  the screen draws.
+- **The whole screen around the novelty (RM-868).** Draw the new piece in its place, in the whole
+  screen at its real width: header, neighbours above and below, footer. A piece shown alone hides
+  its alignment, its weight and the room it takes from the rest.
 
 **A plate of numbered versions (#671).** When the form itself is open (a chart, a card, a component, the layout of a block), do not draw two or three options: draw a plate. One page, everything visible without a click, 8 to 20 versions. Before drawing, restate the brief in three lines (what the form must say, what is forbidden, the reference the person likes) and have it confirmed. Each version is a `<figure data-version="N">` with its number and a title, so the person can answer « la 4 » or « la 11 avec les points de la 2 ». Same data in every version, one thing changes from one to the next, versions grouped in named families. One sentence under each: what it brings, what it costs. Never iterate one version at a time in the final screen: it only receives the version chosen with an explicit yes. After a refusal, ask what displeases, then widen the plate; after two refusals on the same subject, stop and ask for a reference screenshot, or start again from a wide plate. The plate lives at `docs/plans/<type>-<slug>/planche-<sujet>.html`, committed as the record of the choice, and is published, its link given in the message that asks for the choice. Two or three mockups stay for a whole screen or a flow; the chosen version then goes into the final clickable mockup (#369).
 

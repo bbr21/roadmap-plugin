@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { ConfigKind, ConfigRow, ConfigValue, EngineInterface, RenderElement, RenderInput } from 'claude-code'
 
-import { fullWidth, ruleIcon, type Palette } from './icons'
+import { fullWidth, type Palette } from './icons'
+import { ruleOf } from './briques'
 import { SPACE } from './tokens'
 import {
   DEFAULT_SESSION_PREFS,
@@ -613,7 +614,7 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
   /** Une section : un filet au-dessus (sauf la première), son titre, sa portée, puis ses lignes. */
   const section = (id: string, title: string, scope: string, body: (RenderElement | false)[], first = false) => (
     <Box key={`section:${id}`} flexDirection="column" gap={SPACE.block}>
-      {!first && Svg && <Svg source={ruleIcon(palette.border, wide)} alt="séparateur" height={1} />}
+      {!first && ruleOf(Svg, palette, wide)}
       <Box flexDirection="column" paddingX={SPACE.indent}>
         <Text size="footnote" weight="semibold" color={palette.text2}>{title}</Text>
         <Text size="caption" color={palette.text3}>

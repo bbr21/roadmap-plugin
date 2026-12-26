@@ -905,6 +905,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.400.0 (2026-12-25)** : maestro : la carte d'impact n'oublie plus les tests d'un fichier relais ni d'un dessin (RM-844) ; panneau : dessiné avec les mêmes briques que le design system (RM-868)
 - **0.399.1 (2026-12-25)** : maestro : suivi des sessions, lot E (RM-732)
 - **0.399.0 (2026-12-25)** : maestro : suivi des sessions, lots B et C (RM-732) ; livrer juste du premier coup, lot A (RM-844)
 - **0.398.0 (2026-12-25)** : maestro : une session cloud reçoit les documents de sa task qu'elle ne verrait pas (RM-870)

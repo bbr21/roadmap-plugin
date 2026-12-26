@@ -23,7 +23,8 @@ that holds the line; an owner of over 400 lines does not give its own name. Remo
 in the old file (`git show BASE:path`). Code files only, never a test file's symbols (a changed test
 file lists itself among its tests); modified files before new ones, 40 at most, the rest counted in
 `cut`: the files that contain the name as a whole word; for a symbol of a Python or JS/TS file, only
-the tests that also import or name that file (the others counted in `unreached`). Only real test files are tests: by name
+the tests that also import or name that file, or a file that re-exports the symbol (`export *`, `export { x } from`,
+two levels, RM-844), the others counted in `unreached`. Only real test files are tests: by name
 (`*.test.*`, `*.spec.*`, `test_*`, `*_test.*`, `*_spec.*`, `*Test(s).*`) or under `__tests__/`; a helper
 under `tests/` is code. Each list is sorted tests first, then code; docs (`docs/`, `.md`) are only
 counted; the code list is cut at 15, never the tests.
@@ -44,7 +45,8 @@ A project can declare tests that no name links to its files (#418: the render fi
 roadmap panel, hit by any change of a render file, even one that only adds an `alt`), in
 `.claude/roadmap.json`: `"impact": [{"fichiers": ["glob", …], "tests": ["path", …], "pourquoi": "…"}]`.
 A changed file that matches one of the globs (fnmatch, `*` crosses `/`) gets those tests in `declared`
-and in its `tests`.
+and in its `tests`. A test written as a pattern stands for every test file it matches; `"contient": "text"` (or a list)
+keeps those that hold that text (RM-844: `$.ui.mount(`, the tests that draw the panel and name nothing of it).
 
 A project can declare the controls a session runs before saying a task is ready (RM-623: they read the whole plugin,
 so no name links them to a changed file), in `.claude/roadmap.json`:
@@ -60,7 +62,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "controls": [{"command", "why", "files", "tests" if declared}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
+JSON: {"base", "cut", "controls": [{"command", "why", "files", "tests" if declared}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only", "left_out"}], "symbols": [{"name", "tests", "code", "docs", "unreached", "left_out"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -76,6 +78,7 @@ import sys
 MAX_SYMBOLS = 40
 MAX_BYTES = 4 * 1024 * 1024
 SHOWN = 15
+FEW = 8  # tests left out of the list are named up to this many, counted beyond (RM-844)
 RANKED = 10
 MIN_LEN = 3
 
@@ -108,6 +111,7 @@ GENERIC_STEMS = {"index", "main", "utils", "util", "helpers", "mod", "__init__",
                  "config", "app", "readme", "package", "setup", "test", "tests"}
 # The ones a folder import stands for (`from '../src/a'` loads `src/a/index.ts`).
 FOLDER_STEMS = {"index", "__init__", "mod"}
+JS_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
 
 
 class GitError(Exception):
@@ -380,36 +384,109 @@ def sort_hits(paths):
     }
 
 
-def citers(path, texts):
+LOADS = re.compile(r"""(?:from|import|require\(|import\()(?=\s*['"]([^'"\n]*)['"])""")
+PY_LOADS = re.compile(r"^[^\S\n]*(?:from|import)(?=\s+(\S+))", re.M)
+# `export * from './a'`, `export { x, type y } from './a'`: a file that hands on another one's names (RM-844).
+RELAY = re.compile(r"""\bexport\s+(?:type\s+)?(?:\*(?:\s+as\s+[\w$]+)?|\{([^}]*)\})\s*from\s*['"]([^'"\n]+)['"]""")
+RELAY_LEVELS = 2
+GENERIC_NAME = re.compile(r"/(?:%s)" % "|".join(sorted(GENERIC_STEMS, key=len, reverse=True)), re.I)
+
+
+def leads_to(source, spec, path):
+    """Does the import `spec` written in `source` load the JS/TS file `path`? A relative one is resolved; an alias
+    (`@/a/lire`) is compared without its first part."""
+    target = os.path.splitext(path)[0]
+    targets = {target, os.path.dirname(path)} if os.path.basename(target) in FOLDER_STEMS else {target}
+    if spec.startswith("."):
+        full = posixpath.normpath(posixpath.join(posixpath.dirname(source), spec))
+        return full in targets or (full.endswith(JS_EXT) and os.path.splitext(full)[0] in targets)
+    tail = "/" + spec.split("/", 1)[-1]
+    return "/" in spec and any(("/" + t).endswith(tail) for t in targets)
+
+
+class NameIndex:
+    """What `citers` looks for, gathered in one read of the corpus (RM-844): a hundred changed files used to read
+    it a hundred times (1.8 s each on 7,700 files). Same answer as scanning every text for every name: the text
+    just before each known extension or generic stem, wide enough for the longest `folder/name`, holds every place
+    where a file name can be; a name it cannot hold (no extension, one no file has) is scanned for."""
+
+    def __init__(self, texts):
+        self.texts = texts
+        self.known = {os.path.splitext(p)[1] for p in texts} - {""}
+        self.width = max((len(p) for p in texts), default=0)
+        exts = sorted((re.escape(e[1:]) for e in self.known), key=len, reverse=True)
+        rx = re.compile(r"\.(?:%s)" % "|".join(exts)) if exts else None
+        self.names, self.generic, self.loads, self.py_loads, self.cache = {}, {}, {}, {}, {}
+        self.relays = []
+        for p, t in texts.items():
+            self.names[p] = self.windows(rx, t) if rx else ""
+            self.generic[p] = self.windows(GENERIC_NAME, t)
+            for spec in set(LOADS.findall(t)):
+                self.loads.setdefault(spec, []).append(p)
+            for token in set(PY_LOADS.findall(t)):
+                self.py_loads.setdefault(token, []).append(p)
+            if p.endswith(JS_EXT) and not is_test(p):
+                for names, spec in RELAY.findall(t):
+                    self.relays.append((p, spec, {n.split()[-1] for n in re.split(r",", re.sub(r"\s+as\s+[\w$]+", "", names))
+                                                  if n.strip()}))
+
+    def windows(self, rx, text):
+        return "\n".join({text[max(0, m.start() - self.width):m.end()] for m in rx.finditer(text)})
+
+    def named(self, needle, generic=False):
+        """The files whose text holds `needle`."""
+        held = len(needle) <= self.width and "\n" not in needle
+        if generic and held:
+            where = self.generic
+        elif held and os.path.splitext(needle)[1] in self.known:
+            where = self.names
+        else:
+            where = self.texts
+        return {p for p, t in where.items() if needle in t}
+
+    def relays_of(self, path, name):
+        """The files a test may import `name` of `path` from without loading `path` by its name: the ones that
+        re-export it (`export *`, or by name), RELAY_LEVELS deep (`projectSettings` of `lecture.ts`, handed on by
+        `parse.ts`: the map of PR 367 missed the test that broke `main`)."""
+        found, level = [], [path]
+        for _ in range(RELAY_LEVELS):
+            level = [p for p, spec, names in self.relays
+                     if (not names or name in names) and any(leads_to(p, spec, f) for f in level)
+                     and p != path and p not in found]
+            found += dict.fromkeys(level)
+        return found
+
+    @staticmethod
+    def matching(loads, literal, pattern):
+        rx = re.compile(pattern)
+        return {p for spec, paths in loads.items() if literal in spec and rx.match(spec) for p in paths}
+
+
+def citers(path, texts, index=None):
     """[(path, by_name)] of the files that name `path`: its file name (by_name), or an import of it (JS/TS with
     a `/` before the stem, Python by module); a generic name (`index.ts`) only with its folder (`a/index`, or
     `from '../a'`). A prose doc (`.md`, `.txt`) is only looked for as `folder/name`, never by its bare name
     (`CLAUDE.md`, `spec.md` are words of hundreds of tests, #668): a root doc has no needle."""
+    index = index or NameIndex(texts)
+    if path in index.cache:
+        return index.cache[path]
     base = os.path.basename(path)
     stem = os.path.splitext(base)[0]
     parent = os.path.basename(os.path.dirname(path))
     q = re.escape(stem)
+    loaded = set()
     if path.lower().endswith(PROSE_EXT):
-        needles = ["%s/%s" % (parent, base)] if parent else []
-        tests = []
+        named = index.named("%s/%s" % (parent, base)) if parent else set()
     elif stem.lower() in GENERIC_STEMS and parent:
-        needles = ["%s/%s" % (parent, stem)]
-        tests = [re.compile(r"""['"][^'"\n]*/%s/%s(?:\.\w+)?['"]""" % (re.escape(parent), q))]
+        named = index.named("%s/%s" % (parent, stem), generic=True)
         if stem in FOLDER_STEMS:
-            tests.append(re.compile(r"""(?:from|import|require\(|import\()\s*['"][^'"\n]*/%s['"]""" % re.escape(parent)))
+            loaded = index.matching(index.loads, "/" + parent, r".*/%s\Z" % re.escape(parent))
     else:
-        needles = [base]
-        tests = [re.compile(r"""(?:from|import|require\(|import\()\s*['"][^'"\n]*/%s(?:\.\w+)?['"]""" % q),
-                 re.compile(r"^\s*(?:from|import)\s+(?:[\w.]*\.)?%s(?:\s|\.|,|$)" % q, re.M)]
-    hits = []
-    for p, t in texts.items():
-        if p == path:
-            continue
-        if any(n in t for n in needles):
-            hits.append((p, True))
-        elif any(rx.search(t) for rx in tests):
-            hits.append((p, False))
-    return hits
+        named = index.named(base)
+        loaded = (index.matching(index.loads, "/" + stem, r".*/%s(?:\.\w+)?\Z" % q)
+                  | index.matching(index.py_loads, stem, r"(?:[\w.]*\.)?%s(?:[.,]|\Z)" % q))
+    index.cache[path] = [(p, p in named) for p in texts if p != path and (p in named or p in loaded)]
+    return index.cache[path]
 
 
 def users(names, texts):
@@ -424,26 +501,39 @@ def users(names, texts):
     return out
 
 
-def project_rules(repo):
-    """The `impact` rules of `.claude/roadmap.json`: [(globs, tests, why)]; a missing file or a
-    malformed rule is skipped, never an error (the map must still come out)."""
+def project_rules(repo, texts=None):
+    """The `impact` rules of `.claude/roadmap.json`: [(globs, tests, why)]; a missing file or a malformed rule is
+    skipped, never an error (the map must still come out). A test written as a pattern stands for the test files it
+    matches; `contient` (a text, or several) keeps those that hold one of them (RM-844: the tests that mount the
+    panel, `$.ui.mount(`, name nothing of what draws it)."""
     try:
         with open(os.path.join(repo, ".claude", "roadmap.json"), encoding="utf-8") as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         return []
     rules = cfg.get("impact") if isinstance(cfg, dict) else None
+    texts = texts or {}
     out = []
     for r in rules if isinstance(rules, list) else []:
         if not isinstance(r, dict):
             continue
-        globs, tests = r.get("fichiers"), r.get("tests")
+        globs, tests, held = r.get("fichiers"), r.get("tests"), r.get("contient")
+        held = [held] if isinstance(held, str) else held
         if not (isinstance(globs, list) and isinstance(tests, list)):
             continue
+        if held is not None and not (isinstance(held, list) and held and all(isinstance(h, str) and h for h in held)):
+            continue
         globs = [g for g in globs if isinstance(g, str) and g]
-        tests = [t for t in tests if isinstance(t, str) and t]
-        if globs and tests:
-            out.append((globs, tests, r.get("pourquoi") if isinstance(r.get("pourquoi"), str) else ""))
+        found = []
+        for t in tests:
+            if isinstance(t, str) and re.search(r"[*?\[]", t):
+                found += [p for p in sorted(texts) if is_test(p) and not is_doc(p) and fnmatch.fnmatchcase(p, t)]
+            elif isinstance(t, str) and t:
+                found.append(t)
+        if held:
+            found = [t for t in found if any(h in texts.get(t, "") for h in held)]
+        if globs and found:
+            out.append((globs, found, r.get("pourquoi") if isinstance(r.get("pourquoi"), str) else ""))
     return out
 
 
@@ -685,15 +775,15 @@ def read_by(path, readers):
                   if t != path and any(fnmatch.fnmatchcase(path, p) for p in pats))
 
 
-def file_entry(path, texts, rules, symbols=(), readers=None):
+def file_entry(path, texts, rules, symbols=(), readers=None, index=None):
     """The tests, code and docs that cite `path`. For a modified file with changed `symbols`, an importer that
     neither cites the file by name, nor is declared, nor names one of the symbols is left out of `tests` and
     counted in `imports_only` (#668): the whole suite replays it on main (#448). A test that reads the file by a
     built path (`read_by`, #768) is kept like a declared one."""
-    hits = citers(path, texts)
+    hits = citers(path, texts, index)
     declared = declared_tests(path, rules)
     read = read_by(path, readers or {})
-    imports_only = 0
+    left_out = []
     if symbols:
         word = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in sorted(symbols, key=len, reverse=True)))
         kept = []
@@ -701,33 +791,35 @@ def file_entry(path, texts, rules, symbols=(), readers=None):
             if named or is_doc(p) or not is_test(p) or p in declared or p in read or word.search(texts[p]):
                 kept.append((p, named))
             else:
-                imports_only += 1
+                left_out.append(p)
         hits = kept
     e = sort_hits([p for p, _ in hits])
     extra = set(declared) | set(read) | ({path} if is_test(path) and not is_doc(path) else set())
     e["tests"] = sorted(set(e["tests"]) | extra)
-    return dict(path=path, declared=declared, read_by=read, imports_only=imports_only, **e)
+    return dict(path=path, declared=declared, read_by=read, imports_only=len(left_out), left_out=left_out[:FEW + 1], **e)
 
 
 # Languages where a name of another file is only reachable by importing that file (or reading it by name).
-IMPORT_SCOPED_EXT = (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+IMPORT_SCOPED_EXT = (".py",) + JS_EXT
 
 
-def symbol_entry(name, paths, origins, texts, reach):
+def symbol_entry(name, paths, origins, texts, reach, index=None):
     """What names a changed symbol. When every file it comes from is import-scoped (Python, JS/TS), a test that
     neither imports nor names one of those files cannot reach it: left out of `tests`, counted in `unreached`
-    (#668: `block`, a function of impact.py, named 57 tests that never load it). Swift, Kotlin… are kept whole."""
+    (#668: `block`, a function of impact.py, named 57 tests that never load it). Loading a file that re-exports the
+    symbol counts as loading its own (RM-844). Swift, Kotlin… are kept whole."""
     e = sort_hits(paths)
-    e["unreached"] = 0
+    e["unreached"], e["left_out"] = 0, []
     src = origins.get(name) or []
     if src and all(f.endswith(IMPORT_SCOPED_EXT) for f in src):
         ok = set()
-        for f in src:
+        for f in src + [g for f in src for g in index.relays_of(f, name)]:
             if f not in reach:
-                reach[f] = {p for p, _ in citers(f, texts)}
+                reach[f] = {p for p, _ in citers(f, texts, index)}
             ok |= reach[f]
         kept = [t for t in e["tests"] if t in ok]
-        e["unreached"] = len(e["tests"]) - len(kept)
+        left_out = [t for t in e["tests"] if t not in ok]
+        e["unreached"], e["left_out"] = len(left_out), left_out[:FEW + 1]
         e["tests"] = kept
     return dict(name=name, **e)
 
@@ -735,8 +827,9 @@ def symbol_entry(name, paths, origins, texts, reach):
 # #762, F215 : a sentence a test cites word for word (`toContain('…')`). Shorter, or without a space, it is a word or
 # an identifier, already covered by the symbols: left out, so that #668's noise does not come back.
 MIN_TEXT = 24
-TEST_LITERAL = re.compile(r"'((?:[^'\\\n]|\\.){%d,})'|\"((?:[^\"\\\n]|\\.){%d,})\"|`((?:[^`\\$]|\\.|\$(?!\{))+)`"
-                          % (MIN_TEXT, MIN_TEXT))
+# Every string is read, short ones too, so that the quotes of a line pair up (PR 477: `'control' } …).toBe('` was read
+# as a sentence, and the real one after it skipped); a template with `${…}` is passed over whole.
+TEST_LITERAL = re.compile(r"""'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.|\$(?!\{))*)`|`(?:[^`\\]|\\.)*`""")
 
 
 def removed_lines(repo, base, path):
@@ -768,7 +861,7 @@ def cited_texts(repo, base, files, texts):
             continue
         seen = set()
         for m in TEST_LITERAL.finditer(texts[p]):
-            lit = next(g for g in m.groups() if g is not None)
+            lit = next((g for g in m.groups() if g is not None), "")
             if len(lit) < MIN_TEXT or " " not in lit.strip():
                 continue
             for f, lost in gone.items():
@@ -919,14 +1012,14 @@ def impact(repo, base="HEAD", files=None, symbols=None):
     names = found if planned else found[:MAX_SYMBOLS]
     texts = corpus(repo)
     by_name = users(names, texts)
-    rules = project_rules(repo)
+    rules = project_rules(repo, texts)
     readers = path_readers(texts)
-    reach = {}
+    reach, index = {}, NameIndex(texts) if files else None
     result = {
         "base": None if planned else base,
         "cut": len(found) - len(names),
-        "files": [file_entry(f, texts, rules, per_file.get(f, ()), readers) for f in files],
-        "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach) for n in names],
+        "files": [file_entry(f, texts, rules, per_file.get(f, ()), readers, index) for f in files],
+        "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach, index) for n in names],
         "texts": [] if planned else cited_texts(repo, base, files, texts),
         "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
     }
@@ -972,6 +1065,11 @@ def listing(label, paths, cap=None, heavy=()):
     return ["  - %s (%d) : %s%s" % (label, len(paths), shown, more)]
 
 
+def few(paths):
+    """The tests left out, by name when they are few enough to be read (RM-844)."""
+    return " : " + ", ".join("`%s`" % p for p in paths) if len(paths) <= FEW else ""
+
+
 def block(title, entry, heavy=()):
     lines = [title]
     lines += listing("Tests", entry["tests"], heavy=heavy)
@@ -980,10 +1078,11 @@ def block(title, entry, heavy=()):
     if entry.get("read_by"):
         lines += listing("dont qui lisent le fichier par un chemin bâti (#768)", entry["read_by"], heavy=heavy)
     if entry.get("imports_only"):
-        lines.append("  - Importent le fichier sans nommer un symbole changé : %d, rejoués par la suite de main (#448)"
-                     % entry["imports_only"])
+        lines.append("  - Importent le fichier sans nommer un symbole changé : %d, rejoués par la suite de main (#448)%s"
+                     % (entry["imports_only"], few(entry["left_out"])))
     if entry.get("unreached"):
-        lines.append("  - Le nomment sans charger son fichier : %d, écartés (#668)" % entry["unreached"])
+        lines.append("  - Le nomment sans charger son fichier : %d, écartés (#668)%s"
+                     % (entry["unreached"], few(entry["left_out"])))
     lines += listing("Code", entry["code"], SHOWN)
     if entry["docs"]:
         lines.append("  - Docs : %d" % entry["docs"])
