@@ -282,6 +282,21 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
   return next(texts.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...texts] })
 }
 
+/**
+ * `session.start` en cloud (F380) : le clone de la VM n'a pas `origin/HEAD`, et la skill `security-review` de Claude Code
+ * échoue sans elle. Posée sur la branche par défaut que donne le dépôt distant, sans retenir le démarrage.
+ */
+export async function cloudStart<E, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  void setOriginHead($).catch(() => undefined)
+  return next(e)
+}
+
+async function setOriginHead($: EngineInterface): Promise<void> {
+  const root = await $.session.root()
+  const has = await $.process.run(['git', '-C', root, 'symbolic-ref', '-q', 'refs/remotes/origin/HEAD'], { timeoutMs: 5_000 })
+  if (has.exitCode !== 0) await $.process.run(['git', '-C', root, 'remote', 'set-head', 'origin', '--auto'], { timeoutMs: 15_000 })
+}
+
 type Start = { source?: string }
 type Started = { additionalContext?: readonly string[] }
 

@@ -1,8 +1,8 @@
-# roadmap 0.402.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.402.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-0d110c4fafca64de948dfaf32bc493f2190bbc97bb904948600a2a10b41eb61a  .claude-plugin/plugin.json
-26ff75bd2ebd077f80238e762823ac50a1555d80b34f7739e28159b2d3886897  README.md
-ce3ab59e1c458d42d6d10cf5a630a0677991756e691956c878f0e02995bbf031  SECURITE.md
+# roadmap 0.402.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.402.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+91d3449ad11d1328b3dfe2caea7107b659663cfe510f7305dc09311a6a5ae4f2  .claude-plugin/plugin.json
+b14af65daaa81bb5b422ce7c0a15ceec271cc16051dbac4ac11c0308ca307c0a  README.md
+322db0015f5374a14356945970a6a82a4cfe9d2a1311c91434391adbc048d063  SECURITE.md
 cb774fd72757f1e91f7472e03ac67ea1f744c0f2fc6747057d244a789e0726da  hooks/accueil.ts
 4fe3d8de3cf90d4b40542d5af26014faa937c5c6297db7b402c63c46c21d8d0a  hooks/annuaire.ts
 43644a8a10327d39dd31b8909fa288df9d3febac0264bba8504f48b63e5731af  hooks/arret.ts
@@ -14,7 +14,7 @@ bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.
 c93497d0218b9a257f49c731bd28cc6f2ec973fb0ee008beb1f9f58a084c64d7  hooks/capture-jointe.ts
 322f962d4eb5c9d75dae4ffa4cc3c6b21c2e9659c8d2125d7439c4ff92edb162  hooks/cartes.tsx
 0c9dc5863cec6ee5b97e740a6e74870923e645f21b995c263d03ac32197c6bf9  hooks/cloture.ts
-3b96968c2e97e33139866c070d6a43ea60eeb9c860e061711ce61b2a2607e69e  hooks/cloud.tsx
+b513291fccdd96054559834f10abafc0a2c4489b74bc8b282e8c844762950fea  hooks/cloud.tsx
 6f5dc848f2d8ab91f0fb3255f08edd5040c9d1f73189a204c7bc888a01a3fa5e  hooks/compactage.ts
 96056bcbdf4c1c33bed4bd193e82f5b5f75a181466465e2858759abeabffd90b  hooks/controle-a-date.ts
 3da04aafa893649b86ac07c74302abe9a1cc1b983be81b6f703e37c2cfb8c666  hooks/controle.tsx
@@ -48,7 +48,7 @@ fd19a806ddc8e1833046ea27fe580f0cdacb67b4e3540951609af0d53728b740  hooks/prise-cl
 698173818b22d02bbbf2797814935bcac5e9dbe7278bab1cecd00d1502197bc6  hooks/prise-pr.ts
 2aeb1c4a7cb139b87e347867dd697cea3cd2c17a264f1e505209dc68af9eab47  hooks/rattache.tsx
 ef0df6fae5e24ae771e122a815feb02519646db713a77b945bc77cf5cb03a789  hooks/refus.ts
-65a6803a8c9fcfbd800b60c906083bf39e8c7820e25c6052e07aeb8d22bb6607  hooks/register.tsx
+2838f45a8dea5445948798196538cc101e5be924ff7ae4a0b7725f031f08c576  hooks/register.tsx
 6fba5f242fdab4170f2c48fd188c144e2e2870c4dcc50f2713fbd3bcb85586bf  hooks/reglages.tsx
 3494e0b612728fd01428cc8f88eea08a31c76701b7731efc4a1f1b50a5599273  hooks/releve.ts
 47955bc1b36fcf330a79ec8ae75670fd9e59cd59016f63ffcaed1ebc6453eb8a  hooks/reprise.ts

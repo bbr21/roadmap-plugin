@@ -905,6 +905,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.402.1 (2026-12-26)** : cloud : origin/HEAD se pose au départ de la session, et security-review se lance (RM-870)
 - **0.402.0 (2026-12-26)** : panneau : ne committe que ce qu'il a écrit ; garde-fou : deux faux refus levés, un secret ne s'affiche plus, un test livré changé se signale (RM-740)
 - **0.401.1 (2026-12-26)** : maestro : une task part en bloc, la taille seule ne la coupe plus, et couper se justifie (RM-879)
 - **0.401.0 (2026-12-25)** : maestro : une PR qui touche un fichier à haut risque se fusionne par la personne, et une bande prévient quand « Lancer en bypass » vise une prod ouverte (RM-844)

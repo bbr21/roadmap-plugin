@@ -21,7 +21,7 @@ import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { secretShown, secretText, type Shown } from './secrets'
 import { MAC_BASES, forgetOldTests, oldTestAfterWrite } from './vieux-tests'
-import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
+import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStart, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { cardTargetOf, cloudOffRefusal, DISMISS_TASK_TOOL } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
@@ -667,7 +667,7 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudStart($, e, next)
     // Les relevés de mesure ne partent au store qu'au banc (`perf-banc` au store, #518, #805), une demi-seconde
     // après chaque dessin : l'écriture relit d'abord le store, pour garder les relevés des autres sessions. Une seule
     // minuterie à la fois, d'une demi-seconde (une par dessin s'armait, PR 112). Hors banc, ils restent en mémoire :
