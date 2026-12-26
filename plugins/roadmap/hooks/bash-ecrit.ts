@@ -2,15 +2,22 @@
 // (redirection, tee, sed -i, cp, git commit, script en ligne, script de /tmp posé plus tôt) et quels scripts
 // elle pose dans /tmp ou le scratchpad par un heredoc, pour relire ceux qu'une commande suivante lancera.
 
-/** Un segment de commande : ses mots (guillemets retirés), ses redirections et ses heredocs. */
+/**
+ * Un segment de commande : ses mots (guillemets retirés), ses redirections et ses heredocs. `subs` : le texte des
+ * substitutions que bash lance dans ses mots (`$(…)`, guillemets inversés, `<(…)`), jamais entre apostrophes.
+ * `pipe` : sa sortie va à la commande suivante.
+ */
 interface Segment {
   words: string[]
   redirs: Redir[]
   heredocs: Heredoc[]
+  subs: string[]
+  pipe?: true
 }
 interface Redir {
-  op: string // '>', '>>', '>|', '&>', '&>>', '<' ou 'dup' (2>&1)
+  op: string // '>', '>>', '>|', '&>', '&>>', '<', '<<<' ou 'dup' (2>&1)
   target?: string
+  fd?: string // le descripteur collé à `>` (`2>`)
 }
 interface Heredoc {
   delim: string
@@ -22,7 +29,7 @@ interface Scope {
   cwd?: string
   vars: Map<string, string>
 }
-interface Step {
+export interface Step {
   seg: Segment
   cmd: string[]
   cwd?: string
@@ -33,7 +40,7 @@ interface Env {
   depth: number
 }
 type Kind = 'none' | 'temp' | 'project'
-type Lang = 'python' | 'node' | 'shell' | 'other'
+export type Lang = 'python' | 'node' | 'shell' | 'other'
 
 const WRITE_OPS = new Set(['>', '>>', '>|', '&>', '&>>'])
 const MAX_DEPTH = 3
@@ -41,7 +48,7 @@ const MAX_DEPTH = 3
 // ───────────────────────── Lexeur ─────────────────────────
 
 function newSegment(): Segment {
-  return { words: [], redirs: [], heredocs: [] }
+  return { words: [], redirs: [], heredocs: [], subs: [] }
 }
 
 /** Saute un texte entre guillemets ; `i` est sur le guillemet ouvrant, rend l'index après le fermant. */
@@ -131,19 +138,23 @@ class Lexer {
     this.waiting = []
   }
 
-  private startRedir(op: string, next: number): void {
-    const r: Redir = { op }
+  private startRedir(op: string, next: number, fd?: string): void {
+    const r: Redir = fd === undefined ? { op } : { op, fd }
     this.seg.redirs.push(r)
     this.redir = r
     this.i = next
   }
 
   /** Un numéro de descripteur collé à `>` (2>) n'est pas un mot. */
-  private dropFd(): void {
+  private dropFd(): string | undefined {
     if (this.inWord && /^\d+$/.test(this.word)) {
+      const fd = this.word
       this.word = ''
       this.inWord = false
-    } else this.endWord()
+      return fd
+    }
+    this.endWord()
+    return undefined
   }
 
   private next(): void {
@@ -170,18 +181,15 @@ class Lexer {
       this.i = stop + 1
     } else if (c === '"') this.doubleQuoted()
     else if (c === '$') this.dollar()
-    else if (c === '`') {
-      const end = s.indexOf('`', this.i + 1)
-      const stop = end < 0 ? s.length : end + 1
-      this.add(s.slice(this.i, stop))
-      this.i = stop
-    } else if (c === '#' && !this.inWord) {
+    else if (c === '`') this.backticks()
+    else if (c === '#' && !this.inWord) {
       const eol = s.indexOf('\n', this.i)
       this.i = eol < 0 ? s.length : eol
     } else if (c === ';') {
       this.i++
       this.endSegment()
     } else if (c === '|') {
+      if (s[this.i + 1] !== '|') this.seg.pipe = true
       this.i += s[this.i + 1] === '|' || s[this.i + 1] === '&' ? 2 : 1
       this.endSegment()
     } else if (c === '&') this.ampersand()
@@ -208,15 +216,9 @@ class Lexer {
         if (n !== '\n') this.add('$"\\`'.includes(n) ? n : '\\' + n)
         this.i += 2
       } else if (c === '$' && s[this.i + 1] === '(') {
-        const end = readBalanced(s, this.i + 1)
-        this.add(s.slice(this.i, end))
-        this.i = end
-      } else if (c === '`') {
-        const end = s.indexOf('`', this.i + 1)
-        const stop = end < 0 ? s.length : end + 1
-        this.add(s.slice(this.i, stop))
-        this.i = stop
-      } else {
+        this.substitution()
+      } else if (c === '`') this.backticks()
+      else {
         this.add(c ?? '')
         this.i++
       }
@@ -224,15 +226,29 @@ class Lexer {
     this.i++
   }
 
-  /** `$(…)`, `$((…))` et `${…}` restent dans le mot, sans être lus. */
+  /** `$(…)` ou `<(…)`, `i` sur son premier signe : reste dans le mot, et son texte va aux `subs`. */
+  private substitution(): void {
+    const end = readBalanced(this.src, this.i + 1)
+    this.add(this.src.slice(this.i, end))
+    this.seg.subs.push(this.src.slice(this.i + 2, end - 1))
+    this.i = end
+  }
+
+  private backticks(): void {
+    const s = this.src
+    const end = s.indexOf('`', this.i + 1)
+    const stop = end < 0 ? s.length : end + 1
+    this.add(s.slice(this.i, stop))
+    this.seg.subs.push(s.slice(this.i + 1, stop - 1))
+    this.i = stop
+  }
+
+  /** `$(…)`, `$((…))` et `${…}` restent dans le mot. */
   private dollar(): void {
     const s = this.src
     const n = s[this.i + 1]
-    if (n === '(') {
-      const end = readBalanced(s, this.i + 1)
-      this.add(s.slice(this.i, end))
-      this.i = end
-    } else if (n === '{') {
+    if (n === '(') this.substitution()
+    else if (n === '{') {
       const close = s.indexOf('}', this.i)
       const stop = close < 0 ? s.length : close + 1
       this.add(s.slice(this.i, stop))
@@ -274,16 +290,10 @@ class Lexer {
     }
   }
 
-  private processSubstitution(): void {
-    const end = readBalanced(this.src, this.i + 1)
-    this.add(this.src.slice(this.i, end))
-    this.i = end
-  }
-
   private outRedirect(): void {
     const s = this.src
-    this.dropFd()
-    if (s[this.i + 1] === '(') return this.processSubstitution()
+    const fd = this.dropFd()
+    if (s[this.i + 1] === '(') return this.substitution()
     let j = this.i + 1
     let op = '>'
     if (s[j] === '&') {
@@ -301,20 +311,20 @@ class Lexer {
       op = '>|'
       j++
     }
-    this.startRedir(op, j)
+    this.startRedir(op, j, fd)
   }
 
   private inRedirect(): void {
     const s = this.src
     this.endWord()
     if (s[this.i + 1] === '<') {
-      if (s[this.i + 2] === '<') return this.startRedir('<', this.i + 3) // here-string : son mot est consommé
+      if (s[this.i + 2] === '<') return this.startRedir('<<<', this.i + 3) // here-string : son mot est consommé
       const strip = s[this.i + 2] === '-'
       const doc: Heredoc = { delim: '', strip, body: '' }
       this.seg.heredocs.push(doc)
       this.doc = doc
       this.i += strip ? 3 : 2
-    } else if (s[this.i + 1] === '(') this.processSubstitution()
+    } else if (s[this.i + 1] === '(') this.substitution()
     else this.startRedir('<', this.i + (s[this.i + 1] === '&' ? 2 : 1))
   }
 }
@@ -375,7 +385,7 @@ function resolvePath(p: string, scope: Scope, depth = 0): string | undefined {
 
 const LEADING = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time', 'exec', 'command', 'sudo', 'env', 'nohup'])
 
-function walk(command: string): { steps: Step[]; vars: Map<string, string> } {
+export function walk(command: string): { steps: Step[]; vars: Map<string, string> } {
   const vars = new Map<string, string>()
   const steps: Step[] = []
   let cwd: string | undefined
@@ -664,7 +674,7 @@ function builtinWrite(base: string, args: string[], scope: Scope): string | unde
 
 // ───────────────────────── Interpréteurs et scripts ─────────────────────────
 
-function interpreterLang(base: string): Lang | undefined {
+export function interpreterLang(base: string): Lang | undefined {
   if (/^python(3(\.\d+)?)?$/.test(base)) return 'python'
   if (base === 'node' || base === 'deno') return 'node'
   if (base === 'ruby' || base === 'perl') return 'other'
@@ -679,7 +689,7 @@ interface Source {
   flag?: string
 }
 
-function sourceOf(base: string, lang: Lang, args: string[]): Source {
+export function sourceOf(base: string, lang: Lang, args: string[]): Source {
   if (base === 'deno') {
     if (args[0] === 'eval') return { code: args[1], flag: 'eval' }
     return { file: operands(args.slice(1))[0] }

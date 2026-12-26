@@ -828,6 +828,26 @@ def roadmap(main):
     return out
 
 
+def sauvegardes_ignorees(main):
+    """RM-740 : tasks, audit et l'import posent `sauvegarde-*/` à côté de la roadmap ; git doit les ignorer.
+    Aucune ligne hors de git, sans roadmap dans le dépôt, ou quand git ne tranche pas (code autre que 0 et 1)."""
+    rdir = ob.trouver_roadmap(main)
+    if rdir is None or not os.path.isfile(os.path.join(rdir, "ROADMAP.md")):
+        return None
+    rel = os.path.relpath(rdir, main).replace(os.sep, "/")
+    if rel.split("/")[0] == "..":
+        return None
+    motif = ("" if rel == "." else rel + "/") + "sauvegarde-*/"
+    # `lancer` et non `git` : celui-ci rend 1, « pas ignoré », quand git ne répond pas.
+    r = lancer(["git", "-C", main, "check-ignore", "-q", motif.replace("*/", "essai/x")])
+    if r is None or r.returncode not in (0, 1):
+        return None
+    if r.returncode == 0:
+        return ligne(OK, "Sauvegardes", "les copies %s sont ignorées par git" % motif)
+    return ligne(VOIR, "Sauvegardes", "git n'ignore pas %s : les copies de la roadmap partiraient dans un commit" % motif,
+                 "ajouter à %s la ligne « %s »" % (os.path.join(main, ".gitignore"), motif))
+
+
 # ---------------------------------------------------------------- grammaire des lignes (#694)
 
 LECTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), "hooks", "lecture.ts")
@@ -2318,6 +2338,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
             lignes += outils(requis, "projet", est_git)
         lignes.append(travail(principal, home))
         lignes += roadmap_projet(principal)
+        lignes += [l for l in [sauvegardes_ignorees(principal)] if l]
         lignes += [l for l in [grammaire_des_lignes(principal) if grammaire else None] if l]
         lignes += [a_froid_du_projet(principal)] if a_froid else []
         lignes += [l for l in [regles_du_projet(principal), regles_de_l_outil(principal), axes_du_projet(principal, home),
@@ -2348,6 +2369,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes += faits
     if git(dossier, "rev-parse", "--git-dir").returncode == 0:
         lignes += roadmap(main)
+    lignes += [l for l in [sauvegardes_ignorees(main)] if l]
     lignes += [l for l in [grammaire_des_lignes(main) if grammaire else None] if l]
     lignes += [a_froid_du_projet(main)] if a_froid else []
     lignes += [l for l in [regles_du_projet(main), regles_de_l_outil(main), axes_du_projet(main, home),

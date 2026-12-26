@@ -1484,6 +1484,10 @@ export function settingsSkillNote(): string {
 const CODE_FILE = /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|rb|php|sh)$/
 const TEST_FILE = /(^|\/)(tests?|__tests__|e2e|spec)\/|\.(test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|_test\.(go|py)$|Tests?\/|Tests?\.swift$/
 
+/** Un chemin de fichier de test, à donner relatif au dépôt ; un fichier de code. */
+export const isTestFile = (path: string): boolean => TEST_FILE.test(path)
+export const isCodeFile = (path: string): boolean => CODE_FILE.test(path)
+
 /** Les fichiers de code d'un commit qui n'a modifié aucun fichier de test ; rien s'il en a un, ou pas de code. */
 export function codeWithoutTests(files: readonly string[]): string[] | undefined {
   if (files.some(f => TEST_FILE.test(f))) return undefined

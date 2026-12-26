@@ -19,7 +19,9 @@ import {
 } from './cartes'
 import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
-import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
+import { secretShown, secretText, type Shown } from './secrets'
+import { MAC_BASES, forgetOldTests, oldTestAfterWrite } from './vieux-tests'
+import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { cardTargetOf, cloudOffRefusal, DISMISS_TASK_TOOL } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
@@ -559,6 +561,7 @@ import {
   zones,
 } from './socle'
 import type { StoreValue } from './socle'
+import { withoutCode } from './socle'
 import { drawPane, lighterDrawOf } from './panneau'
 
 /** #617 : l'outil qui lie une PR à la session ; le gardien n'en lie aucune. */
@@ -568,6 +571,12 @@ const BIND_PR_TOOL = 'mcp__ccd_pr__bind_pr'
 let formTrail: FormTrail = freshFormTrail()
 /** RM-873 : la liste du catch-up déjà donnée depuis le dernier message tapé (le message ou l'outil Skill, jamais les deux). */
 let catchUpGiven = false
+
+/** RM-740 : le refus d'un appel qui afficherait un secret, au Mac ; sauf dans un projet déclaré sans code. */
+function secretRefusal(e: Shown): string | undefined {
+  const file = secretShown(e)
+  return file === undefined || withoutCode() ? undefined : secretText(file)
+}
 
 export const register: Register = (on, options) => {
   setCloudRead(undefined)
@@ -773,6 +782,7 @@ export const register: Register = (on, options) => {
     if (await inCloud($)) return cloudSessionEnd($, e, next)
     await endTri($).catch(() => undefined)
     if (e.reason === 'clear') {
+      forgetOldTests()
       await forgetGiven($)
       await updateContextSeenAtom($, () => 0)
     }
@@ -1097,7 +1107,9 @@ export const register: Register = (on, options) => {
     if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
-    return yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
+    const ran = yesNote(e, await handWriteNote($, e, 'Edit', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
+    // RM-740 : un test déjà livré qui perd des lignes se signale.
+    return oldTestAfterWrite($, ran, e.file_path, MAC_BASES, withoutCode)
   })
   on('tool.call', { tool: 'Write' }, async ($, e, next) => {
     if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
@@ -1106,7 +1118,9 @@ export const register: Register = (on, options) => {
     if (gate) return gate
     noteCodeEdit(e, e.file_path)
     noteMockupDrawn(e)
-    return yesNote(e, await handWriteNote($, e, 'Write', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
+    const ran = yesNote(e, await handWriteNote($, e, 'Write', await written($, () => trackWrites($, e, () => next(e)), e.file_path)))
+    // RM-740 : un test déjà livré qui perd des lignes se signale.
+    return oldTestAfterWrite($, ran, e.file_path, MAC_BASES, withoutCode)
   })
   on('tool.call', { tool: 'NotebookEdit' }, async ($, e, next) => {
     if (await inCloud($)) return cadrageGate(e) ?? cloudEdit($, e, next)
@@ -1452,6 +1466,17 @@ export const register: Register = (on, options) => {
     }
     return ran
   })
+  // RM-740 : un fichier de secrets ne s'affiche ni par Read ni par les lignes d'un Grep, sous-agents compris.
+  on('tool.call', { tool: 'Read' }, async ($, e, next) => {
+    if (await inCloud($)) return cloudSecrets($, e, next)
+    const hidden = secretRefusal(e)
+    return hidden !== undefined ? { deny: hidden } : next(e)
+  })
+  on('tool.call', { tool: 'Grep' }, async ($, e, next) => {
+    if (await inCloud($)) return cloudSecrets($, e, next)
+    const hidden = secretRefusal(e)
+    return hidden !== undefined ? { deny: hidden } : next(e)
+  })
   // Les outils du tour, ceux du modèle de la session seule (ni sous-agent, ni appel d'un plugin) :
   // un tour de travail sans liste d'étapes (#98).
   on('tool.call', async ($, e, next) => {
@@ -1485,7 +1510,10 @@ export const register: Register = (on, options) => {
   // Garde-fou du dossier principal (#87) : une commande git interdite n'est pas lancée.
   // #712 : une commande qui écrit dans le projet passe par le garde du cadrage de départ (#710), au Mac comme en cloud.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-    if (await inCloud($)) return cadrageGate(e) ?? next(e)
+    if (await inCloud($)) return cadrageGate(e) ?? cloudSecrets($, e, next)
+    // RM-740 : une commande qui afficherait un secret n'est pas lancée.
+    const hidden = secretRefusal(e)
+    if (hidden !== undefined) return { deny: hidden }
     const refusal = await guardBash($, (e as { command?: unknown }).command)
     if (refusal !== undefined) return { deny: refusal }
     // #723 : une PR tenue par l'autre, de Maestro ou du gardien, ne se fusionne pas (modèle principal seulement).

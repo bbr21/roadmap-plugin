@@ -12,6 +12,8 @@ import { THUMB } from './fichiers'
 import { citedDocs, isSendable, unseenDocs, unseenDocsNote, type UnseenDoc } from './documents-cloud'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
 import { lessonGap, lessonReminder } from './lecon'
+import { MAC_BASES, oldTestsGap } from './vieux-tests'
+import { wakeWordOf } from './reveil-cloud'
 import { asleepIn, namedIds, touchedIds, withTouches } from './endormies'
 import type { Touches } from './endormies'
 import { checkAsk, checkPrompt, checkReminder, checkTaskId, fireAt, newChecks } from './controle-a-date'
@@ -650,6 +652,7 @@ import {
   wantsBypass,
   isModeRefusal,
   forbiddenGit,
+  keepsReposApart,
   roadmapCommits,
   roadmapCommitTouches,
   roadmapDiffIds,
@@ -2522,6 +2525,15 @@ async function fidelityNote($: EngineInterface, last: string | undefined): Promi
   return fidelityNoteText({ ...said, files, proofs, script: `${$.plugin.root}/skills/maestro/scripts/fidelite.py` })
 }
 
+/** RM-740 : les tests livrés changés sur la branche, à nommer au « prête à fusionner » ; projets à code seulement. */
+async function oldTestsNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  if (closingTurn.wake || !settings.capture || !capture || withoutCode() || wakeWordOf(last) !== 'ready') return undefined
+  return oldTestsGap($, await $.session.root(), MAC_BASES, [last, wakeBox.recap].join('\n\n'))
+}
+
+/** Le projet lu au Mac est-il déclaré sans code ? */
+export const withoutCode = (): boolean => !!capture && taskWork(capture.source) === 'projet'
+
 /** Le rappel de la leçon (RM-732) déjà donné : une fois par session. */
 let lessonSaid = false
 
@@ -2987,6 +2999,12 @@ export async function endOfTurnBlock($: EngineInterface, last: string | undefine
     notes.push(await fidelityNote($, last))
   } catch {
     // git illisible : pas de rappel de fidélité
+  }
+  // Les vieux tests (RM-740) : prête, un test déjà livré et changé que le compte rendu ne nomme pas.
+  try {
+    notes.push(await oldTestsNote($, last))
+  } catch {
+    // git illisible : pas de rappel de vieux tests
   }
   // La leçon d'un outil en défaut (RM-732) : prête, sa leçon rangée nulle part.
   try {
@@ -3466,7 +3484,10 @@ export async function guardBash($: EngineInterface, command: unknown): Promise<s
     }
     // Le clone qu'un `git clone` réussi vient de créer dans la ligne : un dépôt à lui (#309).
     if (hit.fresh) continue
-    // Un dossier qu'on ne sait pas lire (variable, hors dépôt) : refusé si le dépôt de la session
+    // RM-740 : un dossier écrit en clair, qui existe et que git dit hors de tout dépôt, ne risque rien,
+    // si git y tourne à coup sûr. Un push forcé vers main reste refusé de partout, clone frais compris (#315).
+    if (!hit.anywhere && !hit.unsure && !/[$`]/.test(hit.dir) && keepsReposApart(command) && (await outsideAnyRepo($, hit.dir))) continue
+    // Un dossier qu'on ne sait pas lire (variable, absent, illisible) : refusé si le dépôt de la session
     // est partagé, plutôt que laissé passer (relecture de sécurité du 2026-10-29).
     const own = await repoOf($, cwd)
     if (own?.shared) return guardText(hit, own.main, true)
@@ -3484,7 +3505,8 @@ async function roadmapCommitGuard($: EngineInterface, command: string, cwd: stri
       if (/[$`]/.test(c.dir) || !roadmapCommitTouches(c)) continue
       const repo = await repoOf($, c.dir)
       if (!repo || repo.top !== repo.main) continue
-      const args = c.staged ? ['--cached'] : ['HEAD', '--', ...c.paths]
+      // `-a` (RM-740) : tout l'arbre de travail contre HEAD, sans chemin.
+      const args = c.all ? ['HEAD'] : c.staged ? ['--cached'] : ['HEAD', '--', ...c.paths]
       const ran = await $.process.run(['git', '--no-optional-locks', '-C', c.dir, 'diff', '--unified=0', '--no-color', '--no-ext-diff', ...args], { timeoutMs: GIT_TIMEOUT_MS })
       if (ran.exitCode !== 0) continue
       const ids = roadmapDiffIds(ran.stdout)
@@ -3516,6 +3538,21 @@ async function detectWork($: EngineInterface, dir: string, fallback: Travail = '
     return travail
   } catch {
     return seen?.travail ?? fallback
+  }
+}
+
+/**
+ * `dir` existe-t-il et git dit-il qu'il n'est dans aucun dépôt (RM-740) ? Seul ce non vaut : un git qui
+ * lève, tarde, sort autrement qu'en 128 ou dit autre chose (dossier illisible, fichier) n'en est pas un.
+ * `LC_ALL=C` : le message de git se lit en anglais.
+ */
+async function outsideAnyRepo($: EngineInterface, dir: string): Promise<boolean> {
+  try {
+    if (!(await $.fs.exists(dir))) return false
+    const ran = await $.process.run(['env', 'LC_ALL=C', 'git', '-C', dir, 'rev-parse', '--git-dir'], { timeoutMs: GIT_TIMEOUT_MS })
+    return ran.exitCode === 128 && ran.stderr.includes('not a git repository')
+  } catch {
+    return false
   }
 }
 
@@ -4453,11 +4490,10 @@ export async function takeMissionOnCard($: EngineInterface, m: { source: Source;
 
 /** La prise d'une mission à son départ (#510) : `qui:mission | lieu:cloud` ; déjà prise, rien à refaire. Rend l'erreur, sinon rien. */
 async function takeMissionNow($: EngineInterface, source: Source, id: string): Promise<string | undefined> {
-  const { open } = files(source)
-  const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (${taskLabel(id, source.prefix)}, cloud)`, async () => {
-    const again = takeMissionLine(await $.fs.read(open), id, todayOf(await $.clock.now()), source.prefix)
+  const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (${taskLabel(id, source.prefix)}, cloud)`, async (text): Promise<Written> => {
+    const again = takeMissionLine(text, id, todayOf(await $.clock.now()), source.prefix)
     // Maestro l'a déjà prise : rien à refaire.
-    return 'error' in again ? (/déjà partie en mission/.test(again.error) ? ({} as Record<string, string>) : again) : { 'ROADMAP.md': again.text }
+    return 'error' in again ? (/déjà partie en mission/.test(again.error) ? {} : again) : { 'ROADMAP.md': again.text }
   }).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
   return 'error' in done ? done.error : undefined
 }
@@ -8093,8 +8129,8 @@ async function releaseCloudTake($: EngineInterface, own: Source | undefined, roo
   const source = sources.find(s => (s.root ?? s.dir) === root)
   if (!source) throw new Error('la roadmap de ce projet ne se lit pas d\'ici.')
   let branch: string | undefined
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release ${taskLabel(id, source.prefix)} (cloud, retirée de l’écran « Ordinateur »)`, async () => {
-    const out = releaseCloudLine(await $.fs.read(files(source).open), id, source.prefix)
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: release ${taskLabel(id, source.prefix)} (cloud, retirée de l’écran « Ordinateur »)`, async (text): Promise<Written> => {
+    const out = releaseCloudLine(text, id, source.prefix)
     // pas prise en cloud, ou introuvable : rien à écrire, la ligne n'était rattachée que par sa PR
     if ('error' in out) return {}
     branch = out.branch
@@ -10014,9 +10050,8 @@ export async function dropWatches($: EngineInterface, root: string, keys: Readon
 async function takeWatchedLine($: EngineInterface, source: Source, w: CloudWatch): Promise<boolean> {
   const { open } = files(source)
   if (lineVerdict(await $.fs.read(open), w.id, w.branch) !== 'take') return true
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take ${w.branch.replace(/^feat\//, '')} (${taskLabel(w.id, source.prefix)}, cloud)`, async () => {
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take ${w.branch.replace(/^feat\//, '')} (${taskLabel(w.id, source.prefix)}, cloud)`, async (text): Promise<Written> => {
     // Relue après le pull : Maestro, ou un autre panneau, est peut-être passé entre-temps.
-    const text = await $.fs.read(open)
     if (lineVerdict(text, w.id, w.branch) !== 'take') return {}
     const again = takeCloudLine(text, w.id, w.branch, todayOf(await $.clock.now()), source.prefix)
     return 'error' in again ? again : { 'ROADMAP.md': again.text }
@@ -13333,6 +13368,35 @@ async function runPython($: EngineInterface, args: string[], cwd: string, timeou
   }
 }
 
+/**
+ * Un commit où chaque fichier vaut exactement `after` (RM-740, `scripts/commit_exact.py`) : le disque n'est pas
+ * relu, la ligne qu'une autre session y écrit entre-temps y reste, pas committée. Un python3 qui ne se lance
+ * pas rend un échec, comme un refus de git.
+ */
+async function commitExact(
+  $: EngineInterface,
+  source: Source,
+  files: readonly { path: string; before: string | null; after: string }[],
+  message: string,
+  extra: readonly string[] = [],
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  try {
+    return await runPython($, [`${$.plugin.root}/scripts/commit_exact.py`], source.dir, 60_000, JSON.stringify({ dir: source.dir, message, files, extra }))
+  } catch (err) {
+    return { exitCode: 1, stdout: '', stderr: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/**
+ * Le refus d'écrire quand ces fichiers ont une modification en attente. Se contrôle avant le pull, puis une fois
+ * les nouveaux textes calculés : lus avant ce contrôle, ils sont alors ceux que porte HEAD.
+ */
+async function pendingRefusal($: EngineInterface, source: Source, names: readonly string[]): Promise<string | undefined> {
+  const status = await $.process.run(['git', '-C', source.dir, 'status', '--porcelain', '--', ...names], { timeoutMs: 60_000 })
+  if (status.stdout.trim() === '') return undefined
+  return `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.`
+}
+
 /** `_cowork/cowork.py` écrit la roadmap de ce dossier, sauf quand son `cowork.json` la confie au plugin (#262). */
 async function coworkPyFor($: EngineInterface, source: Source): Promise<boolean> {
   const [tool, cow] = await Promise.all([
@@ -13463,10 +13527,8 @@ async function writeClose(
     if (branch !== 'main' && branch !== 'master') {
       return { error: `${source.name} est sur « ${branch} », pas sur main : sa roadmap ne s'écrit que sur main. Rien n'a été écrit.` }
     }
-    const status = await git('status', '--porcelain', '--', ...written)
-    if (status.stdout.trim() !== '') {
-      return { error: `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.` }
-    }
+    const dirty = await pendingRefusal($, source, written)
+    if (dirty !== undefined) return { error: dirty }
     upstream = (await git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')).exitCode === 0
     if (upstream) {
       const pull = await git('pull', '--ff-only', '-q')
@@ -13476,23 +13538,36 @@ async function writeClose(
   const { open, done } = files(source)
   const doneText = await readOr($, done)
   if (doneText === undefined) return { error: "ROADMAP-fait.md est introuvable : rien n'a été écrit." }
+  const openText = await $.fs.read(open)
   // Le dernier enfant fait ferme (ou reconduit) son parent dans la même écriture (#125), contrôlé avec les clés du projet (#155).
-  const out = closeWithParentInTexts(await $.fs.read(open), doneText, task, moment, kind, reason, projectSettings(source).cles)
+  const out = closeWithParentInTexts(openText, doneText, task, moment, kind, reason, projectSettings(source).cles)
   if ('error' in out) return out
   const closedParent = out.parent !== undefined && out.parent.next === undefined ? out.parent.ref : undefined
   const parentNote = out.parent === undefined ? undefined : out.parent.next !== undefined ? `thème ${taskLabel(out.parent.id, source.prefix)} reconduit au ${shortDate(out.parent.next)}` : `thème ${taskLabel(out.parent.id, source.prefix)} fait aussi`
+  const log = `${source.dir}/${config.log}`
+  const logText = written.length > 2 ? await readOr($, log) : undefined
+  const withChild = appendBilanCsv(logText, bilanCsvRow(day, out.ref, bilan))
+  const logNext = closedParent ? appendBilanCsv(withChild, bilanCsvRow(day, closedParent, doneBilan())) : withChild
+  if (inGit) {
+    const dirty = await pendingRefusal($, source, written)
+    if (dirty !== undefined) return { error: dirty }
+  }
   // Les faites d'abord : une ligne perdue entre les deux écritures ne se retrouve pas.
   await $.fs.write(done, out.done)
   await $.fs.write(open, out.open)
-  if (written.length > 2) {
-    const log = `${source.dir}/${config.log}`
-    const withChild = appendBilanCsv(await readOr($, log), bilanCsvRow(day, out.ref, bilan))
-    await $.fs.write(log, closedParent ? appendBilanCsv(withChild, bilanCsvRow(day, closedParent, doneBilan())) : withChild)
-  }
+  if (written.length > 2) await $.fs.write(log, logNext)
   const done1 = (id: string, note?: string) => ({ id, ...(note ? { note } : {}) })
   if (!inGit) return done1(out.id, parentNote)
-  if (written.length > 2) await git('add', '--', config.log)
-  const commit = await git('commit', '-q', '-m', `roadmap: ${abandon ? 'abandon' : 'done'} ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent.id, source.prefix)}` : ''}`, '--', ...written)
+  const commit = await commitExact(
+    $,
+    source,
+    [
+      { path: 'ROADMAP.md', before: openText, after: out.open },
+      { path: 'ROADMAP-fait.md', before: doneText, after: out.done },
+      ...(written.length > 2 ? [{ path: config.log, before: logText ?? null, after: logNext }] : []),
+    ],
+    `roadmap: ${abandon ? 'abandon' : 'done'} ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent.id, source.prefix)}` : ''}`,
+  )
   if (commit.exitCode !== 0) return { id: out.id, note: `${closed}, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream) return done1(out.id, parentNote)
   if ((await git('push', '-q')).exitCode === 0) return done1(out.id, parentNote)
@@ -13611,8 +13686,8 @@ async function reopenTask($: EngineInterface, source: Source, task: Task): Promi
   if (inGit) {
     const branch = head.stdout.trim()
     if (branch !== 'main' && branch !== 'master') return { error: `${source.name} est sur « ${branch} », pas sur main : sa roadmap ne s'écrit que sur main. Rien n'a été écrit.` }
-    const status = await git('status', '--porcelain', '--', ...written)
-    if (status.stdout.trim() !== '') return { error: `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.` }
+    const dirty = await pendingRefusal($, source, written)
+    if (dirty !== undefined) return { error: dirty }
     upstream = (await git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')).exitCode === 0
     if (upstream) {
       const pull = await git('pull', '--ff-only', '-q')
@@ -13622,22 +13697,33 @@ async function reopenTask($: EngineInterface, source: Source, task: Task): Promi
   const { open, done } = files(source)
   const doneText = await readOr($, done)
   if (doneText === undefined) return { error: "ROADMAP-fait.md est introuvable : rien n'a été écrit." }
-  const out = reopenInTexts(await $.fs.read(open), doneText, task, projectSettings(source).cles)
+  const openText = await $.fs.read(open)
+  const out = reopenInTexts(openText, doneText, task, projectSettings(source).cles)
   if ('error' in out) return out
+  const log = `${source.dir}/${config.log}`
+  const logText = await readOr($, log)
+  const logNext = logText !== undefined && day !== '' ? [out.id, ...(out.parent ? [out.parent] : [])].reduce((text, id) => dropBilanCsv(text, id, day), logText) : logText
+  if (inGit) {
+    const dirty = await pendingRefusal($, source, written)
+    if (dirty !== undefined) return { error: dirty }
+  }
   // L'ouverte d'abord : une ligne perdue entre les deux écritures ne se retrouverait pas.
   await $.fs.write(open, out.open)
   await $.fs.write(done, out.done)
-  const log = `${source.dir}/${config.log}`
-  const before = await readOr($, log)
-  if (before !== undefined && day !== '') {
-    const after = [out.id, ...(out.parent ? [out.parent] : [])].reduce((text, id) => dropBilanCsv(text, id, day), before)
-    if (after !== before) await $.fs.write(log, after)
-  }
+  if (logNext !== undefined && logNext !== logText) await $.fs.write(log, logNext)
   const note = out.parent ? `son thème ${taskLabel(out.parent, source.prefix)} rouvert aussi` : undefined
   const result = { id: out.id, ...(note ? { note } : {}) }
   if (!inGit) return result
-  await git('add', '--', config.log)
-  const commit = await git('commit', '-q', '-m', `roadmap: reopen ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent, source.prefix)}` : ''}`, '--', ...written)
+  const commit = await commitExact(
+    $,
+    source,
+    [
+      { path: 'ROADMAP.md', before: openText, after: out.open },
+      { path: 'ROADMAP-fait.md', before: doneText, after: out.done },
+      ...(logText !== undefined && logNext !== undefined && logNext !== logText ? [{ path: config.log, before: logText, after: logNext }] : []),
+    ],
+    `roadmap: reopen ${taskLabel(out.id, source.prefix)}${out.parent ? `, ${taskLabel(out.parent, source.prefix)}` : ''}`,
+  )
   if (commit.exitCode !== 0) return { id: out.id, note: `rouverte, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return result
   const rebase = await git('pull', '--rebase', '-q')
@@ -14002,12 +14088,11 @@ async function writeTri($: EngineInterface, source: Source, gestures: readonly T
     // Rejouée après un rebase, l'écriture repart de zéro : les refus se disent une fois, à la fin.
     let moved: Task[] = []
     let refused: { key: string; why: string }[] = []
-    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], () => `roadmap: reschedule ${moved.map(t => (t.id ? taskLabel(t.id, source.prefix) : clip(t.label, 40))).join(', ')}`, async () => {
-      const text = await $.fs.read(files(source).open)
+    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], () => `roadmap: reschedule ${moved.map(t => (t.id ? taskLabel(t.id, source.prefix) : clip(t.label, 40))).join(', ')}`, async (text): Promise<Written> => {
       const next = triInText(text, dates, await editRules($, source))
       moved = next.moved
       refused = next.refused
-      return next.open === text ? ({} as Record<string, string>) : { 'ROADMAP.md': next.open }
+      return next.open === text ? {} : { 'ROADMAP.md': next.open }
     }).catch(failed)
     if ('error' in out) notes.push(out.error)
     else {
@@ -14388,25 +14473,33 @@ async function saveEdit(
     if (branch !== 'main' && branch !== 'master') {
       return { error: `${source.name} est sur « ${branch} », pas sur main : sa roadmap ne s'écrit que sur main. Rien n'a été écrit.` }
     }
-    const status = await git('status', '--porcelain', '--', 'ROADMAP.md')
-    if (status.stdout.trim() !== '') {
-      return { error: `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.` }
-    }
+    const dirty = await pendingRefusal($, source, ['ROADMAP.md'])
+    if (dirty !== undefined) return { error: dirty }
     upstream = (await git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')).exitCode === 0
     if (upstream) {
       const pull = await git('pull', '--ff-only', '-q')
       if (pull.exitCode !== 0) return { error: `git pull a échoué, rien n'a été écrit : ${lastLine(pull.stderr || pull.stdout)}` }
     }
   }
-  const out = editInTexts(await $.fs.read(open), task, edit, rules)
+  const openText = await $.fs.read(open)
+  const out = editInTexts(openText, task, edit, rules)
   if ('error' in out) return out
   const done = { ...(task.id ? { id: task.id } : {}), warnings: out.warnings }
   if (!out.changed) return done
+  if (inGit) {
+    const dirty = await pendingRefusal($, source, ['ROADMAP.md'])
+    if (dirty !== undefined) return { error: dirty }
+  }
   await $.fs.write(open, out.open)
   if (!inGit) return done
-  // Un fichier que git refuse (dossier ignoré, autre dépôt) reste sur le disque, et la ligne part seule.
-  const joined = extra.length > 0 && (await git('add', '--', ...extra)).exitCode === 0 ? extra : []
-  const commit = await git('commit', '-q', '-m', `roadmap: edit ${task.id ? taskLabel(task.id, source.prefix) : clip(task.label, 40)}`, '--', 'ROADMAP.md', ...joined)
+  // Un fichier joint que git refuse (dossier ignoré, autre dépôt) reste sur le disque, et la ligne part seule.
+  const commit = await commitExact(
+    $,
+    source,
+    [{ path: 'ROADMAP.md', before: openText, after: out.open }],
+    `roadmap: edit ${task.id ? taskLabel(task.id, source.prefix) : clip(task.label, 40)}`,
+    extra,
+  )
   if (commit.exitCode !== 0) return { ...done, note: `Enregistrée, mais pas committée : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return done
   // Un autre clone a avancé : on se remet dessus, puis un seul nouvel essai.
@@ -14415,18 +14508,22 @@ async function saveEdit(
   return push.exitCode === 0 ? done : { ...done, note: `Enregistrée et committée, mais pas poussée : ${lastLine(push.stderr || push.stdout)}` }
 }
 
+/** Ce que rend l'écriture à `writeRoadmapFiles` : les textes à écrire, par nom, ou un refus. */
+type Written = Record<string, string> | { error: string }
+
 /**
  * Les fichiers de la roadmap réécrits par le panneau, par le chemin de l'édition d'une fiche (#161) : dans git,
  * seulement sur main, sans modification en attente de ces fichiers, un pull avant, puis commit et push (un
- * second essai après un rebase). Hors de git, l'écriture seule. `write` rend les textes à écrire, par nom ; un
- * `message` qui dépend de ce qui a pris se dit après elle.
+ * second essai après un rebase). Hors de git, l'écriture seule. `write` reçoit les textes lus après le pull (le
+ * premier fichier de `names`, puis le second s'il existe) et rend les textes à écrire, par nom ; un `message`
+ * qui dépend de ce qui a pris se dit après elle.
  */
 async function writeRoadmapFiles(
   $: EngineInterface,
   source: Source,
   names: readonly string[],
   message: string | (() => string),
-  write: () => Promise<Record<string, string> | { error: string }>,
+  write: (first: string, second: string | undefined) => Promise<Written>,
 ): Promise<{ note?: string } | { error: string }> {
   const git = (...args: string[]) => $.process.run(['git', '-C', source.dir, ...args], { timeoutMs: 60_000 })
   const head = await git('rev-parse', '--abbrev-ref', 'HEAD')
@@ -14435,20 +14532,31 @@ async function writeRoadmapFiles(
   if (inGit) {
     const branch = head.stdout.trim()
     if (branch !== 'main' && branch !== 'master') return { error: `${source.name} est sur « ${branch} », pas sur main : sa roadmap ne s'écrit que sur main. Rien n'a été écrit.` }
-    const status = await git('status', '--porcelain', '--', ...names)
-    if (status.stdout.trim() !== '') return { error: `La roadmap a des modifications non committées (${lastLine(status.stdout)}) : une session l'écrit peut-être. Rien n'a été écrit.` }
+    const dirty = await pendingRefusal($, source, names)
+    if (dirty !== undefined) return { error: dirty }
     upstream = (await git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')).exitCode === 0
     if (upstream) {
       const pull = await git('pull', '--ff-only', '-q')
       if (pull.exitCode !== 0) return { error: `git pull a échoué, rien n'a été écrit : ${lastLine(pull.stderr || pull.stdout)}` }
     }
   }
-  const texts = await write()
+  const before = await Promise.all(names.map(name => readOr($, `${source.dir}/${name}`)))
+  if (before[0] === undefined) return { error: `${names[0]} est introuvable : rien n'a été écrit.` }
+  const texts = await write(before[0], before[1])
   if ('error' in texts) return texts
   const changed = Object.keys(texts)
+  if (inGit && changed.length > 0) {
+    const dirty = await pendingRefusal($, source, names)
+    if (dirty !== undefined) return { error: dirty }
+  }
   for (const name of changed) await $.fs.write(`${source.dir}/${name}`, texts[name] as string)
   if (!inGit || changed.length === 0) return {}
-  const commit = await git('commit', '-q', '-m', typeof message === 'string' ? message : message(), '--', ...changed)
+  const commit = await commitExact(
+    $,
+    source,
+    changed.map(name => ({ path: name, before: before[names.indexOf(name)] ?? null, after: texts[name] as string })),
+    typeof message === 'string' ? message : message(),
+  )
   if (commit.exitCode !== 0) return { note: `Enregistré, mais pas committé : ${lastLine(commit.stderr || commit.stdout)}` }
   if (!upstream || (await git('push', '-q')).exitCode === 0) return {}
   const rebase = await git('pull', '--rebase', '-q')
@@ -14495,9 +14603,7 @@ export async function setVerified($: EngineInterface, source: Source, ids: reado
   await afterBackgroundWrites()
   const today = todayOf(await $.clock.now())
   const list = ids.map(id => taskLabel(id, source.prefix)).join(', ')
-  const out = await writeRoadmapFiles($, source, ['ROADMAP-fait.md'], `roadmap: ${on ? 'verify' : 'unverify'} ${list}`, async () => {
-    const text = await readOr($, files(source).done)
-    if (text === undefined) return { error: "ROADMAP-fait.md est introuvable : rien n'a été écrit." }
+  const out = await writeRoadmapFiles($, source, ['ROADMAP-fait.md'], `roadmap: ${on ? 'verify' : 'unverify'} ${list}`, async (text): Promise<Written> => {
     const next = on ? verifyInText(text, ids, today) : ids.reduce((t, id) => unverifyInText(t, id), text)
     if (next === text) return { error: `${list} a bougé dans ROADMAP-fait.md depuis l'affichage : rien n'a été écrit, réessaie.` }
     return { 'ROADMAP-fait.md': next }
@@ -14531,11 +14637,7 @@ export async function saveOutputs(
     // Lues avant la roadmap : entre sa lecture et son écriture, plus aucun aller-retour.
     const rules = await editRules($, source)
     let added: string[] = []
-    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: livrable ${taskLabel(id, source.prefix)}`, async () => {
-      // Personne n'a demandé cette écriture : une autre session a pu écrire la roadmap pendant le pull, la sienne ne s'emporte pas.
-      const status = await $.process.run(['git', '-C', source.dir, 'status', '--porcelain', '--', 'ROADMAP.md'], { timeoutMs: 60_000 }).catch(() => undefined)
-      if (status?.exitCode === 0 && status.stdout.trim() !== '') return { error: "une autre session vient d'écrire la roadmap" }
-      const text = await $.fs.read(files(source).open)
+    const out = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: livrable ${taskLabel(id, source.prefix)}`, async (text): Promise<Written> => {
       const tasks = parseRoadmap(text, 'ROADMAP.md')
       const task = tasks.find(t => t.id === id && !t.done)
       if (!task) return { error: `${taskLabel(id, source.prefix)} n'est plus ouverte dans ROADMAP.md` }
@@ -14604,9 +14706,8 @@ export async function saveAxisEdit($: EngineInterface, source: Source, from: str
       try {
         let note = ''
         if (route?.via === 'panel') {
-          const out = await writeRoadmapFiles($, source, ['ROADMAP.md', 'ROADMAP-fait.md'], `roadmap: axe ${from} → ${to}`, async () => {
-            const { open, done } = files(source)
-            const fresh = renameAxisInTexts(await $.fs.read(open), await readOr($, done), from, to)
+          const out = await writeRoadmapFiles($, source, ['ROADMAP.md', 'ROADMAP-fait.md'], `roadmap: axe ${from} → ${to}`, async (open, done) => {
+            const fresh = renameAxisInTexts(open, done, from, to)
             if ('error' in fresh) return fresh
             return { 'ROADMAP.md': fresh.open, ...(fresh.done !== undefined ? { 'ROADMAP-fait.md': fresh.done } : {}) }
           })
@@ -14697,18 +14798,20 @@ export async function rollDayStepsOnStart($: EngineInterface, source: Source): P
   if (inGit) {
     const branch = head.stdout.trim()
     if (branch !== 'main' && branch !== 'master') return
-    if ((await git('status', '--porcelain', '--', 'ROADMAP.md')).stdout.trim() !== '') return
+    if ((await pendingRefusal($, source, ['ROADMAP.md'])) !== undefined) return
     upstream = (await git('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')).exitCode === 0
     if (upstream && (await git('pull', '--ff-only', '-q')).exitCode !== 0) return
   }
   // Relue après le pull : une autre machine a pu reporter ou cocher entre-temps.
-  const out = rollDaySteps(await $.fs.read(open), today, aPreuve)
+  const text = await $.fs.read(open)
+  const out = rollDaySteps(text, today, aPreuve)
   if (out.moves.length === 0) return
+  if (inGit && (await pendingRefusal($, source, ['ROADMAP.md'])) !== undefined) return
   await $.fs.write(open, out.open)
   await update($, retryAtom, v => v + 1)
   if (!inGit) return
   const ids = out.moves.map(m => (m.id ? taskLabel(m.id, source.prefix) : clip(m.label, 30))).join(', ')
-  if ((await git('commit', '-q', '-m', `roadmap: report des étapes de journée ${ids}`, '--', 'ROADMAP.md')).exitCode !== 0) return
+  if ((await commitExact($, source, [{ path: 'ROADMAP.md', before: text, after: out.open }], `roadmap: report des étapes de journée ${ids}`)).exitCode !== 0) return
   if (!upstream || (await git('push', '-q')).exitCode === 0) return
   // Un autre clone a avancé : on se remet dessus, puis un seul nouvel essai.
   if ((await git('pull', '--rebase', '-q')).exitCode === 0) await git('push', '-q')

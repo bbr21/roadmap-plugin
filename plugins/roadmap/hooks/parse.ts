@@ -11163,7 +11163,7 @@ export function bypassCard(card: Record<string, unknown>): { card: Record<string
  * la lecture large d'une ligne que le découpage ne comprend pas entière (#230). `fresh` : son dossier est
  * le clone que crée un `git clone` plus tôt dans la ligne, qui a réussi pour qu'elle tourne (#309).
  */
-export type GitHit = { rule: string; dir: string; anywhere: boolean; loose?: true; fresh?: true }
+export type GitHit = { rule: string; dir: string; anywhere: boolean; loose?: true; fresh?: true; unsure?: true }
 
 /** Un chemin sans `.`, `..` ni barre en trop. */
 function normalPath(path: string): string {
@@ -11405,6 +11405,43 @@ function shellCommands(line: string, home: string): ShellLine {
 /** Les options de `git commit` qui prennent une valeur : le message de `-m` n'est pas une option. */
 const COMMIT_VALUED = new Set(['-m', '-F', '-C', '-c', '--message', '--file', '--author', '--date'])
 
+/** Les options courtes de `git commit` dont la valeur est le reste du groupe, sinon le mot suivant. */
+const COMMIT_SHORT_VALUED = 'mFCct'
+/** Les options longues de `git commit` dont la valeur peut être le mot suivant. */
+const COMMIT_LONG_VALUED = new Set([...[...COMMIT_VALUED].filter(o => o.startsWith('--')), '--template', '--reuse-message', '--reedit-message', '--fixup', '--squash', '--trailer', '--cleanup', '--pathspec-from-file'])
+
+/**
+ * Les arguments d'un `git commit` comme git les lit (RM-740) : `all` pour `-a` ou `--all`, collés compris
+ * (`-qam`), et les chemins. La valeur d'une option n'est ni un chemin ni une option (`-m -am`, `-mfaa`) ;
+ * `-u` et `-S` prennent le reste de leur groupe, jamais le mot suivant.
+ */
+function commitArgs(args: readonly string[]): { all: boolean; paths: string[] } {
+  let all = false
+  const paths: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') {
+      paths.push(...args.slice(i + 1))
+      break
+    }
+    if (a.startsWith('--')) {
+      if (a === '--all') all = true
+      else if (COMMIT_LONG_VALUED.has(a)) i++
+    } else if (a.startsWith('-') && a.length > 1) {
+      for (let k = 1; k < a.length; k++) {
+        const letter = a[k]!
+        if (letter === 'a') all = true
+        else if (letter === 'u' || letter === 'S') break
+        else if (COMMIT_SHORT_VALUED.includes(letter)) {
+          if (k === a.length - 1) i++
+          break
+        }
+      }
+    } else paths.push(a)
+  }
+  return { all, paths }
+}
+
 /**
  * Les sous-commandes git que `gitRule` peut refuser, et la règle de chacune : un argument illisible
  * y vaut le pire (#230), un push forcé vers main pour `push`.
@@ -11435,14 +11472,8 @@ function gitRule(sub: string, args: string[]): { rule: string; anywhere: boolean
       return args.length === 0 || (args.length === 1 && args[0] === 'main') ? undefined : { rule: 'git checkout <branche>', anywhere: false }
     case 'add':
       return args.some(a => a === '--all' || a === '.' || flag('A')(a)) ? { rule: 'git add -A', anywhere: false } : undefined
-    case 'commit': {
-      // La valeur d'une option (le message de `-m`) n'est pas une option.
-      for (let i = 0; i < args.length; i++) {
-        if (COMMIT_VALUED.has(args[i]!)) i++
-        else if (args[i] === '--all' || flag('a')(args[i]!)) return { rule: 'git commit -a', anywhere: false }
-      }
-      return undefined
-    }
+    case 'commit':
+      return commitArgs(args).all ? { rule: 'git commit -a', anywhere: false } : undefined
     case 'push': {
       const refspecs = args.filter(a => !a.startsWith('-')).slice(1)
       // Effacer main (`--delete main`, `:main`) ou tout réécrire (`--mirror`) : refusé de partout.
@@ -11497,9 +11528,14 @@ function plainShell(commands: ShellCommand[]): boolean {
  * `&&`, ni `||`), hors d'un pipe ou d'un `&`, dans une ligne sans bloc ni boucle (`plainShell`).
  * Sinon la variable reste illisible, et la commande qui la nomme refusée dans un dépôt partagé.
  */
-function shellSteps(command: string, cwd: string, home: string, vars = new Map<string, string>(), line = { read: true }): ShellStep[] {
+function shellSteps(command: string, cwd: string, home: string, vars = new Map<string, string>(), line = { read: true }, unsure = false): ShellStep[] {
   const steps: ShellStep[] = []
   let dir = cwd
+  // RM-740 : `doubt`, un `cd` peut ne pas avoir eu lieu ; `chained`, rien que des `&&` depuis le dernier,
+  // git ne tourne donc que s'il a réussi ; `harmless`, rien avant n'a pu retirer son dossier.
+  let doubt = unsure
+  let chained = false
+  let harmless = true
   const parsed = shellCommands(command, home)
   const { commands, read } = parsed
   // #315 : le texte d'un here-doc n'est du texte que si aucune commande de la ligne ne peut le lancer
@@ -11510,7 +11546,10 @@ function shellSteps(command: string, cwd: string, home: string, vars = new Map<s
   // #309 : faux dès qu'un séparateur autre que `&&` sépare cette étape de la précédente.
   let joined = true
   for (const { words: raw, splits, before, after } of commands) {
-    if (before !== '&&') joined = false
+    if (before !== '&&') {
+      joined = false
+      chained = false
+    }
     // Un `$NOM` hors guillemets se coupe en mots une fois développé, comme bash le coupe (#230).
     const all = raw.flatMap((w, k) => {
       const value = expandVars(w, vars)
@@ -11542,23 +11581,34 @@ function shellSteps(command: string, cwd: string, home: string, vars = new Map<s
     if (/[$`]/.test(words[0]!) || LAUNCHERS.has(words[0]!) || buildsCommands(words)) line.read = false
     if (words[0] === 'git' && words.some(w => /[$`]/.test(w))) line.read = false
     if (words[0] === 'cd') {
+      // Un `cd` relatif part du dossier où le précédent a mené : son doute le suit.
+      const based: boolean = words.length === 2 && (words[1]!.startsWith('/') || !doubt || chained)
+      chained = based && before !== '|' && before !== '||' && after === '&&'
+      doubt = !(based && harmless && sureSeparator(before) && after !== '|' && after !== '&')
       dir = resolvePath(dir, words[1] ?? home)
       continue
     }
+    // `pushd`, `popd` : un changement de dossier que la lecture ne suit pas.
+    if (words[0] === 'pushd' || words[0] === 'popd') {
+      doubt = true
+      chained = false
+    }
+    if (!KEEPS_FOLDERS.has(words[0]!)) harmless = false
+    const lost = doubt && !chained
     // Une commande dans un shell imbriqué (relecture de sécurité du 2026-10-29) : lue à son tour.
     // Il ne voit pas une variable non exportée : sa ligne se lit telle quelle, sans variable connue.
     if (['bash', 'sh', 'zsh'].includes(words[0] ?? '') && words[1] === '-c' && words[2] !== undefined) {
-      steps.push(...shellSteps((all.length === raw.length ? raw[start + 2] : undefined) ?? words[2], dir, home, new Map(), line))
+      steps.push(...shellSteps((all.length === raw.length ? raw[start + 2] : undefined) ?? words[2], dir, home, new Map(), line, lost))
       joined = false
       continue
     }
     if (words[0] === 'eval') {
       // Son corps se lit à son tour ; ce qu'il affecte n'en sort pas (ligne avec `eval` : variables illisibles).
-      steps.push(...shellSteps(words.slice(1).join(' '), dir, home, new Map(vars), line))
+      steps.push(...shellSteps(words.slice(1).join(' '), dir, home, new Map(vars), line, lost))
       joined = false
       continue
     }
-    steps.push({ dir, env, words, joined })
+    steps.push({ dir, env, words, joined, ...(lost ? { unsure: true as const } : {}) })
     joined = true
   }
   return steps
@@ -11567,8 +11617,12 @@ function shellSteps(command: string, cwd: string, home: string, vars = new Map<s
 /**
  * Une commande de la ligne : son dossier, ses variables en tête, ses mots. `joined` : elle ne tourne que
  * si la précédente a réussi (rien que des `&&` entre elles, `cd` et affectations comprises, #309).
+ * `unsure` : le `cd` qui mène à son dossier peut ne pas avoir eu lieu, ou avoir échoué (RM-740).
  */
-type ShellStep = { dir: string; env: Map<string, string>; words: string[]; joined?: boolean }
+type ShellStep = { dir: string; env: Map<string, string>; words: string[]; joined?: boolean; unsure?: true }
+
+/** Les commandes qui ne retirent aucun dossier et n'ouvrent ni bloc ni boucle (RM-740). */
+const KEEPS_FOLDERS = new Set(['git', 'echo', 'printf', 'test', '[', 'true', 'false', ':', 'ls', 'cat', 'pwd', 'mkdir', 'touch', 'grep', 'head', 'tail', 'wc', 'date', 'set', 'sleep'])
 
 /** Les options de `git clone` qui ne changent ni le dossier ni la configuration du clone (#309). */
 const CLONE_FLAGS = new Set(['-q', '--quiet', '-v', '--verbose', '--no-hardlinks', '-l', '--local', '--no-local', '-n', '--no-checkout', '--single-branch', '--no-single-branch', '--no-tags', '--progress', '--no-progress'])
@@ -11724,23 +11778,119 @@ function braceWords(word: string): string[] {
   }
 }
 
+/** Une affectation dont la valeur est une seule variable ou un seul paramètre spécial (RM-740). */
+const LONE_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*=\$([A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\}|[0-9?$!#*@-])$/
+/** Les mots qui peuvent précéder des affectations sans en faire les arguments d'une commande. */
+const ASSIGNING_WORDS = new Set(['export', 'local', 'readonly', 'declare', 'typeset', 'do', 'then', 'else'])
+
+/** La marque que `looseSegments` pose après une substitution dont le résultat est un argument (RM-740). */
+const ARGUMENT_MARK = '\u0001'
+/** Les commandes qui ne lancent rien de ce qu'on leur passe (RM-740) ; `printf` seulement sans `-v`. */
+const TEXT_COMMANDS = new Set(['echo', 'printf', 'test', '[', '[[', 'grep', 'rg', 'cat', 'ls', 'wc', 'head', 'tail', 'basename', 'dirname', 'date'])
+
+/** La commande simple en cours, faite de ces mots complets, est-elle une commande de texte (RM-740) ? */
+function takesText(words: readonly string[]): boolean {
+  const at = words.findIndex(w => !['do', 'then', 'else', '{'].includes(w) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w))
+  const name = words[at]
+  return name !== undefined && TEXT_COMMANDS.has(name) && !(name === 'printf' && (words[at + 1] ?? '').startsWith('-v'))
+}
+
+/**
+ * Où se ferment, dans la ligne, les substitutions (`$(…)`, guillemets inversés) placées en argument d'une
+ * commande de texte (RM-740) : ce qui les suit jusqu'au séparateur est un argument. Les guillemets sont
+ * suivis, substitutions imbriquées comprises. Au moindre doute (parenthèses ou guillemets mal fermés,
+ * here-doc, `case`, fonction, alias, `${…}` à parenthèse, commentaire qui en porte une), aucune.
+ */
+function argumentCloses(line: string): Set<number> {
+  const none = new Set<number>()
+  if (/\bcase\b|\bfunction\b|\balias\b|\(\s*\)|(?<!<)<<(?!<)|\$\{[^}]*[()`'"]|\\`/.test(line)) return none
+  type Frame = { close: '' | ')' | '`' | '"'; argument: boolean; words: string[]; word: string }
+  const stack: Frame[] = [{ close: '', argument: false, words: [], word: '' }]
+  const closes = new Set<number>()
+  const top = () => stack[stack.length - 1]!
+  // La commande en cours est celle du cadre de code le plus proche : des guillemets n'en ouvrent pas une.
+  const code = () => [...stack].reverse().find(f => f.close !== '"')!
+  const end = () => {
+    const frame = code()
+    if (frame.word !== '') frame.words.push(frame.word)
+    frame.word = ''
+  }
+  const add = (text: string) => {
+    code().word += text
+  }
+  const open = (close: ')' | '`', substitution: boolean) => {
+    const argument = substitution && takesText(code().words)
+    add('$_')
+    stack.push({ close, argument, words: [], word: '' })
+  }
+  const quoted = (i: number, escapes: boolean) => {
+    for (; i < line.length && line[i] !== "'"; i++) if (escapes && line[i] === '\\') i++
+    return i
+  }
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!
+    const inQuotes = top().close === '"'
+    if (c === '\\') {
+      if (line[i + 1] !== '\n') add(line[i + 1] ?? '')
+      i++
+    } else if (c === '$' && line[i + 1] === '(') {
+      open(')', true)
+      i++
+    } else if (c === '`') {
+      if (top().close === '`') {
+        if (stack.pop()!.argument) closes.add(i)
+      } else open('`', true)
+    } else if (c === '"') {
+      if (inQuotes) stack.pop()
+      else stack.push({ close: '"', argument: false, words: [], word: '' })
+    } else if (inQuotes) add(c)
+    else if (c === "'" || (c === '$' && line[i + 1] === "'")) {
+      const from = c === "'" ? i + 1 : i + 2
+      i = quoted(from, c === '$')
+      if (i >= line.length) return none
+      add(line.slice(from, i))
+    } else if (c === '$' && line[i + 1] === '"') continue
+    else if (c === '#' && code().word === '') {
+      const eol = line.indexOf('\n', i)
+      const comment = line.slice(i, eol < 0 ? line.length : eol)
+      if (/[()`'"]/.test(comment)) return none
+      i += comment.length - 1
+    } else if (c === '(') open(')', false)
+    else if (c === ')') {
+      if (top().close !== ')') return none
+      if (stack.pop()!.argument) closes.add(i)
+    } else if (c === ' ' || c === '\t') end()
+    else if (c === ';' || c === '|' || c === '&' || c === '\n') {
+      top().words = []
+      top().word = ''
+    } else add(c)
+  }
+  return stack.length === 1 ? closes : none
+}
+
 /**
  * La lecture large d'une ligne (#230) : guillemets ôtés, antislashs lus (une fin de ligne échappée
  * recolle les lignes), `$'…'` décodé, `$HOME` et `~` développés, en morceaux coupés à chaque
  * séparateur, parenthèse ou guillemet inversé, même entre guillemets, accolades développées. `afterSub` : le
- * morceau suit une substitution qui se ferme, dont le résultat peut être le nom de sa commande.
- * `assignments` : une affectation reste un mot entier (`W=x`), au lieu de sa seule valeur (#315).
+ * morceau suit une substitution qui se ferme, dont le résultat peut être le nom de sa commande ;
+ * `argument` : sauf celle qu'une commande de texte reçoit en argument (`argumentCloses`, RM-740).
+ * `assignments` : une affectation reste un mot entier (`W=x`), au lieu de sa seule valeur (#315). Sans
+ * elle, un morceau fait d'affectations seules ne garde rien de celles qui ne valent qu'une variable
+ * (`rc=$?`, `a=${b}`) : leur valeur n'est pas une commande (RM-740).
  */
-function looseSegments(line: string, home: string, assignments = false): { words: string[]; afterSub: boolean }[] {
+function looseSegments(line: string, home: string, assignments = false): { words: string[]; afterSub: boolean; argument: boolean }[] {
+  const closes = argumentCloses(line)
   let text = ''
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!
-    if (c === '\\') {
+    if (closes.has(i)) text += c + ARGUMENT_MARK
+    else if (c === ARGUMENT_MARK) continue
+    else if (c === '\\') {
       const next = line[++i]
       if (next !== undefined && next !== '\n') text += next
     } else if (c === '$' && line[i + 1] === "'") {
       const [decoded, close] = ansiQuoted(line, i + 2)
-      text += decoded
+      text += decoded.replaceAll(ARGUMENT_MARK, '')
       i = close
     } else if (c === '$' && (line[i + 1] === '"' || line[i + 1] === '(')) continue
     else if (c === "'" || c === '"') continue
@@ -11750,7 +11900,7 @@ function looseSegments(line: string, home: string, assignments = false): { words
     } else if (c === '~' && /(^|[\s;&|(){}`=])$/.test(text) && /^(\/|\s|$)/.test(line[i + 1] ?? '')) text += home
     else text += c
   }
-  const segments: { words: string[]; afterSub: boolean }[] = []
+  const segments: { words: string[]; afterSub: boolean; argument: boolean }[] = []
   let ticks = 0
   let afterSub = false
   for (const piece of text.split(/([;&|\n()`])/)) {
@@ -11761,11 +11911,15 @@ function looseSegments(line: string, home: string, assignments = false): { words
     }
     // `X=git` : la valeur d'une affectation peut être la commande que lance `$X` ; elle se lit comme un mot.
     // Un groupe `{ …; }` n'est qu'une accolade seule ; `{a,b}` se développe.
-    const words = piece.split(/\s+/).filter(w => w !== '' && w !== '{' && w !== '}').flatMap(w => {
+    const argument = piece.startsWith(ARGUMENT_MARK)
+    const raw = piece.replaceAll(ARGUMENT_MARK, '').split(/\s+/).filter(w => w !== '' && w !== '{' && w !== '}')
+    // Devant une commande (`X=$Y git …`) ou un argument (`git -c a=$b`), la valeur se lit toujours.
+    const assigned = !assignments && raw.every(w => ASSIGNING_WORDS.has(w) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(w))
+    const words = raw.filter(w => !(assigned && LONE_VARIABLE.test(w))).flatMap(w => {
       const value = /^[A-Za-z_][A-Za-z0-9_]*=(.*)$/s.exec(w)?.[1]
       return value === undefined || assignments ? braceWords(w) : value === '' ? [] : braceWords(value)
     }).map(w => w.replaceAll(TEXT_BLANK, ' '))
-    segments.push({ words, afterSub })
+    segments.push({ words, afterSub, argument })
   }
   return segments
 }
@@ -11828,13 +11982,15 @@ function looseHits(line: string, cwd: string, home: string): GitHit[] {
     for (const dir of unique([...bases, ...bases.flatMap(base => named.map(n => resolvePath(base, n)))])) push({ rule: 'ligne trop longue', dir, anywhere: false, loose: true })
     return hits
   }
-  for (const { words: all, afterSub } of segments) {
+  for (const { words: all, afterSub, argument } of segments) {
     let start = 0
     while (start < all.length && (LAUNCHERS.has(all[start]!) || all[start] === 'env' || all[start] === 'export')) start++
     const words = all.slice(start)
-    if (buildsCommands(words)) built()
-    if (afterSub && words.length > 0) asGit(words)
-    else if (illegible(words[0] ?? '')) {
+    // Un argument (RM-740) n'est ni une commande ni un nom de commande ; ses `git` en clair se lisent quand même.
+    if (!argument && buildsCommands(words)) built()
+    const head = argument ? undefined : words[0]
+    if (!argument && afterSub && words.length > 0) asGit(words)
+    else if (illegible(head ?? '')) {
       if (words.length === 1) built()
       else asGit(words.slice(1))
     }
@@ -11864,7 +12020,7 @@ export function forbiddenGit(command: string, cwd: string, home: string): GitHit
     if (call && redirectsClone(call)) clones = []
     const found = call && gitRule(call.sub, call.args)
     // #315 : un push forcé vers main reste refusé de partout, clone frais compris.
-    if (call && found) hits.push({ ...found, dir: call.dir, ...(line.read && !found.anywhere && clones.includes(call.dir) ? { fresh: true as const } : {}) })
+    if (call && found) hits.push({ ...found, dir: call.dir, ...(line.read && !found.anywhere && clones.includes(call.dir) ? { fresh: true as const } : {}), ...(step.unsure && gitCall({ ...step, dir: '/?' })?.dir !== call.dir ? { unsure: true as const } : {}) })
     const dest = call && step.env.size === 0 && call.config.length === 0 ? cloneDest(call) : undefined
     if (dest !== undefined) clones.push(dest)
   }
@@ -11872,25 +12028,17 @@ export function forbiddenGit(command: string, cwd: string, home: string): GitHit
 }
 
 /**
- * Les `git commit` d'une ligne, avec leur dossier et leurs chemins (#684) : un argument qui n'est ni
- * une option ni la valeur de `-m`, `-F`… est un chemin, tout ce qui suit `--` aussi. Sans chemin, le
- * commit prend l'index (`staged`). Une ligne lue en partie rend ce qui s'en lit.
+ * Les `git commit` d'une ligne, avec leur dossier, leurs chemins (#684) et `-a` ou `--all` (`all`, RM-740),
+ * lus par `commitArgs`. Sans chemin ni `-a`, le commit prend l'index (`staged`). Une ligne lue en partie
+ * rend ce qui s'en lit.
  */
-export function roadmapCommits(command: string, cwd: string, home: string): { dir: string; paths: string[]; staged: boolean }[] {
-  const out: { dir: string; paths: string[]; staged: boolean }[] = []
+export function roadmapCommits(command: string, cwd: string, home: string): { dir: string; paths: string[]; staged: boolean; all: boolean }[] {
+  const out: { dir: string; paths: string[]; staged: boolean; all: boolean }[] = []
   for (const step of shellSteps(command, cwd, home)) {
     const call = gitCall(step)
     if (!call || call.sub !== 'commit') continue
-    const paths: string[] = []
-    let rest = false
-    for (let i = 0; i < call.args.length; i++) {
-      const a = call.args[i]!
-      if (rest) paths.push(a)
-      else if (a === '--') rest = true
-      else if (COMMIT_VALUED.has(a)) i++
-      else if (!a.startsWith('-')) paths.push(a)
-    }
-    out.push({ dir: call.dir, paths, staged: paths.length === 0 })
+    const { all, paths } = commitArgs(call.args)
+    out.push({ dir: call.dir, paths, staged: !all && paths.length === 0, all })
   }
   return out
 }
@@ -11922,11 +12070,11 @@ export function lineTaskId(line: string): string | undefined {
 }
 
 /**
- * Un commit peut-il emporter un fichier de roadmap (#738) ? L'index : oui. Sinon, un chemin qui est un
+ * Un commit peut-il emporter un fichier de roadmap (#738) ? L'index ou tout l'arbre (`-a`) : oui. Sinon, un chemin qui est un
  * fichier de roadmap hors sauvegarde, ou qui peut en contenir un (dossier, `.`, motif).
  */
-export function roadmapCommitTouches(c: { paths: string[]; staged: boolean }): boolean {
-  if (c.staged) return true
+export function roadmapCommitTouches(c: { paths: string[]; staged: boolean; all?: boolean }): boolean {
+  if (c.staged || c.all) return true
   return c.paths.some(p => {
     if (ROADMAP_FILES.test(p)) return !inBackupDir(p)
     const base = p.replace(/\/+$/, '').split('/').pop() ?? ''
@@ -11968,6 +12116,18 @@ export function roadmapCommitText(ids: string[], dir: string): string {
     `Plugin roadmap, garde-fou de la roadmap : ce commit emporterait les changements de plusieurs tâches (${ids.map(i => `#${i}`).join(', ')}) dans ${dir}. \`git commit\` prend le fichier entier : une prise ou une clôture d'une autre session, pas encore commitée, partirait sous ton nom (#684).`,
     'Committe seulement tes lignes : `python3 <skill tasks>/scripts/tasks.py commit ' + dir + ' --ids <tes numéros> -m "…"` ; il laisse les autres sur le disque, pas commitées. Si toutes ces tâches sont les tiennes, donne-les toutes à `--ids`.',
   ].join(' ')
+}
+
+/**
+ * La ligne ne peut-elle brancher aucun dossier sur un dépôt qui existe (RM-740) ? Sans lien (`ln`), sans
+ * `.git` nommé, sans variable ni option qui désigne un dépôt, sans `worktree`. Alors un dossier que git dit
+ * hors de tout dépôt avant la ligne le reste pour le dépôt partagé. Guillemets et antislashs sont ôtés
+ * avant de chercher ; un `$'…'` peut écrire n'importe quoi.
+ */
+export function keepsReposApart(command: string): boolean {
+  if (command.includes("$'")) return false
+  const text = command.replace(/\\\n/g, '').replace(/[\\'"]/g, '')
+  return !/(?<![\w.-])(\.git|ln)(?![\w.-])|GIT_(DIR|WORK_TREE|COMMON_DIR)|--(git-dir|work-tree|separate-git-dir)|worktree/i.test(text)
 }
 
 /** Le blanc d'une chaîne gardée d'un seul mot par `looseText`, rendu en espace dans les mots de `looseSegments` (#309). */
@@ -12086,7 +12246,13 @@ export function guardText(hit: GitHit, main: string, unread = false): string {
       "Récris-la sans cette tournure, chaque commande git en clair (`git -C /chemin/du/worktree …`), ou fais-la depuis ton worktree.",
     ].join(' ')
   }
-  // #309 : un dossier écrit en clair qui n'est dans aucun dépôt (pas encore créé, ou hors de git).
+  // #309 : un dossier écrit en clair qui n'est dans aucun dépôt (pas encore créé ; hors de git, seulement si la ligne peut l'y brancher, RM-740).
+  if (unread && hit.unsure && !/[$`]/.test(hit.dir)) {
+    return [
+      `Plugin roadmap, garde-fou du dossier principal : \`${hit.rule}\` est refusé, parce que le \`cd\` vers \`${hit.dir}\` peut ne pas avoir lieu, et que git tournerait alors dans un autre dossier, quand ce dépôt a un dossier principal partagé (${main}).`,
+      `Enchaîne par \`&&\` (\`cd ${hit.dir} && git …\`), ou nomme le dossier (\`git -C ${hit.dir} …\`).`,
+    ].join(' ')
+  }
   if (unread && !/[$`]/.test(hit.dir)) {
     return [
       `Plugin roadmap, garde-fou du dossier principal : \`${hit.rule}\` est refusé, parce que son dossier, \`${hit.dir}\`, n'est dans aucun dépôt au moment du contrôle, et que ce dépôt a un dossier principal partagé (${main}).`,

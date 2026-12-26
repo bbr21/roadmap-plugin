@@ -24,6 +24,7 @@ published fingerprints (`CHECKSUMS.txt` of the public repo `bbr21/roadmap-plugin
 | Roadmap | the panel finds it (`.claude/roadmap.json`, otherwise `ROADMAP.md` at the root), in the repo and therefore on GitHub |
 | Structure | the onboarding layout is complete (CLAUDE.md, roadmap, start hook, scripts) |
 | Project check | the project's `node scripts/check.mjs` passes |
+| Backups | git repo with a roadmap: `git check-ignore` says the copies `sauvegarde-*/` that `tasks`, the audit and the import leave next to the roadmap are ignored (RM-740); otherwise « À voir », with the exact line to add to `.gitignore`. No line outside git, without a roadmap, or when git fails |
 | Rules of the roadmap | `ROADMAP-REGLES.md` next to `ROADMAP.md` (or the file `regles` declares) is there (#167); missing: KO, with the `onboarding.py regles` command that sets it from the template. Also lists `ecriture` and `preuves` when declared; an unreadable `ecriture` is KO, a missing place « À voir » |
 | Rules of the tool | the « Règles de l'outil » section of that rules file matches the template of the folder's mode, Code or Projet (#290), trailing blanks aside: « à jour », OK; absent or different: « À voir », with `onboarding.py regles --outil <dossier>`, which replaces that section only and keeps the project's own rules. No line when the rules file is missing (« Rules of the roadmap » is KO) |
 | Axes | the chosen colour and name of axes (`axes` of `.claude/roadmap.json`, or of the project's entry in `roadmap-perso.json`, #286), which the panel otherwise ignores silently: a key that is not an axis slug, a `couleur` other than `bleu`, `orange`, `vert`, `jaune`, `violet`, `turquoise`, `rose`, `gris`, an empty `nom` or one over 40 characters (cut), an axis no line of the roadmap carries: « À voir ». No line without `axes` |
@@ -64,6 +65,7 @@ In a project that declares `"travail": "projet"` (#76, #176, #508; no code, git 
 | Python | as with code |
 | Roadmap | the panel finds it |
 | Work | as with code |
+| Backups | as with code, only if the folder is a repo |
 | Structure | a `CLAUDE.md` with the rules of a folder without code, the roadmap, `ROADMAP-fait.md` and `ROADMAP-REGLES.md`, `id:` on every line |
 | Rules of the roadmap | `ROADMAP-REGLES.md` next to `ROADMAP.md` (or the file `regles` declares) is there (#167); missing: KO, with the `onboarding.py regles` command that sets it from the template. Also lists `ecriture` and `preuves` when declared; an unreadable `ecriture` is KO, a missing place « À voir » |
 | Rules of the tool | the « Règles de l'outil » section of that rules file matches the template of the folder's mode, Code or Projet (#290), trailing blanks aside: « à jour », OK; absent or different: « À voir », with `onboarding.py regles --outil <dossier>`, which replaces that section only and keeps the project's own rules. No line when the rules file is missing (« Rules of the roadmap » is KO) |

@@ -1,2 +1,4 @@
 .DS_Store
+# Les copies que tasks, l'audit et l'import posent à côté de la roadmap.
+{{RM}}sauvegarde-*/
 {{GITIGNORE_EN_PLUS}}

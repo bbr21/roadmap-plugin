@@ -79,6 +79,8 @@ import {
 } from './parse'
 import { cloudOutputsReminder, unnamedOutputs } from './livrables'
 import { lessonGap, lessonReminder } from './lecon'
+import { CLOUD_BASES, forgetOldTests, oldTestAfterWrite, oldTestsGap } from './vieux-tests'
+import { secretShown, secretText, type Shown } from './secrets'
 import type { Design, SessionPrefs } from './parse'
 
 /** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
@@ -225,6 +227,23 @@ async function readRepo($: EngineInterface, project: string | undefined): Promis
   return repo
 }
 
+/** RM-740 : un appel qui afficherait un secret n'est pas lancé, sauf dans un dépôt sans code. Sans fichier nommé, aucun appel au moteur. */
+export async function cloudSecrets<E extends Shown, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const file = secretShown(e)
+  if (file !== undefined && !(await cloudWithoutCode($))) return { deny: secretText(file) } as R
+  return next(e)
+}
+
+/** RM-740 : le dépôt de la session est-il déclaré sans code ? Les gardes des secrets et des vieux tests s'y taisent. */
+async function cloudWithoutCode($: EngineInterface): Promise<boolean> {
+  try {
+    await learn($, undefined)
+    return (await readRepo($, known?.project)).code === false
+  } catch {
+    return false
+  }
+}
+
 type Submit = { text?: string; context?: readonly string[] }
 
 /**
@@ -299,6 +318,7 @@ export async function cloudSessionEnd<E extends { reason?: string; sessionId?: s
     methodAsked.clear()
     reviewSkillsAsked.clear()
     outputsAsked.clear()
+    forgetOldTests()
     lessonSaid = false
     marksRead = undefined
     await clearMarks($, e.sessionId)
@@ -382,8 +402,9 @@ async function postedBody($: EngineInterface, tool: string, input: { command?: u
 }
 
 /** Un fichier édité par le fil principal : de quoi le rappel de déléguer et celui de design. */
-export async function cloudEdit<E extends { agentId?: unknown; file_path?: unknown; notebook_path?: unknown }, R extends Ran>(_$: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
-  const result = await next(e)
+export async function cloudEdit<E extends { agentId?: unknown; file_path?: unknown; notebook_path?: unknown }, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  // RM-740 : un test déjà livré qui perd des lignes se signale, sous-agents compris.
+  const result = await oldTestAfterWrite($, await next(e), e.file_path, CLOUD_BASES, () => cloudWithoutCode($))
   if (e.agentId !== undefined || result.deny !== undefined || result.isError === true) return result
   const path = typeof e.file_path === 'string' ? e.file_path : typeof e.notebook_path === 'string' ? e.notebook_path : undefined
   if (path === undefined) return result
@@ -572,6 +593,10 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     const files = withCode && root !== undefined && wakeWordOf(last) === 'ready' ? await branchFiles($, root).catch(() => undefined) : undefined
     const gaps = withCode ? [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last, files && changesCode(files)) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)] : []
     notes.push(cloudReadyReminder(gaps))
+    // RM-740 : prête, un test déjà livré et changé se nomme ; un commentaire de PR du tour le dit aussi.
+    if (withCode && root !== undefined && wakeWordOf(last) === 'ready') {
+      notes.push(await oldTestsGap($, root, CLOUD_BASES, [last, ...turn.posted].join('\n\n')))
+    }
     // RM-299 : prête, les documents neufs de la branche se nomment, sinon Maestro ne les pose pas sur la ligne.
     if (root !== undefined && known?.project !== undefined && wakeWordOf(last) === 'ready') {
       try {

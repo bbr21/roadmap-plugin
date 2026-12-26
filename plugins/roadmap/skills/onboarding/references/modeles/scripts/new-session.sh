@@ -8,11 +8,15 @@
 #       pour une session déjà lancée dans un worktree créé par l'app : relie .env (et crée le plan).
 #       La branche de l'app garde son nom ; c'est elle qui va dans {{RM}}ROADMAP.md.
 #
+#       Avec --here seulement, `claude/<nom>`, la branche d'une session de l'app, passe aussi : son plan va
+#       dans docs/plans/feat-<nom>.
+#
 #   --plan : crée aussi docs/plans/<type>-<slug>/spec.md et plan.md à partir du modèle.
 set -euo pipefail
 
 usage() {
   echo "Usage : scripts/new-session.sh [--here] [--plan] <feat|fix|spike|docs>/<slug> \"<titre>\"" >&2
+  echo "        avec --here, aussi claude/<nom> : la branche d'une session de l'app" >&2
   exit 2
 }
 
@@ -30,14 +34,23 @@ done
 branch="${1:-}"
 title="${2:-}"
 [[ -n "$branch" && -n "$title" ]] || usage
-[[ "$branch" =~ ^(feat|fix|spike|docs)/[a-z0-9][a-z0-9-]*$ ]] || {
+if [[ "$branch" =~ ^claude/[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  (( here )) || {
+    echo "« $branch » est la branche d'une session de l'app, qui a déjà son worktree : ajouter --here." >&2
+    exit 2
+  }
+  type=feat
+  # Le dossier du plan suit la forme des autres branches : minuscules, chiffres et tirets.
+  slug="$(printf '%s' "${branch#*/}" | tr '[:upper:]._' '[:lower:]--')"
+elif [[ "$branch" =~ ^(feat|fix|spike|docs)/[a-z0-9][a-z0-9-]*$ ]]; then
+  type="${branch%%/*}"
+  slug="${branch#*/}"
+else
   echo "Branche invalide : « $branch ». Préfixe feat/, fix/, spike/ ou docs/, puis minuscules, chiffres et tirets." >&2
   exit 2
-}
+fi
 [[ "$title" != *'"'* ]] || { echo "Le titre ne doit pas contenir de guillemet droit (\")." >&2; exit 2; }
 
-type="${branch%%/*}"
-slug="${branch#*/}"
 plan_slug="${type}-${slug}"
 
 # Toujours le dépôt de ce script, quel que soit le dossier d'où il est lancé.
