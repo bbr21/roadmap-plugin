@@ -234,6 +234,8 @@ export const MIX = {
   activity: [0.4, 0.7] as const,
   /** `liveOn` sur `bg` : bordure de la carte de session. */
   sessionBorder: 0.3,
+  /** `finished` sur `finishedTint` : le bandeau de la carte écrite d'une task faite (#436). */
+  doneBand: 0.22,
   /** `live` sur `border` : bordure du bloc Brouillon de la fiche (#236). */
   draftBorder: 0.45,
   /** Fond du bouton principal sur son entourage, au survol. */

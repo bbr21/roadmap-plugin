@@ -7,7 +7,7 @@ import type { EngineInterface, RenderElement } from 'claude-code'
 
 import { checkIcon, cloudIcon, laptopIcon, mixOver } from './icons'
 import { daysBetween, dueLabel, isMother, isPriority, isThirdParty, roadmapAxes, shortAttend, taskLabel, type Bilan, type Sessions, type Task } from './parse'
-import { SIZE, SPACE, type Palette } from './tokens'
+import { MIX, SIZE, SPACE, type Palette } from './tokens'
 
 /** La sorte d'une ligne : une tâche neuve, mise à jour, faite ou annulée. */
 export type WrittenKind = 'new' | 'upd' | 'done' | 'cancel'
@@ -358,7 +358,7 @@ export function drawWrittenMessage(el: ReturnType<EngineInterface['ui']['resolve
     const blue = c.mother !== undefined || c.kind === 'new'
     const edge = done ? palette.finished : blue ? palette.live : palette.border
     // En voile, la carte porte déjà `finishedTint` : le bandeau n'y ajoute que sa part, sans la recompter (RM-863).
-    const bandBg = done ? mixOver(palette.finished, palette.clear === palette.bg ? palette.finishedTint : palette.clear, 0.22) : blue ? palette.liveTint : cancelled ? palette.lateTint : palette.hover
+    const bandBg = done ? mixOver(palette.finished, palette.clear === palette.bg ? palette.finishedTint : palette.clear, MIX.doneBand) : blue ? palette.liveTint : cancelled ? palette.lateTint : palette.hover
     // #436 : l'icône et le mot du lieu à droite du bandeau ; sur une Nouvelle aussi, le lieu où part son Start (#479).
     const place = c.lieu !== undefined && (() => {
       const cloud = c.lieu === 'cloud'

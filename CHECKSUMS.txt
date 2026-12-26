@@ -1,8 +1,8 @@
-# roadmap 0.400.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.400.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-303291ffe7487c85d94af8eb4e497dcef525d838a737e979b8ba8372c275d272  .claude-plugin/plugin.json
-dded0b05a30a447b37a5dec3e9de68f1c8fea074e74de44ac300be86d23c15dd  README.md
-bbdff9f99808ed5deff6d2d4951f2e49379be9921825f7d91f2ec52ef101ca1f  SECURITE.md
+# roadmap 0.400.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.400.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+e777fd39bba44ae8fca77852f24f4a68b79ff2affda54faa2a31219fe4cf3176  .claude-plugin/plugin.json
+416ccf6dc90033ee1ea5c4afed7486c1e70f764cb735e0d9e608466c3309ebe6  README.md
+a7fbaa7d9794c8dd71a8a7b1d8b0fe846fd43953330c2033c3fee2f78b86051a  SECURITE.md
 cb774fd72757f1e91f7472e03ac67ea1f744c0f2fc6747057d244a789e0726da  hooks/accueil.ts
 4fe3d8de3cf90d4b40542d5af26014faa937c5c6297db7b402c63c46c21d8d0a  hooks/annuaire.ts
 43644a8a10327d39dd31b8909fa288df9d3febac0264bba8504f48b63e5731af  hooks/arret.ts
@@ -12,7 +12,7 @@ bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.
 d287b45f62c9503094d73f78b2bba88dacfb35f182dc7136dbdad395f6d81678  hooks/bash-ecrit.ts
 4b52d24530c764a5079eade2b6e9a33df67faad1ec0b57a70a52266b1c368f9c  hooks/briques.tsx
 c93497d0218b9a257f49c731bd28cc6f2ec973fb0ee008beb1f9f58a084c64d7  hooks/capture-jointe.ts
-77ed157aef178c142ba73f34a06e6a55ed78449bf6251a2374eaae866aaeeb57  hooks/cartes.tsx
+322f962d4eb5c9d75dae4ffa4cc3c6b21c2e9659c8d2125d7439c4ff92edb162  hooks/cartes.tsx
 0c9dc5863cec6ee5b97e740a6e74870923e645f21b995c263d03ac32197c6bf9  hooks/cloture.ts
 fe459092544e0d8e5c7cd710c569604707ae525e3a1a20e43edb4ffb7e5e9fff  hooks/cloud.tsx
 6f5dc848f2d8ab91f0fb3255f08edd5040c9d1f73189a204c7bc888a01a3fa5e  hooks/compactage.ts
@@ -58,7 +58,7 @@ ec3edd8d802a99f62054c4b224815e5ef612d2610889bcc7c2ac582cdf9b5c0f  hooks/reveil-m
 cefde79c0f8f76892f2d320a51b9a5e6939c1efcf5509994609026e34e7176d8  hooks/socle.tsx
 726d626377d04c24f388d985e80c56dd66f3044adf24f0c45066ac71e7c5a7ed  hooks/sommeil.ts
 7b3f5ad65ef9f0c0411c35953b2323de064b09c68fdc264e56de9c4774a832c0  hooks/titre.ts
-29f0a89b00d13a0abf256180d41f2ed9429ee2052aad20d1acfb722cc928f791  hooks/tokens.ts
+4f92d3ab6eda4a4abdf335f12477cf117a064e8868d3e8a9b653599485bcc668  hooks/tokens.ts
 d9cdb47eacb30d290c973ad3cf4cb310506ca26a1ce7020575ec892010a8a106  hooks/tour-accepte.ts
 a97d2a33aeeebf191d63df0b2dd6b481e7343d8ac0a286471c29416c79b5a21a  hooks/tri.ts
 8cb4bbec20f02ec620f48fd0734a7dcce907548b820b45dff40ef73e0b6347fa  scripts/one-at-a-time.sh
