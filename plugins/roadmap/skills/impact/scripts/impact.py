@@ -50,7 +50,8 @@ A project can declare the controls a session runs before saying a task is ready 
 so no name links them to a changed file), in `.claude/roadmap.json`:
 `"controles": [{"commande": "…", "fichiers": ["glob", …], "pourquoi": "…"}, "command always run"]`.
 Without `fichiers` (absent or null) a control always applies. The map lists in `controls` those a changed file calls
-for, and names in `control_problems` every entry it had to skip.
+for, and names in `control_problems` every entry it had to skip. An entry may also say which tests the command runs
+(RM-844): `"tests": ["glob", "!glob"]` (`!` takes tests out), passed on as `controls[].tests`.
 
 A project can also list its heavy test files (#434: over a minute in CI, roadmap.test.tsx 312 s before #433 split it), in
 `.claude/roadmap.json`: `"lourds": {"seuil_s": 50, "releve": "…", "tests": {"path": seconds, …}}`, kept up
@@ -59,7 +60,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "controls": [{"command", "why", "files"}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
+JSON: {"base", "cut", "controls": [{"command", "why", "files", "tests" if declared}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only"}], "symbols": [{"name", "tests", "code", "docs", "unreached"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -472,8 +473,9 @@ def declared_tests(path, rules):
 
 
 def project_controls(repo):
-    """The `controles` of `.claude/roadmap.json` (RM-623): ([{"command", "globs" (list, or None: always), "why"}],
-    problems). A missing or unreadable file, or no key, gives none; a malformed entry is skipped but named in
+    """The `controles` of `.claude/roadmap.json` (RM-623): ([{"command", "globs" (list, or None: always), "why",
+    "tests" only when declared (RM-844)}], problems). A malformed `tests` is named and dropped, the control kept.
+    A missing or unreadable file, or no key, gives none; a malformed entry is skipped but named in
     `problems` (in French): a control that vanishes without a word is the very defect this fixes."""
     try:
         with open(os.path.join(repo, ".claude", "roadmap.json"), encoding="utf-8") as f:
@@ -501,12 +503,19 @@ def project_controls(repo):
                             % (rank, command))
             continue
         why = entry.get("pourquoi")
-        controls.append({"command": command, "globs": globs, "why": why if isinstance(why, str) else ""})
+        control = {"command": command, "globs": globs, "why": why if isinstance(why, str) else ""}
+        tests = entry.get("tests")
+        if isinstance(tests, list) and tests and all(isinstance(t, str) and t.lstrip("!") for t in tests):
+            control["tests"] = tests
+        elif tests is not None:
+            problems.append("contrôle %d (`%s`) : `tests` n'est pas une liste de motifs non vides" % (rank, command))
+        controls.append(control)
     return controls, problems
 
 
 def matching_controls(files, controls):
-    """[{"command", "why", "files"}] of the controls the changed files call for (all of them when `globs` is None);
+    """[{"command", "why", "files", "tests" if declared}] of the controls the changed files call for (all of them
+    when `globs` is None);
     no changed file, no control. A command declared twice comes out once, its files merged."""
     found = {}
     for c in controls:
@@ -517,6 +526,8 @@ def matching_controls(files, controls):
         e = found.setdefault(c["command"], {"command": c["command"], "why": c["why"], "files": []})
         e["why"] = e["why"] or c["why"]
         e["files"] += [f for f in hit if f not in e["files"]]
+        if "tests" in c:
+            e["tests"] = e.get("tests", []) + [t for t in c["tests"] if t not in e.get("tests", [])]
     return list(found.values())
 
 

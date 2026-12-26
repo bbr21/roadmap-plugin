@@ -17,6 +17,9 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   heavy last, never the whole suite (#448: Maestro runs it once on `main` before each publication);
   a cloud task runs them in its VM and pastes them in a PR comment; if `main` moved, merge it into
   the branch, settle the conflict yourself and rerun those tests; push it, open your PR if the project has them;
+- end criteria (RM-844), for a task that changes code: with the « Cadrage » line, one to six results anyone can see from
+  outside, each with where it is proven; none for a doc, a rule or tests only. Use what you changed the way the person will,
+  then answer each one in the « Essayé en vrai » bullet, and name every test file you ran in a « Tests lancés » fold of the PR comment;
 - do not merge into `main`: Maestro, or its gardien when it has one (#528), merges, one branch at a time; your
   « prête à fusionner » reaches the right one by itself;
 - a unique resource (iOS simulator, device, database, deployment, test account, publishing a
@@ -64,17 +67,18 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   faithful; `fidelite.py verifier` green, commit the page and its capture on #M's branch, which then
   closes. `--fenetre` is refused (exit 2): the session never captures the screen;
 - your « prête à fusionner » report opens, right under its first sentence, with the fixed block
-  Maestro reads without opening your session (#537), the title alone on its line then its six
+  Maestro reads without opening your session (#537), the title alone on its line then its seven
   bullets, all of them, in this order, a bullet with nothing to say saying so in one word
   (« aucun », « rien ») instead of being skipped:
   ```
   **Compte rendu**
   - **PR** : #<numéro>, tête <sha court>
   - **Tests** : <chaque commande, verte ou rouge, son compte de tests passés sur lancés>
+  - **Essayé en vrai** : <ce que tu as lancé et vu, ou pourquoi tu n'as pas pu ; une doc ou des tests seuls : « sans code »> ; dessous, une sous-puce par critère de fin : <le critère> : vu en vrai, testé ou pas prouvé, <sa preuve>
   - **Écarts au brief** : <ce que le brief demandait et qui manque ou diffère, et pourquoi>
   - **Pour Maestro** : <ce qui lui revient en plus de la fusion : une ligne pas prise, un fichier à régénérer>
   - **Pour <la personne>** : <son geste ou son choix, avec où et comment>
-  - **Méthode non suivie** : <la skill ou l'étape de méthode sautée, et pourquoi>
+  - **Méthode** : <N> reprise(s) ; skills : <celles que tu as lancées> ; sauté : <rien, ou l'étape sautée et pourquoi>
   ```
   and paste that whole report as the last comment of your PR, like a cloud session, when the
   project has PRs (the text in a file, `gh pr comment <n> --body-file <file>`, never inside the

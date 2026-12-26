@@ -4,7 +4,7 @@
 
 Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet de code : elles ne se changent pas ici, `onboarding.py cloud` les remet à jour. Ce qui est propre au projet s'écrit plus bas, sous « Propre à ce projet », et l'emporte en cas d'écart.
 
-<!-- roadmap:regles-cloud v1 -->
+<!-- roadmap:regles-cloud v3 -->
 
 ## La branche et la ligne
 
@@ -17,10 +17,10 @@ Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet d
 ## La méthode et les réglages
 
 - La ligne « Tes réglages de session » de ton brief porte les réglages de la personne. Le plugin roadmap, s'il est installé dans la VM, t'en donne le texte complet, qui l'emporte ; sinon, cette section en tient lieu.
-- **Cadrage de départ** : avant ton premier geste qui code, relis ta ligne, sa spec et ton brief. Rien d'ambigu : « Cadrage : rien à trancher, je pars sur … » ; un point ouvert ou un vrai choix structurel : un seul formulaire (`AskUserQuestion`), une à quatre questions, ta recommandation en premier. Écris ta ligne « Cadrage : … » dans ton premier commentaire de PR.
+- **Cadrage de départ** : avant ton premier geste qui code, relis ta ligne, sa spec et ton brief. Rien d'ambigu : « Cadrage : rien à trancher, je pars sur … » ; un point ouvert ou un vrai choix structurel : un seul formulaire (`AskUserQuestion`), une à quatre questions, ta recommandation en premier. Écris ta ligne « Cadrage : … » dans ton premier commentaire de PR. Quand ta tâche change du code, elle porte tes critères de fin : chacun un résultat qu'on constate de dehors, et où il se prouve.
 - **Après le cadrage**, va seul jusqu'à « prête » : un choix technique se tranche et se dit en une ligne. Attendent toujours la personne : un choix visuel pas encore validé, une dépense, un message en son nom, un secret, une suppression sans retour.
 - **Un message rejoué** : quand la VM redémarre, l'app peut renvoyer les derniers messages de la personne comme s'ils étaient neufs. Avant d'agir, compare-les à ce que tu as déjà répondu et fait ; déjà traité, ne refais rien et dis-le en une ligne.
-- **Les skills** que nomme ton brief (Superpowers, `roadmap:impact`, relecture d'écran…) viennent du script d'installation de l'environnement cloud. Une skill absente : suis sa méthode à la main et dis-le sous « Méthode non suivie ».
+- **Les skills** que nomme ton brief (Superpowers, `roadmap:impact`, relecture d'écran…) viennent du script d'installation de l'environnement cloud. Une skill absente : suis sa méthode à la main et dis-le sous « Méthode ».
 - **La source avant la mémoire** : ce qui a été envoyé, réglé ou dépensé se lit à la source avant d'être affirmé ; ce que tu n'as pas lu s'écrit « pas vérifié ».
 - **Un défaut bloquant** livre son plan dans le même tour, dans le dossier du projet : ce qui manque, ce qu'on réutilise, ce que veut dire fini.
 
@@ -45,19 +45,22 @@ Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet d
 
 ## Le bloc fixe du compte rendu
 
-Sous la phrase « prête à fusionner », ces six puces, toutes, dans cet ordre ; une puce sans rien à dire le dit d'un mot (« aucun », « rien ») :
+Sous la phrase « prête à fusionner », ces sept puces, toutes, dans cet ordre ; une puce sans rien à dire le dit d'un mot (« aucun », « rien ») :
 
 ```
 **Compte rendu**
 - **PR** : #<numéro>, tête <sha court>
 - **Tests** : <chaque commande, verte ou rouge, son compte de tests passés sur lancés>
+- **Essayé en vrai** : <ce que tu as lancé et vu, ou pourquoi tu n'as pas pu ; une doc ou des tests seuls : « sans code »> ; dessous, une sous-puce par critère de fin : <le critère> : vu en vrai, testé ou pas prouvé, <sa preuve>
 - **Écarts au brief** : <ce que le brief demandait et qui manque ou diffère, et pourquoi>
 - **Pour Maestro** : <ce qui lui revient en plus de la fusion>
 - **Pour <la personne>** : <son geste ou son choix, avec où et comment>
-- **Méthode non suivie** : <la skill ou l'étape sautée, et pourquoi>
+- **Méthode** : <N> reprise(s) ; skills : <celles que tu as lancées> ; sauté : <rien, ou l'étape sautée et pourquoi>
 ```
 
+- **Méthode** : `python3 <dossier de la skill roadmap:impact>/../tasks/scripts/mesures.py session`, lancé juste avant, donne la puce avec tes skills, puis une ligne `mesure <jour> …` par jour : colle les deux, ta VM emporte ses comptes. Une reprise : la personne ou Maestro t'a demandé de refaire le travail de cette PR ; zéro se dit aussi. Script absent : écris la puce à la main.
 - La puce de la personne ne demande jamais un geste de Maestro ou du gardien : fusion, publication, déploiement, suppression de branche.
+- Sous le bloc, le repli `<details><summary>Tests lancés</summary>`, puis `</details>` : chaque fichier de test que nomme la carte d'impact, par son nom, ou `pas lancé : <fichier> (<raison>)`. Le gardien le compare à la carte avant de fusionner et te renvoie un oubli.
 - Puis `**À vérifier** : <où regarder> → <quoi voir>` pour une tâche publiée, le bloc `**Ce qui a changé**` (une puce par zone, `- **Zone** (fichiers) — en quoi le changement sert la demande`), tes findings et le bloc de fin.
 
 ## Le bloc de fin

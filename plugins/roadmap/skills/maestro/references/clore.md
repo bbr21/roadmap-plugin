@@ -43,6 +43,10 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   the Mac card refused because the line was held) and #556 (PR 992 merged, a migration left: nobody told for two
   days). As long as a merged line stays open, the panel says it again 2 h, 4 h, 8 h… after the merge, or after the last
   word of Maestro or the gardien on the PR (`cloudWakes`): a word puts the reminder off, only the closing ends it.
+- **The measures** (RM-732): on its first turn of the day, Maestro runs
+  `python3 "<tasks skill folder>/scripts/mesures.py" relever <main folder>`: one row per session of this computer and
+  per day in `ROADMAP-mesures.csv` (counts and skill names, never a text), then commits that file and pushes. The
+  cloud's rows come by `findings.py relever --pr`, from the « mesure … » lines of the session's report.
 - **The weekly reading of frictions** (#462): once a week, Maestro reads the bilans for frictions that come
   back, so the person does not have to notice them. On its first turn of the day it runs
   `python3 "<audit skill folder>/scripts/frictions.py" <main folder> hebdo --json`: `due` false says the

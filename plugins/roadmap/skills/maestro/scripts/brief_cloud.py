@@ -118,9 +118,9 @@ REGLE_METHODE = (
     "`web-design-guidelines` ; un composant React ou Next.js, `vercel-react-best-practices` ; la base (SQL, Prisma, "
     "migrations), `supabase-postgres-best-practices` ; un accès, une API, une route ou un outil MCP, "
     "`security-review` ; une de ces skills absente de ta liste : relis à la main d'après ses règles et dis-le sous "
-    "« Méthode non suivie ». Une retouche de doc "
+    "« Méthode ». Une retouche de doc "
     "ou d'une ligne s'en passe. Superpowers absent de ta liste de skills (`claude plugin list` : environnement sans "
-    "le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode non suivie »."
+    "le script d'installation) : applique leur méthode à la main et dis-le sous « Méthode »."
 )
 
 # #739 : le cadre d'une tâche d'optimisation (champ `optim:oui` de la ligne), après la méthode. Même texte que
@@ -145,7 +145,7 @@ PHRASE_PARALLELE = (
 # #774 : la consigne d'une task à lots (champ `lots:<n>/<n>` de la ligne), après le cadre d'optimisation. Même texte
 # que `LOTS_RULE` du panneau.
 REGLE_LOTS = (
-    "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots. Un lot est un résultat à livrer, pas une PR : au départ, une fois, décide par ta règle de découpage en combien de PR ils partent (une seule par défaut) ; une PR en porte un ou plusieurs, titrée « #N · <nom> · lots A, D et F (1/3) », ses lots puis son rang parmi tes PR. Ton plan dit pour chaque lot sa PR et sa preuve, et ne se fait pas valider : seuls ses vrais choix se posent, au cadrage. Pose alors le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par PR, ses lots nommés ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Avant chaque PR, lis le quota (`get_usage`, « Weekly · all models ») : à 80 % ou plus, finis celle en cours, n'en commence aucune et reprends après la remise à zéro. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque PR et lance `lot-done` (skill `tasks`) pour chaque lot qu'elle porte, sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
+    "Une task à lots (#774) : ta ligne porte `lots:` et tu mènes tous ses lots. Un lot est un résultat à livrer, pas une PR : au départ, une fois, décide par ta règle de découpage en combien de PR ils partent (une seule par défaut) ; une PR en porte un ou plusieurs, titrée « #N · <nom> · lots A, D et F (1/3) », ses lots puis son rang parmi tes PR. Ton plan dit pour chaque lot sa PR et sa preuve, et ne se fait pas valider : seuls ses vrais choix se posent, au cadrage. Pose alors le réveil horaire (`CronCreate`, `17 * * * *`, vérifié par `CronList` à chaque reprise) et ta liste d'étapes, une étape par PR, ses lots nommés ; le plugin épingle ta session et retire son épingle au dernier lot, ne le fais pas. Aucun plafond de quota : va jusqu'au bout. Pendant qu'une PR attend sa fusion, avance sur un lot qui n'en dépend pas. Un doute, tu le tranches et tu l'écris dans la PR ; une grosse découverte adapte les lots. Un geste de la personne s'écrit sur la task, « À toi · lot X : … » dans la section « Lots » de la fiche, avec `attend:`, et tu avances ailleurs ; tu ne t'arrêtes que si tous les lots restants attendent la personne. Sous Maestro, tu ne fusionnes pas : le gardien le fait à chaque PR et lance `lot-done` (skill `tasks`) pour chaque lot qu'elle porte, sans clore la ligne ; seul, tu fusionnes et lances `lot-done` toi-même. Ne clos la ligne et n'archive ta session qu'au dernier lot."
     + PHRASE_PARALLELE
 )
 LOTS_CHAMP = re.compile(r"\|\s*lots:\d+/\d+\s*(?=[|\]`])")
@@ -156,25 +156,44 @@ def est_lots(ligne_brute):
     return LOTS_CHAMP.search(ligne_brute) is not None
 
 
+# RM-844 : les critères de fin, juste avant la règle du bloc qui y répond ; mot pour mot `CLOUD_CRITERIA_RULE` du panneau
+# (hooks/lecture.ts).
+REGLE_CRITERES = (
+    "Tes critères de fin, quand ta task change du code : avec ta ligne « Cadrage », écris un à six critères, chacun "
+    "un résultat qu'on constate de dehors, et où il se prouve (essai réel, test, vrai compte, appareil, la personne) "
+    "; un seul pour un petit changement, aucun pour une doc, une règle ou des tests seuls. Compte les cas limites "
+    "que tes données touchent et ce que le changement ne doit jamais faire. Une preuve hors de ta portée se dit là, "
+    "pas à la fin. Tu peux en ajouter, jamais en retirer sans le oui de la personne. Avant « prête », sers-toi de ce "
+    "que tu as changé comme la personne s'en servira ; la puce « Essayé en vrai » du compte rendu dit ce que tu as "
+    "lancé et vu, ou pourquoi tu n'as pas pu, puis répond à chaque critère : vu en vrai, testé ou pas prouvé, avec "
+    "sa preuve. Dessous, un repli « Tests lancés » nomme chaque fichier de test lancé. Sans la puce, ou avec un test "
+    "de la carte d'impact absent du repli, ta PR te revient avant la fusion."
+)
+
 # #537 : le bloc fixe qui ouvre le compte rendu « prête », que Maestro lit sans ouvrir la session. `REGLE_BLOC` est la
 # ligne du brief, mot pour mot celle du panneau (`CLOUD_REPORT_BLOCK_RULE`, hooks/parse.ts). `BLOC` est son gabarit,
 # tel que le définit `reportBlockLines` du plugin et que le citent docs/session-cloud.md et la skill maestro
 # (`%(qui)s` : la personne, sous son nom) ; `test_brief_cloud.py` compare les quatre.
 REGLE_BLOC = (
     "Ton compte rendu « prête » s'ouvre, sous sa première phrase, par le bloc fixe que Maestro lit sans ouvrir ta "
-    "session (#537) : la ligne `**Compte rendu**`, puis six puces, toutes, dans cet ordre : PR (son numéro et sa "
-    "tête), Tests (chaque commande, verte ou rouge, son compte), Écarts au brief, Pour Maestro, Pour la personne "
-    "(sous son nom), Méthode non suivie ; une puce sans rien à dire le dit d'un mot. Son gabarit : "
+    "session (#537) : la ligne `**Compte rendu**`, puis sept puces, toutes, dans cet ordre : PR (son numéro et sa "
+    "tête), Tests (chaque commande, verte ou rouge, son compte), Essayé en vrai (ce qui a été lancé et vu, puis "
+    "chaque critère), Écarts au brief, Pour Maestro, Pour la personne "
+    "(sous son nom), Méthode (les reprises qu'on t'a demandées sur cette PR, tes skills, ce que tu as sauté) ; une puce sans rien "
+    "à dire le dit d'un mot. La puce Méthode et les comptes de ta session, qui meurent avec ta VM, sortent tout faits "
+    "de `python3 <dossier de la skill roadmap:impact>/../tasks/scripts/mesures.py session` (#732), à lancer "
+    "juste avant ; sans ce script, écris la puce à la main. Son gabarit : "
     "`docs/session-cloud.md`, « Le bloc fixe du compte rendu »."
 )
 BLOC = (
     "**Compte rendu**",
     "- **PR** : #<numéro>, tête <sha court>",
     "- **Tests** : <chaque commande, verte ou rouge, son compte de tests passés sur lancés>",
+    "- **Essayé en vrai** : <ce que tu as lancé et vu, ou pourquoi tu n'as pas pu ; une doc ou des tests seuls : « sans code »> ; dessous, une sous-puce par critère de fin : <le critère> : vu en vrai, testé ou pas prouvé, <sa preuve>",
     "- **Écarts au brief** : <ce que le brief demandait et qui manque ou diffère, et pourquoi>",
     "- **Pour Maestro** : <ce qui lui revient en plus de la fusion : une ligne pas prise, un fichier à régénérer>",
     "- **Pour %(qui)s** : <son geste ou son choix, avec où et comment>",
-    "- **Méthode non suivie** : <la skill ou l'étape de méthode sautée, et pourquoi>",
+    "- **Méthode** : <N> reprise(s) ; skills : <celles que tu as lancées> ; sauté : <rien, ou l'étape sautée et pourquoi>",
 )
 
 # #639 : la puce « Pour la personne » ne demande jamais un geste du gardien ou de Maestro ; mot pour mot
@@ -770,6 +789,9 @@ def texte_brief(e):
         "",
         # #642 : le sous-agent dont la demande de permission attend la personne.
         REGLE_SOUS_AGENT,
+        "",
+        # RM-844 : les critères de fin.
+        REGLE_CRITERES,
         "",
         REGLE_BLOC,
         "",

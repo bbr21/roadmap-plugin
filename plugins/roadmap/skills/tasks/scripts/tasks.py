@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.join(ICI, "..", "..", "onboarding", "scripts"))
 sys.path.insert(0, os.path.join(ICI, "..", "..", "audit", "scripts"))
 import audit  # noqa: E402
 import cout  # noqa: E402
+import mesures  # noqa: E402
 import importer as im  # noqa: E402
 import onboarding as ob  # noqa: E402
 
@@ -95,6 +96,9 @@ ETAPE_MANQUEE = re.compile(
     r"|(étape|geste)s? (sautée?s?|manquée?s?)|sautée?s? faute|BBR absent|outil (absent|indisponible)"
     r"|connecteur (absent|indisponible|manquant)|reste à (faire|ouvrir|lancer|tester))", re.I)
 SANS_MANQUE = {"aucun", "aucune", "rien", "-"}
+# RM-732 : un souci dit absent vaut vide ; sans quoi « aucun » se lirait comme un souci raconté, donc sans cause.
+SANS_SOUCI = {"aucun", "aucune", "aucun souci", "aucun probleme", "sans souci", "rien", "rien a signaler", "neant",
+              "ras", "-", "—"}
 JOURNAL_DEFAUT = "ROADMAP-bilans.csv"
 RESSENTIS = ["fluide", "accroché", "bloqué"]
 # Une liste fermée (#460) : « autre » n'y est plus, ses 59 bilans disaient surtout la charge du Mac, les sessions
@@ -103,6 +107,8 @@ CAUSES = ["aucune", "spec-floue", "attente-tiers", "bug-outil", "refait", "péri
           "conflit-parallèle", "environnement"]
 # Un journal comptable (#460) : son en-tête porte `type`, que pose `tools/ranger_bilans.py`. Le bilan y est
 # exigé, avec son type ; le lieu vient de la ligne (`lieu:cloud`, sinon mac) quand le bilan ne le dit pas.
+# Un journal qui n'a pas ces colonnes les reçoit au premier bilan donné, et devient comptable (`a_compter`,
+# RM-732) ; un journal absent, ou que déclare `cowork.json`, reste tel quel.
 BILAN_COMPTE = ("lieu", "type")
 LIEUX = ["cloud", "mac"]
 TYPES = ["code", "doc", "rendu", "sans-code"]
@@ -284,7 +290,8 @@ def journal_de_bilan(dossier, rdir):
     Cowork qui confie sa roadmap au plugin demande un bilan à chaque clôture, comme `cowork.py`."""
     cfg = _cowork(dossier) or {}
     out = {"chemin": os.path.join(rdir, JOURNAL_DEFAUT), "ressentis": RESSENTIS, "causes": CAUSES,
-           "exige": cfg.get("roadmap") == COWORK_PLUGIN, "comptable": False, "declare": False, "colonnes": []}
+           "exige": cfg.get("roadmap") == COWORK_PLUGIN, "comptable": False, "a_compter": False,
+           "declare": False, "colonnes": []}
     b = cfg.get("bilan")
     if isinstance(b, dict) and isinstance(b.get("log"), str) and b["log"].strip():
         log = b["log"].strip()
@@ -305,6 +312,8 @@ def journal_de_bilan(dossier, rdir):
     entete = next(csv.reader(io.StringIO(audit._lire_fichier(out["chemin"]) or "")), None) or []
     if "type" in entete:
         out.update(comptable=True, exige=True)
+    elif entete:
+        out["a_compter"] = True
     return out
 
 
@@ -979,7 +988,7 @@ def lots(ctx):
             tr = par_id[r]
             abandon = {"op": "drop", "id": v, "reason": "versée dans %s" % _nom(r),
                        "bilan": {"fait": "versée dans %s" % _nom(r), "souci": "", "ressenti": "fluide", "cause": "aucune",
-                                 "corrections": "0",
+                                 "corrections": "0", "type": "sans-code",
                                  "note": ("Même endroit et même but que %s : l'action y est versée (#320)." % _nom(r))
                                  if lieux_communs(raisons_r) else
                                  "Même sujet que %s : l'action y est versée (#538)." % _nom(r)}}
@@ -2515,10 +2524,11 @@ class _Tenue(audit._Preparation):
             return "%s %s" % (date, self.maintenant.strftime("%H:%M"))
         return date
 
-    def bilan_de(self, op, quoi):
+    def bilan_de(self, op, quoi, ident):
         """Le bilan entier d'une clôture (#262), contrôlé comme `cowork.py` ; exigé dans un dossier
         Cowork qui confie sa roadmap au plugin."""
         b = op.get("bilan")
+        compte = self.journal["comptable"] or self.journal["a_compter"]
         if b is None:
             if self.journal["exige"]:
                 raise Erreur("%s : ce dossier demande un bilan à chaque clôture : bilan {fait, souci, ressenti (%s), "
@@ -2526,7 +2536,7 @@ class _Tenue(audit._Preparation):
                                  quoi, "|".join(self.journal["ressentis"]), "|".join(self.journal["causes"]),
                                  " ou ".join(CAUSES_A_LECON),
                                  ", type (%s), lieu (%s, sinon celui de la ligne)" % ("|".join(TYPES), "|".join(LIEUX))
-                                 if self.journal["comptable"] else ""))
+                                 if compte else ""))
             return None
         if not isinstance(b, dict):
             raise Erreur("%s : le bilan est un objet {fait, souci, ressenti, cause, corrections, note, fiche}" % quoi)
@@ -2535,14 +2545,21 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : bilan, clé inconnue %s (admises : %s)" % (quoi, ", ".join(sorted(inconnues)),
                                                                         ", ".join(sorted(BILAN_CLES))))
         r = {k: str(b.get(k) if b.get(k) is not None else "").strip() for k in BILAN_CLES}
+        if _plie(r["souci"]).strip(" .!") in SANS_SOUCI:
+            r["souci"] = ""
         comptes = [("type", TYPES)] + ([("lieu", LIEUX)] if r["lieu"] else [])
         for k, admises in [("ressenti", self.journal["ressentis"]), ("cause", self.journal["causes"])] + (
-                comptes if self.journal["comptable"] else []):
+                comptes if compte else []):
             if r[k] not in admises:
                 raise Erreur("%s : bilan, %s « %s » hors des valeurs admises (%s)" % (quoi, k, r[k], ", ".join(admises)))
         fluide = r["ressenti"] == "fluide"
         if fluide != (r["cause"] == "aucune"):
             raise Erreur("%s : bilan, ressenti « fluide » va avec cause « aucune », et seulement lui" % quoi)
+        if fluide and r["souci"]:
+            raise Erreur("%s : bilan, le souci « %s » demande sa cause (%s) et un ressenti %s ; sans vrai souci, laisser "
+                         "souci vide et le dire dans note" % (
+                             quoi, r["souci"], ", ".join(c for c in self.journal["causes"] if c != "aucune"),
+                             " ou ".join(x for x in self.journal["ressentis"] if x != "fluide")))
         for k in ("fait", "souci", "manque"):
             if "\n" in r[k] or "\r" in r[k]:
                 raise Erreur("%s : bilan, %s tient en une ligne" % (quoi, k))
@@ -2552,6 +2569,10 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : bilan, fait manque (ce qui a été fait, une ligne)" % quoi)
         if not r["souci"] and not fluide:
             raise Erreur("%s : bilan, souci manque : un ressenti %s dit un souci, en une ligne" % (quoi, r["ressenti"]))
+        # Les reprises que la session a dites dans ses PR (RM-732) : qui clôt sans les connaître ne les efface pas.
+        dites = [e["reprises"] for e in self.traces_de(ident) if isinstance(e.get("reprises"), int)]
+        if dites and (r["corrections"] == "" or r["corrections"].isdigit()):
+            r["corrections"] = str(max(int(r["corrections"] or 0), sum(dites)))
         if not r["corrections"].isdigit():
             raise Erreur("%s : bilan, corrections est un nombre entier, 0 ou plus" % quoi)
         if not r["note"]:
@@ -2562,7 +2583,7 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : bilan, la leçon de cet outil se range : fiche: <chemin>, ou « %s »" % (quoi, RIEN_A_RANGER))
         else:
             del r["fiche"]
-        if not self.journal["comptable"]:
+        if not compte:
             for k in BILAN_COMPTE:
                 r.pop(k)
         return r
@@ -2599,18 +2620,32 @@ class _Tenue(audit._Preparation):
                                               audit.ecrire_champs(champs, t.origine_neuve or t.id_prefixe), t.note))
         rang = dict(bilan) if bilan else {"fait": t.libelle, "souci": souci}
         rang.update(date=fait[:10], id=audit.valeur_id(t.id, audit.PREFIXE_COURANT) if t.origine_neuve or t.id_prefixe else t.id)
-        if self.journal["comptable"] and not rang.get("lieu"):
+        if (self.journal["comptable"] or rang.get("type")) and not rang.get("lieu"):
             rang["lieu"] = "cloud" if dict(t.champs).get("lieu") == "cloud" else "mac"
         rang.update(self.cout_de(t))
         self.bilans.append(rang)
         self.bilan["fermetures"] += 1
 
+    def traces_de(self, ident):
+        """Les traces de PR relevées d'une task au registre des findings (#558) ; vide s'il est absent ou illisible."""
+        try:
+            registre = json.loads(audit._lire_fichier(os.path.join(self.dossier_roadmap, REGISTRE_FINDINGS)) or "[]")
+            return [e for e in registre if isinstance(e, dict) and "n" not in e and isinstance(e.get("pr"), int)
+                    and str(e.get("de")) == ident]
+        except (ValueError, TypeError):
+            return []
+
     def cout_de(self, t):
-        """Les colonnes tokens et sonnet d'une tâche à `branche:` (#327) ; aucune erreur ne bloque la clôture."""
+        """Les colonnes tokens et sonnet d'une tâche à `branche:` (#327) ; aucune erreur ne bloque la clôture. En cloud,
+        elles viennent du journal des mesures (RM-732) : ce Mac n'a au mieux qu'un bout de ses transcriptions."""
         branche = dict(t.champs).get("branche")
         if not branche:
             return {}
         try:
+            if t.get("lieu") == "cloud":
+                mesure = mesures.cout_task(self.dossier_roadmap, t.id)
+                if mesure:
+                    return mesure
             depuis = None
             try:
                 depuis = datetime.datetime.strptime(dict(t.champs).get("ouvert", ""), "%Y-%m-%d").timestamp()
@@ -2637,7 +2672,7 @@ class _Tenue(audit._Preparation):
         if self.journal["declare"] and "fiche" not in entete + self.journal["colonnes"]:
             rangs = [dict(r, note=("%s Leçon : %s" % (r.get("note") or "", r["fiche"])).lstrip(), fiche="")
                      if r.get("fiche") else r for r in rangs]
-        neuves = [c for c in (*BILAN_COLS, "fiche") if c not in entete and any(r.get(c) for r in rangs)]
+        neuves = [c for c in (*BILAN_COLS, *BILAN_COMPTE, "fiche") if c not in entete and any(r.get(c) for r in rangs)]
         if neuves:
             entete = entete + neuves
             premiere, _, reste = texte.partition("\n")
@@ -2704,13 +2739,7 @@ class _Tenue(audit._Preparation):
         cherche par la branche, puis par le titre « #N »."""
         cloud = t.get("lieu") == "cloud"
         branche = t.get("branche") or ""
-        traces = []
-        try:
-            registre = json.loads(audit._lire_fichier(os.path.join(self.dossier_roadmap, REGISTRE_FINDINGS)) or "[]")
-            traces = [e for e in registre if isinstance(e, dict) and "n" not in e and isinstance(e.get("pr"), int)
-                      and str(e.get("de")) == t.id]
-        except (ValueError, TypeError):
-            pass
+        traces = self.traces_de(t.id)
         dite, depot_dit = _pr_de_preuve(preuve)
         principal, ignore = None, None
         if depot_dit:
@@ -2881,7 +2910,7 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : la preuve manque (ce qui prouve que c'est fait, et où)" % quoi)
         self.refuser_sans_envoi(t, quoi)
         self.refuser_sans_releve(t, quoi, preuve)
-        bilan = self.bilan_de(op, quoi)
+        bilan = self.bilan_de(op, quoi, t.id)
         trouve = etape_manquee(bilan, preuve)
         if trouve:
             partie = ("Clos en partie : {\"op\": \"handoff\", \"id\": \"%s\", \"missing\": \"<ce qui manque>\", "
@@ -2929,7 +2958,7 @@ class _Tenue(audit._Preparation):
         quoi = "clôture partielle de %s" % _nom(t.id)
         date = _date_fait(op.get("date"), quoi, "date")
         dits = {k: audit._propre(op.get(k)) for k in ("proof", "delivered", "label", "src", "waiting")}
-        bilan = self.bilan_de(op, quoi)
+        bilan = self.bilan_de(op, quoi, t.id)
         # `missing` (#487) : la clôture « à relancer », sans tiers obligé ; à défaut, le `manque` du bilan.
         manque = audit._propre(op.get("missing"))
         if not manque and bilan and bilan.get("manque") and bilan["manque"].lower() not in SANS_MANQUE:
@@ -3058,7 +3087,7 @@ class _Tenue(audit._Preparation):
         if ouverts:
             raise Erreur("%s : %s a une task ouverte (%s) : abandonne ou coche d'abord ses tasks"
                          % (quoi, _nom(t.id), _nom(ouverts[0].id)))
-        bilan = self.bilan_de(op, quoi)
+        bilan = self.bilan_de(op, quoi, t.id)
         self.fermer_tache(t, self.jour, " (abandonné)", "Abandonnée : %s" % raison, raison, bilan, annulee=True)
         self.tenue["abandonnees"].append(t.id)
         self.changer(t, "annulée : %s" % raison)

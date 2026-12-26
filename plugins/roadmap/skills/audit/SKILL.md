@@ -78,7 +78,7 @@ an open task is never `sans_due`), `doublons_possibles` (pairs with close words 
 threshold 0.3: a lead, not a verdict; each says which one to keep, `garder`, and the other's words
 it lacks, `a_reprendre`), `axes_a_plat`, `regroupements` and `seules` (#284, below), `heritage`
 (the keys a task takes from its theme), `pistes_preuve`, `questions`, `en_attente` (below),
-`frictions` (#462, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
+`frictions` (#462, below), `mesures` (RM-732, below), `regles`, `grain` and `conformite` (#567, below), `noms_confondus`
 (#598, below), in a project without code `sujets` (RM-833, below), and `lots_possibles`, `lots_attendus` (#792) and `lots_dans_le_libelle` (RM-412; step 3, « Lots »), and `resumes` (RM-412; step 3, « Missing summaries »).
 
 **Rules and conformity** (#567):
@@ -372,6 +372,12 @@ friction's mark, « (friction <cause> · <lieu> · <type> : #a, #b, #c) », whic
 folder> ecarter <key>`. A journal not yet sorted (no `lieu` nor `type` columns) is read anyway: its
 `message` says so, and causes are counted alone (`tous`); `hors_liste` shows the causes outside the list,
 never proposed. Say the `message` in the report.
+
+**Measures** (RM-732): the survey's `mesures` reads `ROADMAP-mesures.csv` (one row per session and per day, Mac and
+cloud, written by the `mesures.py` script of the `tasks` skill) over the last 28 days: `roles` (sessions, calls, tokens
+read and their share, compactions, refusals, reminders and tool errors, by role and place), `sans_methode` (tasks led
+without a single method skill) and `essais` (what the sessions say they really tried). It carries no question: say in
+the report the two or three figures that stand out, and open nothing for them on your own.
 
 ## 5. Validate
 

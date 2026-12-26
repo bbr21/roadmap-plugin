@@ -26,6 +26,7 @@ import {
   cloudReviewGap,
   cloudReviewReminder,
   cloudStepListReminder,
+  changesCode,
   codeWithoutTests,
   crossProjectText,
   deferredReminder,
@@ -521,7 +522,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     if (root !== undefined && commits && !methodAsked.has(now as string)) {
       const files = await turnFiles($, root, turn.head as string, now as string)
       if (files !== undefined) {
-        const code = files.some(f => codeWithoutTests([f]) !== undefined)
+        const code = changesCode(files)
         // #737 : la skill de relecture qui va avec les fichiers, une fois par skill et par session.
         const stack = projectStack(await $.fs.read(`${root}/package.json`).catch(() => undefined))
         const needs = reviewNeeds(files, stack).filter(n => !skills.some(s => reviewSkillOf(s) === n.skill) && !reviewSkillsAsked.has(n.skill))
@@ -567,7 +568,9 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   }
   // Le compte rendu « prête » hors gabarit, et la conclusion avant la clôture par Maestro (#709).
   if (typeof last === 'string') {
-    const gaps = withCode ? [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)] : []
+    // Lus une fois, pour « Essayé en vrai » (RM-844 : réclamé si la branche change du code) et pour la leçon (RM-732).
+    const files = withCode && root !== undefined && wakeWordOf(last) === 'ready' ? await branchFiles($, root).catch(() => undefined) : undefined
+    const gaps = withCode ? [...(wakeWordOf(last) === 'ready' ? cloudReadyGaps(last, files && changesCode(files)) : []), ...[cloudConclusionGap(last)].filter((g): g is string => g !== undefined)] : []
     notes.push(cloudReadyReminder(gaps))
     // RM-299 : prête, les documents neufs de la branche se nomment, sinon Maestro ne les pose pas sur la ligne.
     if (root !== undefined && known?.project !== undefined && wakeWordOf(last) === 'ready') {
@@ -586,7 +589,6 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
     // La leçon d'un outil en défaut (RM-732) : dite aussi par un commentaire de PR du tour.
     if (!lessonSaid && withCode && root !== undefined && wakeWordOf(last) === 'ready') {
       try {
-        const files = await branchFiles($, root)
         const line = (await readRepo($, known?.project)).line
         const text = [last, ...turn.posted.filter(p => p !== undefined)].join('\n\n')
         const phrase = files === undefined ? undefined : lessonGap({ text, files, ...(line !== undefined ? { line } : {}) })

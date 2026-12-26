@@ -203,7 +203,8 @@ def texte_serie(p, depot):
         return "Rien à livrer : " + ", ".join("%s %s" % (nom(r["id"]), r["raison"]) for r in p["refusees"])
     out = ["Série de %d task(s), une suite de main et une publication pour toutes (#804) :" % len(p["ordre"])]
     for n, f in enumerate(p["fusions"], 1):
-        out.append("%d. %s (%s) : prise_pr.py prendre, relecture, gh pr merge --match-head-commit, etape fusionnee"
+        out.append("%d. %s (%s) : prise_pr.py prendre, controle_prete.py --pr N --renvoyer, relecture, "
+                   "gh pr merge --match-head-commit, etape fusionnee"
                    % (n, nom(f["id"]), f["branche"] or "branche ?"))
     out.append("Puis une suite de main sur la tête de la série (suite_cloud.py brief, sinon rejouer_delais.py au Mac) ;"
                " rien ne se fusionne d'ici la publication (serie_main.py relancer pour une PR prête entre-temps).")

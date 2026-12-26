@@ -111,6 +111,9 @@ in `.claude/roadmap.json`:
 - `commande` (required): run from the project root.
 - `fichiers`: patterns (fnmatch from the project root, `*` crosses `/`). Absent or `null`: always.
 - `pourquoi` (optional): repeated in the map.
+- `tests` (optional): patterns of the test files the command runs (fnmatch from the project root; one that starts
+  with `!` takes tests out). Maestro's gardien (`controle_prete.py`) then counts them as run when the session's report
+  cites the command.
 - A string stands for `{"commande": <the string>}`.
 
 The map lists, under « Contrôles du projet avant « prête » » (JSON: `controls`,

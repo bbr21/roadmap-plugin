@@ -388,7 +388,7 @@ Every operation, and a question (the keys of each are below):
     {"op": "add", "key": "n3", "parent": "n1", "label": "Envoyer la Deal Request à Linda", "resume": "Linda prépare le contrat à partir de ce formulaire. On le remplit une fois le plan parti.", "fields": {"due": "2026-11-05", "resp": "Caroline", "après": ["n2"]}},
     {"op": "update", "id": "41", "fields": {"attend": "Jason", "dept": "Bidding"}},
     {"op": "reschedule", "id": "18", "due": "2026-11-05"},
-    {"op": "done", "id": "12", "date": "2026-10-30", "proof": "email envoyé à Jason le 30/10 (40-deliverables/emails/…)", "bilan": {"fait": "Plan envoyé à Jason", "souci": "", "ressenti": "fluide", "cause": "aucune", "corrections": 0, "note": "Envoyé du premier coup."}},
+    {"op": "done", "id": "12", "date": "2026-10-30", "proof": "email envoyé à Jason le 30/10 (40-deliverables/emails/…)", "bilan": {"fait": "Plan envoyé à Jason", "souci": "", "ressenti": "fluide", "cause": "aucune", "corrections": 0, "note": "Envoyé du premier coup.", "type": "sans-code"}},
     {"op": "drop", "id": "7", "reason": "remplacée par le vendor agreement"},
     {"op": "pause", "id": "22", "until": "2026-11-30", "reason": "budget gelé jusqu'à la clôture"},
     {"op": "handoff", "id": "529", "date": "2026-11-02", "proof": "récap envoyé à DaVinci le 02/11 (40-deliverables/emails/…)", "delivered": "preview contrôlée, récap envoyé à DaVinci", "key": "s1", "label": "Recevoir de DaVinci l'activation du qualifier et la correction du 300x250", "waiting": "Navneet", "src": "40-deliverables/emails/2026-11-02-…-navneet.md", "resume": "DaVinci doit encore activer le ciblage et corriger une bannière. On attend sa réponse avant de lancer.", "fields": {"due": "2026-11-06"}},
@@ -514,21 +514,24 @@ Every operation, and a question (the keys of each are below):
   task at the end » in a routine's fiche: the panel does it.
 - **bilan** (#262, on `done`, `drop` and `handoff`), the contract of `cowork.py roadmap close
   --bilan-b64`: `fait` (one line, 140 characters at most: what was done), `souci` (one line: the
-  problem met, empty only with `fluide`), `ressenti` (`fluide`, `accroché`, `bloqué`), `cause`
+  problem met, empty with `fluide` and only with it; a problem told always has its cause, so a `souci` written with
+  `aucune` is refused, RM-732; « aucun », « rien », « - » count as empty), `ressenti` (`fluide`, `accroché`, `bloqué`), `cause`
   (`aucune` with `fluide` and only with it, else `spec-floue`, `attente-tiers`, `bug-outil`,
   `refait`, `périmètre-élargi`, `charge-mac` (load of the Mac, timeouts, test queue),
   `conflit-parallèle` (parallel sessions on the same files, merge conflicts), `environnement`
   (what the machine lacks: cloud VM, shim, missing plugin); a closed list, no « autre », #460),
-  `corrections` (the number of rework requests from the person, 0 or more), `note` (one sentence),
+  `corrections` (the number of rework requests, the person's or Maestro's, 0 or more; the « <N> reprise(s) » that a cloud
+  session wrote in its PRs, once `findings.py relever --pr` read them, wins over a lower number, RM-732), `note` (one sentence),
   `manque` (#487, one line, 140 characters at most, optional: the requested step that could not
   be done; `aucun`, `rien` or `-` say that nothing is missing; **not a journal column**, it only
-  decides `done` and `handoff`), and in a **countable journal** (#460: its header carries `type`, as `ROADMAP-bilans.csv` of
-  Roadmap) `type` (`code`, `doc`, `rendu`, `sans-code`) and optionally `lieu` (`cloud`, `mac`;
+  decides `done` and `handoff`), and in a **countable journal** (#460: its header carries `type`; `ROADMAP-bilans.csv` without the columns
+  `lieu` and `type` gets them at the first bilan given, which must then say its `type`, and is countable from then on,
+  RM-732) `type` (`code`, `doc`, `rendu`, `sans-code`) and optionally `lieu` (`cloud`, `mac`;
   default: `cloud` when the line carries `lieu:cloud`, else `mac`), and `fiche` (RM-732: where the
   tool's lesson is filed, a file of the project folder, relative, `#anchor` allowed, or « rien à
   ranger »; **required** with `bug-outil` and `environnement`, checked whenever given; a journal of
   `cowork.json` without that column gets it at the end of `note`). Written by the journal's own
-  columns; `lieu` and `type` are ignored by a journal without those columns. The journal is
+  columns; a journal declared by `cowork.json` keeps its own, and ignores `lieu` and `type` without them. The journal is
   `bilan.log` of the folder's `cowork.json` (its allowed values come from that log's columns),
   else `ROADMAP-bilans.csv` next to the roadmap. **Required** in a Cowork folder whose
   `cowork.json` says `"roadmap": "plugin-roadmap"` (Adbricks Cowork, AAFES Cowork): its doctor

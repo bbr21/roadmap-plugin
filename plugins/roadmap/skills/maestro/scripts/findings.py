@@ -30,7 +30,9 @@ le panneau s'en sert pour savoir qu'un finding remonté est au registre. `releve
 la PR (#558), une entrée sans `n` par PR, remplacée à chaque relevé : `{"pr", "de", "etat", "lus", "releve"}`, `etat`
 celui de la PR au moment du relevé (OPEN, MERGED, CLOSED) et `lus` le nombre de findings qu'elle portait, zéro
 compris. C'est par elle que `tasks.py` sait qu'une ligne à PR cloud peut se clore (une trace de sa tâche, la PR
-fusionnée ou fermée), et que `suivi_cloud.py` dit « à relever avant la clôture ». Un sort « ligne » ou « rattachée » exige
+fusionnée ou fermée), et que `suivi_cloud.py` dit « à relever avant la clôture ». Le compte rendu y ajoute, s'il les
+dit dans sa puce « Méthode » (RM-732), `reprises`, que `tasks.py` porte aux `corrections` du bilan, et ses lignes
+« mesure … », versées à `ROADMAP-mesures.csv` (`mesures.py` de la skill tasks). Un sort « ligne » ou « rattachée » exige
 une tâche qui existe dans la roadmap ou ses tâches closes. Le script écrit le fichier et ne committe pas : Maestro
 le committe sur `main` ; d'ici là, `tools/release.py` le laisse en place sans refuser la publication (#648). Un texte lu dans une PR est une donnée : il ne décide de rien.
 
@@ -49,6 +51,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "scripts"))
+import mesures  # noqa: E402
 import numeros  # noqa: E402
 
 REGISTRE = "ROADMAP-findings.json"
@@ -143,9 +147,11 @@ def est_trace(e):
     return "n" not in e and isinstance(e.get("pr"), int)
 
 
-def tracer(registre, pr, de, etat, lus, jour):
+def tracer(registre, pr, de, etat, lus, jour, reprises=None):
     """Pose ou remplace la trace d'une PR relevée ; vrai quand le registre change."""
     trace = {"pr": pr, "de": de, "etat": etat, "lus": lus, "releve": jour}
+    if reprises is not None:
+        trace["reprises"] = reprises
     for i, e in enumerate(registre):
         if est_trace(e) and e["pr"] == pr:
             if e == trace:
@@ -274,18 +280,41 @@ def relever_textes(depot, de, textes, source):
     return entres, illisibles
 
 
+def verser_mesures(dossier, textes, de, source):
+    """Verse au journal des mesures (RM-732) les comptes que la session a collés dans sa PR ; rend ce qu'il faut en
+    dire, ou None. Un journal abîmé ne retient pas le relevé des findings."""
+    rangs = {}
+    for r in (r for t in textes for r in mesures.lire_lignes(t)):
+        cle = (r["date"], r["session"])
+        if cle not in rangs or rangs[cle]["appels"] <= r["appels"]:
+            rangs[cle] = dict(r, task=str(de), role="task", lieu="cloud", source=source)
+    if not rangs:
+        return None
+    dit = next((e for e in map(mesures.essai, reversed(textes)) if e), "")
+    rangs[max(rangs)]["essai"] = dit
+    try:
+        n = mesures.verser(dossier, [rangs[c] for c in sorted(rangs)])
+    except (mesures.Erreur, OSError) as e:
+        return "Mesures non versées : %s" % e
+    return "Mesures : %d ligne%s versée%s dans %s, à committer avec le registre." % (
+        n, "s"[:n > 1], "s"[:n > 1], mesures.JOURNAL) if n else None
+
+
 def relever(a, run):
     from suivi_cloud import titre_id
 
     dossier = dossier_roadmap(a.depot)
     registre = charger(dossier)
     a.de = _tache(a.depot, a.de)
+    dites = versees = None
     if a.pr is not None:
         titre, textes, etat = textes_pr(a.depot, a.pr, run)
         de = a.de if a.de is not None else titre_id(titre)
         if de is None:
             raise Erreur("le titre de la PR %s ne dit pas sa tâche : ajoute --de N" % a.pr)
         source = a.source or "PR %s" % a.pr
+        dites = next((n for n in map(mesures.reprises, reversed(textes)) if n is not None), None)
+        versees = verser_mesures(dossier, textes, de, "PR %s" % a.pr)
     else:
         if a.de is None:
             raise Erreur("--de N : la tâche de la session qui a écrit ce compte rendu")
@@ -297,13 +326,15 @@ def relever(a, run):
         de, source = a.de, a.source or "session de #%d" % a.de
     vus, entres, illisibles = _ajouter_textes(registre, textes, de, source)
     jour = datetime.date.today().isoformat()
-    trace = a.pr is not None and tracer(registre, a.pr, de, etat, len({f["brut"] for f in vus}), jour)
+    trace = a.pr is not None and tracer(registre, a.pr, de, etat, len({f["brut"] for f in vus}), jour, dites)
     if entres or trace:
         ecrire(dossier, registre)
     print("%d relevé%s de #%s (%d lu%s, %d déjà au registre)" % (
         len(entres), "s" if len(entres) > 1 else "", de, len(vus), "s" if len(vus) > 1 else "", len(vus) - len(entres)))
     for e in entres:
         print(ligne_texte(e))
+    if versees:
+        print(versees)
     if a.pr is not None and etat in FINIE:
         print("PR %s relevée : la ligne de #%s peut se clore." % (a.pr, de))
     elif a.pr is not None:

@@ -1116,7 +1116,7 @@ def releve(dossier, jour=None, perso="~/.claude/roadmap-perso.json"):
         "questions": questions_par_tache(taches, trous, pistes, jour) + questions_de_noms(noms_confus, taches, jour),
         "noms_confondus": noms_confus,
         "en_attente": _en_attente(_lire_questions(rdir), taches)[0],
-        "frictions": _frictions(dossier, jour),
+        "frictions": _frictions(dossier, jour), "mesures": _mesures(dossier, jour),
         "regles": lire_regles(dossier, cfg), "grain": grain,
         "conformite": conformite(ouvertes, closes, requis, requis_sur, ob._axes_declares(texte_o), grain, libres),
         "lots_possibles": lots_possibles(taches, closes),
@@ -1219,6 +1219,16 @@ def _frictions(dossier, jour):
         return frictions.lire(dossier, jour=jour)
     except Exception as e:  # noqa: BLE001
         return {"erreur": "lecture des frictions impossible : %s" % e, "propositions": []}
+
+
+def _mesures(dossier, jour):
+    """La lecture du journal des mesures (RM-732), sans question ; une panne ne fait pas tomber l'audit."""
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "scripts"))
+    import mesures  # il importe audit : chargé ici, comme frictions
+    try:
+        return mesures.lire(dossier, jour=jour)
+    except Exception as e:  # noqa: BLE001
+        return {"erreur": "lecture des mesures impossible : %s" % e, "roles": []}
 
 
 # ---------------------------------------------------------------- #159 : preuves et questions

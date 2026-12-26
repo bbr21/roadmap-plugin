@@ -70,6 +70,12 @@ The merge itself:
 - **As soon as a branch is ready** (#131): its session's message is enough, Maestro reviews it and
   merges it without waiting for the other sessions to
   finish.
+- **A « ready » is checked before its review** (RM-844), in a code project whose sessions open a PR: `python3 "<skill
+  folder>/scripts/controle_prete.py" <main folder> --pr N --renvoyer` reads the session's report and compares its « Tests
+  lancés » fold with the tests the impact map names. Code 0: review it, and judge yourself what it lists as « pas lancé »
+  or « pas prouvé ». Code 1: it has posted on the PR what is missing (« Essayé en vrai », or the tests not run) and the PR
+  goes back to its session: release it (`prise_pr.py lacher`), tell a Mac session by message, go on with the others.
+  Code 2: nothing could be read, check by hand. A doc or tests-only PR needs no « Essayé en vrai ».
 - **Fast but right, several ready at the same time: a series** (#136, #431, #804): merge them one after the other, in the
   order above, one at a time: check each still merges into `main` without conflict (after the previous one's merge; a
   conflict sends it back to its session, the others continue), review its diff, merge, send the list again; then
@@ -164,7 +170,8 @@ Written for the gardien; without one, Maestro does the same, `--par maestro`.
   (the « prête » that woke you, the others you hold or that reached you, `suivi_cloud.py` for the cloud ones), then
   `python3 "<skill folder>/scripts/serie_main.py" livrer <main folder> --id A --id B …` gives the series' order (`prio:oui`,
   then prerequisites), its single release message and its closings. For each PR, one at a time: take it (`prise_pr.py
-  prendre … --pr N --id ID --par gardien`; one held by Maestro is not yours, the panel refuses its merge), review,
+  prendre … --pr N --id ID --par gardien`; one held by Maestro is not yours, the panel refuses its merge), check its
+  « ready » (`controle_prete.py`, § 5), review,
   merge by the project's rule (`etape … fusionnee`). Then **one** suite of `main` on the series' head, **one**
   publication with that message (`etape … publiee` for each PR), and **one closing per line**, same version, each
   with its bilan (`lacher`), its step list, its line to Maestro. **Invariant**: no publication without a green whole

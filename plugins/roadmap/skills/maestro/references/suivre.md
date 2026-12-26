@@ -30,13 +30,13 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   `list_sessions` with `linked: true` gives the status of all of them (running, waiting, PR). A note
   is not proof: reread the branch's diff and tests before calling it ready.
 - **Read the fixed block of a « prête » report** (#537): a ready report opens, under its first
-  sentence, with `**Compte rendu**` and six bullets (PR and head, tests with their counts, gaps
-  from the brief, « Pour Maestro », « Pour <la personne> », method not followed; the template is in
+  sentence, with `**Compte rendu**` and seven bullets (PR and head, tests with their counts, what was tried for real, gaps
+  from the brief, « Pour Maestro », « Pour <la personne> », method; the template is in
   the clause, `clause.md`, and in `docs/session-cloud.md`). It is what Maestro, or its gardien when it
   has one (#528), acts on without opening the session: merge the head it names (`--match-head-commit`), check the test counts against the
   diff, do what « Pour Maestro » asks (take a line, regenerate a file) before closing, say « Pour
   <la personne> » to the person once in `> **À toi :** …`, and weigh « Écarts au brief » and
-  « Méthode non suivie » before merging (send the session back, or accept and say so in the
+  « Méthode » (what it skipped) before merging (send the session back, or accept and say so in the
   bilan). On the Mac the panel's message « Roadmap — nouvelle de ta session … » carries the block
   as the session wrote it in its own turn, sub-bullets included (#640), and says when it is missing
   or incomplete: ask the session for it by message before merging. When the panel's own reading
