@@ -3585,7 +3585,8 @@ export async function settingsProject($: EngineInterface): Promise<SettingsProje
   if (!source?.root) return undefined
   const path = `${source.root}/.claude/roadmap.json`
   if (!(await $.fs.exists(path).catch(() => false))) return undefined
-  return { name: source.name, path, mission: projectSettings(source).mission, changed: () => {
+  const { mission, prodOpen } = projectSettings(source)
+  return { name: source.name, path, mission, prodOpen, changed: () => {
     turnKeep.delete('localSource')
     return update($, stampAtom, v => v + 1)
   } }
@@ -10843,7 +10844,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     let events: WakeEvent[] = []
     let onSent: (() => Promise<void>) | undefined
     if (due) {
-      const woke = cloudWakes(tasks, wakePrs, state.seen, now, held)
+      const woke = cloudWakes(tasks, wakePrs, state.seen, now, held, projectSettings(source).risk)
       events = woke.events
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
@@ -10889,7 +10890,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       }
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
-    const reminders = role === 'maestro' ? cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown) : []
+    const reminders = role === 'maestro' ? cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown, projectSettings(source).risk) : []
     // RM-871 (F184) : un rappel ne se note que remis ; refusé ou perdu, son palier revient à la lecture suivante.
     const remindSaid = () => {
       remindReadAt = now
@@ -11071,7 +11072,7 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (targets.length === 0 || !maestro) return
     const wakePrs = withClosureAsks(prs, recentMerged)
     const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
-    const woke = cloudWakes(tasks, wakePrs, before.seen, now, held)
+    const woke = cloudWakes(tasks, wakePrs, before.seen, now, held, projectSettings(source).risk)
     if (!(await mine())) return
     if (woke.events.length > 0) {
       let told = false

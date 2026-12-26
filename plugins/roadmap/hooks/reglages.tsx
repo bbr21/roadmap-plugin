@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { ConfigKind, ConfigRow, ConfigValue, EngineInterface, RenderElement, RenderInput } from 'claude-code'
 
 import { fullWidth, type Palette } from './icons'
-import { ruleOf } from './briques'
+import { alertOf, ruleOf } from './briques'
 import { SPACE } from './tokens'
 import {
   DEFAULT_SESSION_PREFS,
@@ -262,9 +262,10 @@ export function setCloudSwitch($: EngineInterface, value: boolean): Promise<void
 
 /**
  * Le projet de la session, quand sa roadmap est déclarée par un `.claude/roadmap.json` (#278) : son nom, le
- * chemin du fichier, ses réglages lus, et de quoi redessiner le panneau après une écriture.
+ * chemin du fichier, ses réglages lus (`prodOpen` : `risque.prod_ouverte`, RM-844), et de quoi redessiner le panneau
+ * après une écriture.
  */
-export type SettingsProject = { name: string; path: string; mission: MissionStyle; changed?: () => Promise<unknown> }
+export type SettingsProject = { name: string; path: string; mission: MissionStyle; prodOpen?: boolean; changed?: () => Promise<unknown> }
 
 /** Ce qu'a donné la dernière écriture de `.claude/roadmap.json` quand elle a échoué ; vide sinon. */
 let projectNote = ''
@@ -692,6 +693,10 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
     )
   }
 
+  /** Sous « Lancer en bypass » allumé, quand la prod du projet est ouverte (RM-844, maquette A) : prévient, ne change rien. */
+  const prodAlert = (p: SettingsProject) =>
+    alertOf({ Box, Text, Svg }, palette, { id: 'prod', title: `Prod ouverte dans ${p.name}`, text: 'En bypass, une session peut y agir sans rien te demander.' })
+
   /**
    * La section « Ce projet » (#278, maquette choisie par BBR) : Phrase | Puces comme On | Off, le choix actif en
    * bouton principal ; un clic sur lui n'écrit rien. Sa portée dit le fichier qu'elle écrit.
@@ -777,7 +782,9 @@ export async function drawSettings($: EngineInterface, e: RenderInput<'Pane'>, p
     // Une section sans aucune de ses options listées ne se dessine pas.
     const rows = (s.options ?? []).flatMap(known => {
       const o = options.find(option => option.field === known.field)
-      return o ? [optionRow(o, known)] : []
+      if (!o) return []
+      const warn = known.field === 'launchBypass' && o.row.value === true && project?.prodOpen
+      return warn ? [optionRow(o, known), prodAlert(project)] : [optionRow(o, known)]
     })
     if (s.session && rows.length > 0) {
       sections.push(section(s.id, s.title, 'une session qui passe son seuil se compacte en fin de tour', [compactHereRow(), ...rows], sections.length === 0))

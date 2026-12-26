@@ -1303,6 +1303,7 @@ def reglages_projet(main):
     a_preuve = cfg.get("a_preuve")
     if a_preuve is not None and not (isinstance(a_preuve, list) and all(isinstance(r, str) and r.strip() for r in a_preuve)):
         soucis.append("a_preuve n'est pas une liste de ref: de coquilles, ignorée : toutes les étapes de semaine passent seules")
+    soucis += soucis_de_risque(cfg)
     rangement = cfg.get("rangement")
     if rangement is not None and not (isinstance(rangement, dict) and isinstance(rangement.get("skill"), str) and rangement["skill"]):
         soucis.append("rangement sans skill, ignoré : l'archivage ne l'attend pas")
@@ -2169,6 +2170,23 @@ def depots_cloud(main, home):
         vus.add(nom.lower())
         res.append((nom, clone or clone_local(nom, candidats)))
     return res
+
+
+def soucis_de_risque(cfg):
+    """RM-844 : un `risque` mal écrit ne protège rien, et personne ne le verrait."""
+    risque = cfg.get("risque")
+    if risque is None:
+        return []
+    if not isinstance(risque, dict):
+        return ["risque n'est pas un objet, ignoré : aucune PR ne revient à la personne"]
+    soucis = ["risque.%s inconnu, ignoré (fichiers ou prod_ouverte)" % k
+              for k in sorted(set(risque) - {"fichiers", "prod_ouverte"})]
+    f = risque.get("fichiers", [])
+    if not isinstance(f, (str, list)) or any(not isinstance(x, str) or not x.strip() for x in ([f] if isinstance(f, str) else f)):
+        soucis.append("risque.fichiers n'est pas une liste de chemins : ce qui n'en est pas un ne protège rien")
+    if not isinstance(risque.get("prod_ouverte", False), bool):
+        soucis.append("risque.prod_ouverte n'est ni true ni false, ignoré")
+    return soucis
 
 
 def permissions_cloud(main, home):

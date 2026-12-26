@@ -195,13 +195,32 @@ export function touchesPermissions(pr: unknown): boolean {
   return Array.isArray(files) && files.some(f => !!f && typeof f === 'object' && permissionFile((f as { path?: unknown }).path))
 }
 
+/** Pourquoi la fusion d'une PR revient à la personne : les permissions (#807), ou un fichier que le projet déclare à haut risque (RM-844). */
+export type PersonGate = 'permissions' | 'risk'
+
+/** Le fichier suit-il un motif ? `*` traverse les dossiers, un dossier vaut tout ce qu'il contient. */
+function matchesRisk(path: string, patterns: readonly string[]): boolean {
+  const rule = (p: string) =>
+    p.split(/(\*+|\?)/).map(m => (m.startsWith('*') ? '[\\s\\S]*' : m === '?' ? '[\\s\\S]' : m.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('')
+  return patterns.some(p => new RegExp(`^${rule(p)}(?:/[\\s\\S]*)?$`).test(path))
+}
+
+/** `risk` : `riskPatterns` des réglages du dossier principal. Jumelle de `revient_a_la_personne` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`). */
+export function personGate(pr: unknown, risk: readonly string[] = []): PersonGate | undefined {
+  if (touchesPermissions(pr)) return 'permissions'
+  const files = pr && typeof pr === 'object' ? (pr as { files?: unknown }).files : undefined
+  const paths = Array.isArray(files) ? files.map(f => (f && typeof f === 'object' ? (f as { path?: unknown }).path : undefined)) : []
+  return paths.some(p => typeof p === 'string' && matchesRisk(p, risk)) ? 'risk' : undefined
+}
+
 /**
- * Le suffixe d'une ligne de réveil « prête » d'une PR de permissions : ni Maestro ni le gardien ne la prennent, elle est
- * à `who` (la personne), avec la commande prête à copier. Jamais un nom de fichier lu dans la PR : un libellé fixe.
+ * Le suffixe d'une ligne de réveil « prête » d'une PR qui revient à la personne (`gate`) : ni Maestro ni le gardien ne la
+ * prennent, elle est à `who`, avec la commande prête à copier. Jamais un nom de fichier lu dans la PR : un libellé fixe.
  */
-export function bbrMergeNote(pr: number, repo: string | undefined, who: string): string {
+export function bbrMergeNote(pr: number, repo: string | undefined, who: string, gate: PersonGate = 'permissions'): string {
   const cmd = `gh pr merge ${pr}${repo ? ` -R ${repo}` : ''} --merge`
-  return ` ; touche les permissions des sessions (.claude/settings.json) : à fusionner par ${who}, ni par toi ni par le gardien (#807) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
+  const why = gate === 'risk' ? 'un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)' : 'les permissions des sessions (.claude/settings.json)'
+  return ` ; touche ${why} : à fusionner par ${who}, ni par toi ni par le gardien (${gate === 'risk' ? 'RM-844' : '#807'}) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
 }
 
 /** Les prises de `me` sans nouvelle étape depuis `RESUME_MS`, pas encore redites (`told` : clés `${pr}:${etape}`), par numéro de PR. */

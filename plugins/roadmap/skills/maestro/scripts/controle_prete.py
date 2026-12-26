@@ -13,7 +13,10 @@ dans une copie détachée temporaire de sa tête, retirée ensuite. Rien du cont
 lit des fichiers, les crochets git sont coupés. `--renvoyer` poste le commentaire de renvoi ; lui seul écrit.
 `--rapport` contrôle un texte local contre la branche courante, avant de dire « prête », sans GitHub.
 
-Codes : 0 rien ne manque ; 1 à renvoyer à sa session ; 2 PR, dépôt ou carte illisibles.
+Une PR qui touche les permissions des sessions, ou un fichier que le projet déclare à haut risque (`risque.fichiers` de
+`.claude/roadmap.json`, lu sur la base, jamais dans la PR), se fusionne par la personne : code 3, une fois complète.
+
+Codes : 0 rien ne manque ; 1 à renvoyer à sa session ; 2 PR, dépôt ou carte illisibles ; 3 à fusionner par la personne.
 
 Python 3.9 et plus, bibliothèque standard seulement.
 """
@@ -32,6 +35,7 @@ import unicodedata
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [ICI, os.path.join(ICI, "..", "..", "impact", "scripts")]
 import impact  # noqa: E402
+import prise_pr  # noqa: E402
 import suite_cloud  # noqa: E402
 import suivi_cloud  # noqa: E402
 
@@ -41,6 +45,7 @@ SOUS_PUCE = re.compile(r"^[-*•]\s+(.*)$")
 ETAT = re.compile(r"\b(?:vue?s? en vrai|testee?s?|pas prouvee?s?)\b")
 VU = re.compile(r"\bvue?s? en vrai\b")
 MOTS_VIDES = {"", "rien", "aucun", "aucune", "neant", "non", "sans code"}
+TETE_DITE = re.compile(r"\btête\s+`?([0-9a-f]{7,40})\b")
 REPLI = re.compile(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)(?:</details>|\Z)", re.I | re.S)
 PAS_LANCE = re.compile(r"^pas lanc[ée]e?s?\s*:?\s*(.*?)\s*(?:\((.*)\))?\s*\.?$", re.I)
 AU_PLUS = 20  # sans repli, au-delà, le compte seul ; avec un repli, chaque test absent se nomme
@@ -191,6 +196,18 @@ def controler(rapport, carte, fichiers):
             "couverts": sorted(couverts)}
 
 
+def a_la_personne(depot, base, fichiers):
+    """`{"pourquoi", "fichiers"}` quand la fusion revient à la personne, sinon None : le diff entier contre la
+    déclaration de `base`, là où le panneau ne lit que les 100 premiers fichiers de la PR."""
+    try:
+        motifs = prise_pr.motifs_de(json.loads(git(depot, "show", base + ":" + prise_pr.REGLAGES)))
+    except (ValueError, impact.GitError):
+        motifs = []
+    pourquoi = prise_pr.revient_a_la_personne({"files": [{"path": f} for f in fichiers]}, motifs)
+    vus = [f for f in fichiers if prise_pr.fichier_de_permissions(f) or prise_pr.a_risque(f, motifs)]
+    return {"pourquoi": pourquoi, "fichiers": sorted(vus)} if pourquoi else None
+
+
 def a_renvoyer(r, sans_compte_rendu):
     return bool(sans_compte_rendu or r["essai"] or r["manquants"] or r["ambigus"])
 
@@ -294,12 +311,15 @@ def lire_pr(depot, repo, numero, run):
         raise Illisible("PR %d illisible" % numero)
 
 
-def rapport_de(comptes):
-    """Le dernier compte rendu « prête » avec le repli le plus récent de la session, ou None."""
-    prete = next((c["body"] for c in reversed(comptes)
-                  if suivi_cloud.mot_du_compte_rendu(c["body"]) == "prête"), None)
-    if prete is None:
+def rapport_de(comptes, sha):
+    """Le dernier compte rendu « prête » avec le repli le plus récent de la session, ou None. Un « prête » sans bloc
+    laisse parler le dernier qui en a un, si la tête qu'il nomme est encore celle de la PR (`sha`)."""
+    pretes = [c["body"] for c in reversed(comptes) if suivi_cloud.mot_du_compte_rendu(c["body"]) == "prête"]
+    if not pretes:
         return None
+    entier = next((p for p in pretes if bloc_compte_rendu(p)[0]), "")
+    a_jour = any(sha.startswith(t) for t in TETE_DITE.findall(entier))
+    prete = entier if a_jour else pretes[0]
     repli = next((c["body"] for c in reversed(comptes) if replis(c["body"])), "")
     return "%s\n\n%s" % (REPLI.sub("", prete),
                          "\n".join("<details><summary>Tests lancés</summary>\n%s\n</details>" % r
@@ -324,12 +344,14 @@ def controle_de_pr(depot, repo, numero, run):
             if not fusion:  # fusionnée, sa branche est partie : sa tête est arrivée avec la base
                 raise
         # Fusionnée, la base porte déjà la tête : on compare à la base d'avant la fusion.
-        contre = git(depot, "merge-base", fusion + "^1" if fusion else "origin/" + base, sha)
+        avant = fusion + "^1" if fusion else "origin/" + base
+        contre = git(depot, "merge-base", avant, sha)
     except impact.GitError as e:
         raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
     carte, fichiers = carte_de(depot, contre, sha)
-    rapport = rapport_de(comptes)
-    return controler(rapport or "", carte, fichiers), rapport is None
+    rapport = rapport_de(comptes, sha)
+    r = dict(controler(rapport or "", carte, fichiers), personne=a_la_personne(depot, avant, fichiers), repo=repo)
+    return r, rapport is None
 
 
 def controle_local(depot, chemin, tete, base):
@@ -345,6 +367,15 @@ def controle_local(depot, chemin, tete, base):
     return controler(rapport, *carte_de(depot, base, tete)), False
 
 
+def pour_la_personne(r, pr):
+    p = r["personne"]
+    noms = ", ".join("`%s`" % f for f in p["fichiers"][:5]) + (
+        " et %d autres" % (len(p["fichiers"]) - 5) if len(p["fichiers"]) > 5 else "")
+    return "À la personne, ni à Maestro ni au gardien : la PR touche %s (%s). Donne-lui `gh pr merge %d -R %s --merge`." % (
+        noms, "les permissions des sessions" if p["pourquoi"] == "permissions"
+        else "déclaré à haut risque par le projet", pr, r["repo"])
+
+
 def verdict(r, sans, pr):
     """La sortie terminal."""
     s = "s" if len(r["couverts"]) > 1 else ""
@@ -352,6 +383,8 @@ def verdict(r, sans, pr):
     if r["dits"]:
         sortie += ["Dits pas lancés, à toi de juger :"] + ["- %(test)s (%(raison)s)" % d for d in r["dits"]]
     fin = commentaire(r, sans) if a_renvoyer(r, sans) else "Côté essai et tests, rien ne manque."
+    if r.get("personne") and not a_renvoyer(r, sans):
+        fin += "\n" + pour_la_personne(r, pr)
     return "\n".join(sortie + [fin])
 
 
@@ -399,7 +432,7 @@ def main(argv=None, run=None):
         return 2
     print(json.dumps(dict(r, sans_compte_rendu=sans), ensure_ascii=False, indent=2) if a.json
           else verdict(r, sans, a.pr))
-    return 1 if a_renvoyer(r, sans) else 0
+    return 1 if a_renvoyer(r, sans) else 3 if r.get("personne") else 0
 
 
 if __name__ == "__main__":

@@ -72,10 +72,12 @@ The merge itself:
   finish.
 - **A « ready » is checked before its review** (RM-844), in a code project whose sessions open a PR: `python3 "<skill
   folder>/scripts/controle_prete.py" <main folder> --pr N --renvoyer` reads the session's report and compares its « Tests
-  lancés » fold with the tests the impact map names. Code 0: review it, and judge yourself what it lists as « pas lancé »
+  lancés » fold with the tests the impact map names. A later one-line « ready » does not
+  hide the full report while the head that report names is still the PR's. Code 0: review it, and judge yourself what it lists as « pas lancé »
   or « pas prouvé ». Code 1: it has posted on the PR what is missing (« Essayé en vrai », or the tests not run) and the PR
   goes back to its session: release it (`prise_pr.py lacher`), tell a Mac session by message, go on with the others.
-  Code 2: nothing could be read, check by hand. A doc or tests-only PR needs no « Essayé en vrai ».
+  Code 3: nothing is missing, but the merge is the person's (below, « A PR that touches »): give them the command it
+  prints. Code 2: nothing could be read, check by hand. A doc or tests-only PR needs no « Essayé en vrai ».
 - **Fast but right, several ready at the same time: a series** (#136, #431, #804): merge them one after the other, in the
   order above, one at a time: check each still merges into `main` without conflict (after the previous one's merge; a
   conflict sends it back to its session, the others continue), review its diff, merge, send the list again; then
@@ -230,3 +232,7 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
 (`gh pr list --json files`) and says so on its ready line and on its reminders, with `gh pr merge N --merge`:
 « à fusionner par <person>, ni par toi ni par le gardien »; `suivi_cloud.py` says it too (#808): « prête · à <person> : touche les permissions des sessions … ; gh pr merge N --merge », with `permissions: true` in `--json`. Tell the person once, with that command ready to copy, and do not ask again; then close the line once they have merged. Case of origin: bbr21/adbricks#1039,
 2026-12-20, announced ready like the others, refused by the gardien, and found late by the person.
+**Same for a file the project declares at high risk (RM-844)**: `risque.fichiers` of the main folder's
+`.claude/roadmap.json`, and that file itself once something is declared. `controle_prete.py` decides (code 3), on the
+whole diff; the wake and `suivi_cloud.py` (`risque: true`) announce it from the first 100 files. Any other PR merges
+without the person.

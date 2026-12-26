@@ -115,6 +115,11 @@ How sessions work and the roadmap's settings (#76, #176), optional too:
   "pourquoi": "…"}]` (fnmatch globs from the project root, `*` crosses `/`). Declare it for a test
   that reaches files by rendering or loading them (render fingerprints), not by importing them. `contient` (a text or a
   list) picks, among the tests a pattern matches, those that hold it (RM-844).
+- `risque` (RM-844): `{"fichiers": ["supabase/migrations", "lib/billing/*"], "prod_ouverte": true}`. A PR that touches one
+  of `fichiers` (permissions, deletion, spending, client access; a folder counts for all it holds, `*` crosses `/`), or
+  this file once something is declared, is merged by the person: neither Maestro nor the gardien (`fusionner.md`). The
+  others merge on their own. `prod_ouverte`: the project's sessions can reach its production; the settings pane then
+  warns under « Lancer en bypass » while it is on, and changes no mode.
 - `a_preuve` (#277): a list of `ref:` of shells whose steps wait for proof
   (`["s-prod-du-lundi"]`). Otherwise, once a day at session start, a step (`parent:` set)
   `tous:semaine` or `tous:2semaines` whose `due:` has passed moves to the same weekday of the next

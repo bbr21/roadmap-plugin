@@ -182,6 +182,10 @@ export type Source = {
   cloud?: CloudMode
   /** `a_preuve` (#277) : les `ref:` des coquilles dont les étapes de semaine attendent la preuve, sans report. */
   aPreuve?: string[]
+  /** `risque.fichiers` (RM-844, `riskPatterns`) : une PR qui en touche un se fusionne par la personne. */
+  risk?: string[]
+  /** `risque.prod_ouverte` (RM-844) : les sessions du projet atteignent sa prod. */
+  prodOpen?: true
   /** `axes` (#286) : la couleur et le libellé choisis pour un axe, par son slug ; sans, le rang et `axisLabel`. */
   axes?: Record<string, AxisStyle>
 }
@@ -275,6 +279,9 @@ export type ProjectSettings = {
   cloud?: CloudMode
   /** `a_preuve` (#277) : les coquilles dont les étapes ne passent pas seules à la semaine suivante ; aucune par défaut. */
   aPreuve: string[]
+  /** `risque` (RM-844) : les fichiers dont la PR se fusionne par la personne, et la prod ouverte aux sessions ; rien par défaut. */
+  risk: string[]
+  prodOpen: boolean
 }
 
 /** Les champs exigés d'un ancien `mode: "projet"`, et de l'onboarding sans code : `parent:` et `après:` renvoient à des numéros. */
@@ -394,6 +401,8 @@ export function projectSettings(source: Source): ProjectSettings {
     ...(depotsOf(source.depots) ? { depots: depotsOf(source.depots) } : {}),
     ...(source.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
     aPreuve: source.aPreuve ?? [],
+    risk: source.risk ?? [],
+    prodOpen: source.prodOpen === true,
   }
 }
 
@@ -4674,6 +4683,19 @@ export function depotsOf(value: unknown): string[] | undefined {
     if (r !== undefined && !out.some(o => o.toLowerCase() === r.toLowerCase())) out.push(r)
   }
   return out.length > 0 ? out : undefined
+}
+
+/**
+ * RM-844 : les motifs que déclare `risque.fichiers` de `.claude/roadmap.json`, et ce fichier même, qui les porte ; vide
+ * quand rien n'est déclaré. Jumelle de `motifs_de` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`).
+ */
+export function riskPatterns(risque: unknown): string[] {
+  const said = risque && typeof risque === 'object' ? (risque as { fichiers?: unknown }).fichiers : undefined
+  const list = (Array.isArray(said) ? said : [said])
+    .filter((x): x is string => typeof x === 'string')
+    .map(x => x.trim().replace(/^(?:\.\/|\/)+|\/+$/g, ''))
+    .filter(x => x !== '')
+  return list.length > 0 ? [...list, '.claude/roadmap.json'] : []
 }
 
 /** « Bertrand, BBR » → ['Bertrand', 'BBR']. */

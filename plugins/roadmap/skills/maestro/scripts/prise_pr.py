@@ -39,6 +39,7 @@ NOMS = {"gardien": "le gardien", "maestro": "Maestro"}
 
 # #808 : la même règle que `permissionFile` de hooks/prise-pr.ts (#807), `.claude/settings.json` ou
 # `.claude/settings.local.json` à la racine comme dans un sous-dossier, et `managed-settings.json`.
+REGLAGES = ".claude/roadmap.json"
 PERMISSIONS = re.compile(r"(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json)\Z")
 
 
@@ -52,6 +53,44 @@ def touche_permissions(pr):
     fichiers = pr.get("files") if isinstance(pr, dict) else None
     return isinstance(fichiers, list) and any(
         isinstance(f, dict) and fichier_de_permissions(f.get("path")) for f in fichiers)
+
+
+def motifs_de(reglages):
+    """Les motifs que déclare `risque.fichiers` des réglages d'un projet (`.claude/roadmap.json`), et ce fichier même,
+    qui les porte ; [] quand rien n'est déclaré. Jumelle de `riskPatterns` de hooks/prise-pr.ts."""
+    risque = reglages.get("risque") if isinstance(reglages, dict) else None
+    dits = risque.get("fichiers") if isinstance(risque, dict) else None
+    dits = [dits] if isinstance(dits, str) else dits if isinstance(dits, list) else []
+    motifs = [re.sub(r"^(?:\./|/)+|/+$", "", m.strip()) for m in dits if isinstance(m, str)]
+    motifs = [m for m in motifs if m]
+    return motifs + [REGLAGES] if motifs else []
+
+
+def motifs_a_risque(depot):
+    """`motifs_de` du DEPOT/.claude/roadmap.json : celui du dossier principal, jamais celui de la PR."""
+    try:
+        with open(os.path.join(depot, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            return motifs_de(json.load(f))
+    except (OSError, ValueError):
+        return []
+
+
+def a_risque(chemin, motifs):
+    """Le fichier suit-il un motif ? `*` traverse les dossiers, un dossier vaut tout ce qu'il contient."""
+    def regle(motif):
+        return "".join({"*": r"[\s\S]*", "?": r"[\s\S]"}.get(m[:1], re.escape(m))
+                       for m in re.split(r"(\*+|\?)", motif))
+    return isinstance(chemin, str) and any(re.match(regle(m) + r"(?:/[\s\S]*)?\Z", chemin) for m in motifs)
+
+
+def revient_a_la_personne(pr, motifs=()):
+    """Pourquoi la fusion de la PR revient à la personne : "permissions" (#807), "risque" (un fichier que le projet
+    déclare à haut risque, RM-844), ou None. Jumelle de `personGate` de hooks/prise-pr.ts."""
+    if touche_permissions(pr):
+        return "permissions"
+    fichiers = pr.get("files") if isinstance(pr, dict) else None
+    return "risque" if isinstance(fichiers, list) and any(
+        isinstance(f, dict) and a_risque(f.get("path"), motifs) for f in fichiers) else None
 
 
 def chemin_du(dossier):

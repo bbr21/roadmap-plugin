@@ -8,7 +8,7 @@
 // à 2 h, 4 h, 8 h… tant que la ligne est ouverte ; un mot de Maestro ou du gardien repousse le rappel sans l'éteindre.
 
 import { waitedTasks } from './lecture'
-import { bbrMergeNote, holdNote, resumeHead, touchesPermissions, type PrHold } from './prise-pr'
+import { bbrMergeNote, holdNote, personGate, resumeHead, type PersonGate, type PrHold } from './prise-pr'
 import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
 
 /** Le nom de l'état du réveil (RM-817 : un fichier par projet) ; au store, sa clé, par racine de projet. */
@@ -30,7 +30,7 @@ export type WakeRole = 'maestro' | 'gardien'
 export const CLOUD_WAKE_FRESH_MS = 12 * 3_600_000
 
 /** Les champs de `gh pr list --json` dont l'analyse a besoin. */
-/** `files` (#807) : une PR qui touche les permissions des sessions se range à la personne (`touchesPermissions`). */
+/** `files` (#807, RM-844) : une PR qui touche les permissions des sessions, ou un fichier à haut risque, se range à la personne (`personGate`). */
 export const CLOUD_WAKE_PR_FIELDS = 'headRefName,number,url,state,author,comments,isCrossRepository,title,createdAt,mergedAt,files'
 
 /** #759 : `merged` n'est jamais dit par un commentaire (`wakeWordOf`) : c'est le réveil d'une PR fusionnée dont la ligne reste ouverte. */
@@ -200,7 +200,7 @@ export function relayPrompt(events: readonly WakeEvent[], role: WakeRole, maestr
  * `merged` (#759) : l'événement d'une PR fusionnée dont la ligne reste ouverte ; jamais posé sur celui d'une PR ouverte.
  * `after` (#761) : sur une PR fusionnée, la session a écrit après la fusion un commentaire sans mot d'état.
  */
-export type WakeEvent = { id: string; prefix?: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; perms?: true }
+export type WakeEvent = { id: string; prefix?: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; gate?: PersonGate }
 
 type RawPr = {
   headRefName?: unknown
@@ -461,6 +461,7 @@ export function cloudWakes(
   seen: Record<string, string>,
   now: number,
   held: ReadonlySet<string> = new Set(),
+  risk: readonly string[] = [],
 ): { events: WakeEvent[]; seen: Record<string, string> } {
   const list = prList(prs)
   if (!list) return { events: [], seen }
@@ -487,7 +488,7 @@ export function cloudWakes(
         // #639 : les gestes que la puce de la personne demande au gardien, en libellés fixes (jamais le texte du commentaire).
         const block = parseReportBlock(typeof last.body === 'string' ? last.body : '')
         const asks = block ? personAsks(block) : []
-        events.push({ ...base, word, said: firstSentence(last.body), ...(asks.length > 0 ? { asks } : {}), ...(isMerged ? { merged: true as const } : {}), ...(word === 'merged' ? { after: true as const } : {}), ...(touchesPermissions(pr) ? { perms: true as const } : {}) })
+        events.push({ ...base, word, said: firstSentence(last.body), ...(asks.length > 0 ? { asks } : {}), ...(isMerged ? { merged: true as const } : {}), ...(word === 'merged' ? { after: true as const } : {}), ...gateOf(pr, risk) })
         woke = true
       }
     }
@@ -505,7 +506,7 @@ export function cloudWakes(
 }
 
 /** Une « prête à fusionner » qui attend depuis `age` ms (#621) : son dernier compte rendu, ouverte toujours. */
-export type StaleReady = { id: string; prefix?: string; title: string; pr: number; age: number; repo?: string; perms?: true }
+export type StaleReady = { id: string; prefix?: string; title: string; pr: number; age: number; repo?: string; gate?: PersonGate }
 
 /** Une prête à fusionner qui attend depuis 2 h se redit à Maestro (#621), puis à 4 h, 8 h, 16 h… */
 export const CLOUD_STALE_MS = 2 * 3_600_000
@@ -542,12 +543,13 @@ export function cloudReminders(
   lastAt: number,
   held: ReadonlySet<string> = new Set(),
   known?: ReadonlySet<string>,
+  risk: readonly string[] = [],
 ): StaleReady[] {
   // `known` : les PR prêtes et rattachées à la lecture d'avant (`readyPrs`). Une prête qui n'y était pas (sa ligne vient
   // d'être prise, sa PR vient d'être rattachée : PR 210, le 2026-11-24) se redit dès cette lecture, sans attendre le
   // palier suivant.
-  return readyOf(tasks, prs, now, held).flatMap(r =>
-    remindDue(now - r.said, known && !known.has(r.key) ? -1 : lastAt - r.said) ? [{ id: r.id, ...(r.prefix ? { prefix: r.prefix } : {}), title: r.title, pr: r.pr, ...(r.repo ? { repo: r.repo } : {}), ...(r.perms ? { perms: true as const } : {}), age: now - r.said }] : [],
+  return readyOf(tasks, prs, now, held, risk).flatMap(r =>
+    remindDue(now - r.said, known && !known.has(r.key) ? -1 : lastAt - r.said) ? [{ id: r.id, ...(r.prefix ? { prefix: r.prefix } : {}), title: r.title, pr: r.pr, ...(r.repo ? { repo: r.repo } : {}), ...(r.gate ? { gate: r.gate } : {}), age: now - r.said }] : [],
   )
 }
 
@@ -581,17 +583,23 @@ export function readyPrs(tasks: readonly WakeTask[], prs: unknown, now: number, 
   return new Set(readyOf(tasks, prs, now, held).map(r => r.key))
 }
 
+/** Pourquoi la fusion de cette PR revient à la personne, dans l'entrée qui la dit. */
+const gateOf = (pr: unknown, risk: readonly string[]): { gate?: PersonGate } => {
+  const gate = personGate(pr, risk)
+  return gate ? { gate } : {}
+}
+
 /** Les tâches rattachées dont la PR ouverte dit « prête à fusionner » en dernier compte rendu, avec la date de celui-ci ; sans les retenues (RM-871). */
-function readyOf(tasks: readonly WakeTask[], prs: unknown, now: number, held: ReadonlySet<string>): { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] {
+function readyOf(tasks: readonly WakeTask[], prs: unknown, now: number, held: ReadonlySet<string>, risk: readonly string[] = []): { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; gate?: PersonGate }[] {
   const list = prList(prs)
   if (!list) return []
-  const out: { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; perms?: true }[] = []
+  const out: { id: string; prefix?: string; title: string; pr: number; said: number; key: string; repo?: string; gate?: PersonGate }[] = []
   const open = new Set(tasks.flatMap(t => (!t.done && t.id !== undefined ? [t.id] : [])))
   for (const t of attachedTasks(tasks, list, now, held)) {
     const found = lastOwnComment(t, list)
     if (!found || wakeWordOf(found.last.body) !== 'ready') continue
     const said = Date.parse(found.at)
-    if (Number.isFinite(said) && !heldPr(t, found.pr, said, open)) out.push({ id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: found.pr.number, said, key: prKey(found.pr), ...repoOf(found.pr), ...(touchesPermissions(found.pr) ? { perms: true as const } : {}) })
+    if (Number.isFinite(said) && !heldPr(t, found.pr, said, open)) out.push({ id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: found.pr.number, said, key: prKey(found.pr), ...repoOf(found.pr), ...gateOf(found.pr, risk) })
   }
   return out
 }
@@ -601,7 +609,7 @@ export function remindLines(list: readonly StaleReady[]): string[] {
   return list.map(r => {
     const hours = Math.floor(r.age / 3_600_000)
     const since = hours < 48 ? `${hours} h` : `${Math.floor(hours / 24)} j`
-    return `${taskLabel(r.id, r.prefix)} prête à fusionner depuis ${since}, ${prText(r.pr, r.repo)}, toujours ouverte` + (r.perms ? bbrMergeNote(r.pr, r.repo, person()) : '')
+    return `${taskLabel(r.id, r.prefix)} prête à fusionner depuis ${since}, ${prText(r.pr, r.repo)}, toujours ouverte` + (r.gate ? bbrMergeNote(r.pr, r.repo, person(), r.gate) : '')
   })
 }
 
@@ -627,8 +635,8 @@ export function wakePrompt(
       (e.merged && e.word !== 'merged' ? ' (PR fusionnée, ligne ouverte)' : '') +
       (e.after ? ' (la session a écrit sur la PR après la fusion : lis ce commentaire)' : '') +
       (e.asks?.length ? ` ; sa puce « Pour ${person()} » demande à ${person()} un geste qui te revient (${e.asks.join(', ')}, #639) : corrige-la par un commentaire de la PR avant que ${person()} ne le fasse` : '') +
-      // #807 : une prête qui touche les permissions des sessions est à la personne, qu'il y ait des prises ou non.
-      (e.word === 'ready' && e.perms ? bbrMergeNote(e.pr, e.repo, person()) : hold && e.word === 'ready' ? holdNote(e.pr, hold.prises, role, hold.gardienOpen) : ''),
+      // #807, RM-844 : une prête qui touche les permissions des sessions, ou un fichier à haut risque, est à la personne, qu'il y ait des prises ou non.
+      (e.word === 'ready' && e.gate ? bbrMergeNote(e.pr, e.repo, person(), e.gate) : hold && e.word === 'ready' ? holdNote(e.pr, hold.prises, role, hold.gardienOpen) : ''),
   )
   const resume = (): string[] => (hold?.resume?.length ? [resumeHead(), ...hold.resume] : [])
   // #759 : une PR fusionnée dont la ligne reste ouverte est à qui clôt, chez le gardien comme chez Maestro.

@@ -1,4 +1,4 @@
-// Les briques du panneau (RM-868) : la ligne, le cadre, la tête et le lien, écrits une fois. Le panneau les dessine avec
+// Les briques du panneau (RM-868) : la ligne, le cadre, la tête, le lien et la bande d'alerte, écrits une fois. Le panneau les dessine avec
 // les éléments de l'app, `design/` avec les siens en HTML : d'où les seuls imports d'`icons` et `tokens` (et des types),
 // et un kit reçu plutôt que pris au moteur. L'ordre des propriétés et des enfants est celui de l'arbre dessiné.
 
@@ -35,6 +35,16 @@ export const ruleOf = (Svg: BrickKit['el']['Svg'], palette: Palette, wide: numbe
 /** Une cale : un Svg de 1 px de large et de la hauteur voulue ; sans `alt`, il ne se dessinerait pas. */
 export const strutOf = (Svg: BrickKit['el']['Svg'], px: number): RenderElement | null =>
   Svg ? <Svg source={`<svg xmlns="http://www.w3.org/2000/svg" width="1" height="${px}"/>`} alt="espace" width={1} height={px} /> : null
+
+/** La bande d'alerte sous un réglage allumé qui ouvre quelque chose (RM-844) : elle prévient, sans geste ni clic. */
+export const alertOf = ({ Box, Text, Svg }: Pick<BrickKit['el'], 'Box' | 'Text' | 'Svg'>, palette: Palette, o: { id: string; title: string; text: string }) => (
+  <Box key={`alert:${o.id}`} paddingX={SPACE.indent}>
+    <Box {...(Svg ? roundEdge(true) : {})} flexDirection="column" flexGrow={1} minWidth={0} paddingX={SPACE.indent} paddingY="sm" backgroundColor={palette.blockTint}>
+      <Text size="footnote" weight="semibold" color={palette.blockOn} wrap="wrap">{o.title}</Text>
+      <Text size="footnote" wrap="wrap">{o.text}</Text>
+    </Box>
+  </Box>
+)
 
 export type RowOptions = {
   /** Sans le filet rond. */
@@ -94,6 +104,7 @@ export function bricksOf(kit: BrickKit) {
 
   const rule = (key?: string) => ruleOf(Svg, palette, wide, key)
   const strut = (px: number) => strutOf(Svg, px)
+  const alert = (o: { id: string; title: string; text: string }) => alertOf(el, palette, o)
 
   // La tête de repli au terminal, et partout sans zone de clic : un bouton de l'app.
   const headButton = (id: string, name: string, summary: string, closed: boolean, onPress: () => void) => (
@@ -222,7 +233,7 @@ export function bricksOf(kit: BrickKit) {
     </Box>
   )
 
-  return { rowBox, cardBox, rule, strut, cardHead, frameHead, sectionHead, bandHead, smallHead, link, foldLink, moreLink }
+  return { rowBox, cardBox, rule, strut, alert, cardHead, frameHead, sectionHead, bandHead, smallHead, link, foldLink, moreLink }
 }
 
 export type Bricks = ReturnType<typeof bricksOf>

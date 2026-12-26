@@ -55,6 +55,7 @@ import {
   declaredAxes,
   depotOf,
   depotsOf,
+  riskPatterns,
   designLead,
   dueLabel,
   durationLabel,
@@ -4832,7 +4833,7 @@ export function routineBrief(
 export function parseProjectConfig(text: string, base: string, defaults: { name: string; me: string[] }): Source | undefined {
   const data: unknown = JSON.parse(text)
   if (typeof data !== 'object' || data === null) return undefined
-  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown; boite?: unknown }
+  const c = data as { name?: unknown; dir?: unknown; me?: unknown; subjects?: unknown; mode?: unknown; requis?: unknown; requis_sur?: unknown; cles?: unknown; risque?: unknown; rangement?: unknown; relance?: unknown; design?: unknown; cles_visibles?: unknown; ranger_par?: unknown; regles?: unknown; ecriture?: unknown; preuves?: unknown; publier?: unknown; mission?: unknown; a_preuve?: unknown; sessions?: unknown; depot?: unknown; depots?: unknown; cloud?: unknown; travail?: unknown; prefixe?: unknown; boite?: unknown }
   const dir = typeof c.dir === 'string' && c.dir !== '' ? (c.dir.startsWith('/') ? c.dir : `${base}/${c.dir}`) : base
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined)
   // Une valeur inconnue ou d'un mauvais type prend le défaut : le panneau s'ouvre quand même. `auto`
@@ -4872,6 +4873,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
   // #277 : des `ref:` de coquilles ; une valeur qui n'est pas une chaîne d'une ligne s'ignore.
   const aPreuve = Array.isArray(c.a_preuve) ? c.a_preuve.map(path).filter((x): x is string => x !== undefined) : []
   const axes = axisStylesOf((data as { axes?: unknown }).axes)
+  const risk = riskPatterns(c.risque)
   // RM-822 : la boîte mail du projet passe dans la règle de la voix : une chaîne d'une ligne, sans accent grave, courte.
   const boite = typeof c.boite === 'string' && !/[\r\n`]/.test(c.boite) && c.boite.trim() !== '' ? clip(c.boite.trim(), 40) : undefined
   const publier = c.publier === true ? 'Publier' : typeof c.publier === 'string' && !/[\r\n`]/.test(c.publier) && c.publier.trim() !== '' ? clip(c.publier.trim(), 40) : undefined
@@ -4908,6 +4910,8 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(depotOf(c.depot) ? { depot: depotOf(c.depot) } : {}),
     ...(depotsOf(c.depots) ? { depots: depotsOf(c.depots) } : {}),
     ...(c.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
+    ...(risk.length > 0 ? { risk } : {}), // RM-844
+    ...((c.risque as { prod_ouverte?: unknown } | null | undefined)?.prod_ouverte === true ? { prodOpen: true as const } : {}),
   }
 }
 
