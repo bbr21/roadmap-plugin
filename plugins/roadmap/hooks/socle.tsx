@@ -11060,7 +11060,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     let onSent: (() => Promise<void>) | undefined
     const mergeRead = new Map<string, Promise<unknown>>()
     if (due) {
-      const woke = cloudWakes(all, wakePrs, state.seen, now, held, projectSettings(source).risk)
+      const woke = cloudWakes(all, wakePrs, state.seen, now, held, projectSettings(source).risk, await scriptedPrs($, source, root))
       events = woke.events
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
@@ -11317,7 +11317,7 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (targets.length === 0 || !maestro) return
     const wakePrs = withClosureAsks(prs, recentMerged)
     const { held, all } = await withReopened($, source, tasks, closed, wakePrs, now)
-    const woke = cloudWakes(all, wakePrs, before.seen, now, held, projectSettings(source).risk)
+    const woke = cloudWakes(all, wakePrs, before.seen, now, held, projectSettings(source).risk, await scriptedPrs($, source, root))
     if (!(await mine())) return
     const events = await depositReady($, source, root, woke.events, woke.seen, claimed, maestro.session)
     if (events.length > 0) {
@@ -11726,6 +11726,13 @@ async function depositReady($: EngineInterface, source: Source, root: string, ev
   }
   if (Object.keys(marks).length > 0) await markSeen($, root, marks, claimed)
   return left
+}
+
+/** Les PR de ce dépôt que tient le livreur, par leur clé de lecture (RM-888). */
+async function scriptedPrs($: EngineInterface, source: Source, root: string): Promise<ReadonlySet<string>> {
+  if (!delivers(source)) return new Set()
+  const prises = await loadPrises($, root).catch(() => ({}) as Record<string, PrHold>)
+  return new Set(Object.keys(prises).filter(n => prises[n]?.par === 'script'))
 }
 
 /** Les rappels des prêtes (#621), sans les PR que tient le livreur. */

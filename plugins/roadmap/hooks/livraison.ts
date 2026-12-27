@@ -89,17 +89,18 @@ export function needsRestart(l: Livraison, now: number): boolean {
 }
 
 /**
- * Le numéro de PR en tête de la puce « PR » d'un compte rendu, si elle est bien de `repo` (`owner/repo`). Un lien vers un
- * autre dépôt, un lien sans dépôt connu ou un mot après le numéro (« #75 de Splitmybill ») n'en donne pas : ce numéro
- * existe souvent ici aussi.
+ * Le numéro de PR en tête de la puce « PR » d'un compte rendu, si elle est bien de `repo` (`owner/repo`), nommé ou non
+ * (`owner/repo#75`, la forme que l'app demande : la PR 532 l'avait, et le livreur l'a manquée, RM-888). Un autre dépôt
+ * nommé ou en lien, un lien sans dépôt connu ou un mot après le numéro (« #75 de Splitmybill ») n'en donne pas : ce
+ * numéro existe souvent ici aussi.
  */
 export function reportedPr(block: readonly { label: string; text: string }[] | undefined, repo: string | undefined): number | undefined {
   const text = block?.find(l => l.label.toLowerCase() === 'pr')?.text ?? ''
-  const found = /^[\s[*`]*(?:PR\s+)?#?(\d+)(?=[\]*`]*(?:\(|\s*[,;.:]|\s*$))/i.exec(text)
-  if (!found) return undefined
-  const own = `https://github.com/${repo ?? ''}/pull/${found[1]}`.toLowerCase()
+  const found = /^[\s[*`]*(?:PR\s+)?(?:([\w.-]+\/[\w.-]+)#|#)?(\d+)(?=[\]*`]*(?:\(|\s*[,;.:]|\s*$))/i.exec(text)
+  if (!found || (found[1] !== undefined && found[1].toLowerCase() !== repo?.toLowerCase())) return undefined
+  const own = `https://github.com/${repo ?? ''}/pull/${found[2]}`.toLowerCase()
   const links = text.match(/https?:\/\/[^\s)>\]]+/gi) ?? []
-  return links.every(l => l.toLowerCase().replace(/[.,;:]+$/, '') === own) ? Number(found[1]) : undefined
+  return links.every(l => l.toLowerCase().replace(/[.,;:]+$/, '') === own) ? Number(found[2]) : undefined
 }
 
 /** Les arguments de `livrer_serie.py deposer` : la PR, sinon la branche. */

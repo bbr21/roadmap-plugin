@@ -455,6 +455,10 @@ function mergedSince(pr: RawPr, mergedAt: number): number {
  * #772 : 2 h, 4 h, 8 h… après la fusion, ou après le dernier mot de Maestro ou du gardien posé depuis (`mergedSince`), elle
  * réveille encore (`word: 'merged'`), jusqu'à la clôture de la ligne : la clé « <PR>:fusion » garde cette référence et le
  * palier dit. Un mot de la session déjà dit à ce tour tient lieu de réveil.
+ *
+ * RM-888 : `delivering`, les PR que le livreur tient (`prKey`) : fusionnées, il va publier et clore leur ligne. Ce que la
+ * session y écrit (« attend la clôture », un point sans mot d'état) attend qu'il les lâche, sans être marqué vu : ligne
+ * close, il n'y a plus rien à dire ; restée ouverte, il réveille alors. « Bloquée » réveille aussitôt.
  */
 export function cloudWakes(
   tasks: readonly WakeTask[],
@@ -463,6 +467,7 @@ export function cloudWakes(
   now: number,
   held: ReadonlySet<string> = new Set(),
   risk: readonly string[] = [],
+  delivering: ReadonlySet<string> = new Set(),
 ): { events: WakeEvent[]; seen: Record<string, string> } {
   const list = prList(prs)
   if (!list) return { events: [], seen }
@@ -489,8 +494,8 @@ export function cloudWakes(
       // d'état, il réveille en « fusionnée », marqué `after` (la session dit ce qui suit la fusion).
       const afterMerge = isMerged && Date.parse(at) > mergedAt
       const word: WakeWord | undefined = isMerged ? (afterMerge && said !== 'ready' ? (said ?? 'merged') : undefined) : said
-      // Tu, ce mot n'est pas vu : il se dira quand l'autre PR ne sera plus ouverte.
-      const silent = busy && word === 'merged'
+      // Tu, ce mot n'est pas vu : il se dira quand l'autre PR ne sera plus ouverte, ou quand le livreur lâchera la sienne.
+      const silent = (busy && word === 'merged') || (isMerged && delivering.has(n) && (word === 'merged' || word === 'waiting'))
       const marked = silent ? seen[n] : at
       if (marked !== undefined) nextSeen[n] = marked
       if (word && !silent && seen[n] !== at && !(seen[n] === undefined && !(now - Date.parse(at) < CLOUD_WAKE_FRESH_MS))) {
