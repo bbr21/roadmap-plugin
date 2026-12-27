@@ -1,12 +1,12 @@
-# roadmap 0.407.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.407.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-d4893a44d779b81f384231ac46748b74f7184ee3e38851ca03b1dbf54b67b6d6  .claude-plugin/plugin.json
-bdf095ed998c9c6a864438af5542e504c5ab04e18a7f299c944e6d450d14a86e  README.md
-a323583a4185b976d0acb58db882454aa8c53da63a877dbb62c43ad454ed4485  SECURITE.md
+# roadmap 0.408.0 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.408.0) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+89c34423c05d505cdd70a6390d2ef9aa56c9b4a2135bfc2b6ed86843c3563663  .claude-plugin/plugin.json
+138c980e4d311f41e1c34ab604d9bf414c25e72dee9f32c2d06b9952e79d7cb8  README.md
+f510580e0d3fcd0397f83f41e60389329d62d717a71ea1ef7e9ef7d63fb8e8b7  SECURITE.md
 cb774fd72757f1e91f7472e03ac67ea1f744c0f2fc6747057d244a789e0726da  hooks/accueil.ts
 4fe3d8de3cf90d4b40542d5af26014faa937c5c6297db7b402c63c46c21d8d0a  hooks/annuaire.ts
 1bbd03a3d0f3fbad4125b470a34d5886ec4e0f30e18b88c82a7ffdd58c9dcc86  hooks/arret.ts
-cd6863751fbeb617c64685a638b4cec29300b545696f9351aeb44690abbb04a1  hooks/avancement.ts
+6cd3c4af591be7447bc48aa2119047284ac6be7552e7483d4c0ffd8a269abe58  hooks/avancement.ts
 bce019cb7147413a8e5f0687df59a41394fa92545568b5d37b1df8bd6d885e30  hooks/bar-hit.tsx
 629250df9e2b9213217a77c3c1d09a5d7756f2dbccfea15f66b8c7af81742508  hooks/barre.ts
 79f989daba757af6e66cd1c9b91b78188b3aa37b9cc1bdbca7addf651eae6808  hooks/bash-ecrit.ts
@@ -42,7 +42,7 @@ ae9dcf9bb085ede2e9aee580d85ddd46c92a6095c7b0b2f1cf6c0253975e3546  hooks/livrable
 c75ed0d375704ad65d23795cc4d92ea17393423a34749345457c9121b0ae6c8f  hooks/maestro-garde.ts
 9e00d95af38705d25e64197060ce8acaad75f4f179f1f73ca4a51b3478157dbf  hooks/marques.ts
 22e3d37d7ba9dad35ce365aaafc3b405084d8b8d8c7bfe9e1eda181d545149d3  hooks/ordinateur.ts
-0c97c17ffa3fddac8807b1ee9b2e346a57b0934117da46a2a34b3aa60fae3025  hooks/panneau.tsx
+559b6fbbdd9dd3d43a401134a582fdab109fff5ec07923a66bba7660805a0607  hooks/panneau.tsx
 be3f1fd20d17afdd68ea73cdaf09f7946514fa87965ef3e2b4b4a6402c9e0809  hooks/parse.ts
 9b52feecfcd53efd0c1ff4db4c52ef43cd298ceec725b1f153b67e4c016c6105  hooks/press-hit.tsx
 ca818861bed727c2851bb48b4579423df91e2e74e7ecfe88795c390394157e0b  hooks/prise-cloud.ts

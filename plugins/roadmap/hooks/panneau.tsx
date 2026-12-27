@@ -96,8 +96,8 @@ import type { PillMark } from './icons'
 import { asleepIn, asleepLabel } from './endormies'
 import { cardOf, HOME_CALM, HOME_CARDS, HOME_DAY, HOME_DAY_LINES, HOME_LINES, HOME_THEMES, homeOf, LOOSE_THEME, near, SUBJECT_DOCS, subjectDoc, subjectDocs, subjectParts, themesIn, waitEnd } from './accueil'
 import type { HomeCard, HomeInput } from './accueil'
-import { avancementOf, type LotNow, type LotRow } from './avancement'
-import type { Mark, StepsView } from './avancement'
+import { avancementOf, groupLots, type LotIn, type LotNow, type LotRow } from './avancement'
+import type { LotMark, StepsView } from './avancement'
 import { AFTER_SHOWN, afterCount, afterRows } from './et-apres'
 import type { AfterState } from './et-apres'
 import { captureRel } from './capture-jointe'
@@ -891,7 +891,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const running = liveOf(t) !== undefined && lotsStopped(t) === undefined && !runs.some(r => r.run.session === sid)
       const seen = avancementOf({ lots, steps: running ? (rowSteps.get(taskKey(t))?.steps ?? []) : [], times: [], runs: runs.map(r => r.run), running, closed: false, now })
       const next = lots.find(l => !l.done)?.letter
-      rowLots.set(taskKey(t), { letters: seen?.current.map(l => l.letter) ?? [], ...(next !== undefined ? { next } : {}) })
+      rowLots.set(taskKey(t), { letters: seen?.current.flatMap(l => l.group?.filter(g => !g.done).map(g => g.letter) ?? [l.letter]) ?? [], ...(next !== undefined ? { next } : {}) })
     }),
   )
   // Tâches enchaînées : `après:` désigne la prérequise ; une tâche est bloquée tant qu'elle n'est pas faite.
@@ -2364,12 +2364,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         return { unfolded: list.includes(key) ? list.filter(k => k !== key) : [...list, key] }
       })
     // La marque d'un lot ou d'une étape, sur 16 px, haute comme sa ligne : elle la tient sans cale.
-    const progressMark = (mark: Mark | 'none', tall: number) => {
-      if (!Svg) return <Text color={mark === 'now' ? palette.live : palette.text2}>{{ ok: '✓', now: '●', next: '○', none: ' ' }[mark]}</Text>
-      const drawn = { ok: checkIcon(palette.finishedOn, SIZE.icon.md, STROKE.pill), now: discIcon(palette.live), next: ringIcon(palette.text3), none: '<svg xmlns="http://www.w3.org/2000/svg"/>' }[mark]
-      return <Svg source={rowMark(drawn, SIZE.icon.md, tall)} alt={{ ok: 'fait', now: 'en cours', next: 'à venir', none: 'espace' }[mark]} width={SIZE.icon.md} height={tall} />
+    const progressMark = (mark: LotMark | 'none', tall: number) => {
+      if (!Svg) return <Text color={mark === 'now' ? palette.live : palette.text2}>{{ ok: '✓', coded: '◆', now: '●', next: '○', none: ' ' }[mark]}</Text>
+      const drawn = { ok: checkIcon(palette.finishedOn, SIZE.icon.md, STROKE.pill), coded: mergeIcon(palette.wait, SIZE.icon.md), now: discIcon(palette.live), next: ringIcon(palette.text3), none: '<svg xmlns="http://www.w3.org/2000/svg"/>' }[mark]
+      return <Svg source={rowMark(drawn, SIZE.icon.md, tall)} alt={{ ok: 'fait', coded: 'à fusionner', now: 'en cours', next: 'à venir', none: 'espace' }[mark]} width={SIZE.icon.md} height={tall} />
     }
-    const progressLine = (key: string, mark: Mark, text: string, o: { step?: boolean; side?: string; strong?: boolean; letter?: string } = {}) => (
+    const progressLine = (key: string, mark: LotMark, text: string, o: { step?: boolean; side?: string; strong?: boolean; letter?: string; word?: string } = {}) => (
       <Box key={key} {...rowBox({ plain: true, cut: true })}>
         {progressMark(mark, o.step ? SIZE.strut.row : SIZE.strut.field)}
         {o.letter && (
@@ -2380,6 +2380,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text wrap="truncate-end" {...(o.strong ? { weight: 'semibold' as const } : {})} color={mark === 'ok' || (o.step && mark === 'next') ? palette.text2 : palette.text}>{text}</Text>
         </Box>
+        {o.word && (
+          <Box flexShrink={0}>
+            <Text size="caption" color={{ ok: palette.finishedOn, coded: palette.waitOn, now: palette.liveOn, next: palette.text2 }[mark]}>{o.word}</Text>
+          </Box>
+        )}
         {o.side && (
           <Box flexShrink={0}>
             <Text size="caption" tabular color={mark === 'now' ? palette.liveOn : palette.text2}>{o.side}</Text>
@@ -2411,16 +2416,37 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         </Box>
       )
     const stepLines = (v: StepsView) => v.rows.map((r, i) => progressLine(`step-row:${i}`, r.mark, r.text, { step: true, strong: r.mark === 'now', side: r.time }))
-    // Un lot livré ou à venir (RM-411, maquette-deux-vues.html) : sa lettre, son nom ; ses étapes, s'il en a, se déplient au clic.
-    const lotLine = (key: string, mark: Mark, l: LotRow) => {
-      if (!l.steps) return progressLine(key, mark, l.name, { letter: l.letter })
+    // La tête d'un lot, ou d'un bloc de lots menés ensemble (RM-887) : son titre sans lettre, en gras.
+    const lotHead = (key: string, mark: LotMark, l: LotRow | LotNow) =>
+      progressLine(key, mark, l.name, { ...(l.group ? {} : { letter: l.letter }), strong: l.group !== undefined || mark === 'now', side: l.time, ...(l.word ? { word: l.word } : {}) })
+    // Les lots d'un bloc, sous sa tête : au-delà de quatre, un repli.
+    const groupLines = (l: LotRow | LotNow, mark: LotMark) => {
+      if (!l.group) return []
+      const id = `lot-more:${l.letter}`
+      const { shown, label } = groupLots(l.group, unfolded(id))
+      return [
+        ...shown.map((g: LotIn) => (
+          <Box key={`lot-in:${g.letter}`} {...rowBox({ plain: true, cut: true })}>
+            {progressMark(g.done && mark !== 'ok' ? 'ok' : 'none', SIZE.strut.row)}
+            <Box flexShrink={0}>
+              <Text size="footnote" weight="semibold" color={mark === 'now' ? palette.liveOn : palette.text2}>{g.letter}</Text>
+            </Box>
+            <Box flexGrow={1} flexShrink={1} minWidth={0}><Text size="footnote" color={palette.text2} wrap="truncate-end">{g.name}</Text></Box>
+          </Box>
+        )),
+        ...(label !== '' ? [foldLink(id, label, true)] : []),
+      ]
+    }
+    // Un lot livré, codé ou à venir (RM-411, maquette-deux-vues.html) : sa lettre, son nom ; ses étapes, s'il en a, se déplient au clic.
+    const lotLine = (key: string, mark: LotMark, l: LotRow) => {
+      if (!l.steps) return l.group ? <Box key={`${key}:block`} flexDirection="column">{lotHead(key, mark, l)}{groupLines(l, mark)}</Box> : lotHead(key, mark, l)
       const id = `lot-steps:${l.letter}`
       const opened = unfolded(id)
       return (
         <Box key={`${key}:block`} flexDirection="column">
           {graphic && Client && Svg ? (
             <Box key={`hit:${id}`} {...rowBox({ gap: false, pad: 'none', cut: true, hover: true })}>
-              <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{progressLine(key, mark, l.name, { letter: l.letter, side: l.time })}</Box>
+              <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{lotHead(key, mark, l)}</Box>
               <Box flexShrink={0} paddingRight={SPACE.indent}>
                 <Svg source={rowMark(chevronIcon(palette.text2, true, SIZE.icon.sm, opened), SIZE.icon.sm, SIZE.strut.row)} alt={opened ? 'déplié' : 'replié'} width={SIZE.icon.sm} height={SIZE.strut.row} />
               </Box>
@@ -2428,10 +2454,11 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
             </Box>
           ) : (
             <Box key={`fold:${id}`} {...rowBox({ plain: true, gap: false, pad: 'none', cut: true })}>
-              <Box flexShrink={1} minWidth={0} flexDirection="column">{progressLine(key, mark, l.name, { letter: l.letter, side: l.time })}</Box>
+              <Box flexShrink={1} minWidth={0} flexDirection="column">{lotHead(key, mark, l)}</Box>
               <Button key={id} plain dimColor label={opened ? 'Replier' : 'Voir les étapes'} onPress={toggleUnfold(id)} />
             </Box>
           )}
+          {groupLines(l, mark)}
           {opened &&
             l.steps.rows.map((r, i) => (
               <Box key={`lot-step:${l.letter}:${i}`} {...rowBox({ plain: true, cut: true })}>
@@ -2466,26 +2493,32 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const opens = entry !== undefined && !(inSession && (own === undefined || own.sessionId === stepsSession))
       const id = `open-lot:${l.letter}`
       const openIt = () => void (entry && openSession($, entry))
-      return (
-        <Box key={`lot-now:${l.letter}`} {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint} {...(opens ? { hover: { backgroundColor: veil(palette.live, 0.26) } } : {})}>
-          {corners(RADIUS.control, palette.bg)}
-          <Box key="lot-now-line" flexDirection="row" alignItems="center" minWidth={0}>
-            <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{progressLine('lot-now-name', 'now', l.name, { strong: true, side: l.time, letter: l.letter })}</Box>
-            {opens && Svg && (
-              <Box flexShrink={0} paddingRight={SPACE.indent}>
-                <Svg source={rowMark(externalIcon(palette.liveOn, SIZE.icon.sm), SIZE.icon.sm, SIZE.strut.row)} alt="ouvrir" width={SIZE.icon.sm} height={SIZE.strut.row} />
-              </Box>
-            )}
-          </Box>
-          {l.step !== '' && (
-            <Box key="step-now" {...rowBox({ plain: true, cut: true })}>
-              {progressMark('none', SIZE.strut.row)}
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text size="footnote" color={palette.liveOn} wrap="truncate-end">{l.step}</Text>
-              </Box>
+      const glow = opens ? { hover: { backgroundColor: veil(palette.live, 0.26) } } : {}
+      const top = [
+        <Box key="lot-now-line" flexDirection="row" alignItems="center" minWidth={0}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0} flexDirection="column">{lotHead('lot-now-name', 'now', l)}</Box>
+          {opens && Svg && (
+            <Box flexShrink={0} paddingRight={SPACE.indent}>
+              <Svg source={rowMark(externalIcon(palette.liveOn, SIZE.icon.sm), SIZE.icon.sm, SIZE.strut.row)} alt="ouvrir" width={SIZE.icon.sm} height={SIZE.strut.row} />
             </Box>
           )}
-          {opens && (graphic && Client && Svg ? hit(id, openIt, 2) : <Button key={id} plain label={`Ouvrir la session du lot ${l.letter}`} onPress={openIt} />)}
+        </Box>,
+        l.step !== '' && (
+          <Box key="step-now" {...rowBox({ plain: true, cut: true })}>
+            {progressMark('none', SIZE.strut.row)}
+            <Box flexGrow={1} flexShrink={1} minWidth={0}>
+              <Text size="footnote" color={palette.liveOn} wrap="truncate-end">{l.step}</Text>
+            </Box>
+          </Box>
+        ),
+        opens && (graphic && Client && Svg ? hit(id, openIt, 2) : <Button key={id} plain label={l.group ? `Ouvrir la session de ${l.name}` : `Ouvrir la session du lot ${l.letter}`} onPress={openIt} />),
+      ]
+      // Un bloc (RM-887) : seule sa tête ouvre la session, dessous son repli se clique.
+      return (
+        <Box key={`lot-now:${l.letter}`} {...rounded} flexDirection="column" paddingY="xs" backgroundColor={palette.liveTint} {...(l.group ? {} : glow)}>
+          {corners(RADIUS.control, palette.bg)}
+          {l.group ? <Box key="lot-now-top" position="relative" flexDirection="column" minWidth={0} {...glow}>{top}</Box> : top}
+          {groupLines(l, 'now')}
         </Box>
       )
     }
@@ -2508,8 +2541,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
                 </Box>
               </Box>
             )}
-            {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || running.length > 0, !stepsDone)}
+            {progress && progress.done.label !== '' && foldLink('lots-done', progress.done.label, progress.next.shown.length > 0 || running.length > 0 || progress.coded.length > 0, !stepsDone)}
             {progress && [...progress.done.shown, ...(unfolded('lots-done') ? progress.done.hidden : [])].map((l, i) => lotLine(`lot-done:${i}`, 'ok', l))}
+            {progress && progress.coded.map((l, i) => lotLine(`lot-coded:${i}`, 'coded', l))}
             {running.length > 0 && <Box key="lots-now" flexDirection="column" gap={SPACE.tight}>{running.map(lotCard)}</Box>}
             {progress && [...progress.next.shown, ...(nextOpen ? progress.next.hidden : [])].map((l, i) => lotLine(`lot-next:${i}`, 'next', l))}
             {progress && progress.next.label !== '' && foldLink('lots-next', progress.next.label, true)}
