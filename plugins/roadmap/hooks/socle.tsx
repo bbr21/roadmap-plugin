@@ -116,8 +116,8 @@ import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { keptMaestro, withKeptMaestro } from './maestro-garde'
 import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, quietCloudPrs, quietSaid, quietText, type QuietCloud, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
-import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, type Livraison, type LivraisonMessage } from './livraison'
-import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
+import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, reportedPr, type Livraison, type LivraisonMessage } from './livraison'
+import { livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { withOutputs } from './livrables'
@@ -5740,11 +5740,13 @@ export async function tellMaestro($: EngineInterface, said: ChildWake | (() => P
     const source = await sourceNow($).catch(() => undefined)
     const travail = sessionWork(source)
     // RM-881 : dans un projet inscrit, une « prête à fusionner » se dépose chez le livreur et personne n'est réveillé ; tout
-    // autre code, une panne ou une branche inconnue : le chemin d'après. Une « prête à clore » n'a rien à fusionner.
-    if (wake.kind === 'ready' && delivers(source) && child.branch !== undefined && !closeVerdict(wake.said)) {
+    // autre code, une panne ou une branche inconnue : le chemin d'après. Une « prête à clore » n'a rien à fusionner. La PR
+    // que nomme le compte rendu d'abord : la session a pu changer de branche pour sa PR suivante (PR 528).
+    if (wake.kind === 'ready' && delivers(source) && !closeVerdict(wake.said)) {
       const root = source.root ?? source.dir
+      const pr = reportedPr(wake.block, await cloudRepoOf($, root, projectSettings(source).depot))
       const id = sessionTitleId(child.title)
-      if (await runDelivery($, root, depositArgs({ root, branch: child.branch, session: me.id, maestro: me.parent, ...(id ? { id } : {}) }))) {
+      if ((pr !== undefined || child.branch !== undefined) && (await runDelivery($, root, depositArgs({ root, ...(pr !== undefined ? { pr } : { branch: child.branch }), session: me.id, maestro: me.parent, ...(id ? { id } : {}) })))) {
         toldMaestro = wake.key
         return
       }
@@ -10874,6 +10876,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const { held, all } = await withReopened($, source, tasks, closed, wakePrs, now)
     let events: WakeEvent[] = []
     let onSent: (() => Promise<void>) | undefined
+    const mergeRead = new Map<string, Promise<unknown>>()
     if (due) {
       const woke = cloudWakes(all, wakePrs, state.seen, now, held, projectSettings(source).risk)
       events = woke.events
@@ -10895,6 +10898,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       // restent dans le réveil de Maestro.
       // RM-881 : les prêtes partent chez le livreur avant de réveiller qui que ce soit.
       events = await depositReady($, source, root, events, woke.seen, claimed, role === 'maestro' ? ownSession.id : gardienOfMaestro)
+      events = await withMergeOption($, events, repo, mergeRead, projectSettings(source).depot)
       const toGardien = role === 'maestro' ? events.filter(goesToGardienEvent) : []
       if (toGardien.length > 0 && ownSession.id !== undefined) {
         const rows = (await readListRows($)).rows
@@ -10941,7 +10945,8 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const gardienOpen = await gardienOpenFor($, role)
     const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(all))
     const markWake = onSent
-    queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders, { prises, gardienOpen }), async () => {
+    const said = await withMergeOption($, reminders, repo, mergeRead, projectSettings(source).depot)
+    queueWake($, wakePrompt(events, role, gardienOfMaestro, said, { prises, gardienOpen }), async () => {
       if (reminders.length > 0) remindSaid()
       await markWake?.()
     })
@@ -11116,12 +11121,13 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     if (!(await mine())) return
     const events = await depositReady($, source, root, woke.events, woke.seen, claimed, maestro.session)
     if (events.length > 0) {
+      const toSay = await withMergeOption($, events, read.main, new Map(), projectSettings(source).depot)
       let told = false
       // Une PR déposée est vue pour de bon : un relais perdu ne la rouvre pas.
       const deposited = new Set(woke.events.filter(e => !events.includes(e)).map(wakeKey))
       const sentPrs = Object.keys(woke.seen).filter(n => woke.seen[n] !== before.seen[n] && !deposited.has(n))
       for (const t of targets) {
-        const ran = await sendTracked($, t.id, relayPrompt(events, t.role, maestro.session), { kind: 'relay', root, prs: sentPrs }).catch(() => undefined)
+        const ran = await sendTracked($, t.id, relayPrompt(toSay, t.role, maestro.session), { kind: 'relay', root, prs: sentPrs }).catch(() => undefined)
         // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis : cible suivante.
         if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
           told = true
@@ -13127,6 +13133,24 @@ async function runGh($: EngineInterface, args: string[]): Promise<unknown> {
     // illisible ou en panne : « état inconnu »
   }
   return undefined
+}
+
+/**
+ * RM-886 : sur chaque entrée qui porte un `gate`, l'option de `gh pr merge` que son dépôt permet (`merge`) ; les réglages
+ * d'un dépôt se lisent une fois par `read`, et jamais sans `gate`. Illisible : `--merge`. `depot` déclaré : `merge` commence
+ * par son `-R`, le dossier du projet n'étant pas forcément ce dépôt.
+ */
+async function withMergeOption<T extends { gate?: unknown; repo?: string; word?: string }>($: EngineInterface, list: readonly T[], main: string, read: Map<string, Promise<unknown>>, depot?: string): Promise<(T & { merge?: string })[]> {
+  return Promise.all(
+    list.map(async e => {
+      // La commande ne se dit que sur une « prête » (`word`), ou sur un rappel, qui n'en porte pas.
+      if (!e.gate || (e.word !== undefined && e.word !== 'ready')) return e
+      const repo = e.repo ?? main
+      if (!read.has(repo)) read.set(repo, runGh($, ['api', `repos/${repo}`]))
+      const option = mergeOption(await read.get(repo))
+      return { ...e, merge: e.repo === undefined && depot ? `-R ${depot} ${option}` : option }
+    }),
+  )
 }
 
 /** `owner/repo` du dépôt du projet : `depot` de roadmap.json (#444), sinon l'origine git de `root` ; `undefined` sans `git` ou hors GitHub. */

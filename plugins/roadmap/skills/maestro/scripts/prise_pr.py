@@ -28,6 +28,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,6 +98,21 @@ def revient_a_la_personne(pr, motifs=()):
     fichiers = pr.get("files") if isinstance(pr, dict) else None
     return "risque" if isinstance(fichiers, list) and any(
         isinstance(f, dict) and a_risque(f.get("path"), motifs) for f in fichiers) else None
+
+
+def option_de_fusion(repo, run, cwd):
+    """L'option de `gh pr merge` que le dépôt permet (RM-886) : `--merge`, sinon `--squash`, sinon `--rebase` ;
+    `--merge` quand GitHub ne le dit pas. `run(cmd, cwd)` rend la sortie de `gh`."""
+    try:
+        dit = json.loads(run(["gh", "api", "repos/%s" % repo], cwd))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        dit = None
+    if isinstance(dit, dict):
+        for cle, option in (("allow_merge_commit", "--merge"), ("allow_squash_merge", "--squash"),
+                            ("allow_rebase_merge", "--rebase")):
+            if dit.get(cle) is True:
+                return option
+    return "--merge"
 
 
 def chemin_du(dossier):

@@ -226,6 +226,7 @@ class Livreur:
         self.repo = suite_cloud.depot_github(depot)
         self.prefixe = audit.fixer_prefixe(depot)
         self.suites_du_mac = serie_main.JOURNAL
+        self._option = None
 
     # -- état, messages, commandes
 
@@ -284,6 +285,11 @@ class Livreur:
         if code:
             raise subprocess.CalledProcessError(code, cmd, sortie, erreurs)
         return sortie
+
+    def option_de_fusion(self):
+        """Lue à la première demande, puis gardée (RM-886)."""
+        self._option = self._option or prise_pr.option_de_fusion(self.repo, self.gh, self.depot)
+        return self._option
 
     def python(self, script, *args):
         return self.run([sys.executable, script] + list(args), self.depot)
@@ -546,8 +552,9 @@ class Livreur:
         n, court, raisons = entree["pr"], sha[:7], " ; ".join(verdict["raisons"])
         if verdict["sort"] == "personne":
             return self.dire("personne:%d:%s" % (n, court), "maestro",
-                             "PR #%d : %s, sa fusion revient à la personne : `gh pr merge %d -R %s --merge`. Puis %s."
-                             % (n, raisons, n, self.repo, self.redeposer(n)), entree["maestro"])
+                             "PR #%d : %s, sa fusion revient à la personne : `gh pr merge %d -R %s %s`. Puis %s."
+                             % (n, raisons, n, self.repo, self.option_de_fusion(), self.redeposer(n)),
+                             entree["maestro"])
         if verdict["sort"] == "relire":
             return self.au_gardien("relire:%d:%s" % (n, court), "PR #%d à relire : %s. Si tu l'acceptes : %s."
                                    % (n, raisons, self.redeposer(n, "--relue", sha)), entree["maestro"])
@@ -677,7 +684,7 @@ class Livreur:
             if raison:
                 self._ejecter(n)
                 return self._renvoyer_perimee(p, p["sha"][:7], raison)
-            _, sortie, erreurs = self.run(["gh", "pr", "merge", str(n), "-R", self.repo, "--merge",
+            _, sortie, erreurs = self.run(["gh", "pr", "merge", str(n), "-R", self.repo, self.option_de_fusion(),
                                            "--match-head-commit", p["sha"]], self.depot)
             lue = self._lue(n)
             if lue["merged"]:

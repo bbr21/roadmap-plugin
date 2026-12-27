@@ -228,12 +228,31 @@ export function personGate(pr: unknown, risk: readonly string[] = []): PersonGat
   return paths.some(p => typeof p === 'string' && matchesRisk(p, risk)) ? 'risk' : undefined
 }
 
+/** RM-886 : `gh pr list` s'arrête à 100 fichiers ; la PR en a-t-elle plus que lus (`changedFiles`) ? Illisible : non. */
+export function cutFiles(pr: unknown): boolean {
+  const o = (pr && typeof pr === 'object' ? pr : {}) as { files?: unknown; changedFiles?: unknown }
+  return typeof o.changedFiles === 'number' && o.changedFiles > (Array.isArray(o.files) ? o.files.length : 0)
+}
+
+/** Le suffixe d'une « prête » coupée sans raison connue (RM-886) : le panneau ne lit pas la suite. */
+export function partialNote(): string {
+  return ' ; pas lue en entier (plus de 100 fichiers) : controle_prete.py dit à qui revient la fusion'
+}
+
+/** L'option de `gh pr merge` que le dépôt permet, lue de `gh api repos/<repo>` (RM-886). Jumelle de `option_de_fusion` (`prise_pr.py`). */
+export function mergeOption(repo: unknown): string {
+  const o = (repo && typeof repo === 'object' ? repo : {}) as Record<string, unknown>
+  if (o.allow_merge_commit === true) return '--merge'
+  if (o.allow_squash_merge === true) return '--squash'
+  return o.allow_rebase_merge === true ? '--rebase' : '--merge'
+}
+
 /**
  * Le suffixe d'une ligne de réveil « prête » d'une PR qui revient à la personne (`gate`) : ni Maestro ni le gardien ne la
  * prennent, elle est à `who`, avec la commande prête à copier. Jamais un nom de fichier lu dans la PR : un libellé fixe.
  */
-export function bbrMergeNote(pr: number, repo: string | undefined, who: string, gate: PersonGate = 'permissions'): string {
-  const cmd = `gh pr merge ${pr}${repo ? ` -R ${repo}` : ''} --merge`
+export function bbrMergeNote(pr: number, repo: string | undefined, who: string, gate: PersonGate = 'permissions', option = '--merge'): string {
+  const cmd = `gh pr merge ${pr}${repo ? ` -R ${repo}` : ''} ${option}`
   const why = gate === 'risk' ? 'un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)' : 'les permissions des sessions (.claude/settings.json)'
   return ` ; touche ${why} : à fusionner par ${who}, ni par toi ni par le gardien (${gate === 'risk' ? 'RM-844' : '#807'}) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
 }

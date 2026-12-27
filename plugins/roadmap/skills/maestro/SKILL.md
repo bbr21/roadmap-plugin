@@ -54,7 +54,7 @@ Each one is told in full in the file it names; this list only keeps them in sigh
   « La file est débloquée »…); anything else is an `own_initiative` card and their click. A refused launch is never
   retried nor worked around (`lancer.md`). Cloud switched off: never propose it (`cloud-lancer.md`).
 - **Merging**: only a ready branch, its diff reviewed by you, its tests green, one at a time; a PR by `gh pr merge <n>
-  --merge --match-head-commit <head>`, never `merge --ff-only` then a push of `main`; a conflict keeps both intentions;
+  --merge --match-head-commit <head>` (or the option the repository allows), never `merge --ff-only` then a push of `main`; a conflict keeps both intentions;
   each PR taken first with `prise_pr.py`, never one the other holds (`fusionner.md`).
 - **A PR that touches the sessions' permissions** (`.claude/settings.json`, `.claude/settings.local.json`,
   `managed-settings.json`) **or a file the project declares at high risk** (`risque.fichiers`, RM-844) is the person's:

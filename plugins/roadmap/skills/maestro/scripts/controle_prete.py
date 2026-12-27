@@ -14,13 +14,15 @@ lit des fichiers, les crochets git sont coupés. `--renvoyer` poste le commentai
 `--rapport` contrôle un texte local contre la branche courante, avant de dire « prête », sans GitHub.
 
 Une PR qui touche les permissions des sessions, ou un fichier que le projet déclare à haut risque (`risque.fichiers` de
-`.claude/roadmap.json`, lu sur la base, jamais dans la PR), se fusionne par la personne : code 3, une fois complète.
+`.claude/roadmap.json`), se fusionne par la personne : code 3, une fois complète. La liste se lit sur la base, jamais
+dans la PR, et dans chaque projet du Mac dont `depot` nomme ce dépôt (RM-886) : les listes s'ajoutent.
 
 Codes : 0 rien ne manque ; 1 à renvoyer à sa session ; 2 PR, dépôt ou carte illisibles ; 3 à fusionner par la personne.
 
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 import argparse
+import contextlib
 import fnmatch
 import json
 import os
@@ -34,6 +36,7 @@ import unicodedata
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [ICI, os.path.join(ICI, "..", "..", "impact", "scripts")]
+import annuaire  # noqa: E402
 import impact  # noqa: E402
 import prise_pr  # noqa: E402
 import suite_cloud  # noqa: E402
@@ -203,13 +206,9 @@ def fichiers_de(depot, avant, sha):
                                          "--name-only", "-z", "%s...%s" % (avant, sha)))
 
 
-def a_la_personne(depot, base, fichiers):
-    """`{"pourquoi", "fichiers"}` quand la fusion revient à la personne, sinon None : le diff entier contre la
-    déclaration de `base`, là où le panneau ne lit que les 100 premiers fichiers de la PR."""
-    try:
-        motifs = prise_pr.motifs_de(json.loads(git(depot, "show", base + ":" + prise_pr.REGLAGES)))
-    except (ValueError, impact.GitError):
-        motifs = []
+def a_la_personne(fichiers, motifs):
+    """`{"pourquoi", "fichiers"}` quand la fusion revient à la personne, sinon None : le diff entier, là où le panneau
+    ne lit que les 100 premiers fichiers de la PR."""
     pourquoi = prise_pr.revient_a_la_personne({"files": [{"path": f} for f in fichiers]}, motifs)
     vus = [f for f in fichiers if prise_pr.fichier_de_permissions(f) or prise_pr.a_risque(f, motifs)]
     return {"pourquoi": pourquoi, "fichiers": sorted(vus)} if pourquoi else None
@@ -261,6 +260,27 @@ def ramener(depot, ref):
             if essai == ESSAIS or ".lock" not in str(e) and "cannot lock ref" not in str(e):
                 raise
             time.sleep(1)
+
+
+def motifs_du_projet(depot, base, repo):
+    """(motifs, où une liste a été trouvée : "base" ou le dossier d'un projet). RM-886 : la configuration d'un projet
+    peut vivre hors du dépôt de son code, dans un dossier du Mac dont `depot` nomme `repo`."""
+    try:
+        motifs = prise_pr.motifs_de(json.loads(git(depot, "show", base + ":" + prise_pr.REGLAGES)))
+    except (ValueError, impact.GitError):
+        motifs = []
+    sources, vus = ["base"] if motifs else [], set()
+    for dossier in [p["dossier"] for p in annuaire.projets()] + annuaire.branches(depot):
+        reel = os.path.realpath(dossier)
+        if reel in vus:
+            continue
+        vus.add(reel)
+        if (suivi_cloud.depot_github(dossier) or "").lower() != repo.lower():
+            continue
+        siens = prise_pr.motifs_a_risque(dossier)
+        if siens:
+            motifs, sources = motifs + siens, sources + [dossier]
+    return motifs, sources
 
 
 def carte_de(depot, base, tete=None):
@@ -348,8 +368,11 @@ def controle_de_pr(depot, repo, numero, run):
         try:
             ramener(depot, tete)
         except impact.GitError:
-            if not fusion:  # fusionnée, sa branche est partie : sa tête est arrivée avec la base
+            if not fusion:
                 raise
+            # Fusionnée, sa branche est partie. La tête est arrivée avec la base, sauf en squash ou en rebase.
+            with contextlib.suppress(impact.GitError):
+                ramener(depot, "refs/pull/%d/head" % numero)
         # Fusionnée, la base porte déjà la tête : on compare à la base d'avant la fusion.
         avant = fusion + "^1" if fusion else "origin/" + base
         contre = git(depot, "merge-base", avant, sha)
@@ -358,10 +381,13 @@ def controle_de_pr(depot, repo, numero, run):
     carte, fichiers = carte_de(depot, contre, sha)
     rapport = rapport_de(comptes, sha)
     try:
-        personne = a_la_personne(depot, avant, fichiers_de(depot, avant, sha))
+        motifs, listes = motifs_du_projet(depot, avant, repo)
+        personne = a_la_personne(fichiers_de(depot, avant, sha), motifs)
     except impact.GitError as e:
         raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
-    r = dict(controler(rapport or "", carte, fichiers), personne=personne, repo=repo)
+    r = dict(controler(rapport or "", carte, fichiers), personne=personne, repo=repo, listes=listes)
+    if personne:
+        r["option"] = prise_pr.option_de_fusion(repo, run, depot)
     return r, rapport is None
 
 
@@ -382,9 +408,9 @@ def pour_la_personne(r, pr):
     p = r["personne"]
     noms = ", ".join("`%s`" % f for f in p["fichiers"][:5]) + (
         " et %d autres" % (len(p["fichiers"]) - 5) if len(p["fichiers"]) > 5 else "")
-    return "À la personne, ni à Maestro ni au gardien : la PR touche %s (%s). Donne-lui `gh pr merge %d -R %s --merge`." % (
+    return "À la personne, ni à Maestro ni au gardien : la PR touche %s (%s). Donne-lui `gh pr merge %d -R %s %s`." % (
         noms, "les permissions des sessions" if p["pourquoi"] == "permissions"
-        else "déclaré à haut risque par le projet", pr, r["repo"])
+        else "déclaré à haut risque par le projet", pr, r["repo"], r["option"])
 
 
 def verdict(r, sans, pr):
@@ -396,6 +422,9 @@ def verdict(r, sans, pr):
     fin = commentaire(r, sans) if a_renvoyer(r, sans) else "Côté essai et tests, rien ne manque."
     if r.get("personne") and not a_renvoyer(r, sans):
         fin += "\n" + pour_la_personne(r, pr)
+    if r.get("listes") == [] and not a_renvoyer(r, sans):
+        fin += ("\nAucune liste de fichiers à haut risque trouvée pour %s, ni dans le dépôt ni dans un projet dont "
+                "`depot` le nomme." % r["repo"])
     return "\n".join(sortie + [fin])
 
 

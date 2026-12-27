@@ -88,6 +88,20 @@ export function needsRestart(l: Livraison, now: number): boolean {
   return l.beat === undefined || now - l.beat > DEAD_MS
 }
 
+/**
+ * Le numéro de PR en tête de la puce « PR » d'un compte rendu, si elle est bien de `repo` (`owner/repo`). Un lien vers un
+ * autre dépôt, un lien sans dépôt connu ou un mot après le numéro (« #75 de Splitmybill ») n'en donne pas : ce numéro
+ * existe souvent ici aussi.
+ */
+export function reportedPr(block: readonly { label: string; text: string }[] | undefined, repo: string | undefined): number | undefined {
+  const text = block?.find(l => l.label.toLowerCase() === 'pr')?.text ?? ''
+  const found = /^[\s[*`]*(?:PR\s+)?#?(\d+)(?=[\]*`]*(?:\(|\s*[,;.:]|\s*$))/i.exec(text)
+  if (!found) return undefined
+  const own = `https://github.com/${repo ?? ''}/pull/${found[1]}`.toLowerCase()
+  const links = text.match(/https?:\/\/[^\s)>\]]+/gi) ?? []
+  return links.every(l => l.toLowerCase().replace(/[.,;:]+$/, '') === own) ? Number(found[1]) : undefined
+}
+
 /** Les arguments de `livrer_serie.py deposer` : la PR, sinon la branche. */
 export function depositArgs(o: { root: string; pr?: number; branch?: string; id?: string; session?: string; maestro?: string }): string[] {
   const what = o.pr !== undefined ? ['--pr', String(o.pr)] : ['--branche', o.branch ?? '']

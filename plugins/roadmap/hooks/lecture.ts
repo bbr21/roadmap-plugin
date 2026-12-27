@@ -4431,20 +4431,27 @@ export function firstSentence(text: string): string {
   return clip(line.replace(/^\|\s*(.*?)\s*\|$/, '$1').replace(/^#{1,4}\s+/, ''), 200)
 }
 
+/** Les états qui demandent un geste, lus en tête du message quand le récap n'en dit aucun ; les autres ne réveillent personne de plus (RM-879). */
+const SPOKEN_STATES: readonly ChildWake['kind'][] = ['ready', 'partial', 'blocked']
+
 /**
  * L'état où une session finit son tour (#131), lu dans la première phrase de son récap (boîte de
  * fin), sinon de sa réponse : les états de la clause de Maestro. Une question de formulaire en
  * cours (`question`), de la boîte de fin (`ask`) ou « attend une réponse » attend la personne
  * (`answer`, #151), toute autre attente une ressource ; « en cours » en fin de tour veut dire
  * arrêtée avant la fin, sauf quand un sous-agent ou une commande de fond tourne encore : elle attend
- * leur retour (`background`, #347).
+ * leur retour (`background`, #347). Un récap sans état laisse parler le message : `SPOKEN_STATES`.
  */
 export function childWake(o: { recap?: string; ask?: string; answer?: string; question?: string; background?: BackgroundWork }): ChildWake {
   const make = (kind: ChildWake['kind'], said: string): ChildWake => ({ kind, said, key: `${kind}|${said}` })
   if (o.question !== undefined) return make('question', clip(o.question, 200))
   const said = firstSentence(o.recap?.trim() ? o.recap : (o.answer ?? ''))
   const s = said.toLowerCase()
-  const w = childWakeBase(o, said, s, make)
+  const first = childWakeBase(o, said, s, make)
+  // RM-881 (PR 528) : le récap est de la prose et ne redit souvent pas l'état ; celui que le message dit en tête vaut alors.
+  const head = first.kind === 'other' && o.recap?.trim() ? firstSentence(o.answer ?? '') : ''
+  const told = head === '' ? first : childWakeBase({}, head, head.toLowerCase(), make)
+  const w = SPOKEN_STATES.includes(told.kind) ? told : first
   // #537 : le bloc fixe du compte rendu suit le réveil ; il ne change pas sa clé, l'état reste dit une fois.
   const read = o.answer ? readReportBlock(o.answer) : undefined
   // #761 : ses lignes « Pour Maestro » hors du bloc ; elles changent la clé, une nouvelle demande se redit.

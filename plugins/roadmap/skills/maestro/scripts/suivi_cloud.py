@@ -42,6 +42,10 @@ avec la commande à lui donner : « prête · à BBR : touche les permissions de
 Maestro ni le gardien ; gh pr merge 352 --merge ». Le nom est le premier de `me` (`brief_cloud.nom_de_la_personne`,
 comme `person()` du panneau), « l'utilisateur » sans nom ; `suivre(personne=)` l'injecte.
 
+RM-886. `gh pr list` s'arrête à 100 fichiers : une prête coupée (`changedFiles`) sans raison connue est lue en entier
+par `gh api …/pulls/N/files`, sinon son détail dit « pas lue en entier » (`partielle: True`). La commande donnée à la
+personne prend l'option que le dépôt permet (`prise_pr.option_de_fusion`).
+
 RM-443, jumelle du panneau. (1) Bon projet : avec le préfixe du projet (`prefixe`), un titre de PR ou un `id:` d'un
 autre préfixe n'est pas le nôtre ; un numéro nu, ou un projet sans préfixe, passe. (2) Toutes les PR d'une task : chaque
 PR ouverte de plus, titrée du numéro d'une ligne cloud suivie, sur une branche qu'aucune ligne ne porte, a son entrée
@@ -96,12 +100,12 @@ import numeros
 from findings import lire as lire_findings
 from mots_etat import ROUGES, mot_pr
 from prendre_cloud import branche_cloud
-from prise_pr import motifs_a_risque, revient_a_la_personne
+from prise_pr import motifs_a_risque, option_de_fusion, revient_a_la_personne
 
 DELAI = 20
 MAX_FILS = 8  # appels `gh` simultanés au plus
 CHAMPS = ("number,url,state,isDraft,mergeable,statusCheckRollup,createdAt,mergedAt,comments,author,isCrossRepository,"
-          "files")  # #808 : les fichiers, pour une PR de permissions
+          "files,changedFiles")  # #808 : les fichiers, pour une PR de permissions ; RM-886 : leur nombre
 # ROUGES vient de mots_etat (#509) : une seule liste des contrôles rouges, celle du panneau.
 EN_ATTENTE = {"PENDING", "EXPECTED"}
 LIGNE = re.compile(r"^- \[( |x|X)\] (.*)$")
@@ -119,7 +123,8 @@ MOTS_ETAT = {"prete a fusionner": "prête", "bloquee": "bloquée", "attend une r
 PRETE_APRES_S = 2 * 3600  # une prête plus vieille que ça dit son âge (#621)
 # #782 : `comments` et `author` pour la clôture qu'une PR demande (`id_cloture_demandee`).
 CHAMPS_TITRES = "headRefName,title,state,createdAt,isCrossRepository,number,comments,author"
-CHAMPS_OUVERTES = "number,url,title,headRefName,state,isDraft,createdAt,comments,author,isCrossRepository,files"
+CHAMPS_OUVERTES = ("number,url,title,headRefName,state,isDraft,createdAt,comments,author,isCrossRepository,files,"
+                   "changedFiles")
 ADOPTION_S = 7 * 24 * 3600
 SOMMEIL_APRES = 3600  # une PR « attend une réponse » depuis plus d'une heure peut s'endormir (#678)
 # #678 : le bloc « Point de reprise » d'un compte rendu, jumeau de `resumePointOf` (hooks/sommeil.ts).
@@ -499,9 +504,42 @@ def _pret_depuis(commentaires):
 
 
 def _a_qui(pr, motifs):
-    """`permissions` (#808) et `risque` (RM-844) d'une entrée : pourquoi sa fusion revient à la personne."""
+    """`permissions` (#808) et `risque` (RM-844) d'une entrée : pourquoi sa fusion revient à la personne. Sans raison
+    connue et avec plus de fichiers que lus, `coupee` (lus, total), que `_lire_le_reste` consomme (RM-886)."""
     pourquoi = revient_a_la_personne(pr, motifs)
-    return {"permissions": pourquoi == "permissions", "risque": pourquoi == "risque"}
+    rendu = {"permissions": pourquoi == "permissions", "risque": pourquoi == "risque"}
+    lus, total = len(pr.get("files") or []), pr.get("changedFiles")
+    if not pourquoi and isinstance(total, int) and total > lus:
+        rendu["coupee"] = (lus, total)
+    return rendu
+
+
+def _lire_le_reste(t, depot, repo, run):
+    """RM-886 : retire `coupee` de l'entrée ; prête, tous les fichiers de sa PR se lisent, anciens noms compris. La
+    liste reste incomplète (lecture en échec, ou GitHub qui s'arrête à 3 000) sans raison trouvée : `partielle`."""
+    coupee = t.pop("coupee", None)
+    if not coupee or t.get("mot") != mot_pr("prête")[0]:
+        return
+    lus, total = coupee
+    fichiers, page = [], 1
+    try:
+        while True:
+            lot = json.loads(run(["gh", "api", "repos/%s/pulls/%s/files?per_page=100&page=%d"
+                                  % (t.get("depot") or repo, t["numero"], page)], depot))
+            if not isinstance(lot, list):
+                break
+            fichiers += [f for f in lot if isinstance(f, dict)]
+            if len(lot) < 100:
+                break
+            page += 1
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    chemins = [{"path": f.get(cle)} for f in fichiers for cle in ("filename", "previous_filename")]
+    t.update(_a_qui({"files": chemins}, motifs_a_risque(depot)))
+    if not (t["permissions"] or t["risque"]) and len(fichiers) < total:
+        t["partielle"] = True
+        t["detail"] = ("pas lue en entier (%d fichiers sur %d) : controle_prete.py dit à qui revient la fusion"
+                       % (max(lus, len(fichiers)), total))
 
 
 def etat_pr(prs, motifs=()):
@@ -803,13 +841,15 @@ def _orpheline(p, maintenant, motifs=()):
     return t
 
 
-def _a_la_personne(t, qui):
+def _a_la_personne(t, qui, option="--merge", repo=None):
     """#808, RM-844 : une entrée prête dont la PR touche les permissions des sessions, ou un fichier que le projet
     déclare à haut risque, prend le détail « à <qui> », avec la commande de fusion à lui donner (`bbrMergeNote` du
-    panneau) ; une autre entrée ne change pas."""
+    panneau) ; une autre entrée ne change pas. `repo`, le `depot` déclaré : le dossier du projet n'est pas forcément ce
+    dépôt, la commande le nomme (RM-886)."""
     if not (t.get("permissions") or t.get("risque")) or t.get("mot") != mot_pr("prête")[0]:
         return
-    cmd = "gh pr merge %s%s --merge" % (t["numero"], " -R %s" % t["depot"] if t.get("depot") else "")
+    vise = t.get("depot") or repo
+    cmd = "gh pr merge %s%s %s" % (t["numero"], " -R %s" % vise if vise else "", option)
     t["detail"] = "à %s : touche %s, ni Maestro ni le gardien ; %s" % (
         qui or "l'utilisateur", "les permissions des sessions (.claude/settings.json)" if t.get("permissions")
         else "un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)", cmd)
@@ -875,14 +915,27 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
         with ThreadPoolExecutor(max_workers=min(MAX_FILS, len(suite))) as pool:
             etats += list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), suite))
     rendu, relevees = [], prs_relevees(depot)
+    options = {}
+
+    def dire(t):
+        """RM-886 : la suite d'une grosse PR, puis, à la personne, le détail et l'option lue une fois par dépôt."""
+        nonlocal personne
+        vise = t.get("depot") or repo or "{owner}/{repo}"
+        _lire_le_reste(t, depot, vise, run)
+        if not (t.get("permissions") or t.get("risque")):
+            return
+        personne = _personne() if personne is None else personne
+        if t.get("mot") == mot_pr("prête")[0]:
+            if vise not in options:
+                options[vise] = option_de_fusion(vise, run, depot)
+            _a_la_personne(t, personne, options[vise], repo)
+
     for l, e in zip(cloud + suite, etats):
         t = dict(l, **e, **({"prefixe": prefixe} if prefixe else {}))
         # Le registre des findings est celui du dépôt principal : le numéro d'une PR d'un secondaire n'y vaut rien (#722).
         t["releve"] = t["numero"] in relevees if not t.get("depot") else None
         t["mot"], t["detail"] = mot_pr(t["etat"])
-        if t.get("permissions") or t.get("risque"):
-            personne = _personne() if personne is None else personne
-            _a_la_personne(t, personne)
+        dire(t)
         t["pret_depuis"] = _age_prete(t.get("pret_depuis"), quand)
         _sommeil(t, quand)
         rendu.append(t)
@@ -903,9 +956,7 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
             for p, t in orphelines:
                 if titre_id(p.get("title"), prefixe) in tenues or titre_id(p.get("title"), prefixe) in vues:
                     continue  # la tâche d'une session du Mac (#573) ou d'une ligne cloud suivie : pas « sans ligne »
-                if t.get("permissions") or t.get("risque"):
-                    personne = _personne() if personne is None else personne
-                    _a_la_personne(t, personne)
+                dire(t)
                 t["pret_depuis"] = _age_prete(t["pret_depuis"], quand)
                 _sommeil(t, quand)
                 rendu.append(t)
@@ -953,7 +1004,8 @@ def ligne_texte(t, maintenant=None):
     if t.get("reprise_close"):
         parts.append("ligne close, reprise")
     mot, detail = mot_pr(t["etat"])
-    parts += [mot, t["detail"] if (t.get("permissions") or t.get("risque")) and t.get("detail") else detail]
+    propre = t.get("permissions") or t.get("risque") or t.get("partielle")
+    parts += [mot, t["detail"] if propre and t.get("detail") else detail]
     if t.get("depot"):
         parts.append("PR %s de %s" % (t["numero"], t["depot"]))
     if age and t["etat"] != "fusionnée":

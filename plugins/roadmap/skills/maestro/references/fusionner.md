@@ -53,7 +53,8 @@ The merge itself:
   by onboarding: « Finir un chantier »). Never two merges at the same time.
 - **A branch with a PR is merged by GitHub** (#428): the branch pushed, its last PR run green on its
   head, no conflict with `main`, then `gh pr merge <n> --merge --match-head-commit <head>` (the tested head, read by
-  `git rev-parse <branche>`), then `git -C <main folder> pull --ff-only`. A `merge --ff-only` in the
+  `git rev-parse <branche>`), then `git -C <main folder> pull --ff-only`. `--merge` stands for the option the
+  repository allows, here and below (`--squash` when it refuses merge commits, RM-886). A `merge --ff-only` in the
   main folder followed by a push of `main` lets GitHub close the PR « Closed » instead of « Merged »
   whenever `main` reaches GitHub before the PR's head is recorded: a rebased branch pushed after
   `main` (PR 9 of 2026-11-10), or a head push GitHub had not processed yet (PR 17). The app then
@@ -271,5 +272,8 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
 2026-12-20, announced ready like the others, refused by the gardien, and found late by the person.
 **Same for a file the project declares at high risk (RM-844)**: `risque.fichiers` of the main folder's
 `.claude/roadmap.json`, and that file itself once something is declared. `controle_prete.py` decides (code 3), on the
-whole diff; the wake and `suivi_cloud.py` (`risque: true`) announce it from the first 100 files. Any other PR merges
-without the person.
+whole diff, adding the list read on the PR's base to the list of every project on this Mac whose `depot` names the
+repository (RM-886). The wake and `suivi_cloud.py` (`risque: true`) announce it too: `suivi_cloud.py` reads a ready PR
+past 100 files in full, and says « pas lue en entier » when it cannot (`partielle: true`); the wake reads 100 files and
+says so. Then `controle_prete.py` decides who merges. Both give the person the `gh pr merge` option the repository
+allows, and its `-R` when the project declares `depot`: its folder may not be that repository. Any other PR merges without the person.
