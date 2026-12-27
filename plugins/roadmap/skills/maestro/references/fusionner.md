@@ -180,7 +180,7 @@ task is open (a draft too), or GitHub cannot be read: the gardien is told which.
 refused), a « clôture partielle » and a « prête à clore » go the usual way. Where the rest of this skill says Maestro
 or the gardien merges, runs the suite, publishes or closes, this section wins.
 
-- **The gardien is woken** (Maestro without one) for a red suite, a conflict, a PR that says « pas lancé » or « pas
+- **The gardien is woken** (Maestro without one) for a red suite, a suite or a publication cut at its time limit, a conflict, a PR that says « pas lancé » or « pas
   prouvé », a PR that touches a `relire` file (read on the base, never in the PR), a refused publication or closing, and whatever else the script could not finish (the message names it).
   A report or `Bilan` incomplete goes back to its session, not to the gardien; so does a « prête » that no longer holds
   (a « bloquée » or « en cours » said after it, another head named, or a commit newer than it).
@@ -189,6 +189,9 @@ or the gardien merges, runs the suite, publishes or closes, this section wins.
     command): a head pushed afterwards loses the agreement;
   - send it back to its session; after the fix the session says « prête » again and its PR goes by itself;
   - `relancer <main folder>` when the red came from elsewhere, or after a stop or a breakdown of the script;
+  - « Délai dépassé » (RM-888) is not a red: the command gave no verdict and no PR is suspected, so rerun no test and
+    bisect nothing. The wait in the Mac's test queue does not count, so something hangs or the Mac is overloaded: look at
+    that, then `relancer`;
   - `lire <main folder>` for the state (queue, series under way, messages);
   - `arreter <main folder>` to hold back: no more merge nor publication after the step under way.
 - **It never merges, runs a suite by hand nor publishes while the script is at work** (`lire` shows a queue or a

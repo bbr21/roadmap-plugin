@@ -901,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.408.1 (2026-12-27)** : Livreur : une suite coupée se dit « délai dépassé » sans accuser de PR, l'attente dans la file des tests ne compte plus (RM-888)
 - **0.408.0 (2026-12-27)** : Fiche d'une task : les lots d'une même PR font un bloc, avec un seul temps ; un lot codé qui attend sa fusion se voit (RM-887)
 - **0.407.0 (2026-12-27)** : Sessions cloud : elles partent de main à jour, une task arrêtée se reprend, les PR du second dépôt se suivent, l'archivage attend la conclusion (RM-443)
 - **0.406.0 (2026-12-27)** : maestro : une « prête » dite dans le message arrive au livreur, même quand le récap ne la dit pas (RM-881) ; maestro : le frein des fichiers à haut risque vaut pour un projet dont la configuration vit hors du dépôt du code, et la commande de fusion suit ce que le dépôt permet (RM-886)

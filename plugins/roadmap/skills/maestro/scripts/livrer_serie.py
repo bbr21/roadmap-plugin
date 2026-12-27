@@ -64,6 +64,8 @@ RECONTROLES = 3  # une tête qui change sans cesse sous le livreur
 ESSAIS_GITHUB, ESSAIS_PUBLICATION, MINUTE = 10, 3, 60
 OCCUPE = "une autre opération sur le dépôt est en cours"  # le refus de `release.py` qui se réessaie
 DELAI, DELAI_LONG = 120, 3600  # s : une commande ordinaire ; la publication, et la suite au moins
+ATTENTE_MAX = 4 * 3600  # s : l'attente dans la file des tests du Mac, comptée à part du délai
+COUPEE = 124  # le code d'une commande arrêtée à son délai, comme `timeout`
 PUBLIE = re.compile(r"Publié : \S+ (\d+\.\d+\.\d+)")
 
 
@@ -111,14 +113,16 @@ def verrou_du_livreur(depot):
 
 def executer(cmd, cwd, delai=None, veiller=None):
     """(code, sortie, erreurs) de `cmd`, sans shell, dans son propre groupe de processus. `veiller` est appelé toutes
-    les 5 s ; vrai, la commande est arrêtée et le code vaut None. Au-delà du délai : 124."""
+    les 5 s ; vrai, la commande est arrêtée et le code vaut None. Au-delà du délai : `COUPEE`. L'attente d'une place
+    dans la file des tests du Mac n'use pas le délai (`ATTENTE_MAX` au plus) : le 27/12, 49 min derrière d'autres
+    suites ont fait dire rouge une suite que rien n'avait fait échouer (RM-888)."""
     with tempfile.TemporaryFile() as sortie, tempfile.TemporaryFile() as erreurs:
         try:
             p = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.DEVNULL, stdout=sortie, stderr=erreurs,
                                  start_new_session=True)
         except OSError as e:
             return 127, "", str(e)
-        fin, code = time.monotonic() + (delai or DELAI), None
+        vu, reste, attente, code = time.monotonic(), delai or DELAI, ATTENTE_MAX, None
         try:
             while True:
                 try:
@@ -127,8 +131,13 @@ def executer(cmd, cwd, delai=None, veiller=None):
                 except subprocess.TimeoutExpired:
                     if veiller and veiller():
                         break
-                    if time.monotonic() > fin:
-                        code = 124
+                    ecoule, vu = time.monotonic() - vu, time.monotonic()
+                    if _en_file(p.pid):
+                        attente -= ecoule
+                    else:
+                        reste -= ecoule
+                    if reste < 0 or attente < 0:
+                        code = COUPEE
                         break
         finally:
             _tuer(p)
@@ -138,6 +147,24 @@ def executer(cmd, cwd, delai=None, veiller=None):
             return f.read().decode("utf-8", "replace")
 
         return code, lu(sortie), lu(erreurs)
+
+
+def _en_file(groupe):
+    """Vrai si un processus du groupe attend sa place dans la file du Mac (`one-at-a-time.sh`, un ticket par attente,
+    nommé `<voie>-<horodatage>-<pid>`)."""
+    racine = os.environ.get("ROADMAP_LOCKS_DIR") or os.path.expanduser("~/.claude/locks")
+    cle = re.sub(r"[^A-Za-z0-9._-]", "_", os.environ.get("ROADMAP_QUEUE_KEY") or "mac")
+    try:
+        tickets = os.listdir(os.path.join(racine, "heavy-tests", cle, "queue"))
+    except OSError:
+        return False
+    for ticket in tickets:
+        try:
+            if os.getpgid(int(ticket.rsplit("-", 1)[-1])) == groupe:
+                return True
+        except (ValueError, OverflowError, OSError):  # un autre fichier, ou un ticket dont le processus est mort
+            pass
+    return False
 
 
 def _tuer(p):
@@ -205,10 +232,14 @@ def deposer(depot, pr, branche, id_, session, maestro, relue, maintenant):
             connue.update({k: v for k, v in neuve.items() if v and k != "depose"})
 
 
+def _coupee(serie):
+    return serie["etape"] == "rouge" and bool(serie.get("coupee"))
+
+
 def _resume(etat):
     serie = etat["serie"]
     lignes = ["En file : %s" % (", ".join("PR %s" % e["pr"] if e["pr"] else e["branche"] for e in etat["file"]) or "rien")]
-    lignes.append("Série : %s" % ("%s, PR %s" % (serie["etape"], ", ".join(str(p["pr"]) for p in serie["prs"]))
+    lignes.append("Série : %s" % ("%s, PR %s" % ("délai dépassé" if _coupee(serie) else serie["etape"], ", ".join(str(p["pr"]) for p in serie["prs"]))
                                   if serie else "aucune"))
     if etat["arret"]:
         lignes.append("Arrêté : `relancer` pour reprendre.")
@@ -794,10 +825,12 @@ class Livreur:
                 self._avancer("suite", relancee=True)
             return ajoutee
 
-        code, sortie, erreurs = self.run(self.reglages["suite"], self.depot, delai=max(3 * typique, DELAI_LONG),
-                                         veiller=veiller)
+        delai = max(3 * typique, DELAI_LONG)
+        code, sortie, erreurs = self.run(self.reglages["suite"], self.depot, delai=delai, veiller=veiller)
         if code is None:
             return None if self.etat()["arret"] else self._avancer("fusion")
+        if code == COUPEE:
+            return self._couper("suite de main", delai)
         if code:
             return self._rouge("Suite de main rouge", "rouge", sortie + "\n" + erreurs)
         self._avancer("publication", vert=arbre, suite_debut=debut, suite_fin=self.heure(), correction=False)
@@ -822,7 +855,17 @@ class Livreur:
             essai += ["--echec"] + nommes if nommes else []
             texte += " Pour trouver la fautive : `%s`." % " ".join(shlex.quote(m) for m in essai)
         self.au_gardien("%s:%d:%s" % (cle, suspectes[0], tete[:7]), texte, self._maestro(suspectes))
-        self._avancer("rouge", seules=None, correction=False)
+        self._avancer("rouge", seules=None, correction=False, coupee=False)
+
+    def _couper(self, quoi, delai):
+        """Une commande arrêtée à son délai n'a rien prouvé : la série attend comme une rouge, sans PR soupçonnée."""
+        serie, tete = self.etat()["serie"], self.git_dit("rev-parse", "HEAD")[:7]
+        self.au_gardien("delai:%s:%s" % (quoi.split()[0], tete),
+                        "Délai dépassé : %s coupée sur %s après %d min, l'attente dans la file des tests à part. Elle n'a "
+                        "pas donné de verdict, aucune PR n'est en cause ; %s attend. Regarde ce qui charge le Mac, puis "
+                        "`%s`." % (quoi, tete, delai // MINUTE, ", ".join("#%d" % p["pr"] for p in serie["prs"]),
+                                   self.commande("relancer")), self._maestro(), redire=True)
+        self._avancer("rouge", seules=None, correction=False, coupee=True)
 
     # -- publication
 
@@ -846,7 +889,7 @@ class Livreur:
             self.au_gardien("change:%s" % self._arbre()[:7], "Le dossier publié a changé pendant la suite, deux fois : "
                             "rien n'est publié. Quand plus personne ne fusionne, `%s`." % self.commande("relancer"),
                             self._maestro())
-            return self._avancer("rouge", seules=None)
+            return self._avancer("rouge", seules=None, coupee=False)
         lignes = serie_main.lignes_roadmap(self._lire_roadmap(), self.prefixe)
         uniques = {p["id"]: p for p in a_publier}
         message = livraison.message_version(
@@ -869,6 +912,8 @@ class Livreur:
                             "Version publiée, mais la publication a fini en échec : %s. Vérifie avec "
                             "`python3 tools/release.py status`." % self._dernieres(tout), self._maestro())
             return self._avancer("cloture")
+        if code == COUPEE:
+            return self._couper("publication", DELAI_LONG)
         self._rouge("Publication refusée", "publication", tout, self._dernieres(tout))
 
     def _dernieres(self, sortie):
