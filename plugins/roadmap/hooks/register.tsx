@@ -251,6 +251,7 @@ import {
   joined,
   judgeRecos,
   keepFindings,
+  keepGestures,
   keepPersonNote,
   knownAxes,
   knownSource,
@@ -1744,6 +1745,8 @@ export const register: Register = (on, options) => {
     // Ses findings sont gardés pour Maestro avant qu'il soit réveillé (#531).
     if (!e.isAborted) await keepFindings($, e.answer)
     if (!e.isAborted) await keepPersonNote($, e.answer)
+    // RM-890 : les gestes laissés à la personne vont à « Tes gestes » ; le message d'avant un rappel de fin de tour compte.
+    if (!e.isAborted) await keepGestures($, [stopTurn.id === e.turnId ? stopTurn.said : undefined, e.answer].filter((t): t is string => typeof t === 'string').join('\n\n'))
     // #683 : un « Cross-projet : X » et son bloc arrivent seuls chez X ; sans envoi dans la réponse, aucun appel.
     if (!e.isAborted) await sendCrossProject($, e.answer)
     // RM-551 : une session que Maestro n'a pas lancée dépose findings et compte rendu chez son propre projet.

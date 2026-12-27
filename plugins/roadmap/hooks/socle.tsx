@@ -168,6 +168,7 @@ import { computerVerdict, openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
+import { askedIn, doneOf, GESTURE_KEEP_MS, gesturesOf, joinAsked, leftOf, mergeRef, type Gesture } from './gestes'
 import { computerReading, parseMachine, readingStale, type ComputerReading, type Machine, type Verdict } from './ordinateur'
 import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
@@ -5575,6 +5576,147 @@ export async function receiveBox($: EngineInterface): Promise<string | undefined
   return text
 }
 
+// --- Les gestes laissés à la personne (RM-890, lot B) ----------------------------------------------------------
+// Chaque session écrit les siens dans son fichier d'état (`gestes/<session>`) : deux sessions qui finissent ensemble ne
+// s'écrasent pas. Les faits sont à part (`gestes/faits`), écrits par un clic ou une PR fusionnée. Le panneau de chaque
+// projet lit le dossier entier. Rien ici ne lance une commande.
+
+const GESTURES_DONE = 'faits'
+/** Une PR dont on attend la fusion ne se redemande pas à GitHub avant ce temps, par session au panneau montré. */
+const MERGE_ASK_MS = 3 * 60_000
+/** Le temps d'« Annuler » après une coche. */
+export const GESTURE_UNDO_MS = 10_000
+
+type GesturesSeen = { files: Map<string, { stamp: string; key: string; value: unknown }>; sign: string }
+let gesturesSeen: GesturesSeen | undefined
+const mergeAsked = new Map<string, number>()
+
+/** La fin d'un tour : les gestes que la réponse laisse à la personne, joints à ceux de cette session. Ne lève jamais. */
+export async function keepGestures($: EngineInterface, answer: string): Promise<void> {
+  const asked = askedIn(answer)
+  if (asked.length === 0) return
+  try {
+    const session = await $.session.id()
+    const project = (await sourceNow($))?.name ?? (await $.session.cwd()).split('/').filter(Boolean).pop() ?? 'Sans projet'
+    const read = await stateRead($, 'gestes', session)
+    await stateWrite($, 'gestes', session, joinAsked(gesturesOf(read.state === 'ok' ? read.value : undefined), asked, { session, project, at: await $.clock.now() }))
+  } catch {
+    // session ou disque illisibles : le geste reste dans la conversation
+  }
+}
+
+/** Relit le dossier des gestes : un appel, puis les seuls fichiers changés. Vrai si quelque chose a bougé. */
+async function readGestures($: EngineInterface): Promise<boolean> {
+  const home = await homeDir($)
+  if (!home) return false
+  const dir = statePath(home, 'gestes', '').replace(/\/[^/]*$/, '')
+  const now = await $.clock.now()
+  const before = gesturesSeen
+  const files: GesturesSeen['files'] = new Map()
+  // Un dossier absent : personne n'a encore rien demandé.
+  const listed = await $.fs.list(dir).catch(() => [])
+  for (const f of listed) {
+    if (f.kind !== 'file' || now - (f.mtimeMs ?? now) > GESTURE_KEEP_MS) continue
+    const stamp = `${f.mtimeMs}:${f.size}`
+    const kept = before?.files.get(f.name)
+    if (kept?.stamp === stamp) {
+      files.set(f.name, kept)
+      continue
+    }
+    const text = await readOr($, `${dir}/${f.name}`)
+    let key = ''
+    try {
+      key = String((JSON.parse(text ?? '') as { cle?: unknown }).cle ?? '')
+    } catch {
+      // lu pendant son écriture : le pas suivant le relit
+    }
+    const read = parseState(text, key)
+    if (read.state === 'ok') files.set(f.name, { stamp, key, value: read.value })
+    else if (kept) files.set(f.name, kept)
+  }
+  const sign = [...files].map(([name, f]) => `${name}:${f.stamp}`).sort().join('|')
+  gesturesSeen = { files, sign }
+  return sign !== (before?.sign ?? '')
+}
+
+/** Ce qui reste à faire de la main de la personne, tous projets réunis. */
+export async function gesturesNow($: EngineInterface, now: number): Promise<Gesture[]> {
+  try {
+    if (!gesturesSeen) await readGestures($)
+  } catch {
+    // dossier illisible : la section attend le pas suivant
+  }
+  const files = [...(gesturesSeen?.files.values() ?? [])]
+  return leftOf(files.filter(f => f.key !== GESTURES_DONE).map(f => gesturesOf(f.value)), doneOf(files.find(f => f.key === GESTURES_DONE)?.value), now)
+}
+
+/** Les écritures des gestes faits, l'une après l'autre : deux coches rapprochées comptent toutes les deux. */
+let tickingGestures: Promise<void> = Promise.resolve()
+
+/** Coche (`at`) ou décoche des gestes pour toutes les sessions, puis redessine. */
+export function markGestures($: EngineInterface, keys: readonly string[], at: number | undefined): Promise<void> {
+  tickingGestures = tickingGestures.then(async () => {
+    try {
+      const read = await stateRead($, 'gestes', GESTURES_DONE)
+      const now = await $.clock.now()
+      const done = Object.fromEntries(Object.entries(doneOf(read.state === 'ok' ? read.value : undefined)).filter(([, t]) => now - t <= GESTURE_KEEP_MS))
+      for (const key of keys) {
+        if (at === undefined) delete done[key]
+        else done[key] = at
+      }
+      await stateWrite($, 'gestes', GESTURES_DONE, done)
+      gesturesSeen?.files.clear()
+      await readGestures($)
+      await update($, liveVersionAtom, v => v + 1)
+    } catch {
+      // disque illisible : le geste reste affiché, il se recoche
+    }
+  })
+  return tickingGestures
+}
+
+/** Un pas complet : les gestes d'une autre session, et les PR fusionnées entre-temps, qui s'enlèvent seules. */
+async function gestureStep($: EngineInterface): Promise<void> {
+  try {
+    if (await readGestures($)) await update($, liveVersionAtom, v => v + 1)
+    const now = await $.clock.now()
+    const gone: string[] = []
+    for (const g of await gesturesNow($, now)) {
+      const ref = g.kind === 'fusion' ? mergeRef(g.key) : undefined
+      if (!ref || now - (mergeAsked.get(g.key) ?? 0) < MERGE_ASK_MS) continue
+      mergeAsked.set(g.key, now)
+      const pr = (await runGh($, ['pr', 'view', ref.n, '-R', ref.repo, '--json', 'state'])) as { state?: unknown } | undefined
+      if (pr?.state === 'MERGED' || pr?.state === 'CLOSED') gone.push(g.key)
+    }
+    if (gone.length > 0) await markGestures($, gone, now)
+  } catch {
+    // dossier, horloge ou GitHub muets : le pas suivant réessaie
+  }
+}
+
+/** Une coche : le geste part pour toutes les sessions, et « Annuler » reste le temps de `GESTURE_UNDO_MS`. */
+export async function tickGesture($: EngineInterface, g: Gesture): Promise<void> {
+  const now = await $.clock.now()
+  const until = now + GESTURE_UNDO_MS
+  await setView($, v => ({ gestures: { ...v.gestures, done: { key: g.key, say: g.say, until } } }))
+  await markGestures($, [g.key], now)
+  $.clock.after(GESTURE_UNDO_MS, () => void setView($, v => (v.gestures?.done?.until === until ? { gestures: { ...v.gestures, done: undefined } } : {})).catch(() => undefined))
+}
+
+export async function untickGesture($: EngineInterface, key: string): Promise<void> {
+  await setView($, v => ({ gestures: { ...v.gestures, done: undefined } }))
+  await markGestures($, [key], undefined)
+}
+
+/** Copie la commande d'un geste ; « Copié » le dit deux secondes. Une copie refusée se dit en toast. */
+export async function copyGesture($: EngineInterface, g: Gesture): Promise<void> {
+  if (g.copy === undefined) return
+  const copied = await $.ui.copy({ text: g.copy }).then(r => r.isCopied, () => false)
+  if (!copied) return void $.ui.toast('La copie a été refusée : déplie le geste pour lire la commande.')
+  await setView($, v => ({ gestures: { ...v.gestures, copied: g.key } }))
+  $.clock.after(2_000, () => void setView($, v => (v.gestures?.copied === g.key ? { gestures: { ...v.gestures, copied: undefined } } : {})).catch(() => undefined))
+}
+
 // --- La note « Pour la personne » du compte rendu (#640) -------------------------------------------------------
 // La puce « Pour <la personne> » du compte rendu d'une fille de Maestro (les cas à regarder, avec leurs sous-puces) est
 // gardée pour lui dans le store ; il la reçoit à chaque tour de la personne, jusqu'à ce que sa réponse la reprenne.
@@ -9433,6 +9575,8 @@ async function poll($: EngineInterface): Promise<void> {
     await retryCreated($)
     // RM-874 : pas attendu, comme le relais : un `ps` lent sous la charge ne retient pas le pas.
     void computerStep($).catch(() => undefined)
+    // RM-890 : les gestes des autres sessions, au pas complet d'un panneau montré (il ne lève jamais).
+    if (full && !offScreen()) void gestureStep($)
   } catch {
     // un pas raté (module rechargé, état indisponible) : le suivant réessaie, sans rejet laissé en l'air
   } finally {

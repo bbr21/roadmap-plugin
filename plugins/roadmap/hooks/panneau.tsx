@@ -103,6 +103,7 @@ import type { AfterState } from './et-apres'
 import { captureRel } from './capture-jointe'
 import { filesByRole, THUMB, type FileItem } from './fichiers'
 import { CLEAR, MIX, PX, RADIUS, SIZE, SPACE, TEXT, veil, type Palette } from './tokens'
+import { agoOf, type Gesture, manyCommands, openHost } from './gestes'
 import type { Verdict } from './ordinateur'
 import { friseSvg, isNarrow, sameWhen, WHEN_LAST, whenOf } from './frise'
 import type { When } from './frise'
@@ -437,7 +438,11 @@ import {
   missingSearch,
   openCloudPr,
   openFile,
+  copyGesture,
+  gesturesNow,
   openHttpsUrl,
+  tickGesture,
+  untickGesture,
   captureWaiting,
   leaveCapture,
   openMockup,
@@ -564,6 +569,8 @@ const SLEEP_PAGE = 20
 // En lignes de texte (20 px) : l'écart de 2 px entre deux lignes de la liste, et les 24 px de leur marque (RM-867, lot H).
 const ROW_GAP = 0.1
 const ROW_MARK_LINES = 1.2
+/** Les gestes montrés avant « Voir les N autres » (RM-890). */
+const GESTURES_SHOWN = 3
 
 /** La colonne des étiquettes de Détails (RM-398), en px : « Texte d'origine » y tient. */
 const DETAIL_LABEL_PX = 96
@@ -6085,6 +6092,100 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     </Box>
   )
+  // « Tes gestes » (RM-890, lot B, maquette A validée par BBR) : ce que les sessions de tous les projets laissent à sa main,
+  // en premier dans le panneau. La case dit « c'est fait », la phrase déplie la commande entière, un bouton copie ou ouvre ;
+  // aucun ne la lance. Ses boutons prennent les zones muettes des lignes, pas celles de l'en-tête.
+  const shownGestures = view.gestures ?? {}
+  const gestureDone = shownGestures.done !== undefined && shownGestures.done.until > now ? shownGestures.done : undefined
+  const gestures = (await gesturesNow($, now)).filter(g => g.key !== gestureDone?.key)
+  const drawnButton = (key: string, label: string, text: string, press: () => void) => {
+    if (!Svg) return <Button key={key} plain label={text} onPress={press} />
+    const pill = pillIcon({ text, bg: palette.btn, fg: palette.text, height: SIZE.strut.row, size: TEXT.axis, weight: TEXT.weight.soft })
+    return (
+      <Box key={`bouton:${key}`} {...edge} flexShrink={0} overflow="hidden">
+        <Svg source={pill.source} alt={text} width={pill.width} height={pill.height} />
+        <Box position="absolute" top={0} bottom={0} left={0} right={0}>
+          <Button key={key} plain label={zoneLabel(label)} onPress={press} />
+        </Box>
+        {rowCover(key, press, 2)}
+      </Box>
+    )
+  }
+  const setGestures = (patch: Partial<NonNullable<typeof view.gestures>>) => void setView($, v => ({ gestures: { ...v.gestures, ...patch } }))
+  const gestureRow = (g: Gesture, i: number) => {
+    const open = (shownGestures.open ?? []).includes(g.key)
+    const tick = () => void tickGesture($, g)
+    const unfold = () => setGestures({ open: open ? (shownGestures.open ?? []).filter(k => k !== g.key) : [...(shownGestures.open ?? []), g.key] })
+    const visit = () => void openHttpsUrl($, g.open!).catch(() => undefined)
+    const said = <Text wrap={open ? 'wrap' : 'truncate-end'} hover={{ color: palette.liveOn }}>{g.say}</Text>
+    // Dits avant le clic : une copie qui lance plus d'une commande, et l'adresse où mène un lien.
+    const warn = g.copy === undefined ? openHost(g.open!) : manyCommands(g.copy) ? 'plusieurs commandes à la suite' : undefined
+    const where = [g.project, ...(warn === undefined ? [] : [warn]), ...(/terminal/i.test(g.say) ? [] : g.kind === 'commande' && !g.copy!.startsWith('/') ? ['dans l’app Terminal du Mac'] : []), agoOf(now - g.at)].join(' · ')
+    return (
+      <Box key={`geste:${i}`} flexDirection="column" paddingX={SPACE.indent} paddingY={SPACE.tight}>
+        <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
+          {Svg ? (
+            <Box key={`case:${i}`} flexShrink={0}>
+              <Svg source={rowMark(squareIcon(palette.block), 16, 24)} alt="À faire" width={16} height={24} />
+              <Box position="absolute" top={0} bottom={0} left={0} right={0} flexDirection="row" justifyContent="center" alignItems="center" display="none" hover={{ display: 'flex' }}>
+                <Svg source={squareGhostRingIcon(mixOver(palette.live, palette.clear, MIX.ring))} alt="Anneau de survol" width={16} height={24} />
+              </Box>
+              <Box position="absolute" top={0} bottom={0} left={0} right={0} overflow="hidden">
+                <Button key={`geste-fait:${i}`} plain label={zoneLabel(`C’est fait : ${g.say}`)} onPress={tick} />
+              </Box>
+            </Box>
+          ) : (
+            <Button key={`geste-fait:${i}`} plain label="■" onPress={tick} />
+          )}
+          <Box flexDirection="row" flexGrow={1} flexShrink={1} minWidth={0}>
+            {Svg ? textZone(`geste-voir:${i}`, zoneLabel(g.say), said, unfold) : <Button key={`geste-voir:${i}`} plain label={g.say} onPress={unfold} />}
+          </Box>
+          {g.copy !== undefined
+            ? drawnButton(`geste-copier:${i}`, `Copier : ${g.say}`, shownGestures.copied === g.key ? 'Copié' : 'Copier', () => void copyGesture($, g))
+            : drawnButton(`geste-ouvrir:${i}`, `Ouvrir : ${g.say}`, 'Ouvrir', visit)}
+        </Box>
+        <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingLeft={3}>
+          <Text size="caption" color={palette.text2} wrap="truncate-end">{where}</Text>
+          {g.kind === 'fusion' && g.copy !== undefined && g.open !== undefined && (Svg
+            ? textZone(`geste-pr:${i}`, 'Voir la PR', <Text size="caption" underline color={palette.text2} hover={{ color: palette.liveOn }}>Voir la PR</Text>, visit, { whole: true })
+            : <Button key={`geste-pr:${i}`} plain dimColor label="Voir la PR" onPress={visit} />)}
+        </Box>
+        {open && (
+          <Box paddingLeft={3} paddingTop={SPACE.tight}>
+            <Box {...rounded} flexGrow={1} minWidth={0} paddingX={SPACE.indent} paddingY="xs" backgroundColor={palette.sel}>
+              {corners(RADIUS.control, palette.bg)}
+              <Text mono size="caption" wrap="wrap">{g.copy ?? g.open}</Text>
+            </Box>
+          </Box>
+        )}
+      </Box>
+    )
+  }
+  const gestureFold = () => setGestures({ folded: !shownGestures.folded })
+  const gesturesShown = shownGestures.all ? gestures : gestures.slice(0, GESTURES_SHOWN)
+  const gestureSection = gestures.length === 0 && gestureDone === undefined ? null : (
+    <Box key="gestes" flexDirection="column">
+      {bricks.bandHead({
+        id: 'gestes',
+        at: 'gestes',
+        mark: bandGlyphIcon('person', palette.blockOn),
+        name: 'Tes gestes',
+        accent: palette.text,
+        title: Svg
+          ? textZone('geste-replier', 'Tes gestes', <Text weight="semibold" color={palette.text} wrap="truncate-end">Tes gestes</Text>, gestureFold, { light: true })
+          : <Button key="geste-replier" plain label={`${shownGestures.folded ? '›' : '⌄'} Tes gestes`} onPress={gestureFold} />,
+        right: countPill(gestures.length, false, palette.text2),
+      })}
+      {!shownGestures.folded && gesturesShown.map(gestureRow)}
+      {!shownGestures.folded && gestures.length > GESTURES_SHOWN && bricks.moreLink({ id: 'gestes', at: 'gestes', back: shownGestures.all === true, label: shownGestures.all ? 'Voir moins' : gestures.length - GESTURES_SHOWN === 1 ? "Voir l'autre" : `Voir les ${gestures.length - GESTURES_SHOWN} autres`, onPress: () => setGestures({ all: !shownGestures.all }) })}
+      {gestureDone !== undefined && (
+        <Box key="geste-defait" flexDirection="row" alignItems="center" gap={SPACE.row} paddingX={SPACE.indent} paddingLeft={SPACE.nest}>
+          <Box flexShrink={1} minWidth={0}><Text size="footnote" color={palette.text2} wrap="truncate-end">{`Fait : ${gestureDone.say}`}</Text></Box>
+          <Button key="geste-annuler" plain label="Annuler" onPress={() => void untickGesture($, gestureDone.key)} />
+        </Box>
+      )}
+    </Box>
+  )
   // L'assemblage, sous le plan et les zones du moment ; tout ce qui le précède est bâti une fois.
   const zonesTaken = [...drawnZones]
   const kinds = showDone && (cancelledTasks.length > 0 || unverifiedTasks.length > 0)
@@ -6109,6 +6210,8 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
           })
         })}</Box>}
       </Box>
+
+      {gestureSection}
 
       {remoteRow}
 

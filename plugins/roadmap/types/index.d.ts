@@ -176,6 +176,8 @@ export type View = {
   undo?: { keys: string[]; via: 'lot' | 'fiche' | 'famille'; mother?: string; until: number; picked: string[] }
   /** La dernière task qu'une session a fermée parce que son email était parti (RM-873) : l'encart « Annuler », dix minutes. */
   sentClosed?: { id: string; next?: string; at: number }
+  /** « Tes gestes » (RM-890) : le geste coché que « Annuler » ramène, ceux dont la commande est dépliée, celui qu'on vient de copier, la section repliée, tous montrés. */
+  gestures?: { done?: { key: string; say: string; until: number }; open?: string[]; copied?: string; folded?: boolean; all?: boolean }
   /** Le tri du retard (RM-847) : ouvert, les passées, les gestes qui attendent (clé `taskKey` ; sans `due`, abandonnée) et l'échéance de leur écriture. */
   tri?: { open: boolean; skip: string[]; held: { key: string; due?: string }[]; until?: number }
   /** La barre de sélection éditée (#316) : `edit` montre Date ▾ et Statut ▾, `date` ouvre l'encart du calendrier ; vide ou absent : Faites et Éditer. */
