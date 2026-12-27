@@ -861,6 +861,17 @@ export function waitingCount(n: number): string {
   return `${n} ${n > 1 ? "t'attendent" : STATE_WORDS.wait}`
 }
 
+/** La clé d'une PR : son numéro pour le dépôt principal (l'état gardé reste compatible), `owner/repo#N` pour un secondaire (#722). */
+export function prKey(pr: { number: number; repo?: unknown }): string {
+  return typeof pr.repo === 'string' && pr.repo ? `${pr.repo}#${pr.number}` : String(pr.number)
+}
+
+/** « PR », « PR 3 », ou hors du dépôt principal « PR 3 de owner/repo » (RM-443). */
+export function prLabel(pr: { number?: number; repo?: string } | undefined): string {
+  if (pr?.number === undefined) return 'PR'
+  return pr.repo ? `PR ${pr.number} de ${pr.repo}` : `PR ${pr.number}`
+}
+
 /** Une passe de livraison (#480) : `pub` publiée (violette), `merge` fusionnée non publiée, `live` au travail, `next` à venir. */
 export type Pass = { tone: 'pub' | 'merge' | 'live' | 'next'; name: string; date?: string; dated?: true }
 
@@ -871,14 +882,15 @@ export type Pass = { tone: 'pub' | 'merge' | 'live' | 'next'; name: string; date
  * (`next`, « à lancer »). Une PR déjà publiée (son numéro est dans `livré:`) ou livrée ne compte pas deux fois : aucune
  * passe courante.
  */
-export function deliveryPasses(task: Task, current: { working: boolean; pr?: { number?: number; state: CloudPr['state'] } }): Pass[] {
+export function deliveryPasses(task: Task, current: { working: boolean; pr?: { number?: number; repo?: string; state: CloudPr['state'] } }): Pass[] {
   // #509 : sans version, la passe se nomme par sa date dite, et son état n'a pas à la redire.
   const out: Pass[] = (task.livre ?? []).map(d => (d.version === undefined ? { tone: 'pub' as const, name: spokenDate(d.date), date: d.date, dated: true as const } : { tone: 'pub' as const, name: d.version, date: d.date }))
   const { working } = current
   if (current.pr?.state === 'delivered') return out
   // Une PR déjà dans livré: est une passe publiée : la session qui reprend la tâche (#476) n'en a pas encore d'autre.
-  const pr = current.pr?.number !== undefined && (task.livre ?? []).some(d => d.pr === current.pr?.number) ? undefined : current.pr
-  const label = pr?.number !== undefined ? `PR ${pr.number}` : 'PR'
+  // `livré:` porte les numéros du dépôt principal : une PR d'un autre dépôt n'y est pas (RM-443).
+  const pr = current.pr?.number !== undefined && !current.pr.repo && (task.livre ?? []).some(d => d.pr === current.pr?.number) ? undefined : current.pr
+  const label = prLabel(pr)
   if (pr && (pr.state === 'open' || pr.state === 'red' || pr.state === 'ready')) out.push({ tone: 'live', name: label })
   else if (pr?.state === 'merged') out.push({ tone: 'merge', name: label })
   else if (working) out.push({ tone: 'live', name: 'en session' })
@@ -2929,6 +2941,10 @@ export const CLOUD_RELAY_RULE =
 /** Jamais de carte de lancement depuis une session cloud (#757) : son idée part en finding dans sa PR, Maestro ouvre la ligne et pose la carte ; mot pour mot `REGLE_LANCEMENT` de `brief_cloud.py`. */
 export const CLOUD_LAUNCH_RULE =
   "Tes lancements (#757) : tu ne lances ni ne proposes jamais de session, ni carte `start_session` ni carte `spawn_task`, même si la personne te le demande : sous Maestro, une seule génération ; une session lancée par toi serait une petite-fille de Maestro, que l'archivage de ta session emporterait. Une idée hors de ta tâche s'écrit en ligne de finding dans un commentaire de ta PR (`> **Hors de ma tâche :** finding · idée · <lieu> · <ce qui a été vu>`) ; Maestro la relève, ouvre sa ligne et pose la carte, et la nouvelle session est sa fille directe. Si la personne te demande « lance … », réponds-lui que tu le transmets à Maestro par ta PR, écris le finding et, dans le même commentaire, `Pour Maestro : lancement demandé par <la personne> : <l'idée>` : Maestro pose alors la carte sans le lui redemander."
+
+/** Un autre dépôt (RM-443) : jamais d'`add_repo`, la preuve réelle va au Mac ; mot pour mot `REGLE_AUTRE_DEPOT` de `brief_cloud.py`. */
+export const CLOUD_OTHER_REPO_RULE =
+  "Un autre dépôt : n'appelle jamais `add_repo`, même si un refus de GitHub te le conseille : la personne verrait une demande d'accès à cliquer. Continue sans lui, finis ton travail sur des cas simulés, et écris sous « Pour Maestro » la commande exacte à lancer au Mac pour la preuve réelle, avec le résultat attendu."
 
 /** Rien hors de la PR (#761) : un fait pour Maestro dit à la personne part aussi sur la PR ; mot pour mot `REGLE_HORS_PR` de `brief_cloud.py`. */
 export const CLOUD_OFF_PR_RULE =
@@ -5075,7 +5091,7 @@ function welcomeRecent(r: Recent): WelcomeRecent {
  * fusionnée mais sa ligne est encore ouverte (la suite de main n'a pas tourné, rien n'est publié) ; `delivered` : sa
  * ligne est close dans ROADMAP-fait, à la publication (#468).
  */
-export type CloudPr = { state: 'none' | 'open' | 'red' | 'ready' | 'merged' | 'delivered' | 'closed' | 'unknown'; url?: string; number?: number; createdAt?: number; /** Le dernier mouvement de la PR, en ms (#566). */ updatedAt?: number; /** RM-443 : celui d'une autre PR ouverte de la task, quand il est plus récent. */ movedAt?: number; session?: string }
+export type CloudPr = { state: 'none' | 'open' | 'red' | 'ready' | 'merged' | 'delivered' | 'closed' | 'unknown'; url?: string; number?: number; /** RM-443 : le dépôt d'une PR hors du principal (`mergeRepoPrs`). */ repo?: string; createdAt?: number; /** Le dernier mouvement de la PR, en ms (#566). */ updatedAt?: number; /** RM-443 : celui d'une autre PR ouverte de la task, quand il est plus récent. */ movedAt?: number; session?: string }
 
 /** `owner/repo` d'une adresse d'origine GitHub (ssh ou https) ; rien pour un autre hébergeur ou un nom douteux. */
 export function githubRepoOf(remote: string): string | undefined {

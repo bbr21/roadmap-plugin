@@ -885,6 +885,7 @@ class Livreur:
 
     def _clore(self):
         """Une écriture par ligne : un refus sur l'une n'empêche pas les autres."""
+        self._ouvertes = self._lire_ouvertes()
         self._tirer()
         prs = self.etat()["serie"]["prs"]
         for ident in dict.fromkeys(p["id"] for p in prs):
@@ -929,6 +930,37 @@ class Livreur:
                                  livraison.propre(bilan["change"] or derniere["titre"]))
         self._finir(ident, prs, version, dit, close)
 
+    def _lire_ouvertes(self):
+        """[(dépôt, PR)] des PR ouvertes, hors fork, du dépôt et de ses `depots`, une lecture par passage ; None :
+        GitHub illisible."""
+        lues = []
+        try:
+            for repo in [self.repo] + suivi_cloud.depots_suivis(self.depot):
+                prs = json.loads(self.gh(["gh", "pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json",
+                                          "number,title,headRefName,isCrossRepository"]))
+                lues += [(repo, p) for p in prs if p.get("isCrossRepository") is False]
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+            return None
+        return lues
+
+    def _autre_ouverte(self, ident, ligne, prs):
+        """Pourquoi la ligne ne se clôt pas : une autre PR de la task est ouverte (brouillon compris), sur sa branche ou
+        titrée de son numéro hors de la branche d'une autre ligne ; ou on ne le sait pas. Sinon None."""
+        if self._ouvertes is None:
+            return "GitHub illisible, une autre PR de la task est peut-être ouverte : vérifie, puis clos-la"
+        branche = ligne["cles"].get("branche")
+        tenues = suivi_cloud.branches_prises(self._lire_roadmap()) - {branche}
+        livrees = {p["pr"] for p in prs}
+        for repo, p in self._ouvertes:
+            ici, tete = repo == self.repo, p.get("headRefName")
+            if ici and p["number"] in livrees:
+                continue
+            titree = tete not in tenues and str(suivi_cloud.titre_id(p.get("title"), self.prefixe)) == ident
+            if titree or (branche and tete == branche):
+                return "la PR #%d%s de la même task est encore ouverte, clos-la après elle" % (
+                    p["number"], "" if ici else " (%s)" % repo)
+        return None
+
     def _relever(self, p):
         self.python(findings.__file__, "relever", self.depot, "--pr", str(p["pr"]), "--de", p["id"])
 
@@ -948,7 +980,8 @@ class Livreur:
         reste = p["bilan"]["reste"]
         a_clore = "reste : %s ; ouvre la suite et clos-la" % livraison.propre(reste) if reste else None
         if not ligne["cles"].get("lots"):
-            return ([] if reste else [self._clore_op(ident, ligne, p, version)]), a_clore, None
+            a_clore = a_clore or self._autre_ouverte(ident, ligne, prs)
+            return ([] if a_clore else [self._clore_op(ident, ligne, p, version)]), a_clore, None
         fiche = ligne["cles"].get("fiche", "")
         lots = self._lots(fiche)
         lettres = {}
@@ -961,7 +994,8 @@ class Livreur:
                       for l, x in sorted(lettres.items()) if not lots.get(l)]
         if not lots or any(not fait and l not in lettres for l, fait in lots.items()):
             return operations, None, fiche
-        if not reste:
+        a_clore = a_clore or self._autre_ouverte(ident, ligne, prs)
+        if not a_clore:
             operations.append(self._clore_op(ident, ligne, p, version))
         return operations, a_clore, fiche
 

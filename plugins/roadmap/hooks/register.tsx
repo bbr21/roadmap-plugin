@@ -172,6 +172,7 @@ import {
   PERF_BENCH_KEY,
   PRESS,
   START_SESSION_TOOL,
+  cardStartRefusal,
   TICK_MS,
   UPDATE_PLAN_TOOL,
   VISUALIZE_README,
@@ -294,6 +295,7 @@ import {
   waitingCards,
   proposalBarred,
   cardGone,
+  unwatchWithdrawn,
   cardsStarted,
   notePaneDraw,
   notePerf,
@@ -1148,7 +1150,9 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: DISMISS_TASK_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     const ran = await next(e)
-    if (ran.deny === undefined && !ran.isError) cardGone((e as { task_id?: unknown }).task_id)
+    const retired = (e as { task_id?: unknown }).task_id
+    if (ran.deny === undefined && !ran.isError) cardGone(retired)
+    await unwatchWithdrawn($, retired, ran)
     return ran
   })
   // La carte New task d'une sous-session remonte à son Maestro (#67).
@@ -1223,8 +1227,17 @@ export const register: Register = (on, options) => {
         titleRefused = true
         return { deny: misplaced }
       }
-      // #324 : chez Maestro, la carte ne part que s'il reste une place ; sinon elle entre dans la file.
       const cardTitle = (e as { title?: unknown }).title
+      // RM-443 : la session cloud part de la branche de cette session, avancée au niveau de main après les refus du titre et du
+      // lieu, avant de compter les places : rien de long ne sépare ce compte de la carte.
+      const stale = byModel ? await cardStartRefusal($, e as Record<string, unknown>) : undefined
+      if (stale !== undefined) {
+        titleRefused = true
+        const deny = `Carte cloud non posée : ${stale}.`
+        if (ownSession?.id && typeof cardTitle === 'string') await settleQueued($, ownSession.id, cardTitle, { deny }).catch(() => undefined)
+        return { deny }
+      }
+      // #324 : chez Maestro, la carte ne part que s'il reste une place ; sinon elle entre dans la file.
       // #510 : une mission tient sa place comme une session cloud (cible cloud : ni le Mac ni sa charge).
       const dose = fromAgent(e) || typeof cardTitle !== 'string' ? {} : await doseLaunch($, sessionTitleId(cardTitle), { title: cardTitle, card: e as Record<string, unknown> })
       if (dose.refusal !== undefined) {

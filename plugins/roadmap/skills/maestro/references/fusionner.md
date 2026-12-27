@@ -175,7 +175,8 @@ optional `relire`, fnmatch patterns of the code that does the checking or the pu
 changes.** With it, a green « prête » wakes
 nobody: the session's panel (for a cloud PR, the panel that reads its comment) puts the PR in the queue of the
 delivery script, `livrer_serie.py`, which checks it, merges, runs one suite, publishes, closes the line with the
-session's `Bilan`, and the panel archives the session. A PR the script could not take (project not enrolled, deposit
+session's `Bilan`, and the panel archives the session. A line stays open while another PR of the same
+task is open (a draft too), or GitHub cannot be read: the gardien is told which. A PR the script could not take (project not enrolled, deposit
 refused), a « clôture partielle » and a « prête à clore » go the usual way. Where the rest of this skill says Maestro
 or the gardien merges, runs the suite, publishes or closes, this section wins.
 
@@ -248,7 +249,9 @@ a local file of the main folder, `.git/roadmap-prises-pr.json` (else `.claude/`)
 folder>/scripts/prise_pr.py"` and read by the panel; nothing goes to GitHub. Four commands: `prendre <main folder> --pr N
 --id ID --par gardien|maestro [--reprendre]` before merging (refused, code 3, when the other holds it, unless
 `--reprendre`: its holder is closed, or stopped for more than 15 minutes), `etape <main folder> --pr N fusionnee|publiee` after each step, `lacher <main
-folder> --pr N` when the line is closed, `lire <main folder> [--par …]` to see the holds. **The panel's guard**: at
+folder> --pr N` when the line is closed, `lire <main folder> [--par …]` to see the holds. A PR of a repository of `depots` is
+named `owner/repo#N` in `--pr` (or by its GitHub address), and held under that key: the same number in the main
+repository is another PR (RM-443). **The panel's guard**: at
 Maestro or its gardien, `gh pr merge N` is refused when the other holds PR N (still open, task not closed) and, while a
 gardien is open (or at the gardien itself), when nobody holds it (« prends-la d'abord »); a PR named by its branch
 passes. **The resume**: once a minute, the holder with a hold whose task is still open and whose last step is more

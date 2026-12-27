@@ -7,7 +7,7 @@
 // session y écrit après la fusion, et la fusion elle-même quand personne n'a clos la ligne depuis 2 h. #772 : elle se redit
 // à 2 h, 4 h, 8 h… tant que la ligne est ouverte ; un mot de Maestro ou du gardien repousse le rappel sans l'éteindre.
 
-import { waitedTasks } from './lecture'
+import { prKey, waitedTasks } from './lecture'
 import { bbrMergeNote, cutFiles, holdNote, partialNote, personGate, resumeHead, type PersonGate, type PrHold } from './prise-pr'
 import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudExtraHeads, cloudTitleId, openedAfterClose, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
 
@@ -328,11 +328,6 @@ export function mergeRepoPrs(lists: readonly { repo: string; prs: unknown }[]): 
   return out
 }
 
-/** La clé d'une PR : son numéro pour le dépôt principal (l'état gardé reste compatible), `owner/repo#N` pour un secondaire (#722). */
-function prKey(pr: { number: number; repo?: unknown }): string {
-  return typeof pr.repo === 'string' && pr.repo ? `${pr.repo}#${pr.number}` : String(pr.number)
-}
-
 /** `{ repo }` quand la PR vient d'un dépôt secondaire, rien sinon (#722). */
 function repoOf(pr: { repo?: unknown }): { repo?: string } {
   return typeof pr.repo === 'string' && pr.repo ? { repo: pr.repo } : {}
@@ -651,7 +646,7 @@ export function wakePrompt(
       (e.after ? ' (la session a écrit sur la PR après la fusion : lis ce commentaire)' : '') +
       (e.asks?.length ? ` ; sa puce « Pour ${person()} » demande à ${person()} un geste qui te revient (${e.asks.join(', ')}, #639) : corrige-la par un commentaire de la PR avant que ${person()} ne le fasse` : '') +
       // #807, RM-844 : une prête qui touche les permissions des sessions, ou un fichier à haut risque, est à la personne, qu'il y ait des prises ou non.
-      (e.word === 'ready' && e.gate ? bbrMergeNote(e.pr, e.repo, person(), e.gate, e.merge) : (e.word === 'ready' && e.partial ? partialNote() : '') + (hold && e.word === 'ready' ? holdNote(e.pr, hold.prises, role, hold.gardienOpen) : '')),
+      (e.word === 'ready' && e.gate ? bbrMergeNote(e.pr, e.repo, person(), e.gate, e.merge) : (e.word === 'ready' && e.partial ? partialNote() : '') + (hold && e.word === 'ready' ? holdNote(e.pr, hold.prises, role, hold.gardienOpen, e.repo) : '')),
   )
   const resume = (): string[] => (hold?.resume?.length ? [resumeHead(), ...hold.resume] : [])
   // #759 : une PR fusionnée dont la ligne reste ouverte est à qui clôt, chez le gardien comme chez Maestro.

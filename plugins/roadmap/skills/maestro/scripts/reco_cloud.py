@@ -17,7 +17,8 @@ ligne est celui qu'il a jugé, ce verdict répond, suivi de « (jugée sur la t�
 modèle indisponible, ligne changée), la règle répond, suivie de « (règle des mots : pas encore jugée) ».
 
 La reco rend un profil de besoins (#461), liste fermée de BESOINS (celle de RECO_NEEDS du panneau) : état du Mac,
-vrai rendu, ressource unique, secrets, maquettes, code seul ; le lieu en découle (`lieu_des_besoins`).
+vrai rendu, ressource unique, secrets, autre dépôt (RM-443 :
+lire ou essayer hors des dépôts du projet), maquettes, code seul ; le lieu en découle (`lieu_des_besoins`).
 
 Avec `--carte` (#458), la carte que Maestro pose, en JSON : `target` « cloud » quand la reco dit cloud, « mac » sinon
 (#482, #508 : le cloud est ouvert à tout projet, sans réglage ; `"sessions": "cloud"` ne règle plus rien) ; `titre` « ☁️ #ID · <nom:> » (sans
@@ -80,6 +81,7 @@ BESOINS = {
     "vrai_rendu": "mac",
     "ressource_unique": "mac",
     "secrets": "mac",
+    "autre_depot": "mac",
     "maquettes": "cloud",
     "code_seul": "cloud",
 }
@@ -92,6 +94,12 @@ MARQUEURS = [
     {"need": "vrai_rendu", "words": ["au mac\\b", "sur le mac\\b", "app de bureau", "depuis le bureau"], "why": "une étape se fait au Mac, sur le bureau (Maestro, le panneau en direct) : le cloud ne la voit pas"},
 ]
 RENDU = {"words": ["maquette", "mockup", "capture", "fidelite", "screenshot"], "why": "maquettes et preuve de fidélité : faites depuis le cloud (Artifact, capture collée, #409)"}
+# RM-443 : un autre dépôt (`autre_depot`). Classes ASCII : Python et TS lisent pareil.
+REF_DEPOT = re.compile(r"(?<![a-z0-9_./@~-])[a-z0-9][a-z0-9-]*/[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?"
+                       r"(?=#\d|[^a-z0-9_/.-]|\.(?:\s|$)|$)", re.ASCII)
+VERBE_DEPOT = (r"\b(?:lire|relire|essayer|tester|prouver|verifier|comparer|mesurer|rejouer|se li(?:t|sent)"
+               r"|s['’]essaie(?:nt)?|a lire)\b")
+AUTRE_DEPOT = "la task lit ou essaie sur %s, un autre dépôt : la VM cloud n'y a pas accès sans un clic"
 # #490 : la charge d'une tâche, lue sur son libellé ; « lourde » l'emporte sur « retouche », sans mot : « normale ».
 CHARGES = [
     {"charge": "lourde", "words": ["architecture", "refonte", "refondre", "migration", "migrer", "concurren", "contrat", "securite", "tronc"]},
@@ -147,20 +155,55 @@ def lieu_des_besoins(besoins):
     return "mac" if any(BESOINS.get(b) == "mac" for b in besoins) else "cloud"
 
 
-def reco(*textes):
+def autre_depot(textes, siens):
+    """Le dépôt autre que ceux du projet (`siens`, `owner/repo`) que la task lit ou essaie, ou None (RM-443, jumelle
+    d'`otherRepoIn` du panneau). Cité en `owner/repo` (même propriétaire qu'un des siens, ou suivi de `#N`), il ne compte
+    que si « fini quand » le nomme comme objet, ou si une phrase porte un verbe de lecture ou d'essai puis lui ; jamais
+    dans une phrase « cross-projet ». Sans `siens`, rien : jamais « mac » faute de savoir."""
+    miens = [s.lower() for s in siens]
+    if not miens:
+        return None
+    texte = re.sub(r"[^\S\n]+", " ", plier("\n".join(textes)))
+    proprietaires = {s.split("/")[0] for s in miens}
+    cites = set()
+    for m in REF_DEPOT.finditer(texte):
+        depot = re.sub(r"\.git$", "", m.group(0))
+        qui = depot.split("/")[0]
+        if depot in miens or qui == "owner":
+            continue
+        if qui in proprietaires or re.match(r"#\d", texte[m.end():], re.ASCII):
+            cites.add(depot)
+    buts = [p for p in (re.split(r"[;\n]", b)[0] for b in texte.split("fini quand")[1:]) if "cross-projet" not in p]
+    phrases = [p for p in re.split(r"[\n;]|\. ", texte) if "cross-projet" not in p]
+    for depot in sorted(cites):
+        plein = re.escape(depot)
+        objet = (r"(?:\b(?:prs?|depots?|repos?|branches?|code) +(?:[a-z0-9_'’]+ +){0,2}(?:%s|%s)(?![a-z0-9_-])"
+                 r"|(?<![a-z0-9_/])%s(?![a-z0-9_-]))") % (plein, re.escape(depot.split("/")[1]), plein)
+        nomme = re.compile(objet, re.ASCII)
+        lu = re.compile(VERBE_DEPOT + r"[^;\n]{0,80}?" + objet, re.ASCII)
+        if any(nomme.search(p) for p in buts) or any(lu.search(p) for p in phrases):
+            return depot
+    return None
+
+
+def reco(*textes, siens=()):
     """`{"lieu": "cloud"|"mac", "why": …, "besoins": [...]}` d'après le libellé et les documents de la tâche : tous les
-    besoins lus, le lieu en découle, la raison est celle du premier marqueur du Mac (#461)."""
+    besoins lus, le lieu en découle, la raison est celle du premier marqueur du Mac (#461), sinon de l'autre dépôt
+    (`siens` : ceux du projet, `autre_depot`)."""
     t = plier("\n".join(textes))
     trouves = [m for m in MARQUEURS if any(re.search(r"\b" + w, t) for w in m["words"])]
     besoins = []
     for m in trouves:
         if m["need"] not in besoins:
             besoins.append(m["need"])
+    autre = autre_depot(textes, siens)
+    if autre:
+        besoins.append("autre_depot")
     if any(re.search(r"\b" + w, t) for w in RENDU["words"]):
         besoins.append("maquettes")
     if not besoins:
         besoins.append("code_seul")
-    why = trouves[0]["why"] if trouves else (RENDU["why"] if "maquettes" in besoins else LOGIQUE)
+    why = trouves[0]["why"] if trouves else AUTRE_DEPOT % autre if autre else (RENDU["why"] if "maquettes" in besoins else LOGIQUE)
     return {"lieu": lieu_des_besoins(besoins), "why": why, "besoins": besoins}
 
 
@@ -173,7 +216,8 @@ def _lire(chemin):
 
 
 def documents(depot, cles):
-    """Le texte de la spec et de la fiche de la ligne, ce qui s'en lit."""
+    """Le texte de la spec et de la fiche de la ligne, puis du résumé `fiches/<id>.md` à côté de la roadmap (RM-443),
+    ce qui s'en lit."""
     textes = []
     spec = cles.get("spec")
     if spec:
@@ -181,6 +225,13 @@ def documents(depot, cles):
         textes.append(_lire(os.path.join(chemin, "spec.md")) if os.path.isdir(chemin) else _lire(chemin))
     if cles.get("fiche"):
         textes.append(_lire(os.path.join(depot, cles["fiche"])))
+    if re.fullmatch(r"[\w-]+", cles.get("id") or ""):
+        for dossier in (os.path.join(depot, "roadmap"), depot):
+            if os.path.isfile(os.path.join(dossier, "ROADMAP.md")):
+                resume = _lire(os.path.join(dossier, "fiches", "%s.md" % cles["id"]))
+                if resume and resume not in textes:
+                    textes.append(resume)
+                break
     return textes
 
 
@@ -280,11 +331,13 @@ def carte(depot, id_, ligne, r, par, juge, ok):
     # #476, #508 : une ligne de travail « projet » part en mission (mission_cloud.py carte, prise en qui:mission), sans branche.
     projet = mission_de_ligne(depot, ligne)
     mission = target == "cloud" and projet
+    tenue = ligne["cles"].get("branche") or ""
     carte_ = {
         "id": id_,
         "target": target,
         "titre": titre_carte(id_, nom, target, ligne.get("axe"), projet, numeros.prefixe_du_projet(depot)),
-        "branche": prendre_cloud.branche_cloud(nom, id_) if target == "cloud" and not mission else None,
+        # RM-443 : une task arrêtée repart sur la branche qu'elle tient ; un nom qui n'est pas simple n'entre dans aucune commande.
+        "branche": (tenue if prendre_cloud.nom_simple(tenue) else prendre_cloud.branche_cloud(nom, id_)) if target == "cloud" and not mission else None,
         "mission": mission,
         "reco": r["lieu"],
         "besoins": r.get("besoins", []),
@@ -314,6 +367,23 @@ def depot_joignable(depot):
     except (OSError, subprocess.SubprocessError):
         return False
     return bool(suivi_cloud.ADRESSE_GITHUB.match(sortie))
+
+
+def depots_du_projet(depot):
+    """Les `owner/repo` du projet de DEPOT : le principal (`depot` de .claude/roadmap.json, sinon le remote `origin`)
+    puis `depots` ; [] sans principal (RM-443)."""
+    principal = suivi_cloud.depot_github(depot)
+    if not principal:
+        try:
+            sortie = subprocess.run(["git", "-C", depot, "remote", "get-url", "origin"], capture_output=True,
+                                    text=True, timeout=5, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return []
+        m = suivi_cloud.ADRESSE_GITHUB.match(sortie)
+        if not m:
+            return []
+        principal = "%s/%s" % (m.group(1), m.group(2))
+    return [principal] + [d for d in suivi_cloud.depots_suivis(depot) if d.lower() != principal.lower()]
 
 
 def joignable(r, ok):
@@ -355,8 +425,9 @@ def main(argv=None):
     r = verdict(a.depot, id_, ligne["libelle"])
     juge = r is not None
     par = "jugée sur la tâche entière" if juge else "règle des mots : pas encore jugée"
-    r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]))
     permis = cloud_permis.permis()
+    # RM-625 : cloud coupé, git n'est pas interrogé.
+    r = r or reco(ligne["libelle"], *documents(a.depot, ligne["cles"]), siens=depots_du_projet(a.depot) if permis else ())
     r = joignable(r, r["lieu"] != "cloud" or depot_joignable(a.depot)) if permis else coupe(r)
     if a.carte:
         ok = permis and depot_joignable(a.depot)

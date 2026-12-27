@@ -18,7 +18,8 @@ relevé ») au lieu de l'entrer, pour que sa session la réécrive.
   autre projet (AB-820) est refusé.
 
   python3 findings.py relever DEPOT --de N [--source TEXTE] [FICHIER]   le compte rendu, d'un fichier ou de l'entrée
-  python3 findings.py relever DEPOT --pr N [--de N]                     les commentaires de l'auteur d'une PR (cloud)
+  python3 findings.py relever DEPOT --pr PR [--de N]                    les commentaires de l'auteur d'une PR (cloud) ;
+                                                                        PR : N, owner/repo#N ou son adresse (RM-443)
   python3 findings.py sort DEPOT F (--ligne N | --rattache N | --ecarte RAISON)
   python3 findings.py liste DEPOT [--tout] [--json]                     les findings sans sort (ou tous)
 
@@ -54,6 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "scripts"))
 import mesures  # noqa: E402
 import numeros  # noqa: E402
+import prise_pr  # noqa: E402
 
 REGISTRE = "ROADMAP-findings.json"
 SORTES = [("gain", "gain"), ("panne", "panne"), ("piège", "piège"), ("piege", "piège"), ("dette", "dette"),
@@ -147,13 +149,16 @@ def est_trace(e):
     return "n" not in e and isinstance(e.get("pr"), int)
 
 
-def tracer(registre, pr, de, etat, lus, jour, reprises=None):
-    """Pose ou remplace la trace d'une PR relevée ; vrai quand le registre change."""
+def tracer(registre, pr, de, etat, lus, jour, reprises=None, depot=None):
+    """Pose ou remplace la trace d'une PR relevée ; vrai quand le registre change. `depot` : `owner/repo` d'une PR hors
+    du dépôt principal, dont le numéro seul passerait pour la PR d'ici (RM-443)."""
     trace = {"pr": pr, "de": de, "etat": etat, "lus": lus, "releve": jour}
+    if depot:
+        trace["depot"] = depot
     if reprises is not None:
         trace["reprises"] = reprises
     for i, e in enumerate(registre):
-        if est_trace(e) and e["pr"] == pr:
+        if est_trace(e) and e["pr"] == pr and (e.get("depot") or "").lower() == (depot or "").lower():
             if e == trace:
                 return False
             registre[i] = trace
@@ -239,13 +244,13 @@ def _tache(depot, texte):
     return int(n)
 
 
-def textes_pr(depot, numero, run):
+def textes_pr(depot, numero, run, ailleurs=None):
     """Le titre, et les textes de l'auteur d'une PR (sa description, ses commentaires) : lui seul parle pour la
     session (même règle que suivi_cloud, #408)."""
     from suivi_cloud import depot_github  # à l'appel : suivi_cloud importe `lire` d'ici
 
     cmd = ["gh", "pr", "view", str(numero), "--json", CHAMPS_PR]
-    repo = depot_github(depot)
+    repo = ailleurs or depot_github(depot)
     if repo:
         cmd += ["-R", repo]
     try:
@@ -308,13 +313,15 @@ def relever(a, run):
     a.de = _tache(a.depot, a.de)
     dites = versees = None
     if a.pr is not None:
-        titre, textes, etat = textes_pr(a.depot, a.pr, run)
+        cle = prise_pr.cle_de(a.pr, a.depot, {})  # `N`, ou `owner/repo#N` hors du dépôt principal (RM-443)
+        ailleurs, _, numero = cle.rpartition("#")
+        titre, textes, etat = textes_pr(a.depot, int(numero), run, ailleurs or None)
         de = a.de if a.de is not None else titre_id(titre)
         if de is None:
-            raise Erreur("le titre de la PR %s ne dit pas sa tâche : ajoute --de N" % a.pr)
-        source = a.source or "PR %s" % a.pr
+            raise Erreur("le titre de la PR %s ne dit pas sa tâche : ajoute --de N" % cle)
+        source = a.source or "PR %s" % cle
         dites = next((n for n in map(mesures.reprises, reversed(textes)) if n is not None), None)
-        versees = verser_mesures(dossier, textes, de, "PR %s" % a.pr)
+        versees = verser_mesures(dossier, textes, de, "PR %s" % cle)
     else:
         if a.de is None:
             raise Erreur("--de N : la tâche de la session qui a écrit ce compte rendu")
@@ -326,7 +333,8 @@ def relever(a, run):
         de, source = a.de, a.source or "session de #%d" % a.de
     vus, entres, illisibles = _ajouter_textes(registre, textes, de, source)
     jour = datetime.date.today().isoformat()
-    trace = a.pr is not None and tracer(registre, a.pr, de, etat, len({f["brut"] for f in vus}), jour, dites)
+    trace = a.pr is not None and tracer(registre, int(numero), de, etat, len({f["brut"] for f in vus}), jour, dites,
+                                        ailleurs or None)
     if entres or trace:
         ecrire(dossier, registre)
     print("%d relevé%s de #%s (%d lu%s, %d déjà au registre)" % (
@@ -336,10 +344,10 @@ def relever(a, run):
     if versees:
         print(versees)
     if a.pr is not None and etat in FINIE:
-        print("PR %s relevée : la ligne de #%s peut se clore." % (a.pr, de))
+        print("PR %s relevée : la ligne de #%s peut se clore." % (cle, de))
     elif a.pr is not None:
         print("PR %s relevée avant sa fusion : relance ce relevé une fois la PR fusionnée, la clôture de #%s l'exige "
-              "(#558)." % (a.pr, de))
+              "(#558)." % (cle, de))
     for brut in illisibles:
         print("Illisible, non relevé : %s" % brut)
     if illisibles:
@@ -391,7 +399,7 @@ def main(argv=None, run=None):
     r.add_argument("depot")
     r.add_argument("fichier", nargs="?")
     r.add_argument("--de")
-    r.add_argument("--pr", type=int)
+    r.add_argument("--pr", type=prise_pr.pr_dite)
     r.add_argument("--source")
     s = sous.add_parser("sort")
     s.add_argument("depot")

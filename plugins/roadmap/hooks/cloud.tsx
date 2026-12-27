@@ -4,10 +4,12 @@
 // n'a pas, mais de la ligne « Tes réglages de session » du brief, que `cloudPrefsOf` relit. Le chemin du Mac ne
 // passe jamais ici. Son état est du module (des `let`), pas des atomes : un atome ne s'écrit que dans le fichier qui le déclare.
 import type { EngineInterface } from 'claude-code'
-import { clearMarks, fromAgent, keepMarks, readMarks, storeGet, storeSet } from './socle'
+import { addRepoOrder, archiveOrder, archiveReminder, cloudPersonWords, notifiedArchive } from './epingle'
+import { clearMarks, compactPastThreshold, fromAgent, keepMarks, readMarks, storeGet, storeSet } from './socle'
 import { noMarks, type MethodMarks } from './marques'
 import { wakeWordOf } from './reveil-cloud'
 import {
+  CLOUD_OTHER_REPO_RULE,
   DEFAULT_SESSION_PREFS,
   STEP_LIST_MIN_TOOLS,
   baseName,
@@ -152,9 +154,20 @@ type CloudTurn = {
   asked: boolean
   text: string
   mockup?: { what: string; page: string }
+  /** RM-443 : les mots de la personne et le rappel « · archivage » du message qui a ouvert le tour. */
+  said: string
+  reminder: boolean
+  /** Le fil principal a déjà lancé un outil dans ce tour : une notification lue ensuite ne l'a pas ouvert. */
+  acted: boolean
 }
-const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, merged: false, postedAfterMerge: false, posted: [], asked: false, text: '' })
+const freshTurn = (): CloudTurn => ({ id: '', stopRan: false, fromReminder: false, tools: 0, reads: 0, edited: new Set(), agentCalls: 0, prComment: false, merged: false, postedAfterMerge: false, posted: [], asked: false, text: '', said: '', reminder: false, acted: false })
 let turn: CloudTurn = freshTurn()
+/** RM-443 : ce que porte le dernier message envoyé, repris par le seul tour que ce message ouvre. */
+let opening: { text: string; said: string; reminder: boolean } | undefined
+/** Les derniers messages d'une autre session ou d'un plugin : recouverts par un autre, ils n'ouvrent rien non plus. */
+let foreign: string[] = []
+/** Ce que la session fait avant de lire ses notifications sans avoir commencé son travail. */
+const BEFORE_WORK = new Set(['ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList'])
 // #756, RM-838 : ce que le garde du formulaire retient.
 let trail: FormTrail = freshFormTrail()
 
@@ -244,13 +257,16 @@ async function cloudWithoutCode($: EngineInterface): Promise<boolean> {
   }
 }
 
-type Submit = { text?: string; context?: readonly string[] }
+type Submit = { text?: string; context?: readonly string[]; origin?: unknown }
 
 /**
  * `prompt.submit` en cloud : les réglages entiers au premier message, puis les rappels de chaque message
  * (`rulesPlan` : les règles en entier, ou leur ligne courte), comme `register.tsx` au Mac. Le texte du message ne change pas.
  */
 export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+  const origin = (e.origin as { kind?: string } | undefined)?.kind
+  opening = { text: (e.text ?? '').trim(), said: cloudPersonWords(e.text, origin), reminder: archiveReminder(e.text, undefined, origin) }
+  if ((origin === 'peer' || origin === 'plugin' || origin === 'task-notification') && !opening.reminder && opening.text !== '') foreign = [...foreign.slice(-19), opening.text]
   const texts: string[] = []
   // Le rappel laissé par un Stop sauté au tour d'avant, en tête (#140).
   if (pending !== undefined) {
@@ -338,6 +354,8 @@ export async function cloudSessionEnd<E extends { reason?: string; sessionId?: s
     marksRead = undefined
     await clearMarks($, e.sessionId)
     turn = freshTurn()
+    opening = undefined
+    foreign = []
     trail = freshFormTrail()
   }
   return next(e)
@@ -348,13 +366,20 @@ export async function cloudSessionEnd<E extends { reason?: string; sessionId?: s
 type Ran = { deny?: string; isError?: boolean; block?: string }
 
 /** `turn.start` en cloud : le tour du fil principal repart de zéro, et son HEAD de départ se note pour les commits du tour. */
-export async function cloudTurnStart<E extends { agentId?: unknown; turnId?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudTurnStart<E extends { agentId?: unknown; turnId?: string; text?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   if (e.agentId === undefined) {
     turn = freshTurn()
     trail = freshFormTrail(trail.turns + 1)
     turn.id = e.turnId ?? ''
     turn.fromReminder = carried
     carried = false
+    // Le message envoyé n'ouvre ce tour que s'il en porte le texte (l'app peut y joindre un bloc). Sinon, le tour ne
+    // tient que le rappel de son propre texte : un message arrivé en cours de tour ne sert pas à un autre.
+    const text = (e.text ?? '').trim()
+    const opened = opening !== undefined && (opening.text === '' ? text === '' : text.includes(opening.text)) ? opening : undefined
+    turn.said = opened?.said ?? ''
+    turn.reminder = opened?.reminder ?? (!foreign.some(f => text.includes(f)) && archiveReminder(e.text))
+    opening = undefined
     turn.head = await headOf($)
   }
   return next(e)
@@ -371,12 +396,47 @@ async function headOf($: EngineInterface): Promise<string | undefined> {
 }
 
 /**
+ * La personne a-t-elle demandé ce geste dans ce tour, de ses propres mots ? `wanted` juge les mots seuls du message qui
+ * a ouvert le tour (`''` : aucun). Un réveil, une autre session ou un message arrivé en cours de tour ne demandent rien.
+ */
+export function askedThisTurn(wanted: (words: string) => boolean): boolean {
+  return wanted(turn.said)
+}
+
+/** L'archivage par le serveur des sessions cloud ou par celui de l'app. */
+const ARCHIVE_TOOL = /^mcp__(?:claude-code-remote|ccd_session_mgmt)__archive_session$/
+
+/** RM-443, lot F : le refus, avec le geste. */
+const ARCHIVE_REFUSAL =
+  "Refusé (RM-443) : une session cloud ne s'archive pas dans le tour de sa conclusion, qui ne serait jamais vue. Pose un rappel `send_later` d'une minute, nommé « #N · archivage », dont le message commence lui aussi par « #N · archivage » (N : ta task). Écris ta conclusion en dernier, sans outil après elle. Appelle `archive_session` au tour du rappel. La demande de la personne, de ses mots, l'ouvre aussi. Sous-agent : n'archive pas, rends la main."
+
+/** L'appel vise-t-il cette session : sans `session_id`, « self », ou son identifiant d'ici (`cse_…` et `session_…` se valent). */
+async function targetsHere($: EngineInterface, target: unknown): Promise<boolean> {
+  if (typeof target !== 'string' || target === '' || target === 'self') return true
+  const bare = (id: string) => id.replace(/^(?:session|cse)_/, '')
+  const here = await Promise.all([
+    Promise.resolve().then(() => $.session.id()).catch(() => undefined),
+    Promise.resolve().then(() => $.env.get('CLAUDE_CODE_REMOTE_SESSION_ID')).catch(() => undefined),
+  ])
+  return here.some(id => typeof id === 'string' && id !== '' && bare(id) === bare(target))
+}
+
+/**
  * Les outils du tour, ceux du modèle de la session seule (ni sous-agent, ni appel d'un plugin) : leur compte, les sources
  * lues, la liste d'étapes posée (`TaskCreate`, `TaskUpdate`), le commentaire de PR posté.
  */
 export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   const tool = e.tool
-  const own = (next as unknown as { origin?: { plugin?: unknown } }).origin?.plugin === 'engine' && !fromAgent(e) && typeof tool === 'string'
+  const model = (next as unknown as { origin?: { plugin?: unknown } }).origin?.plugin === 'engine' && typeof tool === 'string'
+  const own = model && !fromAgent(e)
+  // RM-443, lot F : avant l'appel, sous-agents compris.
+  if (model && ARCHIVE_TOOL.test(tool as string) && (fromAgent(e) || !(turn.reminder || askedThisTurn(archiveOrder)))) {
+    if (await targetsHere($, (e as { session_id?: unknown }).session_id)) return { deny: ARCHIVE_REFUSAL } as R
+  }
+  // RM-443, lot J : avant la carte d'accès de l'app, sous-agents compris.
+  if (model && /add_repo$/.test(tool as string) && (fromAgent(e) || !askedThisTurn(addRepoOrder))) return { deny: CLOUD_OTHER_REPO_RULE } as R
+  const first = own && !turn.acted
+  if (own && !BEFORE_WORK.has(tool as string)) turn.acted = true
   const listTool = tool === 'TaskCreate' || tool === 'TaskUpdate'
   if (own) {
     if (listTool) {
@@ -386,6 +446,8 @@ export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>
   }
   const result = await next(e)
   if (own && result.deny === undefined && result.isError !== true) {
+    // La VM remet un rappel par ses notifications : lu en premier geste, c'est lui qui a ouvert le tour.
+    if (first && tool === 'ReadNotifications' && notifiedArchive(String((result as { text?: unknown }).text ?? ''))) turn.reminder = true
     if (readsSource(tool as string, true)) turn.reads += 1
     if (postsPrComment(tool as string, e as { command?: unknown })) {
       turn.prComment = true
@@ -487,9 +549,11 @@ export async function cloudStop<E extends { stop_hook_active?: boolean; last_ass
 }
 
 /** `turn.complete` en cloud : Stop sauté (sec-default), le rappel attend le message suivant (#140). */
-export async function cloudTurnComplete<E extends { agentId?: unknown; turnId?: string; reason?: string; answer?: string }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
+export async function cloudTurnComplete<E extends { agentId?: unknown; turnId?: string; reason?: string; answer?: string; isAborted?: boolean }, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   const result = await next(e)
   if (e.agentId !== undefined) return result
+  // Le tour du rappel « · archivage » ne se compacte pas : la session s'en va (RM-443).
+  const leaving = turn.reminder
   if (e.turnId === turn.id && !turn.stopRan && e.reason === 'answer' && !turn.fromReminder) {
     try {
       const block = await cloudEndOfTurn($, e.answer)
@@ -498,6 +562,8 @@ export async function cloudTurnComplete<E extends { agentId?: unknown; turnId?: 
       // état du tour illisible : pas de rappel
     }
   }
+  // RM-443, lot G : au-delà du seuil, la VM se compacte comme le Mac (#657), aux mêmes conditions.
+  if (e.reason === 'answer' && !e.isAborted && !leaving) await compactPastThreshold($)
   return result
 }
 

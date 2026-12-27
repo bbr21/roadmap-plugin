@@ -5,12 +5,15 @@ plan de la spec cite des chemins) et Fini quand, `---`, la ligne recopiée, la b
 `docs/session-cloud.md` par leur chemin (skill maestro, « Mode cloud », #408), et les réglages de session de la
 personne pour ce projet (#449), que la VM ne reçoit pas du plugin.
 
-  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER] [--lot LETTRE]
+  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER] [--lot LETTRE] [--reprise]
 
 #793 : `--lot X` brief la session d'un lot d'une task en lots parallèles (`lots_paralleles.py`) : sa branche est celle
 du lot (`<branche de la task>-lot-x`, que le panneau ne prend jamais pour la ligne), sa mission et sa PR disent le lot,
 et la consigne du lot remplace celle d'une task menée d'un seul tenant. `--branche` reste la branche de la TASK, pour une
 ligne pas encore prise. Refus (code 2) d'une task sans `après :`, d'une lettre absente ou déjà cochée.
+
+RM-443 : `--reprise` brief la reprise d'une task arrêtée : la ligne tenue repart sur sa branche poussée, même sans
+`lieu:cloud` (le brief la cite alors avec), et le brief dit de la récupérer au lieu de partir de `origin/main`.
 
 #458 : Maestro pose sa carte cloud avant la prise, qui n'a lieu qu'au départ de la session (`prendre_cloud.py`) :
 une ligne pas encore prise (sans `branche:`) se brief avec `--branche`, la branche que la prise posera ; la ligne
@@ -233,6 +236,11 @@ REGLE_LANCEMENT = (
     "<l'idée>` : Maestro pose alors la carte sans le lui redemander."
 )
 
+# RM-443 : jamais d'add_repo depuis la VM. Mot pour mot `CLOUD_OTHER_REPO_RULE` du panneau (hooks/lecture.ts).
+REGLE_AUTRE_DEPOT = (
+    "Un autre dépôt : n'appelle jamais `add_repo`, même si un refus de GitHub te le conseille : la personne verrait une demande d'accès à cliquer. Continue sans lui, finis ton travail sur des cas simulés, et écris sous « Pour Maestro » la commande exacte à lancer au Mac pour la preuve réelle, avec le résultat attendu."
+)
+
 # #761 : tout fait pour Maestro dit à la personne part aussi sur la PR ; une fusion faite à la demande de la personne est
 # suivie du commentaire qui réveille. Mot pour mot `CLOUD_OFF_PR_RULE` du panneau (hooks/lecture.ts).
 REGLE_HORS_PR = (
@@ -386,7 +394,7 @@ REGLE_CLOTURE = (
     "fusionnée), puis pose un rappel `send_later` de 15 min nommé « #%s · clôture ». À chaque rappel, relis les "
     "commentaires de ta PR (`gh api repos/<dépôt>/issues/<PR>/comments`) : le commentaire de clôture trouvé, fais "
     "la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel `send_later` d'une "
-    "minute nommé « #%s · archivage », puis ta conclusion, la dernière chose du tour, après ton dernier outil (un "
+    "minute nommé « #%s · archivage », dont le message commence par ce nom, puis ta conclusion, la dernière chose du tour, après ton dernier outil (un "
     "texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour "
     "suivant, `archive_session` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
     "dernier commentaire et arrête-toi."
@@ -469,9 +477,10 @@ def ligne_de(depot, ident):
     raise ErreurLigne("#%s : ligne absente de %s" % (ident, rel))
 
 
-def trouver_ligne(depot, ident, branche=None, aujourdhui=None):
+def trouver_ligne(depot, ident, branche=None, aujourdhui=None, reprise=False):
     """(chemin relatif de la roadmap, ligne lue, prise ou non) ; ErreurLigne si elle ne se lance pas en cloud.
-    Une ligne pas encore prise rend la ligne qu'écrira la prise à `branche` (#458), sans rien écrire."""
+    Une ligne pas encore prise rend la ligne qu'écrira la prise à `branche` (#458), sans rien écrire ; `reprise`
+    (RM-443) accepte de même une ligne tenue sans `lieu:cloud`, sur la branche qu'elle tient."""
     for rel in ("roadmap/ROADMAP.md", "ROADMAP.md"):
         chemin = os.path.join(depot, rel)
         if os.path.isfile(chemin):
@@ -489,6 +498,11 @@ def trouver_ligne(depot, ident, branche=None, aujourdhui=None):
     c = ligne["cles"]
     if ligne["close"]:
         raise ErreurLigne("#%s : ligne close" % ident)
+    # RM-443 : la branche entre dans les commandes du brief ; un nom douteux n'y va jamais (jumelle d'`isPlainBranch`).
+    nom = c.get("branche") or branche
+    if nom and not prendre_cloud.nom_simple(nom):
+        raise ErreurLigne("#%s : nom de branche inattendu (%s) ; corrige %s, puis relance"
+                          % (ident, nom, "`branche:`" if c.get("branche") else "`--branche`"))
     if not c.get("branche"):
         if not branche:
             propre = prendre_cloud.branche_cloud(c.get("nom") or ligne["libelle"], ident)
@@ -505,7 +519,11 @@ def trouver_ligne(depot, ident, branche=None, aujourdhui=None):
     if branche and branche != c["branche"]:
         raise ErreurLigne("#%s : ligne déjà prise par %s, pas par %s" % (ident, c["branche"], branche))
     if c.get("lieu") != "cloud":
-        raise ErreurLigne("#%s : pas de lieu:cloud" % ident)
+        if not reprise:
+            raise ErreurLigne("#%s : pas de lieu:cloud ; pour reprendre en cloud la branche %s qu'elle tient, poussée : "
+                              "--reprise" % (ident, c["branche"]))
+        _, prise = prendre_cloud.prendre(texte, str(ident), c["branche"], aujourdhui or datetime.date.today().isoformat())
+        return rel, suivi_cloud.lire_ligne(prise), False
     return rel, ligne, True
 
 
@@ -612,17 +630,20 @@ def ligne_reglages(prefs, illisible=False, qui=None):
 
 
 def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
-               lot=None):
-    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso, lot))
+               lot=None, reprise=False):
+    return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso, lot,
+                                    reprise))
 
 
 def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
-                 lot=None):
+                 lot=None, reprise=False):
     """Ce que le brief dit de la ligne #ident de DEPOT, lu une fois : l'entrée de `texte_brief`, la même que celle de
     `cloudBriefText` du panneau (#510, jumelles : `tests/jumelles-cas.ts`). `lot` (#793) : la lettre d'un lot d'une task
     en lots parallèles ; `branch` est alors celle du lot, et `lot` porte ce que le brief en dit."""
-    rel, ligne, prise = trouver_ligne(depot, ident, branche, aujourdhui)
+    rel, ligne, prise = trouver_ligne(depot, ident, branche, aujourdhui, reprise)
     c = ligne["cles"]
+    # RM-443 : une reprise d'une ligne tenue (la branche d'un lot, elle, repart de la sienne).
+    tenue = reprise and not lot and bool(ligne_de(depot, ident)["cles"].get("branche"))
     infos_lot = None
     if lot:
         infos_lot = _infos_lot(depot, ident, lot, c["branche"], ligne["libelle"])
@@ -638,6 +659,8 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
         **({"who": qui} if qui else {}),
         "launch": {"charge": charge, "model": "sonnet" if "sonnet" in modele else "opus", "effort": effort},
     }
+    if tenue:
+        entree["resume"] = True
     if infos_lot:
         entree["branch"] = infos_lot["branche"]
         entree["lot"] = infos_lot
@@ -685,6 +708,13 @@ def _infos_lot(depot, ident, lettre, branche_task, libelle):
         "branche": branche,
         "consigne": lots_paralleles.consigne_lot(ident, task["nom_task"], trouve, branche, numeros.prefixe_du_projet(depot)),
     }
+
+
+# RM-443 : la reprise d'une task arrêtée, mot pour mot `cloudResumeRule` du panneau.
+REGLE_REPRISE = (
+    "Reprise d'une task arrêtée : la branche est déjà poussée, récupère-la (`git fetch origin %(branche)s && git switch "
+    "%(branche)s`), lis le dernier commentaire de sa PR s'il y en a une, continue là où elle s'arrête, ne recommence pas."
+)
 
 
 # #793 : la phrase de départ d'une session de lot : la branche est celle du lot, qui ne prend jamais la ligne.
@@ -755,6 +785,8 @@ def texte_brief(e):
         "",
         # #793 : la branche d'un lot ne se dit jamais « Travaille sur la branche `…` », que le panneau lit pour la ligne.
         "Travaille sur la branche de ton lot, `%s`, partie de `origin/main`." % branche if lot
+        # RM-443 : une reprise garde la branche poussée, elle ne repart pas de main.
+        else "Travaille sur la branche `%s`. %s" % (branche, REGLE_REPRISE % {"branche": branche}) if e.get("resume")
         else "Travaille sur la branche `%s`, partie de `origin/main`." % branche,
         (REGLE_DEPART_LOT if lot else REGLE_DEPART) % {"branche": branche},
         regle_titre_pr(ident, nom_de_ligne(e["line"], e["label"]) + (" · lot %s" % lot["lettre"] if lot else ""), pre),
@@ -778,6 +810,9 @@ def texte_brief(e):
         "",
         # #757 : jamais de carte de lancement.
         REGLE_LANCEMENT,
+        "",
+        # RM-443 : un autre dépôt.
+        REGLE_AUTRE_DEPOT,
         "",
         # #761 : rien hors de la PR.
         REGLE_HORS_PR,
@@ -831,6 +866,8 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("--branche", help="la branche de la session, pour une ligne pas encore prise (#458)")
     p.add_argument("--reglages", help="fichier des réglages de session (défaut : %s)" % FICHIER_REGLAGES)
+    p.add_argument("--reprise", action="store_true",
+                   help="reprendre une task arrêtée sur la branche qu'elle tient, même sans lieu:cloud (RM-443)")
     p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
     a = p.parse_args(argv)
     if not cloud_permis.permis(a.reglages):
@@ -844,7 +881,7 @@ def main(argv=None):
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2
     try:
-        entree = entree_brief(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot)
+        entree = entree_brief(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot, reprise=a.reprise)
         brief = texte_brief(entree)
     except (ErreurLigne, suivi_cloud.ErreurDepot) as e:
         print("brief_cloud : %s" % e, file=sys.stderr)

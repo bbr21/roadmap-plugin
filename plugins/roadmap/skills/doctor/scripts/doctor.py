@@ -2169,7 +2169,10 @@ def cloud_du_projet(main, home):
     souci = _regles_cloud(clone, depot)
     if souci:
         return ligne(VOIR, "Cloud", "cloud ouvert sur %s%s" % (souci[0], mission), souci[1])
-    return ligne(OK, "Cloud", "cloud ouvert sur %s, docs/session-cloud.md à jour%s (réglage lu dans %s)" % (depot, mission, ou))
+    # RM-443 : un catalogue que le dépôt déclare n'est pas ajouté en VM (doc de Claude Code, « cloud environments »).
+    plugin = (" ; le dépôt ne charge pas le plugin dans la VM : le compactage au seuil demande le script de "
+              "l'environnement ou le compte claude.ai, non vérifiés d'ici")
+    return ligne(OK, "Cloud", "cloud ouvert sur %s, docs/session-cloud.md à jour%s (réglage lu dans %s)%s" % (depot, mission, ou, plugin))
 
 
 def depots_cloud(main, home):

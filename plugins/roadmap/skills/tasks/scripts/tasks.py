@@ -2677,7 +2677,10 @@ class _Tenue(audit._Preparation):
             raise Erreur("%s : %s est illisible, rien ne dit que la PR de cette ligne cloud a été relevée : "
                          "répare-le d'abord" % (quoi, chemin))
         dite = re.search(r"\bPR\s*(?:n°\s*)?#?(\d+)", preuve or "")
-        numero = str(du_titre or (traces[-1]["pr"] if traces else dite.group(1) if dite else "<n>"))
+        # RM-443 : la trace d'une PR d'un autre dépôt donne sa clé `owner/repo#N`.
+        derniere = "%s#%s" % (traces[-1]["depot"], traces[-1]["pr"]) if traces and traces[-1].get("depot") \
+            else traces[-1]["pr"] if traces else None
+        numero = str(du_titre or derniere or (dite.group(1) if dite else "<n>"))
         commande = "python3 %s relever %s --pr %s" % (
             os.path.normpath(os.path.join(ICI, "..", "..", "maestro", "scripts", "findings.py")),
             self.dossier_projet, numero)
@@ -2716,7 +2719,7 @@ class _Tenue(audit._Preparation):
         # #776 : la PR la plus récente de la tâche. Une preuve qui nomme un dépôt suivi l'emporte (le registre ne dit
         # pas le dépôt de ses PR) ; sinon le plus grand numéro du registre et de la preuve (cas #740 : trace 1004 au
         # registre, la session attendait sur la 1005 que nommait la preuve).
-        pr = dite if ailleurs else max([e["pr"] for e in traces] + ([dite] if dite else []), default=None)
+        pr = dite if ailleurs else max([e["pr"] for e in traces if not e.get("depot")] + ([dite] if dite else []), default=None)
         version = audit._propre(op.get("version")) or (re.search(r"\b\d+\.\d+\.\d+\b", preuve or "") or [None])[0]
         texte = "%s le %s, %s" % (SIGNAL_PHRASE, str(date)[:10], "version %s" % version if version else "sans version")
         signal = {"id": t.id, "pr": pr, "branche": branche, "texte": texte, "cloud": cloud}

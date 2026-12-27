@@ -258,6 +258,7 @@ import {
   passRow,
   blockWord,
   cloudPrShown,
+  prLabel,
   cloudSessionLinkOf,
   cloudWords,
   zoneDrawn,
@@ -1238,7 +1239,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ])
     const draft = await readDraft($, ficheSource, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
-    const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrShown(allTasks, await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot), current) : undefined
+    const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrShown(allTasks, await readCloudPrs($, source.root ?? source.dir, projectSettings(source)), current) : undefined
     const prLink = cloudPr?.url !== undefined ? cloudPr : undefined
     const storedRecap = current.id ? recapOf(recapRaw) : undefined
     const storedChanges = current.id ? changesOf(changesRaw) : undefined
@@ -2177,7 +2178,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     // Le lien de la PR d'une tâche cloud (#435) : le bouton à icône externe de « Ouvrir la session ».
     const prAction = (pr: CloudPr): RenderElement => (
       <Box key="top-action" paddingX={SPACE.indent} flexDirection="row">
-        {primary('open-pr', externalIcon(palette.priText, 14), pr.number !== undefined ? `Ouvrir la PR ${pr.number}` : 'Ouvrir la PR', () => void openCloudPr($, pr))}
+        {primary('open-pr', externalIcon(palette.priText, 14), `Ouvrir la ${prLabel(pr)}`, () => void openCloudPr($, pr))}
       </Box>
     )
     const topAction = (): RenderElement | null => {

@@ -45,7 +45,7 @@ import { CLEAR, MIX, RADIUS, SIZE, SPACE, TEXT } from './tokens'
 import { roundEdge } from './briques'
 import { sameWhen, whenOf, type When } from './frise'
 import { clientCardOf, sameCardTitle, withTargetTitle } from './titre'
-import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailPr, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
+import { LOST_MAIL_EVERY_MS, LOST_MAIL_KEY, cloudMailHit, heldByMode, lostMailStep, lostMailText, orphanRelays, relayReopen, reopenSeen, transcriptDirOf, transcriptHasMail, undeliveredSend, undeliveredTitle } from './courrier'
 import type { LostMail, LostMailProbe } from './courrier'
 import {
   CARD_DEADLINE_MS,
@@ -76,6 +76,8 @@ import {
   addWatch,
   briefBranchOf,
   dueWatches,
+  isResumeBrief,
+  advanceBranch,
   lineVerdict,
   missionStartList,
   pushedSince,
@@ -117,7 +119,7 @@ import { keptMaestro, withKeptMaestro } from './maestro-garde'
 import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, quietCloudPrs, quietSaid, quietText, type QuietCloud, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, reportedPr, type Livraison, type LivraisonMessage } from './livraison'
-import { livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
+import { holdKeys, livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeTargets, resumeDue, unreadRepo, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { withOutputs } from './livrables'
@@ -527,7 +529,9 @@ import {
   proofOf,
   specOfLine,
   cloudDepotRefusal,
-  cloudStartRefusal,
+  isPlainBranch,
+  macResumeRule,
+  resumeRefusal,
   takeCloudLine,
   releaseCloudLine,
   controlCloudState,
@@ -553,6 +557,7 @@ import {
   parseMissions,
   judgedReco,
   maestroReco,
+  otherRepoIn,
   parseRecoCache,
   parseRecoVerdicts,
   recoCacheText,
@@ -712,6 +717,7 @@ import {
   LOTS_RULE,
   LOTS_RULE_HEAD,
   oneLotTitle,
+  prKey,
 } from './parse'
 import type {
   Account,
@@ -4540,7 +4546,9 @@ async function dismissPendingCard($: EngineInterface, source: Source, id: string
   pendingCards.delete(key)
   if (!pending.proposal) return
   try {
-    await withinMs($, $.tool.call(dismissCall(pending.proposal, target) as Parameters<EngineInterface['tool']['call']>[0]), CARD_DEADLINE_MS)
+    const ran = await withinMs($, $.tool.call(dismissCall(pending.proposal, target) as Parameters<EngineInterface['tool']['call']>[0]), CARD_DEADLINE_MS)
+    // Parti d'un clic, cet appel saute le crochet de `dismiss_task` : la garde tombe ici.
+    if (ran !== 'late') await unwatchWithdrawn($, pending.proposal, ran, key)
   } catch {
     // outil absent ou refus : la carte d'avant reste, le départ part quand même
   }
@@ -4582,7 +4590,8 @@ async function cardReco($: EngineInterface, source: Source, task: Task, repo: st
   const docs: string[] = []
   const judged = briefDocs(source, task, found)
   for (const doc of judged) docs.push((await readInside($, source, doc)) ?? '')
-  const judgedPlace = maestroReco(task, cache, docs)
+  await addSummaryDoc($, source, task, docs)
+  const judgedPlace = maestroReco(task, cache, docs, ownReposOf(repo, projectSettings(source).depots))
   const reco = (await cloudAllowedNow($)) ? reachableReco(judgedPlace, repo) : cloudOffReco(judgedPlace)
   // Tout ce que le brief donne à lire, et le résumé de la task (#790) : un document absent, illisible, hors du projet
   // (F355), d'un autre format que du texte, ou un dossier qui en contient un, laisse le doute.
@@ -4670,7 +4679,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
     const title = withoutPlace(card.title)
     // #479 : le lieu choisi dans le panneau, que dit le brief du ▶ passé par Claude, l'emporte sur la reco.
     const chosen = repo === undefined ? undefined : (panelChoiceIn(card.prompt) ?? ((await unclickedInQueue($, id)) ? ('mac' as const) : undefined))
-    const refusal = recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
+    const refusal = recoTargetRefusal({ id, ...(source.prefix ? { prefix: source.prefix } : {}), cardTarget: cardTargetOf(card), reco: reco.lieu, why: reco.why, title, branch: task.branche && isPlainBranch(task.branche) ? task.branche : cloudBranchOf(task), ...(chosen ? { chosen } : {}) })
     if (refusal === undefined) return undefined
     const key = `${source.root ?? source.dir}|${id}`
     const seen = await read($, placeRefusedAtom)
@@ -7848,12 +7857,15 @@ export async function doseLaunch($: EngineInterface, id: string | undefined, ent
   }
 }
 
+/** Le brief d'une relève ; en cloud, les champs de sa carte que l'app peut refuser et la mission, pour `cardEntry`. */
+type ReleaseBrief = Parameters<typeof releasePrompt>[0] & { optional?: [field: string, value: unknown, note: string][]; mission?: boolean }
+
 /**
  * Le brief que la relève donne à Maestro pour lancer l'entrée de tête : la carte stockée, ou celui du ▶ rejoué. `note`
  * s'ajoute au brief rendu et à celui que le crochet de `start_session` remet à la carte cloud (RM-857) : les mêmes mots.
  * `by` : qui a choisi le lieu, la personne au panneau si rien n'est dit.
  */
-async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Source | null | undefined, open: readonly Task[] | undefined, note = '', by?: PlaceBy): Promise<Parameters<typeof releasePrompt>[0] | undefined> {
+async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Source | null | undefined, open: readonly Task[] | undefined, note = '', by?: PlaceBy): Promise<ReleaseBrief | undefined> {
   // Un ▶, et depuis #374 une carte en file, partent seuls : le brief se refait de la roadmap, jamais d'un texte gardé dans le store.
   const task = open?.find(t => t.id === head.id && !t.done)
   if ((!head.launch && !head.card) || !source || !task) return undefined
@@ -7866,11 +7878,13 @@ async function releaseBrief($: EngineInterface, head: GlobalQueued, source: Sour
     const mission = launchLayer(source, task, 'cloud') === 'mission'
     const layer = cloudLayer($, source, task, brief.title, mission)
     const prepared = await layer.prepare().catch(() => undefined)
-    if (!prepared || 'why' in prepared) return undefined
+    if (!prepared) return undefined
+    // La raison du refus va à la file, au lieu d'un « task introuvable ».
+    if ('why' in prepared) throw new Error(prepared.why)
     const prompt = `${String(prepared.card.prompt ?? '')}${note}`
     if (mission) pendingMissions.set(pendingKey(source, task.id), prompt)
     else pendingClouds.set(pendingKey(source, task.id), withTargetNote(prompt, 'cloud', recoOf(source, task), by))
-    return { id: head.id, title: targetTitle(brief.title, 'cloud'), prompt, background: String(prepared.card.background ?? ''), travail: taskWork(source, task), bypass: false, target: 'cloud' }
+    return { id: head.id, title: targetTitle(brief.title, 'cloud'), prompt, background: String(prepared.card.background ?? ''), travail: taskWork(source, task), bypass: false, target: 'cloud', optional: prepared.optional, mission }
   }
   const bypass = wantsBypass(settings.launchBypass, await ownMode($))
   // #490 : le modèle et l'effort que dit la tâche.
@@ -8637,6 +8651,11 @@ export async function holdUnlaunched($: EngineInterface, id: string): Promise<vo
   doseSeenKey = ''
 }
 
+/** La VM part du dépôt de cette session : l'entrée cloud d'un autre projet partirait du mauvais. */
+function refuseAwayCloud(head: GlobalQueued, away: boolean): void {
+  if (away && entryIsCloud(head)) throw new Error('carte cloud d’un autre projet : à lancer depuis son Maestro')
+}
+
 /**
  * Le départ d'une entrée non `resume` (#374, #382) : le brief refait de la roadmap, la place réservée, l'entrée passée en
  * vol (sa trace de refus ôtée). Rend le texte à écrire dans Maestro, sans l'envoyer : la relève l'envoie par `queueSubmit`,
@@ -8649,9 +8668,11 @@ async function startEntry($: EngineInterface, ownId: string, head: GlobalQueued,
   // n'est pas dans cette conversation.
   const at = await entrySource($, head, ctx)
   if (!at) throw new Error(`projet introuvable : ${head.project}`)
+  refuseAwayCloud(head, at.away)
   // RM-625 : la carte cloud posée plus haut ne se relance pas quand le cloud est coupé : son brief ne vaut plus.
   const cloudCut = head.card !== undefined && cardTargetOf(head.card) === 'cloud' && !(await cloudAllowedNow($))
   const mineCard = head.card !== undefined && head.taken === undefined && !cloudCut
+  await recheckQueuedResume($, head, at.source, at.open)
   const found = await releaseBrief($, head, at.source, at.open)
   const brief = found && at.away ? { ...found, cwd: head.project } : found
   // Relecture de sécurité (#374) : seule une tâche ouverte de la roadmap part seule, carte comprise.
@@ -8680,25 +8701,40 @@ async function startEntry($: EngineInterface, ownId: string, head: GlobalQueued,
  * Le brief refait de la roadmap (`releaseBrief`), la carte part sans aucun message ; posée, sa place se réserve et
  * l'entrée attend le Start de la personne (`carded`) ; refusée, `settleQueued` en garde la trace (Remote Control : retenue
  * jusqu'au mot tapé, #382). Rend la file écrite. Lève si la tâche n'est plus lançable, comme `startEntry`.
+ * Une carte cloud porte `target` dans la carte même (jamais un champ qui tombe), et se guette comme celle du ▶.
  */
 async function cardEntry($: EngineInterface, ownId: string, head: GlobalQueued, ctx: { source: Source | null | undefined; open: readonly Task[] | undefined }, now: number, rows: unknown[]): Promise<GlobalQueued[]> {
   const at = await entrySource($, head, ctx)
   if (!at) throw new Error(`projet introuvable : ${head.project}`)
+  refuseAwayCloud(head, at.away)
+  await recheckQueuedResume($, head, at.source, at.open)
   const brief = await releaseBrief($, head, at.source, at.open)
   if (!brief) throw new Error('task introuvable dans la roadmap')
-  const optional: [field: string, value: unknown, note: string][] = []
+  const cloud = brief.target === 'cloud'
+  // Une carte cloud n'a ni bypass, ni worktree, ni dossier : les champs de sa couche seuls.
+  const optional: [field: string, value: unknown, note: string][] = cloud ? [...(brief.optional ?? [])] : []
   if (brief.bypass) optional.push(['permission_mode', BYPASS_MODE, `en ${BYPASS_MODE}`])
   if (brief.effort) optional.push(['effort', brief.effort, `avec effort ${brief.effort}`])
   if (brief.model) optional.push(['model', brief.model, `avec le modèle ${brief.model}`])
-  if (brief.travail === 'projet') optional.push(['use_worktree', false, 'sans worktree'])
+  if (brief.travail === 'projet' && !cloud) optional.push(['use_worktree', false, 'sans worktree'])
   // Une entrée reprise d'un autre Maestro (#374) part dans le dossier de son projet.
   if (at.away) optional.push(['cwd', head.project, `dans ${head.project}`])
-  const { ran } = await proposeCard($, { tool: START_SESSION_TOOL, initiation: 'own_initiative', context: 'fresh', title: brief.title, prompt: brief.prompt, background: brief.background }, optional)
+  const { ran } = await proposeCard($, { tool: START_SESSION_TOOL, initiation: 'own_initiative', context: 'fresh', ...(cloud ? { target: 'cloud' as const } : {}), title: brief.title, prompt: brief.prompt, background: brief.background }, optional)
+  // Le brief gardé par `releaseBrief` pour une carte de Claude n'a plus d'emploi : celle-ci est posée d'ici.
+  if (cloud) {
+    pendingClouds.delete(pendingKey(at.source, head.id))
+    pendingMissions.delete(pendingKey(at.source, head.id))
+  }
   if (ran.deny !== undefined || ran.isError || cardNotProposed(ran)) {
     await settleQueued($, ownId, brief.title, ran)
     return readGlobalQueue($)
   }
   await reserveCard($, brief.title)
+  // Comme `posted` de la couche cloud : la ligne se prend au départ de la session.
+  if (cloud) {
+    if (brief.mission) await rememberMissionStart($, at.source, head.id)
+    else await watchCloudCard($, head.id, brief.prompt, ran.text)
+  }
   doseSeenKey = ''
   return writeOwnQueue(
     $,
@@ -9077,7 +9113,7 @@ async function selfBrief($: EngineInterface, source: Source, open: readonly Task
   const { project, match } = doseProject()
   const point = o.point === undefined ? '' : `\n\n> Point ouvert de ses documents, à trancher avec ${person()} dans cette session : « ${o.point} »`
   const added = o.added ? `\n\nAjouté par Maestro :\n${o.added}` : ''
-  return releaseBrief($, { id: task.id!, title: o.shortTitle, launch: { shortTitle: o.shortTitle, ...(o.cloud ? { target: 'cloud' as const } : {}) }, at: o.now, maestro: o.own, project, match, after: [] }, source, open, `${point}${added}`, 'par Maestro')
+  return releaseBrief($, { id: task.id!, title: o.shortTitle, launch: { shortTitle: o.shortTitle, ...(o.cloud ? { target: 'cloud' as const } : {}) }, at: o.now, maestro: o.own, project, match, after: [] }, source, open, `${point}${added}`, 'par Maestro').catch(() => undefined)
 }
 
 /**
@@ -9432,7 +9468,10 @@ async function briefOf($: EngineInterface, source: Source, task: Task, shortTitl
         : await workBrief($, source, task, shortTitle)
   // #416 : la carte d'une session du Mac dit la cible et la reco.
   // RM-625 : cloud coupé, le brief ne dit ni cible ni reco.
-  const noted = kind === '' && (await cloudAllowedNow($)) ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task), by) } : base
+  const placed = kind === '' && (await cloudAllowedNow($)) ? { ...base, prompt: withTargetNote(base.prompt, 'mac', recoOf(source, task), by) } : base
+  // RM-443 : une ligne déjà tenue se reprend sur sa branche.
+  // Son nom entre dans une commande : douteux, il n'y va pas, et `resumeCheck` retient le départ.
+  const noted = kind === '' && task.branche && isPlainBranch(task.branche) ? { ...placed, prompt: `${placed.prompt}\n\n${macResumeRule(task.branche, task.lieu === 'cloud')}` } : placed
   return extra.trim() === '' ? noted : { ...noted, prompt: `${noted.prompt}\n\nMessage additionnel :\n${extra.trim()}` }
 }
 
@@ -9443,6 +9482,8 @@ async function briefOf($: EngineInterface, source: Source, task: Task, shortTitl
 /** Les documents (spec, fiche) lus pour la reco, par tâche ; la signature garde une ligne réécrite à jour. */
 const recoDocs = new Map<string, { sig: string; docs: string[] }>()
 const recoReading = new Set<string>()
+/** Les tasks sans spec ni fiche dont le résumé a été cherché sans le trouver. */
+const recoNoSummary = new Set<string>()
 /** La cible que BBR a posée sur l'interrupteur, par tâche ; absente, la reco. */
 const launchTargets = new Map<string, Sessions>()
 
@@ -9452,7 +9493,7 @@ const recoSig = (task: Task) => `${task.label}|${task.spec ?? ''}|${task.fiche ?
  * #622 : le dépôt que le cloud peut cloner (`cloudRepoOf`), lu une fois par projet (dossier et `depot`) : la fiche
  * n'appelle jamais `git` à chaque dessin. `known` reste faux tant que `git` n'a pas répondu ; la reco ne change qu'après.
  */
-export const repoReach: { key?: string; known: boolean; repo?: string; run?: Promise<void>; redraw?: boolean } = { known: false }
+export const repoReach: { key?: string; known: boolean; repo?: string; run?: Promise<void>; redraw?: boolean; shown?: Task } = { known: false }
 const repoReachKey = (source: Source) => `${source.root ?? source.dir}|${projectSettings(source).depot ?? ''}`
 
 /** Lit une fois le dépôt joignable du projet, puis redessine s'il n'y en a pas ; la promesse sert au lancement qui l'attend. */
@@ -9471,9 +9512,12 @@ export function loadRepoReach($: EngineInterface, source: Source): Promise<void>
         if (repoReach.key !== key) return
         repoReach.known = true
         repoReach.repo = repo
+        // RM-443 : la fiche montrée change aussi de lieu quand elle lit un autre dépôt.
+        const shown = repoReach.shown
+        const elsewhere = repo !== undefined && shown !== undefined && otherRepoIn([shown.label, shown.note ?? '', ...(recoDocs.get(taskKey(shown))?.docs ?? [])], ownReposOf(repo, projectSettings(source).depots)) !== undefined
         // Redessine seulement si une fiche a montré Cloud avant la réponse : la lecture part dès le premier dessin du
         // panneau, et un clic n'écrit l'état qu'une fois (tests/roadmap-zones-reglages.test.tsx).
-        if (repo === undefined && repoReach.redraw) await update($, recoStampAtom, v => v + 1).catch(() => undefined)
+        if (repoReach.redraw && (repo === undefined || elsewhere)) await update($, recoStampAtom, v => v + 1).catch(() => undefined)
       })()
   return repoReach.run
 }
@@ -9490,9 +9534,15 @@ export function cloudReachable(source: Source): boolean {
 export function recoOf(source: Source, task: Task): JudgedReco {
   const kept = recoDocs.get(taskKey(task))
   const docs = kept && kept.sig === recoSig(task) ? kept.docs : undefined
-  const reco = judgedReco(task, recoCache.cache, docs)
+  const reco = judgedReco(task, recoCache.cache, docs, knownOwnRepos(source))
   if (!cloudAllowed()) return cloudOffReco(reco)
   return cloudReachable(source) ? reco : reachableReco(reco, undefined)
+}
+
+/** Les dépôts du projet d'après ce qui est déjà lu (`loadRepoReach`), sans git ; principal inconnu : aucun. */
+function knownOwnRepos(source: Source): string[] {
+  const { depot, depots } = projectSettings(source)
+  return ownReposOf(depot ?? (repoReach.key === repoReachKey(source) ? repoReach.repo : undefined), depots)
 }
 
 /** RM-625 : cloud coupé, la reco dit le Mac et pourquoi ; besoins, charge et `by` restent. */
@@ -9536,17 +9586,36 @@ async function loadRecoCache($: EngineInterface, source: Source): Promise<void> 
 }
 
 /** Les documents d'une tâche pour son jugement : ceux déjà lus, sinon lus maintenant et gardés. */
-async function recoDocsNow($: EngineInterface, source: Source, task: Task): Promise<string[]> {
+async function recoDocsNow($: EngineInterface, source: Source, task: Task, summaries: ReadonlySet<string>): Promise<string[]> {
   const key = taskKey(task)
   const sig = recoSig(task)
   const kept = recoDocs.get(key)
   if (kept?.sig === sig) return kept.docs
-  if (!task.spec && !task.fiche) return []
-  const found = await briefFound($, source, task)
-  const docs: string[] = []
-  for (const doc of briefDocs(source, task, found)) docs.push((await readInside($, source, doc)) ?? '')
-  recoDocs.set(key, { sig, docs })
+  if (!task.spec && !task.fiche && !summaries.has(`${task.id}.md`)) return []
+  const docs = await recoDocsRead($, source, task)
+  // Rien à lire : rien de gardé, le libellé suffit à son verdict.
+  if (docs.length > 0 || task.spec || task.fiche) recoDocs.set(key, { sig, docs })
   return docs
+}
+
+/** Les documents d'une task pour sa reco : sa spec et sa fiche, puis son résumé. */
+async function recoDocsRead($: EngineInterface, source: Source, task: Task): Promise<string[]> {
+  const docs: string[] = []
+  if (task.spec || task.fiche) {
+    const found = await briefFound($, source, task)
+    for (const doc of briefDocs(source, task, found)) docs.push((await readInside($, source, doc)) ?? '')
+  }
+  await addSummaryDoc($, source, task, docs)
+  return docs
+}
+
+/** RM-443 : ajoute à `docs` le résumé `fiches/<id>.md`, à côté de la roadmap, s'il existe et n'y est pas déjà. */
+async function addSummaryDoc($: EngineInterface, source: Source, task: Task, docs: string[]): Promise<void> {
+  if (!task.id) return
+  const path = files(source).open.replace(/[^/]*$/, `fiches/${task.id}.md`)
+  if (!(await $.fs.exists(path).catch(() => false))) return
+  const text = await readInside($, source, path)
+  if (text !== undefined && !docs.includes(text)) docs.push(text)
 }
 
 /** Les tâches dont la fiche a déjà demandé un jugement, par clé et libellé : une fiche ne le redemande pas à chaque dessin. */
@@ -9580,13 +9649,18 @@ export async function judgeRecos($: EngineInterface, source: Source): Promise<vo
     if (typeof open === 'string') return
     const tasks = open.filter(t => !t.done && !isRoutine(t))
     const docs = new Map<Task, string[]>()
-    for (const t of tasks) docs.set(t, await recoDocsNow($, source, t))
+    // RM-443 : `fiches/` se liste une fois, pas un appel par task sans résumé.
+    const listed = await $.fs.list(files(source).open.replace(/[^/]*$/, 'fiches')).catch(() => [])
+    const summaries = new Set(listed.map(f => f.name))
+    for (const t of tasks) docs.set(t, await recoDocsNow($, source, t, summaries))
     const todo = recosToJudge(tasks, recoCache.cache, t => docs.get(t) ?? [])
     if (todo.length === 0) return
+    // RM-443 : le juge reçoit les dépôts du projet ; le principal se lit une fois par projet.
+    if (await cloudAllowedNow($)) await loadRepoReach($, source)
     const today = todayOf(await $.clock.now())
     for (let i = 0; i < todo.length; i += RECO_JUDGE_BATCH) {
       const batch = todo.slice(i, i + RECO_JUDGE_BATCH)
-      const reply = await $.model.complete({ model: settings.titleModel, prompt: recoJudgePrompt(batch), maxTokens: 2000 })
+      const reply = await $.model.complete({ model: settings.titleModel, prompt: recoJudgePrompt(batch, knownOwnRepos(source)), maxTokens: 2000 })
       if (!reply.isAnswered) return
       const verdicts = parseRecoVerdicts(reply.text)
       let changed = false
@@ -9618,13 +9692,15 @@ export async function judgeRecos($: EngineInterface, source: Source): Promise<vo
 export function loadRecoDocs($: EngineInterface, source: Source, task: Task): void {
   const key = taskKey(task)
   const sig = recoSig(task)
-  if (recoDocs.get(key)?.sig === sig || recoReading.has(key) || (!task.spec && !task.fiche)) return
+  // RM-443 : la fiche montrée, relue quand le dépôt du projet répond (`loadRepoReach`).
+  if (!repoReach.known) repoReach.shown = task
+  const cited = Boolean(task.spec || task.fiche)
+  if (recoDocs.get(key)?.sig === sig || recoReading.has(key) || (!cited && (!task.id || recoNoSummary.has(`${key}|${sig}`)))) return
   recoReading.add(key)
   void (async () => {
     try {
-      const found = await briefFound($, source, task)
-      const docs: string[] = []
-      for (const doc of briefDocs(source, task, found)) docs.push((await readInside($, source, doc)) ?? '')
+      const docs = await recoDocsRead($, source, task)
+      if (!cited && docs.length === 0) return void recoNoSummary.add(`${key}|${sig}`)
       recoDocs.set(key, { sig, docs })
       await update($, recoStampAtom, v => v + 1)
       // Une spec ou une fiche changée depuis le verdict : le modèle la rejuge (#430).
@@ -9670,6 +9746,37 @@ type LaunchLayer = {
   posted: () => Promise<void>
 }
 
+/** L'avance en cours : des cartes posées ensemble la partagent, sinon leurs `git fetch` se gênent. */
+let advancing: Promise<string | undefined> | undefined
+
+/**
+ * RM-443 : avant une carte cloud, la branche de cette session s'avance au niveau de main sur GitHub (`advanceBranch`) ;
+ * le refus du départ, ou rien.
+ */
+async function advanceLaunchBranch($: EngineInterface): Promise<string | undefined> {
+  advancing ??= (async () => {
+    try {
+      const here = await $.session.cwd()
+      return await advanceBranch(args => $.process.run(['git', '-C', here, ...args], { timeoutMs: 20_000 }))
+    } catch {
+      return undefined
+    }
+  })().finally(() => {
+    advancing = undefined
+  })
+  return advancing
+}
+
+/** Ce qui dit à l'app de partir d'ailleurs que de la branche de cette session. */
+const OTHER_START = ['repository', 'source_branch', 'cwd', 'host'] as const
+
+/** RM-443 : le refus du départ d'une carte de Claude, après l'avance. Rien pour une carte du Mac, qui part d'ailleurs, ou d'un projet sans roadmap. */
+export async function cardStartRefusal($: EngineInterface, card: Record<string, unknown>): Promise<string | undefined> {
+  if (cardTargetOf(card) !== 'cloud' || OTHER_START.some(k => card[k] !== undefined)) return undefined
+  if (!(await sourceNow($).catch(() => undefined))) return undefined
+  return advanceLaunchBranch($)
+}
+
 /**
  * La couche cloud d'un lancement (#416, #476) : la carte cible cloud au brief qui se suffit (`cloudBriefText`), ou pour
  * une tâche de projet la mission (`missionCardPrompt`) ; une session cloud part de la branche de cette session, qui
@@ -9678,7 +9785,9 @@ type LaunchLayer = {
 function cloudLayer($: EngineInterface, source: Source, task: Task, title: string, mission: boolean): LaunchLayer {
   const id = task.id!
   const { open } = files(source)
-  const branch = mission ? MISSION_QUI : cloudBranchOf(task)
+  // RM-443 : une ligne déjà tenue repart sur sa branche, pas sur celle qu'aurait une ligne libre.
+  const resume = !mission && !!task.branche
+  const branch = mission ? MISSION_QUI : (task.branche ?? cloudBranchOf(task))
   const take = (text: string, today: string) => (mission ? takeMissionLine(text, id, today, source.prefix) : takeCloudLine(text, id, branch, today, source.prefix))
   let card: Record<string, unknown> = {}
   let launch: { modelId?: string; effort?: string } = {}
@@ -9687,18 +9796,15 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
   const withUnseen = (note: string) => (unseen.length > 0 ? `${note} ${unseenDocsNote(unseen)}` : note)
   return {
     prepare: async () => {
+      if (!mission && !isPlainBranch(branch)) return { why: oddBranch(id, source.prefix, branch) }
       const depot = projectSettings(source).depot
       const here = await $.session.cwd()
       if (depot !== undefined) {
         const depotRefused = cloudDepotRefusal(depot, await cloudRepoOf($, here))
         if (depotRefused !== undefined) return { why: depotRefused }
       }
-      // La VM part de la branche de cette session, mission comprise (le dépôt porte) : elle doit être sur GitHub, sans
-      // commit en retard (#426).
-      const git = (...args: string[]) => $.process.run(['git', '-C', here, ...args], { timeoutMs: 30_000 })
-      const head = await git('rev-parse', '--abbrev-ref', 'HEAD')
-      const ahead = head.exitCode === 0 ? await git('rev-list', '--count', '@{u}..HEAD') : undefined
-      const startRefused = cloudStartRefusal({ inGit: head.exitCode === 0, branch: head.stdout.trim(), upstream: ahead?.exitCode === 0, ahead: Number(ahead?.stdout.trim() || 0) })
+      // La VM part de la branche de cette session, mission comprise (le dépôt porte).
+      const startRefused = await advanceLaunchBranch($)
       if (startRefused !== undefined) return { why: startRefused }
       const taken = take(await $.fs.read(open), todayOf(await $.clock.now()))
       if ('error' in taken) return { why: taken.error }
@@ -9728,7 +9834,7 @@ function cloudLayer($: EngineInterface, source: Source, task: Task, title: strin
       const root = source.root ?? source.dir
       const rel = open.startsWith(`${root}/`) ? open.slice(root.length + 1) : 'ROADMAP.md'
       const plan = task.spec ? await readInside($, source, `${root}/${task.spec.replace(/\/+$/, '')}/plan.md`) : undefined
-      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs, unseen })
+      const prompt = cloudBriefText({ launch: { charge: tl.charge, ...(tl.effort ? { effort: tl.effort } : {}), ...(tl.model ? { model: tl.model } : {}) }, project: source.name, id, ...(task.prefix ? { prefix: task.prefix } : {}), label: task.label, line: taken.line, branch, rel, taken: false, files: plan ? planFiles(plan) : [], ...(task.spec ? { spec: task.spec } : {}), ...(depot ? { depot } : {}), ...(proofSpec ? { proofSpec } : {}), ...prefs, unseen, ...(resume ? { resume } : {}) })
       card = {
         tool: START_SESSION_TOOL,
         initiation: 'own_initiative',
@@ -9811,7 +9917,7 @@ export async function watchCloudCard($: EngineInterface, id: string, prompt: unk
     const proposal = proposalIdIn(posted)
     // Le cloud choisi au panneau par la personne reste son choix : sa carte l'attend (RM-857).
     const kept = panelChoiceIn(prompt) === 'cloud'
-    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(from !== undefined ? { from, ...(cloudRequested(posted) ? { by: from } : {}) } : {}), ...(proposal !== undefined ? { proposal } : {}), ...(kept ? { stays: true as const } : {}) }
+    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(from !== undefined ? { from, ...(cloudRequested(posted) ? { by: from } : {}) } : {}), ...(proposal !== undefined ? { proposal } : {}), ...(kept ? { stays: true as const } : {}), ...(isResumeBrief(prompt) ? { resume: true as const } : {}) }
     const own = await fileWatches($, root)
     if (!own) await storeSet($, CLOUD_WATCH_KEY, addWatch(await storedWatches($), entry) as unknown as StoreValue)
     // Un fichier abîmé récent n'est pas écrasé : la prise de Maestro au message de l'app reste le filet.
@@ -9840,16 +9946,13 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
     const root = source.root ?? source.dir
     const { armed, waiting, look } = await claimWatches($, root, now)
     cloudWatchArmed = armed
-    const done = new Set<string>()
+    const pushed: CloudWatch[] = []
     for (const repo of new Set(look.map(w => w.repo))) {
       const group = look.filter(w => w.repo === repo)
       const heads = await remoteHeadsOf($, repo, group.map(w => w.branch))
-      if (!heads) continue
-      for (const w of group) {
-        if (!pushedSince(w, heads)) continue
-        if (await takeWatchedLine($, source, w)) done.add(w.key)
-      }
+      if (heads) pushed.push(...group.filter(w => pushedSince(w, heads)))
     }
+    const done = await takeWatchedLines($, source, pushed)
     if (done.size > 0) {
       cloudWatchArmed = (await dropWatches($, root, done)) > 0 || waiting
       await update($, liveVersionAtom, v => v + 1)
@@ -10041,17 +10144,71 @@ export async function dropWatches($: EngineInterface, root: string, keys: Readon
   return own.held ? 1 : cards.length
 }
 
+/**
+ * Une carte retirée ne se guette plus : ni « Départ cloud muet », ni départ au Mac (`moveUnclicked`). « Not withdrawn » (la
+ * carte est déjà partie) n'est pas un retrait. La carte du ▶ n'a pas noté son identifiant : sa clé vient de `pendingCards`.
+ */
+export async function unwatchWithdrawn($: EngineInterface, proposal: unknown, ran: ToolCallResult, key?: string): Promise<void> {
+  if (typeof proposal !== 'string' || ran.deny !== undefined || ran.isError || /not withdrawn/i.test(ran.text ?? '')) return
+  try {
+    const source = knownSource === undefined ? await sourceNow($) : (knownSource ?? undefined)
+    if (!source) return
+    const root = source.root ?? source.dir
+    const posted = key ?? [...pendingCards].find(([, card]) => card.proposal === proposal)?.[0]
+    const cards = [...((await fileWatches($, root))?.cards ?? []), ...(await storedWatches($))]
+    const keys = new Set(cards.filter(w => w.proposal === proposal || (w.key === posted && w.proposal === undefined)).map(w => w.key))
+    if (keys.size > 0) await dropWatches($, root, keys)
+  } catch {
+    // store en panne : la carte reste guettée, et l'outil a répondu
+  }
+}
+
 /** La prise de la ligne guettée ; vrai quand la garde s'arrête (prise, déjà prise, plus à prendre). */
 async function takeWatchedLine($: EngineInterface, source: Source, w: CloudWatch): Promise<boolean> {
+  return (await takeWatchedLines($, source, [w])).has(w.key)
+}
+
+/**
+ * RM-443 : les lignes guettées dont la branche a paru se prennent en une écriture (un pull, un commit, un push). Une
+ * ligne qui refuse reste guettée sans retenir les autres. Rend les clés dont la garde s'arrête.
+ */
+async function takeWatchedLines($: EngineInterface, source: Source, watches: readonly CloudWatch[]): Promise<Set<string>> {
+  const done = new Set<string>()
+  if (watches.length === 0) return done
   const { open } = files(source)
-  if (lineVerdict(await $.fs.read(open), w.id, w.branch) !== 'take') return true
-  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take ${w.branch.replace(/^feat\//, '')} (${taskLabel(w.id, source.prefix)}, cloud)`, async (text): Promise<Written> => {
-    // Relue après le pull : Maestro, ou un autre panneau, est peut-être passé entre-temps.
-    if (lineVerdict(text, w.id, w.branch) !== 'take') return {}
-    const again = takeCloudLine(text, w.id, w.branch, todayOf(await $.clock.now()), source.prefix)
-    return 'error' in again ? again : { 'ROADMAP.md': again.text }
+  const read = await $.fs.read(open)
+  const wanted: CloudWatch[] = []
+  for (const w of watches) {
+    if (lineVerdict(read, w.id, w.branch, w.resume) === 'take') wanted.push(w)
+    else done.add(w.key)
+  }
+  if (wanted.length === 0) return done
+  const settled: CloudWatch[] = []
+  const taken: CloudWatch[] = []
+  const name = (w: CloudWatch) => taskLabel(w.id, source.prefix)
+  const message = () => {
+    const [first, ...rest] = taken.length > 0 ? taken : wanted
+    return rest.length === 0 ? `roadmap: take ${first!.branch.replace(/^feat\//, '')} (${name(first!)}, cloud)` : `roadmap: take ${[first!, ...rest].map(name).join(', ')} (cloud)`
+  }
+  const wrote = await writeRoadmapFiles($, source, ['ROADMAP.md'], message, async (text): Promise<Written> => {
+    const today = todayOf(await $.clock.now())
+    let next = text
+    for (const w of wanted) {
+      // Relue après le pull : Maestro, ou un autre panneau, est peut-être passé entre-temps.
+      if (lineVerdict(next, w.id, w.branch, w.resume) !== 'take') {
+        settled.push(w)
+        continue
+      }
+      const again = takeCloudLine(next, w.id, w.branch, today, source.prefix)
+      if ('error' in again) continue
+      next = again.text
+      settled.push(w)
+      taken.push(w)
+    }
+    return next === text ? {} : { 'ROADMAP.md': next }
   })
-  return !('error' in wrote)
+  if (!('error' in wrote)) for (const w of settled) done.add(w.key)
+  return done
 }
 
 // --- Maestro réveillé par le cloud (#496) ---------------------------------------------------------------------------
@@ -10078,7 +10235,8 @@ let cloudWaking = false
 /** Les marques Maestro, relues au plus une fois par minute (temps réel) : la minuterie de 3 s ne lit pas le store. */
 let cloudWakeMarks: { at: number; ids: Record<string, number> } | undefined
 /** Le message de réveil en attente d'envoi, avec son rappel « une fois remis » (#721). */
-let wakeOutbox: { text: string; onSent?: () => Promise<void> | void } | undefined
+type Wake = { text: string; onSent?: () => Promise<void> | void; again?: () => Promise<Wake | undefined> }
+let wakeOutbox: Wake | undefined
 /** #759 : un envoi de réveil est parti et n'est ni accepté ni refusé : la boîte ne reçoit rien d'autre d'ici là. */
 let wakeInFlight = false
 
@@ -10093,23 +10251,25 @@ export function sendWake($: EngineInterface, text?: string): void {
   // #759 : l'app retient l'envoi d'une session occupée (formulaire, tour en cours) sans l'accepter ni le refuser ; tant
   // que la promesse est en suspens, aucun autre réveil ne part chez cette session (`wakeInFlight`).
   wakeInFlight = true
-  void $.prompt
-    .submit({ text: out.text })
-    .then(async () => {
-      wakeInFlight = false
+  const off = (): void => {
+    wakeInFlight = false
+  }
+  const submit = (send: Wake): Promise<void> =>
+    $.prompt.submit({ text: send.text }).then(async () => {
+      off()
       try {
-        await out.onSent?.()
+        await send.onSent?.()
       } catch {
         // marque non écrite : la PR revient à la minute suivante
       }
     })
-    .catch(() => {
-      wakeInFlight = false
-    })
+  // RM-443 : un message qui se relit (`again`) part avec ce qui vaut encore, ou pas du tout ; en panne, tel quel.
+  if (!out.again) void submit(out).catch(off)
+  else void out.again().catch(() => out).then(send => (send ? submit(send) : off())).catch(off)
 }
 
-function queueWake($: EngineInterface, text: string, onSent?: () => Promise<void> | void): void {
-  wakeOutbox = { text, onSent }
+function queueWake($: EngineInterface, text: string, onSent?: Wake['onSent'], again?: Wake['again']): void {
+  wakeOutbox = { text, onSent, again }
   try {
     $.clock.after(LAUNCH_FALLBACK_MS, () => sendWake($, text))
   } catch {
@@ -10469,17 +10629,34 @@ export async function cloudMailRoute($: EngineInterface, session: string): Promi
     const source = await sourceNow($)
     if (!source) return undefined
     const root = source.root ?? source.dir
-    const depot = projectSettings(source).depot
-    const pr = cloudMailPr(await readCloudPrs($, root, depot), session)
-    if (pr === undefined) return undefined
-    const repo = await cloudRepoOf($, root, depot)
-    return repo === undefined ? undefined : { pr, repo }
+    const settings = projectSettings(source)
+    const hit = cloudMailHit(await readCloudPrs($, root, settings), session)
+    if (hit === undefined) return undefined
+    const repo = hit.repo ?? (await cloudRepoOf($, root, settings.depot))
+    return repo === undefined ? undefined : { pr: hit.pr, repo }
   } catch {
     return undefined
   }
 }
 
-/** Ce que montre le destinataire : sa fiche (dossier, tour en cours) et ses transcripts depuis l'envoi. */
+/**
+ * Les lignes « peer » d'un journal, par `grep` : un journal de 125 Mo ne se lit pas en entier par `$.fs.read`, et les seules lignes utiles
+ * valent mieux que sa fin, qu'un gros travail après le message dépasserait. `whole` faux : sortie coupée par le moteur.
+ * Un Maestro peut en porter plus que la coupe (3,6 Mo vus) : elles se relisent alors par leur seul envoyeur `from`.
+ * Lecture en panne : `undefined`. Une minute : un journal d'un gigaoctet demande onze secondes.
+ */
+async function peerLinesOf($: EngineInterface, path: string, from?: string): Promise<{ text: string; whole: boolean } | undefined> {
+  const grep = (...args: string[]) => $.process.run(['grep', '-F', ...args, path], { timeoutMs: 60_000 }).catch(() => undefined)
+  let run = await grep('"peer"')
+  if (run?.exitCode === 0 && run.isStdoutTruncated && from) {
+    const bare = from.replace(/^(?:local|session)_/, '')
+    run = await grep(...['local_', 'session_', ''].flatMap(p => ['-e', `"from":"${p}${bare}"`]))
+  }
+  if (run?.exitCode === 1) return { text: '', whole: true }
+  return run?.exitCode === 0 ? { text: run.stdout, whole: !run.isStdoutTruncated } : undefined
+}
+
+/** Ce que montre le destinataire : sa fiche (dossier, tour en cours) et ses transcripts depuis l'envoi ; `undefined` : lecture en panne. */
 async function probeLostMail($: EngineInterface, mail: LostMail, home: string): Promise<LostMailProbe | undefined> {
   const ran = await sessionCall($, { tool: GET_SESSION_TOOL, session_id: mail.to })
   if (ran.deny !== undefined || ran.isError) return undefined
@@ -10489,32 +10666,36 @@ async function probeLostMail($: EngineInterface, mail: LostMail, home: string): 
   } catch {
     return undefined
   }
-  if (typeof fiche.cwd !== 'string' || fiche.cwd === '') return undefined
+  if (typeof fiche.cwd !== 'string' || fiche.cwd === '' || home === '') return undefined
   const dir = transcriptDirOf(home, fiche.cwd)
-  const entries = await $.fs.list(dir).catch(() => [])
+  // Un dossier vraiment absent ne porte aucune trace ; un dossier présent qui ne se liste pas est une panne.
+  const entries = await $.fs.list(dir).catch(async () => ((await $.fs.exists(dir).catch(() => true)) ? undefined : []))
+  if (!entries) return undefined
   let traced = false
   let wroteSince = false
+  let unread = false
   for (const entry of entries) {
     if (entry.kind === 'dir' || !entry.name.endsWith('.jsonl')) continue
     const path = `${dir}/${entry.name}`
     const st = await $.fs.stat(path).catch(() => undefined)
-    if (!st || st.mtimeMs < mail.sentAt - 60_000) continue
+    if (!st) {
+      unread = true
+      continue
+    }
+    if (st.mtimeMs < mail.sentAt - 60_000) continue
     if (st.mtimeMs > mail.sentAt) wroteSince = true
     const seenKey = `${mail.messageId}|${mail.resentAt ?? ''}|${path}`
     if (lostMailSeen.get(seenKey) === st.mtimeMs) continue
     // Une lecture en panne ne dit rien : ni absence, ni date gardée ; la vérification suivante relit.
-    let text: string
-    try {
-      text = await $.fs.read(path)
-    } catch {
-      return undefined
-    }
-    if (transcriptHasMail(text, mail)) {
+    const read = await peerLinesOf($, path, mail.from)
+    if (read && transcriptHasMail(read.text, mail)) {
       traced = true
       break
     }
-    lostMailSeen.set(seenKey, st.mtimeMs)
+    if (read?.whole) lostMailSeen.set(seenKey, st.mtimeMs)
+    else unread = true
   }
+  if (!traced && unread) return undefined
   return { traced, running: fiche.isRunning === true, wroteSince }
 }
 
@@ -10754,12 +10935,13 @@ async function checkLostMail($: EngineInterface): Promise<void> {
     const told: string[] = []
     for (const mail of mails) {
       const probe = await probeLostMail($, mail, home).catch(() => undefined)
-      // Fiche illisible : on garde, et la limite des deux heures tranche.
-      const step = lostMailStep(mail, probe ?? { traced: false, running: true, wroteSince: false }, now)
+      // Lecture en panne : on garde, et la limite des deux heures tranche, sans rien affirmer.
+      const step = lostMailStep(mail, probe, now)
       if (step === 'arrived') continue
-      if (step === 'lost') {
+      // Un relais, lui, rouvre ses PR dans les deux cas : sans lecture, personne d'autre ne les reprendrait.
+      if (step === 'lost' || step === 'unread') {
         // #729 : un message porté ne réveille jamais l'envoyeur ; un relais perdu rouvre ses PR pour une autre session.
-        if (mail.carried === undefined) told.push(lostMailText('lost', mail, person()))
+        if (mail.carried === undefined) told.push(lostMailText(step, mail, person()))
         // RM-817 : l'état du réveil illisible, le message reste suivi.
         else if (mail.carried.kind === 'relay' && !(await reopenRelay($, mail.carried, mail.sentAt))) kept.push(mail)
         continue
@@ -10834,7 +11016,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const doneParsed = await loadParsed($, files(source).done, 'ROADMAP-fait.md')
     const closed: ClosedTask[] = typeof doneParsed === 'string' ? [] : doneParsed.filter(t => isRecentClosed(t, now))
     if (!projectSettings(source).depots?.length && !tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) {
-      const known = await readCloudPrs($, root, projectSettings(source).depot)
+      const known = await readCloudPrs($, root, projectSettings(source))
       if (!cloudWakeAdopts(tasks, known, now) && !closedSignalMaybe(closed, known, now) && resumedClosed(closed, known, now, new Set(), tasks).length === 0) return
     }
     if (!remindLoadedAt) remindLoadedAt = now
@@ -10869,7 +11051,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // Elles ne se lisent que pour une close récente ou une PR fusionnée remuée depuis 12 h (`mergedTalkMaybe`, sur la liste
     // légère gardée 60 s) : sinon la lecture des PR reste à une par minute.
     const recentMerged =
-      due && (closed.length > 0 || mergedTalkMaybe(tasks, await readCloudPrs($, root, projectSettings(source).depot), now))
+      due && (closed.length > 0 || mergedTalkMaybe(tasks, await readCloudPrs($, root, projectSettings(source)), now))
         ? await readRecentMergedPrs($, root, projectSettings(source))
         : []
     const wakePrs = withClosureAsks(prs, recentMerged)
@@ -11007,9 +11189,27 @@ async function checkHoldResume($: EngineInterface): Promise<void> {
     const prises = livePrises(all, openTaskIds(tasks))
     const due = resumeDue(prises, role, now, resumeTold, source.prefix)
     if (due.length === 0) return
-    for (const d of due) resumeTold.add(d.key)
     const gardienOpen = await gardienOpenFor($, role)
-    queueWake($, wakePrompt([], role, gardienFor, [], { prises, gardienOpen, resume: due.map(d => d.line) }))
+    // Dit seulement une fois parti (RM-443) : ce qui ne part pas reste à redire.
+    const message = (held: Record<string, PrHold>, lines: typeof due): Wake => ({
+      text: wakePrompt([], role, gardienFor, [], { prises: held, gardienOpen, resume: lines.map(d => d.line) }),
+      onSent: () => {
+        for (const d of lines) resumeTold.add(d.key)
+      },
+    })
+    const queued = new Set(due.map(d => d.key))
+    const first = message(prises, due)
+    // #733 : le message part plus tard ; les prises et la roadmap se relisent juste avant, sans le cache.
+    queueWake($, first.text, first.onSent, async () => {
+      const file = prisesKept.get(root)!.path!
+      const text = (await readOr($, file))!
+      JSON.parse(text) // illisible : lève, le message part tel quel
+      const listed = await loadParsed($, files(source).open, 'ROADMAP.md')
+      if (typeof listed === 'string') return first
+      const held = livePrises(parsePrises(text), openTaskIds(listed))
+      const still = resumeDue(held, role, await $.clock.now(), resumeTold, source.prefix).filter(d => queued.has(d.key))
+      return still.length > 0 ? message(held, still) : undefined
+    })
     await update($, liveVersionAtom, v => v + 1)
   } catch {
     // un regard raté : la minute suivante réessaie
@@ -11191,19 +11391,19 @@ async function quietCloud($: EngineInterface, source: Source, tasks: readonly Ta
   const none = { quiet: [], kept: told }
   if (!tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) return none
   const root = source.root ?? source.dir
-  const depot = projectSettings(source).depot
-  const prs = await readCloudPrs($, root, depot)
+  const settings = projectSettings(source)
+  const prs = await readCloudPrs($, root, settings)
   if (!Array.isArray(prs)) return none
-  const open = new Set(prs.flatMap(p => ((p as { state?: unknown } | null)?.state === 'OPEN' ? [String((p as { number?: unknown }).number)] : [])))
+  const open = new Set(prs.flatMap(p => ((p as { state?: unknown } | null)?.state === 'OPEN' ? [prKey(p as { number: number; repo?: unknown })] : [])))
   const kept = Object.fromEntries(Object.entries(told).filter(([key]) => open.has(key)))
   const mine = rows.filter(r => source.match.some(prefix => String((r as { cwd?: unknown } | null)?.cwd ?? '').startsWith(prefix)))
   let found = quietCloudPrs(tasks, prs, mine, now, kept)
   if (found.length > 0) found = quietCloudPrs(tasks, prs, mine, now, kept, await macHeld($, source, now).catch(() => new Set<string>()))
-  const repo = found.length > 0 ? await cloudRepoOf($, root, depot) : undefined
+  const repo = found.length > 0 ? await cloudRepoOf($, root, settings.depot) : undefined
   if (!repo) return { quiet: [], kept }
   const quiet: QuietCloud[] = []
   for (const q of found.slice(0, QUIET_READS)) {
-    const view = await runGh($, ['pr', 'view', String(q.pr), '-R', repo, '--json', 'number,author,comments,updatedAt,state'])
+    const view = await runGh($, ['pr', 'view', String(q.pr), '-R', q.repo ?? repo, '--json', 'number,author,comments,updatedAt,state'])
     if (!view || typeof view !== 'object') continue
     if (quietSaid(view)) kept[q.key] = { at: q.at, n: q.n }
     else quiet.push(q)
@@ -11660,9 +11860,13 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
     // #263 : le titre vient de la ligne, mais une session ouverte (endormie, le ▶ revenu) peut déjà porter son #N.
     // #760 : en cloud, la branche que nommera le brief : la ligne déjà prise par elle ne refuse pas sa carte.
     // #774 (lot B2) : « Reprendre » une task à lots dont la session a disparu relance la branche qui tient déjà la ligne : #760 ne la refuse pas.
-    const refusalBranch = layerKind === 'cloud' ? cloudBranchOf(task) : resumeLots ? task.branche : undefined
+    // RM-443 : une ligne tenue se reprend sur sa branche, au Mac comme en cloud, si personne n'y travaille plus.
+    const held = layerKind !== 'mission' && kind === '' ? task.branche : undefined
+    const refusalBranch = held ?? (layerKind === 'cloud' ? cloudBranchOf(task) : resumeLots ? task.branche : undefined)
     const titleRefused = await launchRefusal($, { title: brief.title, ...(refusalBranch !== undefined ? { branch: refusalBranch } : {}) })
     if (titleRefused !== undefined) return void (await fail(titleRefused))
+    const resumeRefused = held === undefined ? undefined : await resumeCheck($, source, task, layerKind === 'cloud' ? 'cloud' : 'mac')
+    if (resumeRefused !== undefined) return void (await fail(resumeRefused))
     // #324 : chez Maestro, plus de place ou le Mac chargé, la tâche entre dans la file ; la relève rejouera ce ▶.
     const dose = kind === 'routine' ? {} : await doseLaunch($, task.id, { title: brief.title, launch: { shortTitle, ...(extra.trim() ? { extra } : {}), ...(kind ? { kind } : {}), ...(target === 'cloud' ? { target } : {}) } })
     if (dose.refusal !== undefined) {
@@ -11903,7 +12107,8 @@ function openProjectSessions(rows: readonly unknown[], match: readonly string[])
 export async function launchRefusal($: EngineInterface, e: unknown): Promise<string | undefined> {
   const card = e as Record<string, unknown>
   if (typeof card.title !== 'string' || card.proposal_id !== undefined) return undefined
-  if (ELSEWHERE_OPTIONS.some(k => card[k] !== undefined)) return undefined
+  // RM-443 : une carte cloud ne passe pas le contrôle du titre, mais sa reprise a ses refus.
+  if (ELSEWHERE_OPTIONS.some(k => card[k] !== undefined)) return cardResumeRefusal($, card)
   try {
     // #528 : la carte du gardien n'a pas de #N ; seul Maestro la pose, une seule ouverte à la fois.
     if (isGardienSession(card.title)) {
@@ -11931,6 +12136,83 @@ export async function launchRefusal($: EngineInterface, e: unknown): Promise<str
   } catch {
     return undefined
   }
+}
+
+/**
+ * RM-443 : la carte cloud d'ici dont le brief nomme la branche qui tient déjà la ligne est une reprise (la carte de
+ * Claude, celle de `brief_cloud.py --reprise` comprise) ; toute autre carte : rien.
+ */
+async function cardResumeRefusal($: EngineInterface, card: Record<string, unknown>): Promise<string | undefined> {
+  const branch = briefBranchOf(card.prompt)
+  const id = typeof card.title === 'string' ? sessionTitleId(card.title) : undefined
+  if (cardTargetOf(card) !== 'cloud' || branch === undefined || id === undefined) return undefined
+  try {
+    const source = await sourceNow($)
+    if (!source || (await cardLeaves($, source, card))) return undefined
+    const open = await load($, files(source).open, 'ROADMAP.md')
+    const task = typeof open === 'string' ? undefined : open.find(t => t.id === id && !t.done && t.branche === branch)
+    return task ? await resumeCheck($, source, task, 'cloud') : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** La branche écrite sur la ligne ne peut pas entrer dans une commande (`isPlainBranch`). */
+function oddBranch(id: string, prefix: string | undefined, branch: string): string {
+  return `${taskLabel(id, prefix)} ne repart pas : sa ligne porte un nom de branche inattendu (${clip(branch, 60)}). Corrige \`branche:\`, puis relance.`
+}
+
+/** RM-443 : un ▶ mis en file sur une ligne tenue se recontrôle quand il part ; retenu, il lève sa raison, que la file garde. */
+async function recheckQueuedResume($: EngineInterface, head: GlobalQueued, source: Source | null | undefined, open: readonly Task[] | undefined): Promise<void> {
+  const task = open?.find(t => t.id === head.id && !t.done)
+  if (!source || !task?.branche || !head.launch || head.launch.kind) return
+  const cloud = entryIsCloud(head)
+  if (cloud && launchLayer(source, task, 'cloud') === 'mission') return
+  const why = await resumeCheck($, source, task, cloud ? 'cloud' : 'mac')
+  if (why !== undefined) throw new Error(why)
+}
+
+/**
+ * RM-443 : ce qui retient la reprise d'une ligne tenue (`resumeRefusal`), lu au lancement seulement : la liste des
+ * sessions, les PR ouvertes de la task (sans PR sur sa branche, le dernier commit de celle-ci), et pour le cloud la branche sur
+ * GitHub. Une ligne du Mac que porte une session d'ici, archivée, se passe de GitHub ; ailleurs, une panne n'y retient rien.
+ */
+async function resumeCheck($: EngineInterface, source: Source, task: Task, target: 'cloud' | 'mac'): Promise<string | undefined> {
+  const branch = task.branche!
+  // La branche vient de la ligne : un nom douteux n'atteint ni git, ni gh, ni le brief.
+  if (!isPlainBranch(branch)) return oddBranch(task.id!, source.prefix, branch)
+  const root = source.root ?? source.dir
+  const listed = await allSessionRows($)
+  let prs: unknown[] | null | undefined
+  let commitAt: number | null | undefined
+  const cloudLine = task.lieu === 'cloud'
+  const ours = 'rows' in listed && listed.rows.some(raw => {
+    const r = (raw ?? {}) as { title?: unknown; cwd?: unknown; branch?: unknown }
+    return typeof r.cwd === 'string' && source.match.some(p => (r.cwd as string).startsWith(p)) && (r.branch === branch || (typeof r.title === 'string' && sessionTitleId(r.title) === task.id))
+  })
+  if (cloudLine || !ours) {
+    const settings = projectSettings(source)
+    const repos = await cloudReposOf($, root, settings.depot, settings.depots)
+    const lists = await Promise.all(repos.map(repo => runGh($, ['pr', 'list', '-R', repo, '--state', 'open', '--limit', '200', '--json', 'number,title,headRefName,updatedAt,isCrossRepository'])))
+    prs = lists.length > 0 && lists.every(Array.isArray) ? lists.flat() : null
+    // Une PR bouge à chaque poussée ; sans PR, seul le dernier commit dit qu'une session cloud travaille.
+    const onBranch = (p: unknown) => (p as { headRefName?: unknown }).headRefName === branch && (p as { isCrossRepository?: unknown }).isCrossRepository !== true
+    if (prs && !prs.some(onBranch)) {
+      const tips = await Promise.all(repos.map(repo => runGh($, ['api', `repos/${repo}/commits/${branch}`])))
+      const dates = tips.map(t => Date.parse(String((t as { commit?: { committer?: { date?: unknown } } } | null | undefined)?.commit?.committer?.date))).filter(Number.isFinite)
+      commitAt = dates.length > 0 ? Math.max(...dates) : null
+    }
+    if (!cloudLine) {
+      prs = prs ?? undefined
+      commitAt = commitAt ?? undefined
+    }
+  }
+  let pushed: boolean | null | undefined
+  if (target === 'cloud') {
+    const heads = await remoteHeadsOf($, projectSettings(source).depot !== undefined ? await $.session.cwd() : root, [branch])
+    pushed = heads ? heads[branch] !== undefined : null
+  }
+  return resumeRefusal({ id: task.id!, ...(source.prefix ? { prefix: source.prefix } : {}), branch, target, match: source.match, rows: 'fail' in listed ? listed : listed.rows, ...(prs !== undefined ? { prs } : {}), ...(commitAt !== undefined ? { commitAt } : {}), ...(pushed !== undefined ? { pushed } : {}), now: await $.clock.now() })
 }
 
 /** Les chemins de la ligne (`fiche:`, `spec:`, `src:`) qui existent : le brief ne donne à lire que ceux-là (#93). */
@@ -12109,7 +12391,7 @@ export async function whyText($: EngineInterface, id: string): Promise<string> {
   if (!data || !task) return whyContext({ ...base, tasks: data?.tasks })
   const { source } = data
   const fiche = srcFile(task.fiche) ? await readInside($, source, `${source.dir}/${task.fiche!.trim()}`) : undefined
-  const prs = !task.done && task.branche ? await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined) : undefined
+  const prs = !task.done && task.branche ? await readCloudPrs($, source.root ?? source.dir, projectSettings(source)).catch(() => undefined) : undefined
   const pr = prs !== undefined && task.branche ? cloudPrShown(data.tasks, prs, task).state : undefined
   return whyContext({
     ...base,
@@ -12135,10 +12417,9 @@ export async function archiveText($: EngineInterface): Promise<string> {
   if (!data) return `${Person()} demande quelles sessions archiver (« quoi archiver »), mais ce dossier n'a pas de roadmap lue par le plugin : dis-le en une ligne, sans rien inventer.`
   const { source, tasks } = data
   const root = source.root ?? source.dir
-  const depot = projectSettings(source).depot
   const [list, prs, own, kept, ledgerText, now] = await Promise.all([
     readListRows($),
-    readCloudPrs($, root, depot).catch(() => undefined),
+    readCloudPrs($, root, projectSettings(source)).catch(() => undefined),
     readOwnSession($),
     loadFindings($).catch((): KeptFinding[] => []),
     readKept($, findingsPath(source)).catch(() => undefined),
@@ -13073,7 +13354,7 @@ export async function archiveTaskRow($: EngineInterface, t: BrandTask, now: numb
   let sessionId: string | undefined
   if (route.kind === 'mission') sessionId = route.sessionId
   else if (route.number !== undefined) {
-    const repo = await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot)
+    const repo = route.repo ?? (await cloudRepoOf($, source.root ?? source.dir, projectSettings(source).depot))
     const pr = repo === undefined ? undefined : await runGh($, ['pr', 'view', String(route.number), '-R', repo, '--json', 'body,comments'])
     sessionId = cloudSessionIdOf(pr)
   }
@@ -13166,7 +13447,11 @@ async function cloudRepoOf($: EngineInterface, root: string, depot?: string): Pr
 
 /** #722 : `owner/repo` du dépôt principal (`cloudRepoOf`) suivi des `depots` du projet, sans doublon (casse ignorée) ; `[]` sans dépôt principal. */
 async function cloudReposOf($: EngineInterface, root: string, depot?: string, depots?: readonly string[]): Promise<string[]> {
-  const main = await cloudRepoOf($, root, depot)
+  return ownReposOf(await cloudRepoOf($, root, depot), depots)
+}
+
+/** Le principal suivi des `depots`, sans doublon (casse ignorée) ; `[]` sans principal. */
+function ownReposOf(main: string | undefined, depots?: readonly string[]): string[] {
   if (!main) return []
   const out = [main]
   for (const d of depots ?? []) if (!out.some(o => o.toLowerCase() === d.toLowerCase())) out.push(d)
@@ -13232,11 +13517,13 @@ async function readRecentMergedPrs($: EngineInterface, root: string, settings: {
   return mergeRepoPrs(lists) ?? []
 }
 
-/** `gh pr list` du dépôt d'origine de `root` ; `undefined` si `git` ou `gh` manquent, ne sont pas connectés ou lèvent. */
-async function runCloudGh($: EngineInterface, root: string, depot?: string): Promise<unknown> {
-  const repo = await cloudRepoOf($, root, depot)
-  if (!repo) return undefined
-  return runGh($, ['pr', 'list', '-R', repo, '--state', 'all', '--limit', '100', '--json', CLOUD_PR_FIELDS])
+/**
+ * `gh pr list` du dépôt du projet et de chaque dépôt de `depots`, en une liste (`mergeRepoPrs`, RM-443) ; `undefined` si
+ * `git` ou `gh` manquent, ne sont pas connectés ou lèvent sur le principal. Un autre dépôt illisible est sauté.
+ */
+async function runCloudGh($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }): Promise<unknown> {
+  const repos = await cloudReposOf($, root, settings.depot, settings.depots)
+  return mergeRepoPrs(await Promise.all(repos.map(async repo => ({ repo, prs: await runGh($, ['pr', 'list', '-R', repo, '--state', 'all', '--limit', '100', '--json', CLOUD_PR_FIELDS]) }))))
 }
 
 /**
@@ -13244,7 +13531,7 @@ async function runCloudGh($: EngineInterface, root: string, depot?: string): Pro
  * au store) 60 s : la minuterie de 3 s ne relance jamais `gh`, et les sessions ouvertes se partagent la lecture.
  * Jamais d'exception : `undefined` dit « inconnu ».
  */
-export async function readCloudPrs($: EngineInterface, root: string, depot?: string): Promise<unknown> {
+export async function readCloudPrs($: EngineInterface, root: string, settings: { depot?: string; depots?: string[] }): Promise<unknown> {
   try {
     const now = await $.clock.now()
     if (cloudPrsMem && cloudPrsMem.root === root && now - cloudPrsMem.at < CLOUD_PRS_MS) return cloudPrsMem.value
@@ -13260,7 +13547,7 @@ export async function readCloudPrs($: EngineInterface, root: string, depot?: str
         return kept.value
       }
       // #518 : seuls les champs lus se gardent (la sortie entière pesait 105 Ko).
-      const value = slimCloudPrs(await runCloudGh($, root, depot))
+      const value = slimCloudPrs(await runCloudGh($, root, settings))
       cloudPrsMem = { root, at: now, value }
       if (value !== undefined && inFile) await stateWrite($, 'cloud-prs', root, { at: now, value })
       else if (value !== undefined) {
@@ -13451,8 +13738,8 @@ function openTaskIds(tasks: readonly Pick<Task, 'id' | 'done'>[]): Set<string> {
  * pas une fusion sur une panne.
  */
 export async function mergeHoldGuard($: EngineInterface, command: unknown): Promise<string | undefined> {
-  const prs = prMergeNumbers(command)
-  if (prs.length === 0) return undefined
+  const targets = prMergeTargets(command)
+  if (targets.length === 0) return undefined
   try {
     const own = await readOwnSession($)
     // RM-871 : le rôle se lit au titre (un gardien sans parent est gardé aussi, F216), et les deux côtés se cherchent dans
@@ -13470,9 +13757,14 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
     if (typeof tasks === 'string') return undefined
     const root = source.root ?? source.dir
+    // RM-443 : la prise d'une PR se cherche sous son dépôt ; le principal ne se lit que si un dépôt est nommé.
+    const settings = projectSettings(source)
+    const main = targets.some(t => t.repo) ? await cloudRepoOf($, root, settings.depot) : undefined
+    const prs = holdKeys(targets, main, settings.depots)
+    const unread = unreadRepo(targets)
     // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
     const prises = await loadPrises($, root)
-    return mergeHoldRefusal({ prs, me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
+    return mergeHoldRefusal({ prs, ...(unread !== undefined ? { unread } : {}), me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
   } catch {
     return undefined
   }
@@ -13577,7 +13869,7 @@ async function prCloudTasksOf($: EngineInterface, source: Source, tasks: readonl
     return t.done && t.lieu === 'cloud' ? [{ ...t, branche: undefined }] : []
   })
   const [prs, hidden, taken] = await Promise.all([
-    readCloudPrs($, root, projectSettings(source).depot),
+    readCloudPrs($, root, projectSettings(source)),
     cloudHidden($, now).catch(() => new Set<string>()),
     cloudTakes($, source.dir, wanted.map(t => t.branche as string), now).catch(() => new Map<string, number>()),
   ])
@@ -13601,7 +13893,7 @@ async function prCloudTasksOf($: EngineInterface, source: Source, tasks: readonl
  */
 export async function localPrsOf($: EngineInterface, source: Source, tasks: readonly Task[], sessionOf: (t: Task) => string | undefined): Promise<Map<string, 'open' | 'merged'>> {
   if (!tasks.some(t => !t.done && t.lieu !== 'cloud' && (t.branche || sessionOf(t) !== undefined))) return new Map()
-  const prs = await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined)
+  const prs = await readCloudPrs($, source.root ?? source.dir, projectSettings(source)).catch(() => undefined)
   return localPrStates(tasks, prs, await clockOrDate($), t => {
     const sid = sessionOf(t)
     if (sid === undefined) return undefined
@@ -13628,14 +13920,14 @@ function sessionBranch(sid: string): string | undefined {
  */
 export async function prsOfDelivered($: EngineInterface, source: Source, tasks: readonly Task[]): Promise<unknown> {
   if (!tasks.some(t => (t.livre?.length ?? 0) > 0 && t.branche)) return undefined
-  return readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined)
+  return readCloudPrs($, source.root ?? source.dir, projectSettings(source)).catch(() => undefined)
 }
 
 /** La PR courante d'une tâche d'après les PR lues : rien quand elle n'a pas de branche, ni de PR, ni de lecture. */
-export function currentPr(prs: unknown, t: Task, tasks: readonly Task[] = []): { number?: number; state: CloudPr['state'] } | undefined {
+export function currentPr(prs: unknown, t: Task, tasks: readonly Task[] = []): { number?: number; repo?: string; state: CloudPr['state'] } | undefined {
   if (!t.branche || prs === undefined) return undefined
   const pr = cloudPrShown(tasks, prs, t)
-  return pr.state === 'none' || pr.state === 'unknown' ? undefined : { ...(pr.number !== undefined ? { number: pr.number } : {}), state: pr.state }
+  return pr.state === 'none' || pr.state === 'unknown' ? undefined : { ...(pr.number !== undefined ? { number: pr.number } : {}), ...(pr.repo ? { repo: pr.repo } : {}), state: pr.state }
 }
 
 /** Cache une ligne cloud livrée du bloc et de la bande (`cloud-hidden`) : aucune session locale à archiver (#408). */
@@ -17434,13 +17726,13 @@ export async function unreadPrClose($: EngineInterface, source: Source, task: Ta
     if (ledgerTraces(ledger).has(task.id)) return {}
     const root = source.root ?? source.dir
     const depot = projectSettings(source).depot
-    const [listed, prs, now] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), readCloudPrs($, root, depot), $.clock.now()])
+    const [listed, prs, now] = await Promise.all([load($, files(source).open, 'ROADMAP.md'), readCloudPrs($, root, projectSettings(source)), $.clock.now()])
     const open = typeof listed === 'string' ? [task] : listed
     // #571 : l'index des sessions du Mac ne se lit que si une PR rattacherait la tâche.
     const held = !task.branche && cloudAdopted(open, prs, now).has(task.id) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
     const hit = unreadPrOf({ task, open, ledger, prs, now, held })
     if (hit) {
-      const command = `python3 "${$.plugin.root}/skills/maestro/scripts/findings.py" relever "${root}" --pr ${hit.pr ?? '<n>'}`
+      const command = `python3 "${$.plugin.root}/skills/maestro/scripts/findings.py" relever "${root}" --pr ${hit.pr === undefined ? '<n>' : prKey({ number: hit.pr, repo: hit.repo })}`
       return { refusal: unreadPrNote({ task: taskLabel(task.id, source.prefix), ...hit, command }) }
     }
     if (prs === undefined && (await cloudRepoOf($, root, depot))) return { note: UNREAD_PRS }

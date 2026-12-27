@@ -2,7 +2,7 @@
 // PR à Maestro ; une session qui attend la personne, ou une task prise à l'arrêt sans que rien ne soit demandé (F328),
 // réveille Maestro. Cas d'origine : le gardien en pause de 06:45 à 08:23, la nuit du 24. Fonctions pures : `socle.tsx` lit
 // la liste des sessions et envoie.
-import { durationLabel, person, taskLabel, type Task } from './lecture'
+import { durationLabel, person, prKey, prLabel, taskLabel, type Task } from './lecture'
 import { isGardienSession } from './gardien'
 import { cloudExtraHeads, RELEASE_WAIT_MS, sessionTitleId } from './parse'
 import { isMaestroComment, ownCommentOf, wakeWordOf } from './reveil-cloud'
@@ -201,7 +201,7 @@ export function stallNotice(list: readonly Stall[]): string | undefined {
 
 /** Le dernier `updatedAt` vu d'une PR, et combien de fois elle a été dite muette. */
 export type CloudQuiet = { at: string; n: number }
-export type QuietCloud = { key: string; id: string; prefix?: string; pr: number; at: string; n: number; minutes: number }
+export type QuietCloud = { key: string; id: string; prefix?: string; pr: number; repo?: string; at: string; n: number; minutes: number }
 
 const CLOUD_MUTE_MAX_MS = 2 * 3_600_000
 
@@ -221,15 +221,16 @@ export function quietCloudPrs(tasks: readonly Task[], prs: unknown, rows: readon
       const p = prs.find(x => {
         const o = x as { headRefName?: unknown; state?: unknown; isCrossRepository?: unknown } | null
         return o?.headRefName === head && o?.state === 'OPEN' && o?.isCrossRepository !== true
-      }) as { number?: unknown; updatedAt?: unknown } | undefined
+      }) as { number?: unknown; updatedAt?: unknown; repo?: unknown } | undefined
       if (!p || typeof p.number !== 'number' || typeof p.updatedAt !== 'string') return []
-      const key = String(p.number)
+      const repo = typeof p.repo === 'string' && p.repo ? p.repo : undefined
+      const key = prKey({ number: p.number, repo })
       const before = told[key] as Partial<CloudQuiet> | undefined
       if (before?.at === p.updatedAt) return []
       const n = typeof before?.n === 'number' ? before.n : 0
       const age = now - Date.parse(p.updatedAt)
       if (!(age >= Math.min(STOPPED_MS * 2 ** n, CLOUD_MUTE_MAX_MS))) return []
-      return [{ key, id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), pr: p.number, at: p.updatedAt, n, minutes: Math.floor(age / 60_000) }]
+      return [{ key, id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), pr: p.number, ...(repo ? { repo } : {}), at: p.updatedAt, n, minutes: Math.floor(age / 60_000) }]
     })
   })
 }
@@ -250,7 +251,7 @@ export function quietSaid(pr: unknown): boolean {
 /** Le message à Maestro : une ligne par PR, puis le geste ; jamais le texte d'un commentaire. */
 export function quietText(list: readonly QuietCloud[]): string {
   return [
-    ...list.map(q => `${taskLabel(q.id, q.prefix)} : session cloud sans nouvelles depuis ${durationLabel(q.minutes * 60_000)} (PR ${q.pr}).`),
+    ...list.map(q => `${taskLabel(q.id, q.prefix)} : session cloud sans nouvelles depuis ${durationLabel(q.minutes * 60_000)} (${prLabel({ number: q.pr, repo: q.repo })}).`),
     "Réveil du panneau roadmap (RM-443) : lis les derniers événements de la session avant d'agir. Arrêtée : relance-la par un commentaire « Maestro → session de … » sur sa PR. Un test long qui tourne : ne fais rien.",
   ].join('\n')
 }

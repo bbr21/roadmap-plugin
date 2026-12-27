@@ -745,7 +745,9 @@ def prs_relevees(depot):
                 registre = json.load(f)
         except (OSError, ValueError):
             continue
-        return {e["pr"] for e in registre if isinstance(e, dict) and est_trace(e) and e.get("etat") in FINIE} \
+        # RM-443 : la trace d'une PR d'un autre dépôt (`depot`) ne dit rien de la PR d'ici de même numéro.
+        return {e["pr"] for e in registre
+                if isinstance(e, dict) and est_trace(e) and not e.get("depot") and e.get("etat") in FINIE} \
             if isinstance(registre, list) else set()
     return set()
 
@@ -982,6 +984,11 @@ def _de_depot(t):
     return " de %s" % t["depot"] if t.get("depot") else ""
 
 
+def _cle(t):
+    """Ce que `findings.py relever --pr` reçoit : `N`, ou `owner/repo#N` hors du dépôt principal (RM-443)."""
+    return "%s#%s" % (t["depot"], t["numero"]) if t.get("depot") else t["numero"]
+
+
 def ligne_texte(t, maintenant=None):
     """La ligne texte d'une entrée ; `maintenant` (secondes) sert à l'âge d'une prête (#621), l'heure courante sinon."""
     age = _depuis(t.get("pret_depuis"), maintenant)
@@ -993,7 +1000,7 @@ def ligne_texte(t, maintenant=None):
             parts.append("« %s »" % t["dit"])
         if t.get("findings"):
             parts.append("%d finding%s : findings.py relever --pr %s" % (
-                t["findings"], "s" if t["findings"] > 1 else "", t["numero"]))
+                t["findings"], "s" if t["findings"] > 1 else "", _cle(t)))
         parts.append(t["url"] or t["branche"])
         return " · ".join(p for p in parts if p)
     parts = ["%s %s" % (numeros.etiquette(t["id"], t.get("prefixe")), t["nom"])]
@@ -1019,7 +1026,7 @@ def ligne_texte(t, maintenant=None):
             parts.append("calée : repli_mac.py")
         if t.get("findings"):
             parts.append("%d finding%s : findings.py relever --pr %s" % (
-                t["findings"], "s" if t["findings"] > 1 else "", t["numero"]))
+                t["findings"], "s" if t["findings"] > 1 else "", _cle(t)))
         elif t["etat"] in ("fusionnée", "fermée") and t.get("releve") is False and not t.get("depot"):
             parts.append("à relever avant la clôture : findings.py relever --pr %s" % t["numero"])
         if t["url"]:

@@ -47,8 +47,13 @@ markers answer.
 The recommendation is a **profile of needs** (#461), a closed list: `etat_mac` (the state of the Mac: `~/.claude`,
 installed plugins, the version the app loads, its logs, launchd), `vrai_rendu` (a real render the session must see
 or drive itself: iOS simulator, a real site in the browser pane, the live panel), `ressource_unique` (a lock, a local
-database, a device), `secrets` (keychain, keys, tokens), `maquettes` and `code_seul`. The place follows from it in
-code: one need of the Mac is enough, otherwise cloud. `reco_cloud.py --carte` gives the profile as `besoins`.
+database, a device), `secrets` (keychain, keys, tokens), `autre_depot` (reading or trying on a GitHub repository other
+than the project's, which the VM cannot reach without a click: RM-443), `maquettes` and `code_seul`. The place follows
+from it in code: one need of the Mac is enough, otherwise cloud.
+The word markers see `autre_depot` when the line, its spec, its fiche or its summary `fiches/<id>.md` cites an
+`owner/repo` outside `depot` (or `origin`) and `depots`, and reads or tries it (or « fini quand » names it). A cloud
+session never calls `add_repo`: it works on simulated cases and puts the command to run on the Mac under
+« Pour Maestro ». `reco_cloud.py --carte` gives the profile as `besoins`.
 **A cloud task that stalled on a need of the Mac becomes an example of the judge**: when you close a `lieu:cloud`
 line whose bilan says it stalled for lack of the Mac (#457: reading the Mac's plugin config), open the task
 that adds it to `RECO_STALLED_EXAMPLES` of `hooks/parse.ts` (its id, a short label, the need,
@@ -97,14 +102,19 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
   your take at the app's message stays the safety net. The VM gets
   a `claude/…` branch from the app; the brief makes it switch to the line's branch. A card the person switched to the
   Mac at Start is a Mac session: take its line the Mac way.
-- **Push your own branch first** (#426): a cloud session starts from the branch of the session that posts its
-  card. From a Maestro in a worktree, that branch must be on GitHub with nothing left to push, or the VM dies at start
-  on « The requested branch or commit was not found ». `git push -u origin <your branch>` before the card; the panel
-  refuses its own cloud card in that case and says so.
+- **Your branch is moved for you** (#426, RM-443): a cloud session starts from the branch of the session that posts
+  its card. Just before the card, the plugin brings that branch up to `origin/main` on GitHub (never forced, the local
+  branch and files untouched) when it carries no commit of its own. When it does, it stays where it is, and pushing is
+  still yours: `git push -u origin <your branch>` before the card, or the card is refused with the reason (a VM would
+  die at start on « The requested branch or commit was not found »).
 - **Post the card** with `start_session`, `target: "cloud"`, the `titre` of `reco_cloud.py --carte`, and as its
   prompt the output of `python3 "<skill folder>/scripts/brief_cloud.py" <main folder> <id> --branche <branche>`
   (the `branche` of `--carte`), unchanged: on a line not taken yet, it quotes the line as the take will write it, and
   writes nothing. A line already taken (`branche:`) keeps its branch: `--branche` must repeat it, or be left out.
+  A task taken then stopped (its branch is pushed, no session carries it) restarts on that branch: add `--reprise`,
+  which also accepts a line without `lieu:cloud`; `reco_cloud.py --carte` names the held branch, and the panel's hook
+  refuses the card while an open session carries the task, while its cloud PR moved less than 15 minutes ago, or when
+  the branch is not on GitHub (RM-443).
   The brief is unchanged otherwise: it opens on the three mission
   lines and points to `docs/session-cloud.md`. No Maestro clause, no tree context: none of the plugin's rules reach
   the VM. The brief carries the person's session settings for the project instead (#449: one line of yes / no

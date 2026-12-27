@@ -35,7 +35,7 @@ export type LostMailProbe = {
   wroteSince: boolean
 }
 
-export type LostMailStep = 'wait' | 'arrived' | 'resend' | 'lost'
+export type LostMailStep = 'wait' | 'arrived' | 'resend' | 'lost' | 'unread'
 
 /** Le délai avant tout renvoi : l'app remet encore des envois différés une à trois minutes après (« drained »). */
 export const LOST_MAIL_GRACE_MS = 2 * 60_000
@@ -109,8 +109,15 @@ export function transcriptHasMail(text: string, mail: LostMail): boolean {
   return false
 }
 
-/** Le pas suivant pour un message suivi. */
-export function lostMailStep(mail: LostMail, probe: LostMailProbe, now: number): LostMailStep {
+/**
+ * Le pas suivant pour un message suivi. Sans `probe`, la lecture est en panne : elle ne prouve pas l'absence, donc ni
+ * « perdu » ni renvoi ; au bout du délai, « pas vérifié » (`unread`).
+ */
+export function lostMailStep(mail: LostMail, probe: LostMailProbe | undefined, now: number): LostMailStep {
+  if (!probe) {
+    const resendDue = mail.resentAt === undefined || now - mail.resentAt >= LOST_MAIL_AFTER_RESEND_MS
+    return now - mail.sentAt >= LOST_MAIL_MAX_MS && resendDue ? 'unread' : 'wait'
+  }
   if (probe.traced) return 'arrived'
   if (mail.resentAt !== undefined) return now - mail.resentAt >= LOST_MAIL_AFTER_RESEND_MS ? 'lost' : 'wait'
   if ((mail.refused ?? 0) >= LOST_MAIL_MAX_REFUSALS) return 'lost'
@@ -135,7 +142,7 @@ function who(mail: LostMail): string {
  * Les textes : `track`, la note jointe à l'envoi refusé ; `resend` et `lost`, le réveil de l'envoyeur ; `body`,
  * le message renvoyé au destinataire. `someone` : la personne, par `person()` (aucun nom en dur, test_neutre).
  */
-export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'body', mail: LostMail, someone = "l'utilisateur"): string {
+export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'unread' | 'body', mail: LostMail, someone = "l'utilisateur"): string {
   switch (kind) {
     case 'track':
       return `Plugin roadmap (#675) : ce message à ${who(mail)} n'est pas confirmé (session sans doute en pause). Le plugin suit son transcript : s'il n'y laisse aucune trace, il le renvoie une fois quand la session est de nouveau vivante, et te le dit. Ne le renvoie pas toi-même, et ne fais pas son geste à sa place (une fusion qui revient au gardien attend).`
@@ -143,6 +150,8 @@ export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'body', mail: L
       return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}) n'avait laissé aucune trace dans son transcript ; la session est de nouveau vivante, il lui est renvoyé une fois. Rien à faire de ton côté : sa réponse suivra, et le plugin te dira s'il se perd encore.`
     case 'lost':
       return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}) est perdu : aucune trace dans son transcript${lostCause(mail)}. Relis l'état de la session (get_session), puis renvoie-le toi-même ou dis-le à ${someone} ; ne fusionne pas à la place du gardien.`
+    case 'unread':
+      return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}), pas vérifié : son journal ne se lit pas, le suivi s'arrête. Il est peut-être arrivé : relis l'état de la session (get_session) avant de le renvoyer ou de le dire à ${someone} ; ne fusionne pas à la place du gardien.`
     case 'body':
       return `Renvoi du plugin roadmap (#675) : ce message d'une autre session n'a laissé aucune trace dans ton transcript (tu étais en pause). S'il t'est déjà arrivé, ignore ce double.\n\n${mail.body}`
   }
@@ -168,19 +177,21 @@ export function cloudMailTarget(call: unknown): string | undefined {
 
 /**
  * La PR ouverte d'une session cloud, d'après les PR lues par le panneau (`readCloudPrs` : `session`, le lien
- * `https://claude.ai/code/session_…` de son corps). La plus récente si plusieurs ; aucune : rien.
+ * `https://claude.ai/code/session_…` de son corps), et son dépôt hors du principal. La plus récente si plusieurs
+ * (création, sinon numéro) ; aucune : rien. Jamais la PR d'une copie du dépôt : n'importe qui peut y recopier le lien.
  */
-export function cloudMailPr(prs: unknown, session: string): number | undefined {
+export function cloudMailHit(prs: unknown, session: string): { pr: number; repo?: string } | undefined {
   if (!Array.isArray(prs)) return undefined
-  let found: number | undefined
+  let found: { pr: number; repo?: string; at: number } | undefined
   for (const p of prs) {
     if (typeof p !== 'object' || p === null) continue
-    const { number, state, session: link } = p as { number?: unknown; state?: unknown; session?: unknown }
+    const { number, state, session: link, repo, createdAt, isCrossRepository } = p as { isCrossRepository?: unknown; number?: unknown; state?: unknown; session?: unknown; repo?: unknown; createdAt?: unknown }
     if (typeof number !== 'number' || String(state).toUpperCase() !== 'OPEN' || typeof link !== 'string') continue
-    if (!link.endsWith(`/${session}`)) continue
-    if (found === undefined || number > found) found = number
+    if (isCrossRepository === true || !link.endsWith(`/${session}`)) continue
+    const at = Date.parse(String(createdAt ?? '')) || 0
+    if (!found || at > found.at || (at === found.at && number > found.pr)) found = { pr: number, at, ...(typeof repo === 'string' && repo ? { repo } : {}) }
   }
-  return found
+  return found && { pr: found.pr, ...(found.repo ? { repo: found.repo } : {}) }
 }
 
 /** La réponse de l'app qui retient le message pour un accord, les deux sessions n'ayant pas le même mode (#682). */

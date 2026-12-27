@@ -13,6 +13,7 @@ import {
   CLOUD_CHECK_RULE,
   CLOUD_LAUNCH_RULE,
   CLOUD_OFF_PR_RULE,
+  CLOUD_OTHER_REPO_RULE,
   CLOUD_PERSON_BULLET_RULE,
   CLOUD_RELAY_RULE,
   CLOUD_REPORT_BLOCK_RULE,
@@ -112,6 +113,8 @@ import {
   waitDays,
   waitingCount,
   isSafeMailName,
+  prLabel,
+  prKey,
 } from './lecture'
 import { BILAN_FOLD } from './livraison'
 import { SLEEP_AFTER_MS } from './sommeil'
@@ -6878,7 +6881,7 @@ function crossProjectRule(cloud = false, travail: Travail = 'code'): string {
 
 /** Le finding cross-projet dans une VM cloud (#484, `docs/session-cloud.md`, « Ce qui reste au Mac ») : la VM ne voit ni l'annuaire ni les dossiers du Mac. */
 function crossProjectRuleCloud(travail: Travail = 'code'): string {
-  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est attaché ou cherchable (\`gh api search/code\`, \`add_repo\` en lecture) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; il part ${travail === 'code' ? 'en commentaire de ta PR, sous « Pour Maestro », la voie qui arrive toujours (#720)' : 'dans ton compte rendu, sous « Pour Maestro »'} ; le message direct à ton Maestro (\`send_message\`) n'en est que le doublon. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
+  return `un finding ou une task à faire dans un autre projet est cross-projet : dis-le en une ligne : \`Cross-projet : <projet cible>\`, et juste dessous, dans le même message, sans qu'on te le demande, le prompt à coller dans le Maestro de la cible, en bloc de code : constat chiffré et daté, projet et task d'origine, attendu, « fini quand » et son test, task voisine à distinguer, demande du numéro de la task ouverte. Cherche en lecture seule la task du même sujet dans la roadmap de la cible (ouvertes et closes) si son dépôt est déjà attaché ou cherchable (\`gh api search/code\`) ; sinon dis-le et rends quand même le prompt. La VM n'a ni annuaire des projets ni dossiers du Mac : le plugin n'envoie pas ce bloc depuis la VM, il reste à coller ; il part ${travail === 'code' ? 'en commentaire de ta PR, sous « Pour Maestro », la voie qui arrive toujours (#720)' : 'dans ton compte rendu, sous « Pour Maestro »'} ; le message direct à ton Maestro (\`send_message\`) n'en est que le doublon. Jamais d'écriture dans une autre roadmap, ni dans la tienne.`
 }
 
 /** La règle fixe du finding cross-projet (#670), jointe à chaque message dû d'un projet à roadmap. `cloud` : sa version de la VM (#484). */
@@ -8753,7 +8756,9 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
     else {
       const branche = task.branche ?? s.branch
       const pr = branche ? cloudPrOfTask(prs, branche, extra.get(task.id ?? '') ?? []) : ({ state: 'none' } as CloudPr)
-      const pn = pr.number !== undefined ? `PR ${pr.number}` : 'PR'
+      const pn = prLabel(pr)
+      // La clé entière : `findings.py relever --pr` lit le dépôt qu'elle nomme (RM-443).
+      const which = pr.number !== undefined ? ` --pr ${prKey({ number: pr.number, repo: pr.repo })}` : ''
       if (!task.done) {
         if (task.attend) row = make('non', `attend : ${archiveCell(task.attend)}`)
         else if (pr.state === 'ready') row = make('pas encore', `${pn} prête, le gardien fusionne`, 'attendre la fusion')
@@ -8768,9 +8773,9 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
       } else if ((s.findings ?? 0) > 0) {
         const k = s.findings as number
         const why = `${k} finding${k > 1 ? 's' : ''} pas relevé${k > 1 ? 's' : ''}`
-        row = make('pas encore', why, s.cloud ? `Maestro : findings.py relever${pr.number !== undefined ? ` --pr ${pr.number}` : ''}` : 'Maestro les relève')
+        row = make('pas encore', why, s.cloud ? `Maestro : findings.py relever${which}` : 'Maestro les relève')
       } else if (s.cloud && s.traced === false) {
-        row = make('pas encore', `findings de la ${pn} pas relevés`, `Maestro : findings.py relever${pr.number !== undefined ? ` --pr ${pr.number}` : ''}`)
+        row = make('pas encore', `findings de la ${pn} pas relevés`, `Maestro : findings.py relever${which}`)
       } else {
         const day = dayMonth(task.fait)
         let why: string
@@ -8840,20 +8845,21 @@ export function ledgerTraces(text: string | undefined): Set<string> {
  * au registre suffit. Une ligne `lieu:cloud` prise (`branche:`) est retenue même sans PR lue ; une ligne sans branche
  * ne l'est que si une PR la rattache (`cloudAdopted`, `held` : les tâches d'une session du Mac). `pr` : son numéro connu.
  */
-export function unreadPrOf(o: { task: Task; open: readonly Task[]; ledger: string | undefined; prs: unknown; now: number; held: ReadonlySet<string> }): { pr?: number } | undefined {
+export function unreadPrOf(o: { task: Task; open: readonly Task[]; ledger: string | undefined; prs: unknown; now: number; held: ReadonlySet<string> }): { pr?: number; repo?: string } | undefined {
   const { task } = o
   if (task.done || task.id === undefined || ledgerTraces(o.ledger).has(task.id)) return undefined
   if (task.branche && task.lieu !== 'cloud') return undefined
   const branche = task.branche || cloudAdopted(o.open, o.prs, o.now, o.held).get(task.id)
   if (!branche) return undefined
-  const pr = cloudPrOf(o.prs, branche).number
-  return pr === undefined ? {} : { pr }
+  const { number: pr, repo } = cloudPrOf(o.prs, branche)
+  return pr === undefined ? {} : { pr, ...(repo ? { repo } : {}) }
 }
 
 /** Le refus de clôture de `unreadPrOf` (RM-551) : la PR, la phrase à dire à Claude et la commande du relevé. */
-export function unreadPrNote(o: { task: string; pr?: number; command: string }): string {
-  const named = o.pr === undefined ? `de la PR de ${o.task}` : `de la PR ${o.pr} de ${o.task}`
-  const asked = o.pr === undefined ? `la PR de ${o.task}` : `la PR ${o.pr}`
+export function unreadPrNote(o: { task: string; pr?: number; repo?: string; command: string }): string {
+  const label = prLabel({ number: o.pr, repo: o.repo })
+  const named = o.pr === undefined ? `de la PR de ${o.task}` : `de la ${label} de ${o.task}`
+  const asked = o.pr === undefined ? `la PR de ${o.task}` : `la ${label}`
   return `Pas encore : les findings ${named} ne sont pas relevés, ils se perdraient. Demande à Claude « relève ${asked} », puis marque-la faite. (\`${o.command}\`)`
 }
 
@@ -9099,7 +9105,7 @@ export type BrandTask = { id: string; /** Le préfixe de projet (#813) : `RM-815
  * plugins installés, la version que charge l'app, ses journaux, launchd, osascript, les réglages système. Le vrai
  * rendu : ce que la session doit voir ou piloter elle-même (simulateur iOS, volet navigateur pour un vrai site). La
  * ressource unique : un verrou, une base locale, un appareil. Les secrets : le trousseau, une clé ou un jeton du
- * Mac. Les maquettes (Artifact) et la capture collée par BBR se font depuis le cloud (#409). Le code seul : le dépôt
+ * Mac. L'autre dépôt (RM-443) : lire ou essayer hors des dépôts du projet. Les maquettes (Artifact) et la capture collée par BBR se font depuis le cloud (#409). Le code seul : le dépôt
  * suffit.
  */
 export const RECO_NEEDS = [
@@ -9107,6 +9113,7 @@ export const RECO_NEEDS = [
   { need: 'vrai_rendu', lieu: 'mac', label: 'vrai rendu' },
   { need: 'ressource_unique', lieu: 'mac', label: 'ressource unique' },
   { need: 'secrets', lieu: 'mac', label: 'secrets' },
+  { need: 'autre_depot', lieu: 'mac', label: 'autre dépôt' },
   { need: 'maquettes', lieu: 'cloud', label: 'maquettes' },
   { need: 'code_seul', lieu: 'cloud', label: 'code seul' },
 ] as const
@@ -9138,6 +9145,12 @@ export const RECO_STALLED_EXAMPLES: readonly { id: string; task: string; need: R
     need: 'vrai_rendu',
     what: "sa première étape se fait au Mac, sur l'app de bureau (vérifier que Maestro lance une session cloud sans dépôt) : recommandée cloud par la règle des mots le 2026-11-11 (#465)",
   },
+  {
+    id: '886',
+    task: "Retenir les fichiers à haut risque d'un projet dont la configuration vit hors du dépôt du code",
+    need: 'autre_depot',
+    what: "son « fini quand » demande une vraie PR d'un autre dépôt GitHub, que la VM ne lit pas : partie en cloud le 2026-12-27, elle a fait demander un accès à la personne",
+  },
 ]
 
 /** La cible recommandée d'une tâche et sa raison, en une ligne ; `besoins`, le profil dont elle découle (#461). */
@@ -9167,19 +9180,57 @@ export const CLOUD_LOGIC_WHY = 'tâche de logique : ni simulateur, ni volet navi
 const foldText = (text: string): string => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const hasMarker = (text: string, words: readonly string[]): boolean => words.some(w => new RegExp(`\\b${w}`).test(text))
 
+// RM-443, lot J : un autre dépôt, jumelle d'`autre_depot` de `reco_cloud.py`. Classes ASCII : Python et TS lisent pareil.
+const REPO_REF = /(?<![a-z0-9_./@~-])[a-z0-9][a-z0-9-]*\/[a-z0-9](?:[a-z0-9._-]*[a-z0-9_-])?(?=#\d|[^a-z0-9_/.-]|\.(?:\s|$)|$)/g
+const REPO_VERB = "\\b(?:lire|relire|essayer|tester|prouver|verifier|comparer|mesurer|rejouer|se li(?:t|sent)|s['’]essaie(?:nt)?|a lire)\\b"
+const otherRepoWhy = (repo: string): string => `la task lit ou essaie sur ${repo}, un autre dépôt : la VM cloud n'y a pas accès sans un clic`
+
+/**
+ * Le dépôt autre que ceux du projet (`own`, `owner/repo`) que la task lit ou essaie. Cité en `owner/repo` (même
+ * propriétaire qu'un des siens, ou suivi de `#N`), il ne compte que si « fini quand » le nomme comme objet, ou si une
+ * phrase porte un verbe de lecture ou d'essai puis lui ; jamais dans une phrase « cross-projet ». Sans `own`, rien.
+ */
+export function otherRepoIn(texts: readonly string[], own: readonly string[]): string | undefined {
+  const mine = own.map(o => o.toLowerCase())
+  if (mine.length === 0) return undefined
+  const text = foldText(texts.join('\n')).replace(/[^\S\n]+/g, ' ')
+  const owners = mine.map(o => o.split('/')[0]!)
+  const cited: string[] = []
+  for (const m of text.matchAll(REPO_REF)) {
+    const repo = m[0].replace(/\.git$/, '')
+    const owner = repo.split('/')[0]!
+    if (mine.includes(repo) || owner === 'owner') continue
+    if (owners.includes(owner) || /^#\d/.test(text.slice(m.index + m[0].length))) cited.push(repo)
+  }
+  const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const goals = text.split('fini quand').slice(1).map(part => part.split(/[;\n]/)[0]!)
+  const sentences = text.split(/[\n;]|\. /)
+  const counts = (part: string) => !part.includes('cross-projet')
+  return [...new Set(cited)].sort().find(repo => {
+    const full = escaped(repo)
+    const object = `(?:\\b(?:prs?|depots?|repos?|branches?|code) +(?:[a-z0-9_'’]+ +){0,2}(?:${full}|${escaped(repo.split('/')[1]!)})(?![a-z0-9_-])|(?<![a-z0-9_/])${full}(?![a-z0-9_-]))`
+    const named = new RegExp(object)
+    const read = new RegExp(`${REPO_VERB}[^;\\n]{0,80}?${object}`)
+    return goals.some(g => counts(g) && named.test(g)) || sentences.some(s => counts(s) && read.test(s))
+  })
+}
+
 /**
  * La cible recommandée d'une tâche (#416) : « mac » dès qu'un marqueur du Mac se lit dans son libellé, sa note ou
  * ses documents (spec, fiche) ; sinon « cloud », une tâche de rendu avec sa raison à elle (#427). Le Mac chargé ou
  * non n'y entre pas, ni la nature : le cloud est ouvert à tout projet (#482), et une tâche de projet recommandée en
- * cloud part en mission (#510, jumelle de `reco_cloud.reco`).
+ * cloud part en mission (#510, jumelle de `reco_cloud.reco`). `own` : les dépôts du projet (`otherRepoIn`).
  */
-export function cloudReco(task: Task, docs: readonly string[] = []): CloudReco {
-  const text = foldText([task.label, task.note ?? '', ...docs].join('\n'))
+export function cloudReco(task: Task, docs: readonly string[] = [], own: readonly string[] = []): CloudReco {
+  const texts = [task.label, task.note ?? '', ...docs]
+  const text = foldText(texts.join('\n'))
   const found = CLOUD_MAC_MARKERS.filter(m => hasMarker(text, m.words))
   const besoins: RecoNeed[] = [...new Set(found.map(m => m.need))]
+  const other = otherRepoIn(texts, own)
+  if (other) besoins.push('autre_depot')
   if (hasMarker(text, CLOUD_RENDER_MARKERS.words)) besoins.push('maquettes')
   if (besoins.length === 0) besoins.push('code_seul')
-  const why = found[0]?.why ?? (besoins.includes('maquettes') ? CLOUD_RENDER_MARKERS.why : CLOUD_LOGIC_WHY)
+  const why = found[0]?.why ?? (other ? otherRepoWhy(other) : besoins.includes('maquettes') ? CLOUD_RENDER_MARKERS.why : CLOUD_LOGIC_WHY)
   return { lieu: lieuOfNeeds(besoins), why, besoins }
 }
 
@@ -9212,8 +9263,8 @@ export function recoKeyOf(task: Task): string {
   return task.id ?? `h:${hashLabel(task.label.trim())}`
 }
 
-/** La version de la consigne : la changer fait rejuger chaque tâche une fois (2 : le profil de besoins, #461 ; 3 : #467 en exemple et l'étape au Mac, #465 ; 4 : la charge, #492). */
-export const RECO_JUDGE_VERSION = 4
+/** La version de la consigne : la changer fait rejuger chaque tâche une fois (2 : le profil de besoins, #461 ; 3 : #467 en exemple et l'étape au Mac, #465 ; 4 : la charge, #492 ; 5 : l'autre dépôt, RM-443). */
+export const RECO_JUDGE_VERSION = 5
 
 /** L'empreinte de ce que le modèle juge : libellé, note et documents, et la version de la consigne. Un changement de l'un refait le jugement. */
 export function recoSigOf(task: Task, docs: readonly string[]): string {
@@ -9231,7 +9282,7 @@ const cut = (text: string, cap: number): string => (text.length <= cap ? text : 
  * Puis chaque tâche entière : libellé, note, documents coupés à `RECO_JUDGE_DOC_CAP`, fichiers nommés. Réponse
  * attendue : un tableau JSON.
  */
-export function recoJudgePrompt(items: readonly { key: string; task: Task; docs: readonly string[] }[]): string {
+export function recoJudgePrompt(items: readonly { key: string; task: Task; docs: readonly string[] }[], own: readonly string[] = []): string {
   return [
     'Pour chaque tâche de roadmap ci-dessous, dresse son profil de besoins : ce que sa session de code doit avoir pour',
     'faire et vérifier la tâche. Le profil dit où sa session de code doit tourner : en "cloud" (une VM claude.ai qui',
@@ -9245,11 +9296,14 @@ export function recoJudgePrompt(items: readonly { key: string; task: Task; docs:
     '- "ressource_unique" : une ressource unique réservée par un verrou (déploiement, base partagée, appareil branché),',
     '  une migration ou une base locale, des données de test qui ne vivent que sur le Mac ;',
     '- "secrets" : des secrets, des clés, des jetons ou le trousseau (keychain) du Mac ;',
+    '- "autre_depot" : lire ou essayer sur un dépôt GitHub autre que ceux du projet : la VM n\'y a pas accès ;',
+    ...(own.length > 0 ? [`Les dépôts du projet : ${own.join(', ')}.`] : []),
     '- "maquettes" : des maquettes (publiées en Artifact claude.ai), une capture ou une preuve de fidélité (la personne',
     '  colle sa capture dans la session cloud) : elles se font depuis le cloud ;',
     '- "code_seul" : le code et les fichiers du dépôt suffisent.',
     'Ne comptent pas : une simple mention d\'un de ces mots (« retirer la mention du simulateur » ne demande pas le',
-    'simulateur), la taille ou la complexité de la tâche, le nombre de fichiers.',
+    'simulateur), la taille ou la complexité de la tâche, le nombre de fichiers, ni citer un autre projet comme',
+    'source, exemple, origine d\'un finding ou cible cross-projet.',
     ...(RECO_STALLED_EXAMPLES.length > 0
       ? ['Tâches lancées en cloud qui ont calé faute du Mac, à ne pas refaire :', ...RECO_STALLED_EXAMPLES.map(e => `- #${e.id} « ${e.task} » : ${e.what} ; besoin "${e.need}".`)]
       : []),
@@ -9356,20 +9410,20 @@ export function recoCacheText(cache: RecoCache): string {
  * libellé, et, documents lus (`docs` donné), même empreinte ; documents pas encore lus, le libellé suffit, comme
  * pour Maestro. Un projet sans code suit la même règle (#510).
  */
-export function judgedReco(task: Task, cache: RecoCache, docs: readonly string[] | undefined): JudgedReco {
+export function judgedReco(task: Task, cache: RecoCache, docs: readonly string[] | undefined, own: readonly string[] = []): JudgedReco {
   const v = cache[recoKeyOf(task)]
   if (v && v.label === task.label.trim() && (docs === undefined || v.sig === recoSigOf(task, docs))) return { lieu: v.lieu, why: v.why, ...(v.besoins ? { besoins: v.besoins } : {}), by: 'model' }
-  return { ...cloudReco(task, docs ?? []), by: 'rule' }
+  return { ...cloudReco(task, docs ?? [], own), by: 'rule' }
 }
 
 /**
  * #614 : la reco que juge `reco_cloud.py` pour Maestro : le verdict du modèle dès que le libellé est celui qu'il a jugé
  * (sans regarder l'empreinte des documents), sinon la règle des mots sur la ligne et ses documents.
  */
-export function maestroReco(task: Task, cache: RecoCache, docs: readonly string[]): JudgedReco {
+export function maestroReco(task: Task, cache: RecoCache, docs: readonly string[], own: readonly string[] = []): JudgedReco {
   const v = cache[recoKeyOf(task)]
   if (v && v.label === task.label.trim()) return { lieu: v.lieu, why: v.why, ...(v.besoins ? { besoins: v.besoins } : {}), by: 'model' }
-  return { ...cloudReco(task, docs), by: 'rule' }
+  return { ...cloudReco(task, docs, own), by: 'rule' }
 }
 
 /**
@@ -9424,14 +9478,15 @@ export function cloudBranchOf(task: Task): string {
 /**
  * La prise d'une ligne pour une session cloud (#416), par le panneau : `qui:` et `branche:` à la branche, `lieu:cloud`,
  * `après:-` si rien n'est dit, et la ligne monte au bas de « En cours ». Une ligne tenue par une autre branche, close
- * ou absente est refusée ; déjà prise en cloud par cette branche, elle reste telle quelle. Rend le texte réécrit et la
+ * ou absente est refusée ; déjà prise en cloud par cette branche, elle reste telle quelle ; tenue par cette branche
+ * sans `lieu:cloud`, c'est la reprise d'une task arrêtée (RM-443) : la branche reste, le lieu s'ajoute. Rend le texte réécrit et la
  * ligne prise (jumelle de `prendre_cloud.prendre`, #510).
  */
 export function takeCloudLine(text: string, id: string, branch: string, today: string, prefix?: string): { text: string; line: string } | { error: string } {
   return takeLine(text, id, today, prefix, fields => {
     const held = fields.find(f => f.startsWith('branche:'))
     // #510 : la prise rejouée (le panneau au départ, puis Maestro au message de l'app) ne change rien, comme en Python.
-    if (held && held.slice(8).trim() === branch && fields.includes('lieu:cloud')) return null
+    if (held && held.slice(8).trim() === branch) return fields.includes('lieu:cloud') ? null : [`qui:${branch}`, 'lieu:cloud']
     if (held) return { error: `${taskLabel(id, prefix)} est déjà tenue par ${held.slice(8)}` }
     return [`qui:${branch}`, `branche:${branch}`, 'lieu:cloud']
   })
@@ -9631,6 +9686,31 @@ export function cloudStartRefusal(o: { inGit: boolean; branch?: string; upstream
 }
 
 /**
+ * RM-443 : ce que devient la branche de la session qui lance, juste avant sa carte cloud. `remote` : sa tête sur origin,
+ * '' quand elle n'y est pas ; `missing` : ses commits que GitHub n'a pas. Sans commit à elle (sa tête d'ici et celle
+ * d'origin déjà dans la principale), elle avance ; sinon elle ne bouge pas, et part si tous sont sur GitHub. `check` :
+ * aucune avance, le contrôle de `cloudStartRefusal` seul (détachée, branche principale ou partagée, nom à ne pas passer à git, ou
+ * une réponse de git qui manque).
+ */
+export function launchAdvanceVerdict(o: {
+  branch: string
+  main: string
+  mainSha?: string
+  remote?: string
+  headInMain?: boolean
+  remoteInMain?: boolean
+  missing?: number
+}): 'check' | 'pass' | 'push' | { refusal: string } {
+  const { branch, remote } = o
+  if (branch === 'HEAD' || branch === o.main || isSharedBranch(branch) || !isPlainBranch(branch) || !isPlainBranch(o.main)) return 'check'
+  if (!o.mainSha || remote === undefined || o.headInMain === undefined || (remote && o.remoteInMain === undefined)) return 'check'
+  if (o.headInMain && (!remote || o.remoteInMain)) return remote === o.mainSha ? 'pass' : 'push'
+  if (remote && o.missing === undefined) return 'check'
+  const refusal = cloudStartRefusal({ inGit: true, branch, upstream: !!remote, ahead: o.missing })
+  return refusal === undefined ? 'pass' : { refusal }
+}
+
+/**
  * #454 : une roadmap qui nomme son dépôt (`depot`) ne lance en cloud que d'une session déjà ouverte dans ce dépôt
  * (`here`, l'origine GitHub de son dossier) : l'app refuse une carte own_initiative qui porte un `repository`
  * (« A proposal cannot carry a repository », 2026-11-11), la VM part donc de la session qui lance. Les noms GitHub
@@ -9773,6 +9853,66 @@ export function cloudDepartRule(branch: string): string {
   return `Pousse cette branche dans ta première minute, avant tout autre geste qui dure : \`git commit --allow-empty -m "Départ de la session cloud"\` puis \`git push -u origin ${branch}\`. C'est ce départ que voit le panneau du Mac pour prendre ta ligne (#474).`
 }
 
+/** RM-443 : la reprise d'une task arrêtée, dite dans son brief cloud ; jumelle de `REGLE_REPRISE` de `brief_cloud.py`. */
+export function cloudResumeRule(branch: string): string {
+  return `Reprise d'une task arrêtée : la branche est déjà poussée, récupère-la (\`git fetch origin ${branch} && git switch ${branch}\`), lis le dernier commentaire de sa PR s'il y en a une, continue là où elle s'arrête, ne recommence pas.`
+}
+
+/** RM-443 : la même reprise au Mac, où la branche peut n'être que locale ; `wasCloud` : la ligne porte encore `lieu:cloud`. */
+export function macResumeRule(branch: string, wasCloud = false): string {
+  const line = wasCloud ? 'La ligne garde cette branche ; partie en cloud, elle se poursuit au Mac : retire `lieu:cloud` de ta ligne.' : 'La ligne garde cette branche.'
+  return `Reprise d'une task arrêtée : ta branche de travail est \`${branch}\`, récupère-la dans ton worktree (\`git fetch origin ${branch}\` si elle est sur GitHub, puis \`git switch ${branch}\`), lis le dernier commentaire de sa PR s'il y en a une, continue là où elle s'arrête, ne recommence pas. ${line}`
+}
+
+/** RM-443 : un nom de branche lu dans la roadmap qui peut entrer tel quel dans une commande : ni option, ni espace, ni signe du shell. */
+export function isPlainBranch(branch: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) && !branch.includes('..')
+}
+
+/** RM-443 : une branche que d'autres suivent (un déploiement, une version) : le plugin n'y pousse jamais rien. */
+export function isSharedBranch(branch: string): boolean {
+  return /^(?:main|master|trunk|dev|develop|development|staging|stage|preprod|preview|prod|production|live|gh-pages|(?:release|releases|env|environment|deploy)(?:\/.*)?)$/i.test(branch)
+}
+
+/** RM-443 : une session de cloud qui a écrit depuis moins que cela travaille peut-être encore. */
+export const RESUME_QUIET_MS = 15 * 60_000
+
+/**
+ * RM-443 : pourquoi une task tenue par `branch` ne repart pas, avec le geste ; rien quand elle peut. `rows` : les
+ * sessions de l'app (`fail` : liste illisible) ; `prs` : les PR ouvertes, celle de la branche et celles que leur titre donne à la
+ * task (un autre lot), lues pour une ligne qu'aucune session d'ici ne porte (`null` : illisibles) ; `commitAt` : le dernier commit de la branche d'une ligne cloud sans PR (`null` :
+ * illisible), seule trace d'une session cloud qui n'a pas encore ouvert la sienne ; `pushed` : la branche est sur GitHub (`null` : git en panne). Au Mac, une
+ * panne ou une branche seulement locale ne retiennent rien.
+ */
+export function resumeRefusal(o: { id: string; prefix?: string; branch: string; target: 'cloud' | 'mac'; match: readonly string[]; rows: readonly unknown[] | { fail: string }; prs?: readonly unknown[] | null; commitAt?: number | null; pushed?: boolean | null; now: number }): string | undefined {
+  const head = `${taskLabel(o.id, o.prefix)} ne repart pas :`
+  const cloud = o.target === 'cloud'
+  if (!Array.isArray(o.rows)) {
+    if (cloud) return `${head} la liste des sessions est illisible (${(o.rows as { fail: string }).fail}), impossible de savoir qu'aucune ne la porte : relance dans un instant.`
+  } else {
+    for (const raw of o.rows) {
+      const r = (raw ?? {}) as { title?: unknown; cwd?: unknown; isArchived?: unknown; branch?: unknown }
+      if (r.isArchived === true || typeof r.title !== 'string' || typeof r.cwd !== 'string' || !o.match.some(p => (r.cwd as string).startsWith(p))) continue
+      const named = /^([A-Z]{2,4})-/.exec(sessionTitleRef(r.title) ?? '')?.[1]
+      const byTitle = sessionTitleId(r.title) === o.id && refIsLocal({ prefix: named }, o.prefix) && sessionTitleKind(r.title) === 'work' && !isRoutineTitle(r.title)
+      if (byTitle || r.branch === o.branch) return `${head} la session « ${r.title} » la porte encore. Ouvre-la, ou archive-la avant de reprendre.`
+    }
+  }
+  if (o.prs === null) {
+    if (cloud) return `${head} les PR de sa branche sont illisibles (gh), impossible de savoir si une session cloud y travaille : relance dans un instant.`
+  }
+  for (const raw of o.prs ?? []) {
+    const p = (raw ?? {}) as { number?: unknown; title?: unknown; headRefName?: unknown; updatedAt?: unknown; isCrossRepository?: unknown }
+    if ((p.headRefName !== o.branch && cloudTitleId(p.title, o.prefix) !== o.id) || p.isCrossRepository === true || typeof p.updatedAt !== 'string') continue
+    if (o.now - Date.parse(p.updatedAt) < RESUME_QUIET_MS) return `${head} sa PR ${String(p.number)} a bougé il y a moins de 15 minutes, une session cloud y travaille peut-être : attends qu'elle se taise, puis relance.`
+  }
+  if (cloud && o.pushed === false) return `${head} la branche ${o.branch} n’est pas sur GitHub : pousse-la si elle existe sur ce Mac (git push -u origin ${o.branch}) ; sinon sa session s'est arrêtée avant de pousser, retire \`qui:\` et \`branche:\` de sa ligne, puis relance.`
+  if (cloud && o.pushed && o.commitAt === null) return `${head} le dernier commit de sa branche est illisible (gh), impossible de savoir si une session cloud y travaille : relance dans un instant.`
+  if (typeof o.commitAt === 'number' && o.now - o.commitAt < RESUME_QUIET_MS) return `${head} sa branche a reçu un commit il y a moins de 15 minutes, une session cloud y travaille peut-être : attends qu'elle se taise, puis relance.`
+  if (cloud && o.pushed === null) return `${head} git n'a pas répondu, impossible de vérifier que la branche ${o.branch} est sur GitHub : relance dans un instant.`
+  return undefined
+}
+
 /** Le nom court d'une ligne brute : son `nom:`, sinon son libellé sans point final (#639, jumelle de `nom_de_ligne`). */
 export function lineNameOf(line: string, label: string): string {
   const m = /\|\s*nom:([^|`]+?)\s*(?=\||`)/.exec(line)
@@ -9790,7 +9930,7 @@ export function cloudPrTitleRule(id: string, nom: string, prefix?: string): stri
  * `rel` : le chemin de la roadmap dans le projet ; `taken` : la ligne est déjà prise (sinon elle le sera au départ de
  * la session, #474) ; `files` : les fichiers que cite le plan de la spec (#194).
  */
-export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string }; unseen?: readonly UnseenDoc[] }): string {
+export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string }; unseen?: readonly UnseenDoc[]; resume?: boolean }): string {
   // #490, #575 : la carte porte le modèle et l'effort de la tâche ; le brief les redit, et comment s'y tenir.
   const modelLines = o.launch ? cloudModelLines(o.launch) : undefined
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
@@ -9820,7 +9960,8 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
     '',
     `> ${o.line}`,
     '',
-    `Travaille sur la branche \`${o.branch}\`, partie de \`origin/main\`.`,
+    // RM-443 : une reprise garde la branche poussée, elle ne repart pas de main.
+    o.resume ? `Travaille sur la branche \`${o.branch}\`. ${cloudResumeRule(o.branch)}` : `Travaille sur la branche \`${o.branch}\`, partie de \`origin/main\`.`,
     cloudDepartRule(o.branch),
     cloudPrTitleRule(o.id, lineNameOf(o.line, o.label), o.prefix),
     '',
@@ -9841,6 +9982,9 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
     '',
     // #757 : jamais de carte de lancement, mot pour mot comme brief_cloud.py.
     CLOUD_LAUNCH_RULE,
+    '',
+    // RM-443 : jamais d'add_repo, mot pour mot comme brief_cloud.py.
+    CLOUD_OTHER_REPO_RULE,
     '',
     // #761 : rien hors de la PR, mot pour mot comme brief_cloud.py.
     CLOUD_OFF_PR_RULE,
@@ -9942,6 +10086,7 @@ export function cloudPrOf(prs: unknown, branche: string): CloudPr {
   const base = {
     ...(typeof pr.url === 'string' && /^https:\/\/\S+$/.test(pr.url) ? { url: pr.url } : {}),
     ...(typeof pr.number === 'number' ? { number: pr.number } : {}),
+    ...(typeof pr.repo === 'string' && pr.repo ? { repo: pr.repo } : {}),
     ...(Number.isFinite(at(pr)) ? { createdAt: at(pr) } : {}),
     ...(typeof pr.updatedAt === 'string' && Number.isFinite(Date.parse(pr.updatedAt)) ? { updatedAt: Date.parse(pr.updatedAt) } : {}),
     ...(() => {
@@ -10254,9 +10399,9 @@ export function cloudSessionIdOf(pr: unknown): string | undefined {
  * La route de l'archivage d'une ligne (#510, C8) : une seule entrée (`archiveTaskRow`), trois moyens de retrouver sa
  * session : son id (local), l'id que porte sa PR (cloud, #435), celui que Maestro a lu au retour d'une mission.
  */
-export function archiveRoute(t: Pick<BrandTask, 'sessionId' | 'cloud' | 'mission'>): { kind: 'local'; sessionId: string } | { kind: 'cloud'; number?: number } | { kind: 'mission'; sessionId?: string } | undefined {
+export function archiveRoute(t: Pick<BrandTask, 'sessionId' | 'cloud' | 'mission'>): { kind: 'local'; sessionId: string } | { kind: 'cloud'; number?: number; repo?: string } | { kind: 'mission'; sessionId?: string } | undefined {
   if (t.mission) return { kind: 'mission', ...(t.mission.session ? { sessionId: t.mission.session } : {}) }
-  if (t.cloud) return { kind: 'cloud', ...(t.cloud.number !== undefined ? { number: t.cloud.number } : {}) }
+  if (t.cloud) return { kind: 'cloud', ...(t.cloud.number !== undefined ? { number: t.cloud.number } : {}), ...(t.cloud.repo ? { repo: t.cloud.repo } : {}) }
   return t.sessionId ? { kind: 'local', sessionId: t.sessionId } : undefined
 }
 
@@ -13721,7 +13866,7 @@ export const CLOUD_CADRAGE_RULE = 'Ton cadrage de départ (#303, #710), avant to
  * (« désabonnée, issue finale ») n'est pas la fin ; la session se réabonne et pose un rappel qui relit sa PR.
  */
 export function cloudCloseRule(id: string, prefix?: string): string {
-  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « ${taskLabel(id, prefix)} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel \`send_later\` d'une minute nommé « ${taskLabel(id, prefix)} · archivage », puis ta conclusion, la dernière chose du tour, après ton dernier outil (un texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour suivant, \`archive_session\` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi. Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression demande un clic à la personne et retient ta session ; un rappel encore posé se laisse.`
+  return `La fin de ta session (#709) : à la fusion de ta PR, l'app te dit que tu es désabonnée et que c'est l'issue finale ; ce n'est pas la fin de ta tâche, ta ligne se clôt après, par le commentaire « ligne close par Maestro … » sur ta PR. Sur cet événement, dans ce tour : réabonne-toi (\`subscribe_pr_activity\`, qui accepte une PR fusionnée), puis pose un rappel \`send_later\` de 15 min nommé « ${taskLabel(id, prefix)} · clôture ». À chaque rappel, relis les commentaires de ta PR (\`gh api repos/<dépôt>/issues/<PR>/comments\`) : le commentaire de clôture trouvé, fais la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel \`send_later\` d'une minute nommé « ${taskLabel(id, prefix)} · archivage », dont le message commence par ce nom, puis ta conclusion, la dernière chose du tour, après ton dernier outil (un texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour suivant, \`archive_session\` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un dernier commentaire et arrête-toi. Ne supprime aucun rappel ni tâche planifiée, pas même le tien, à la fin comme avant (#765) : la suppression demande un clic à la personne et retient ta session ; un rappel encore posé se laisse.`
 }
 
 /**
@@ -14859,7 +15004,7 @@ export function childNoteStale(at: unknown, now: number): boolean {
 }
 
 /** Les champs de `gh pr list` que lisent `cloudPrOf`, `cloudAdopted` et `localPrStates` (#408, #445, #468). */
-const CLOUD_PR_KEPT = ['headRefName', 'title', 'number', 'url', 'state', 'isDraft', 'mergeable', 'createdAt', 'updatedAt', 'isCrossRepository'] as const
+const CLOUD_PR_KEPT = ['headRefName', 'repo', 'title', 'number', 'url', 'state', 'isDraft', 'mergeable', 'createdAt', 'updatedAt', 'isCrossRepository'] as const
 
 /**
  * La sortie de `gh pr list` réduite aux champs lus (#518) : chaque contrôle de `statusCheckRollup` ne garde que

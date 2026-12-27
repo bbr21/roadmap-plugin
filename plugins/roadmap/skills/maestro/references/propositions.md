@@ -51,7 +51,8 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
     write the lines as they are in a scratchpad file with the Write tool (never inside a command:
     their text goes through neither the shell nor a heredoc), then
     `python3 "<skill folder>/scripts/findings.py" relever <main folder> --de <task id> <file>` ;
-    `relever <main folder> --pr <n°>` for a cloud PR (the PR author's description and comments
+    `relever <main folder> --pr <n°>` for a cloud PR (`owner/repo#N`, or its GitHub address, for a
+    PR outside the main repository, RM-443; the PR author's description and comments
     only, read by the script itself). The same line of the same task is never added twice.
     **The closure is guarded by it (#558)**: `relever --pr` leaves the PR's trace in the ledger, zero
     finding included, and the `tasks` skill refuses `done` and `handoff` on a line with a cloud PR

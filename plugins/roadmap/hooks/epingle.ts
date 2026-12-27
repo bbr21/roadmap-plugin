@@ -63,15 +63,20 @@ const NO_ARCHIVE = [
 ]
 
 /**
- * Les seuls mots de la personne dans un message : ceux d'avant le premier bloc venu d'ailleurs et d'après le dernier. Rien quand
- * il vient d'ailleurs, ni dans le doute : balise restée ouverte, ou texte entre deux blocs, qu'un texte collé a pu écrire en
- * fermant sa balise lui-même pour la rouvrir plus loin.
+ * Le message sans ce qui vient d'ailleurs : le morceau d'avant le premier bloc et celui d'après le dernier. Dans le doute,
+ * rien (`undefined`) : balise restée ouverte, ou texte entre deux blocs, qu'un texte collé a pu écrire en fermant sa balise
+ * lui-même pour la rouvrir plus loin.
  */
+function ownPieces(text: string): string | undefined {
+  const parts = text.replace(FOREIGN_BLOCK, '\u0000').split('\u0000')
+  if (parts.some(part => FOREIGN_TAG.test(part)) || parts.slice(1, -1).some(part => part.trim() !== '')) return undefined
+  return parts.length === 1 ? parts[0]! : `${parts[0]!}\n${parts.at(-1)!}`
+}
+
+/** Les seuls mots de la personne dans un message (`ownPieces`). Rien quand il vient d'ailleurs, ni dans le doute. */
 export function personWords(text: string | undefined): string {
   if (text === undefined || wakeTurn(text) || text.includes('<task-notification>')) return ''
-  const parts = text.replace(FOREIGN_BLOCK, '\u0000').split('\u0000')
-  if (parts.some(part => FOREIGN_TAG.test(part)) || parts.slice(1, -1).some(part => part.trim() !== '')) return ''
-  return parts.length === 1 ? parts[0]! : `${parts[0]!}\n${parts.at(-1)!}`
+  return ownPieces(text) ?? ''
 }
 
 /**
@@ -81,6 +86,85 @@ export function personWords(text: string | undefined): string {
 export function archiveOrder(text: string | undefined): boolean {
   const said = personWords(text)
   return /archiv/i.test(said) && !NO_ARCHIVE.some(no => no.test(said))
+}
+
+// RM-443, lot J : `add_repo` montre une demande d'accès à la personne ; seule sa demande, tapée, l'ouvre.
+const ADD_REPO = /add_repo|\b(?:ajoute[rz]?|attache[rz]?|rattache[rz]?|add|attach)\s+(?:(?:le|la|les|un|ce|mon|notre|the|a|that|this)\s+|l['’])?(?:[a-z0-9_./-]+\s+)?(?:depots?|repos?|repository)\b/
+const NEGATED = /(?:^|[^a-z])(?:ne|pas|jamais|sans|aucun|not|never|without|no)(?![a-z])|n['’]|don['’]?t/
+
+/** La personne a-t-elle demandé, de ses mots, d'ajouter un dépôt ? Une proposition qui le nomme avec une négation : non. */
+export function addRepoOrder(text: string | undefined): boolean {
+  const said = personWords(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const named = said.split(/[.!?;,\n]+/).filter(part => ADD_REPO.test(part))
+  return named.length > 0 && !named.some(part => NEGATED.test(part))
+}
+
+// RM-443, lot F : en VM, une session ne s'archive pas avant sa conclusion. Le tour qui le permet s'ouvre par le rappel
+// « #N · archivage » qu'elle s'est posé (`send_later`), ou par la demande de la personne.
+
+/** Les marques d'un réveil de la VM (événement GitHub, tâche planifiée, notification) : la personne n'a pas écrit ce texte. */
+const CLOUD_WAKE = /<\\?wake\b|<\\?event\s+source=|Fired by routine \(trigger_id|This task fired at |\[SYSTEM NOTIFICATION/
+
+/** Un événement venu de dehors (GitHub, Slack…), sous ses formes échappées : son texte n'est pas celui de la session. */
+const EXTERNAL_EVENT = /<\\?event\s+source=|<\\?wake\s+reason=\\?["']external-event/
+
+/**
+ * La marque d'un déclencheur planifié, là où l'app l'écrit : le `<wake>` qui ouvre le message, ou sa note en tête ou en
+ * fin. Citée dans le corps, elle ne vaut rien.
+ */
+const SCHEDULED_WAKE = [
+  /^\s*<\\?wake\s+reason=\\?["']scheduled/,
+  /^\s*<system-reminder>\s*(?:This task fired at |Fired by routine \(trigger_id)[^<]*<\/system-reminder>/,
+  /<system-reminder>\s*(?:This task fired at |Fired by routine \(trigger_id)[^<]*<\/system-reminder>\s*$/
+]
+
+/** Le nom du rappel, « #N · archivage » ou « RM-N · archivage », au début d'une ligne, après d'éventuelles balises. */
+const ARCHIVE_NAME = /^[ \t]*(?:<[^<>\n]*>[ \t]*)*(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+) · archivage\b/
+
+/** Les mots de la personne dans un message de la VM : ceux de `personWords`, rien d'un réveil ni d'une autre origine. */
+export function cloudPersonWords(text: string | undefined, origin?: string): string {
+  if (origin === 'peer' || origin === 'plugin' || origin === 'task-notification') return ''
+  return text !== undefined && CLOUD_WAKE.test(text) ? '' : personWords(text)
+}
+
+/**
+ * Le message porte-t-il le rappel « #N · archivage » (ou « RM-N »), au début d'une ligne ? Le nom seul fait foi, quelle
+ * que soit l'enveloppe. Un nom cité dans une phrase, par une autre session, un plugin ou un événement externe, ne compte
+ * pas. `id` : le numéro attendu, s'il est connu.
+ */
+export function archiveReminder(text: string | undefined, id?: string, origin?: string): boolean {
+  if (text === undefined || origin === 'peer' || origin === 'plugin' || EXTERNAL_EVENT.test(text) || text.includes('<task-notification')) return false
+  // Une notification de l'app (un sous-agent, une commande finie) ne vaut que par la marque d'un déclencheur planifié,
+  // et si son corps commence par le nom.
+  const notified = origin === 'task-notification'
+  if (notified && !SCHEDULED_WAKE.some(mark => mark.test(text))) return false
+  const own = ownPieces(text)
+  if (own === undefined) return false
+  const lines = own.split('\n').filter(line => line.trim() !== '' && !/^\s*<\\?wake\b[^<>]*>\s*$/.test(line))
+  return (notified ? lines.slice(0, 1) : lines).some(line => {
+    const named = ARCHIVE_NAME.exec(line)
+    return named !== null && (id === undefined || named[1] === id)
+  })
+}
+
+/** Ce qui ouvre le droit de s'archiver au message qui ouvre un tour, ou rien. */
+export function archiveTurn(text: string | undefined, id?: string, origin?: string): 'reminder' | 'order' | undefined {
+  if (archiveReminder(text, id, origin)) return 'reminder'
+  return archiveOrder(cloudPersonWords(text, origin)) ? 'order' : undefined
+}
+
+/**
+ * La sortie de `ReadNotifications` porte-t-elle le rappel ? Seulement un déclencheur planifié dont le corps commence par
+ * le nom. Le compte annoncé fait foi : un corps qui imite un en-tête le fausse, et rien ne s'ouvre.
+ */
+export function notifiedArchive(output: string): boolean {
+  const count = /^\s*Exactly (\d+) notifications? (?:was|were) queued/m.exec(output)?.[1]
+  const heads = [...output.matchAll(/^[ \t]*--- Notification \d+ of \d+ · id: [^·\n]+· origin: ([^·\n]+)·.*---[ \t]*$/gm)]
+  if (count === undefined || heads.length !== Number(count)) return false
+  return heads.some((head, i) => {
+    const body = output.slice(head.index + head[0].length, heads[i + 1]?.index).trimStart()
+    return head[1]!.startsWith('scheduled trigger') && archiveReminder(body.split('\n')[0])
+  })
 }
 
 /**

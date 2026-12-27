@@ -155,7 +155,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   was closed on an earlier day, keep the person's click (the « Finies » band); Maestro and the gardien stay open
   until the person says otherwise (#617, below).
 - **Archived once delivered** (#769, the person's decision of 2026-12-10, « a rule at all times »): whoever delivers (the gardien, or you without one) archives the session of a task, without asking, as soon
-  as its PR is merged and its publication or deployment verified, after `prise_pr.py lacher` and the delivery line
+  as its PR is merged and its publication or deployment verified, after `prise_pr.py lacher` (`--pr owner/repo#N` for a PR outside the main repository) and the delivery line
   to Maestro, and says it in that line (« #N livrée X.Y.Z : …, session archivée »). A line still open after the
   merge (an older one, kept for its proof before #772) does not hold it back: the line is closed later, the session is not
   needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not

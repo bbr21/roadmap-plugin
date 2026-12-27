@@ -19,7 +19,25 @@ const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro'
 const isStep = (v: unknown): v is HoldStep => v === 'prise' || v === 'fusionnee' || v === 'publiee'
 const nameOf = (r: HoldRole): string => (r === 'gardien' ? 'le gardien' : r === 'script' ? 'le livreur' : 'Maestro')
 
-/** Le fichier des prises : `{ "prises": { "<pr>": {...} } }`. Illisible : `{}` ; une entrée invalide est sautée. */
+// RM-443 : la clé d'une prise est `N` pour le dépôt principal, `owner/repo#N` pour un autre, comparée sans la casse.
+const HOLD_KEY = /^(?:[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*#)?[1-9]\d*$/
+const holdKey = (pr: number, repo?: string): number | string => (repo ? `${repo}#${pr}` : pr)
+
+function holdOf(prises: Record<string, PrHold>, key: number | string): PrHold | undefined {
+  const wanted = String(key).toLowerCase()
+  return Object.entries(prises).find(([k]) => k.toLowerCase() === wanted)?.[1]
+}
+
+/** « 3 » ou, hors du dépôt principal, « 3 de owner/repo ». */
+const numberOfKey = (key: number | string): string => {
+  const [repo, pr] = String(key).split('#')
+  return pr === undefined ? String(repo) : `${pr} de ${repo}`
+}
+
+/** `--pr <clé>` dans une commande proposée, pour un dépôt secondaire seulement. */
+const prOption = (key: number | string): string => (String(key).includes('#') ? ` --pr ${key}` : '')
+
+/** Le fichier des prises : `{ "prises": { "<N ou owner/repo#N>": {...} } }`. Illisible : `{}` ; une entrée invalide est sautée. */
 export function parsePrises(text: unknown): Record<string, PrHold> {
   let data: unknown = text
   if (typeof text === 'string') {
@@ -34,7 +52,7 @@ export function parsePrises(text: unknown): Record<string, PrHold> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, PrHold> = {}
   for (const [pr, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (!/^[1-9]\d*$/.test(pr) || !v || typeof v !== 'object') continue
+    if (!HOLD_KEY.test(pr) || !v || typeof v !== 'object') continue
     const e = v as Record<string, unknown>
     if (typeof e.id !== 'string' || !/^\d+$/.test(e.id)) continue
     if (!isRole(e.par) || !isStep(e.etape)) continue
@@ -94,32 +112,83 @@ const VALUE_OPTIONS = new Set(['--match-head-commit', '-R', '--repo', '-t', '--s
 // Les options globales de `gh` qui peuvent précéder `pr` : `gh -R o/r pr merge 3` vise bien la PR 3.
 const GLOBAL_VALUE_OPTIONS = new Set(['-R', '--repo'])
 
-/** Les numéros de PR de chaque `gh pr merge` d'une ligne shell, sans doublon, dans l'ordre. Un nom de branche ne donne rien. */
-export function prMergeNumbers(command: unknown): number[] {
+export type MergeTarget = { pr: number; repo?: string }
+
+/** `[HOST/]owner/repo` ou une adresse GitHub (https, ssh, git), ramené à `owner/repo` ; autre chose reste tel quel (`unreadRepo`). */
+const repoName = (value: string): string => value.replace(/^(?:[a-z]+:\/\/)?(?:[\w.-]+@)?(?:www\.)?github\.com[:/]/i, '').replace(/(?:\.git)?\/?$/, '')
+const PLAIN_REPO = /^[A-Za-z0-9][\w-]*\/[\w.-]+$/
+
+/** Le premier dépôt visé qui ne se lit pas (`$REPO`, un autre hôte) : jamais pris pour un dépôt étranger au projet. */
+export function unreadRepo(targets: readonly MergeTarget[]): string | undefined {
+  return targets.find(t => t.repo !== undefined && !PLAIN_REPO.test(t.repo))?.repo
+}
+
+/**
+ * La PR et le dépôt visés par chaque `gh pr merge` d'une ligne shell (`-R`, `--repo`, `-Ro/r`, avant ou après `pr`, ou
+ * l'adresse de la PR, sinon `GH_REPO=` ; sans dépôt nommé, `repo` manque), sans doublon, dans l'ordre. Un nom de branche ne donne rien.
+ */
+export function prMergeTargets(command: unknown): MergeTarget[] {
   if (typeof command !== 'string') return []
-  const out: number[] = []
+  const out: MergeTarget[] = []
+  const seen = new Set<string>()
+  const envRepo = (w: string | undefined): string | undefined => /^GH_REPO=(.+)$/.exec(w ?? '')?.[1]
+  let exported: string | undefined
   for (const words of shellSteps(command)) {
+    if (words[0] === 'export') for (const w of words) exported = envRepo(w) ?? exported
     let i = 0
-    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++
+    let repo = exported
+    for (; i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]); i++) repo = envRepo(words[i]) ?? repo
     if (i >= words.length || words[i].split('/').pop() !== 'gh') continue
+    // Rend le nombre de mots que prend l'option de dépôt placée en `at` ; 0 : ce n'en est pas une.
+    const repoAt = (at: number): number => {
+      const w = words[at]!
+      if (GLOBAL_VALUE_OPTIONS.has(w)) {
+        repo = words[at + 1]
+        return 2
+      }
+      const m = /^(?:--repo=|-R=?)(.+)$/.exec(w)
+      if (m) repo = m[1]
+      return m ? 1 : 0
+    }
     i++
-    while (i < words.length && words[i].startsWith('-')) i += GLOBAL_VALUE_OPTIONS.has(words[i]) ? 2 : 1
+    while (i < words.length && words[i].startsWith('-')) i += repoAt(i) || 1
     if (words[i] !== 'pr' || words[i + 1] !== 'merge') continue
+    let target: string | undefined
     for (i += 2; i < words.length; i++) {
       const w = words[i]
       if (w.startsWith('-')) {
-        if (VALUE_OPTIONS.has(w)) i++
+        const taken = repoAt(i)
+        if (taken) i += taken - 1
+        else if (VALUE_OPTIONS.has(w)) i++
         continue
       }
-      const m = /^#?(\d+)$/.exec(w) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(w)
-      if (m) {
-        const n = Number(m[1])
-        if (n > 0 && !out.includes(n)) out.push(n)
-      }
-      break // le premier argument positionnel seul
+      target ??= w // le premier argument positionnel seul
     }
+    if (target === undefined) continue
+    const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(target)
+    const m = url ? undefined : (/^#?(\d+)$/.exec(target) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(target))
+    const pr = Number(url?.[2] ?? m?.[1] ?? 0)
+    if (!(pr > 0)) continue
+    const named = url?.[1] ?? (repo ? repoName(repo) : undefined)
+    const key = `${named ?? ''}#${pr}`.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ pr, ...(named ? { repo: named } : {}) })
   }
   return out
+}
+
+/**
+ * La clé de prise de chaque PR visée : le dépôt principal nommé revient à `N`, un dépôt de `depots` à `owner/repo#N`,
+ * un dépôt étranger au projet sort (aucune prise d'ici ne le retient ; un dépôt illisible se refuse avant, `unread`).
+ * `main` inconnu : le numéro seul.
+ */
+export function holdKeys(targets: readonly MergeTarget[], main: string | undefined, depots: readonly string[] = []): (number | string)[] {
+  return targets.flatMap(t => {
+    if (!t.repo || t.repo.toLowerCase() === main?.toLowerCase()) return [t.pr]
+    const own = depots.find(d => d.toLowerCase() === t.repo!.toLowerCase())
+    return own !== undefined ? [holdKey(t.pr, own)] : main ? [] : [t.pr]
+  })
 }
 
 /**
@@ -130,7 +199,10 @@ export function prMergeNumbers(command: unknown): number[] {
  * comme avant.
  */
 export function mergeHoldRefusal(o: {
-  prs: readonly number[]
+  /** Les clés de prise des PR à fusionner (`holdKeys`). */
+  prs: readonly (number | string)[]
+  /** Un dépôt visé qui ne se lit pas (`unreadRepo`) : sa prise ne se cherche pas, la fusion attend un nom en clair. */
+  unread?: string
   me: HoldRole
   prises: Record<string, PrHold>
   openIds: ReadonlySet<string>
@@ -145,46 +217,52 @@ export function mergeHoldRefusal(o: {
 }): string | undefined {
   // RM-881 : la PR que tient le livreur n'est à personne d'autre, gardien ouvert ou non ; elle ne se reprend pas.
   for (const pr of o.prs) {
-    const h = o.prises[String(pr)]
+    const h = holdOf(o.prises, pr)
     if (h?.par === 'script') {
-      return `Refusé (RM-881) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par le livreur depuis ${h.depuis} (étape ${h.etape}) : il la fusionne, la publie et clôt sa ligne seul. Ne la fusionne pas, ne fais rien.`
+      return `Refusé (RM-881) : la PR ${numberOfKey(pr)} (${taskLabel(h.id, o.prefix)}) est tenue par le livreur depuis ${h.depuis} (étape ${h.etape}) : il la fusionne, la publie et clôt sa ligne seul. Ne la fusionne pas, ne fais rien.`
     }
   }
-  if (o.me === 'maestro' && !o.gardienOpen) return undefined
+  const free = o.me === 'maestro' && !o.gardienOpen
+  if (o.unread !== undefined && (!free || Object.values(o.prises).some(h => h.par === 'script'))) {
+    return `Refusé (RM-443) : le dépôt « ${o.unread.slice(0, 80)} » de ce \`gh pr merge\` ne se lit pas, la prise de sa PR ne peut pas se vérifier. Relance avec son nom en clair : \`-R owner/repo\`.`
+  }
+  if (free) return undefined
   const other: HoldRole = o.me === 'maestro' ? 'gardien' : 'maestro'
-  const take = (pr: number, id: string, reprendre: boolean): string =>
+  const take = (pr: number | string, id: string, reprendre: boolean): string =>
     `python3 "${o.script}" prendre "${o.dossier}" --pr ${pr} --id ${id} --par ${o.me}${reprendre ? ' --reprendre' : ''}`
   for (const pr of o.prs) {
-    const h = o.prises[String(pr)]
+    const h = holdOf(o.prises, pr)
+    const named = numberOfKey(pr)
     if (h && h.par === o.me) continue
     if (h && !o.openIds.has(h.id)) {
-      return `Refusé (#723) : la PR ${pr} est tenue par ${nameOf(other)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${named} est tenue par ${nameOf(other)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h && o.otherOpen && o.stopped === undefined) {
       const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
-      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${named} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}). Ne la fusionne pas : ${ask}. S'il est fermé : \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h) {
-      return `Refusé (#723) : la PR ${pr} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est ${o.stopped === undefined ? 'fermé' : `arrêté depuis ${o.stopped} min`} : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${named} (${taskLabel(h.id, o.prefix)}) est tenue par ${nameOf(other)} depuis ${h.depuis} (étape ${h.etape}), mais il est ${o.stopped === undefined ? 'fermé' : `arrêté depuis ${o.stopped} min`} : prends-la d'abord avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
-    return `Refusé (#723) : prends d'abord la PR ${pr}, pour qu'une seule session la tienne : \`${take(pr, '<N>', false)}\` (N : le numéro de sa tâche), puis relance la fusion. Après elle, \`etape … fusionnee\` ; après la publication, \`publiee\` ; à la clôture, \`lacher\`.`
+    return `Refusé (#723) : prends d'abord la PR ${named}, pour qu'une seule session la tienne : \`${take(pr, '<N>', false)}\` (N : le numéro de sa tâche), puis relance la fusion. Après elle, \`etape … fusionnee\` ; après la publication, \`publiee\` ; à la clôture, \`lacher\`.`
   }
   return undefined
 }
 
 /** Le suffixe d'une ligne de réveil « prête » : qui tient la PR. */
-export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRole, gardienOpen: boolean): string {
-  const h = prises[String(pr)]
+export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRole, gardienOpen: boolean, repo?: string): string {
+  const key = holdKey(pr, repo)
+  const h = holdOf(prises, key)
   if (h) {
     const since = `depuis ${h.depuis} (étape ${h.etape})`
     if (h.par === me) return ` ; tenue par toi ${since}`
     if (h.par === 'script') return ` ; tenue par le livreur ${since} : il la livre, n'en fais rien`
     // Chez Maestro, le gardien qui la tient est fermé : la PR lui revient, par une reprise notée.
-    if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé ou arrêté : reprends-la (prise_pr.py prendre --reprendre) avant de fusionner`
+    if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé ou arrêté : reprends-la (prise_pr.py prendre${prOption(key)} --reprendre) avant de fusionner`
     return ` ; tenue par ${nameOf(h.par)} ${since} : ne la fusionne pas`
   }
   if (me === 'maestro' && gardienOpen) return " ; libre : écris-la au gardien, ne la prends que s'il est fermé ou arrêté depuis 15 min"
-  return ' ; libre : prends-la (prise_pr.py prendre) avant de fusionner'
+  return ` ; libre : prends-la (prise_pr.py prendre${prOption(key)}) avant de fusionner`
 }
 
 // --- #807 : une PR qui touche les permissions des sessions revient à la personne -----------------------------------------
@@ -268,9 +346,9 @@ export function resumeDue(prises: Record<string, PrHold>, me: HoldRole, now: num
     if (told.has(key)) continue
     const minutes = Math.floor(age / 60_000)
     out.push({
-      pr: Number(prKey),
+      pr: Number(prKey.split('#').pop()),
       key,
-      line: `Reprends ${taskLabel(h.id, prefix)} : PR ${prKey}, tenue par toi depuis ${h.depuis}, dernière étape « ${h.etape} » il y a ${minutes} min : finis-la avant le reste (fusion, publication, clôture, puis prise_pr.py lacher), ou lâche-la si elle n'est plus à toi.`,
+      line: `Reprends ${taskLabel(h.id, prefix)} : PR ${numberOfKey(prKey)}, tenue par toi depuis ${h.depuis}, dernière étape « ${h.etape} » il y a ${minutes} min : finis-la avant le reste (fusion, publication, clôture, puis prise_pr.py lacher${prOption(prKey)}), ou lâche-la si elle n'est plus à toi.`,
     })
   }
   return out.sort((a, b) => a.pr - b.pr).map(({ key, line }) => ({ key, line }))

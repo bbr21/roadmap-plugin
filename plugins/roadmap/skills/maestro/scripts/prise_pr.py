@@ -4,14 +4,17 @@
 Une PR prête n'est tenue que par une session, le gardien s'il est ouvert, sinon Maestro. Qui la tient s'écrit ici
 avant de fusionner (le livreur de `livrer_serie.py` aussi, `par: "script"`, RM-881) ; le panneau lit ce fichier, refuse `gh pr merge N` à l'autre et réveille la tenante coupée.
 
-  python3 prise_pr.py prendre DOSSIER --pr N --id ID --par gardien|maestro|script [--reprendre]
-  python3 prise_pr.py etape DOSSIER --pr N fusionnee|publiee
-  python3 prise_pr.py lacher DOSSIER --pr N
+  python3 prise_pr.py prendre DOSSIER --pr PR --id ID --par gardien|maestro|script [--reprendre]
+  python3 prise_pr.py etape DOSSIER --pr PR fusionnee|publiee
+  python3 prise_pr.py lacher DOSSIER --pr PR
   python3 prise_pr.py lire DOSSIER [--par gardien|maestro|script]
 
 Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roadmap-prises-pr.json` :
-`{"prises": {"<pr>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
+`{"prises": {"<N ou owner/repo#N>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
 (sa tenante est fermée, ou arrêtée depuis plus de 15 minutes, RM-857) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
+
+`PR` : `N`, `owner/repo#N` ou l'adresse GitHub d'une PR (RM-443). Le dépôt principal (`depot` de
+.claude/roadmap.json, sinon le remote origin) garde la clé `N`, un autre `owner/repo#N`, comparée sans la casse.
 
 Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER (ou arguments invalides) ; 3 prise refusée (PR tenue par l'autre)
 ou étape d'une PR sans prise.
@@ -41,6 +44,9 @@ NOMS = {"gardien": "le gardien", "maestro": "Maestro", "script": "le livreur"}
 # #808 : la même règle que `permissionFile` de hooks/prise-pr.ts (#807), `.claude/settings.json` ou
 # `.claude/settings.local.json` à la racine comme dans un sous-dossier, et `managed-settings.json`.
 REGLAGES = ".claude/roadmap.json"
+# RM-443 : les formes de `--pr`, et les clés que le fichier garde (`N`, `owner/repo#N`).
+CLE = re.compile(r"(?:[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*#)?[1-9]\d*\Z", re.A)
+ADRESSE_PR = re.compile(r"https?://github\.com/([^/\s#]+/[^/\s#]+)/pull/([1-9]\d*)(?:[/?#]\S*)?\Z", re.I)
 PERMISSIONS = re.compile(r"(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json)\Z")
 
 
@@ -130,7 +136,7 @@ def lire_prises(chemin):
             lu = json.load(f)
         prises = lu.get("prises") if isinstance(lu, dict) else None
         if isinstance(prises, dict):
-            return {k: v for k, v in prises.items() if isinstance(v, dict)}
+            return {k: v for k, v in prises.items() if CLE.match(k) and isinstance(v, dict)}
     except (OSError, ValueError):
         pass
     return {}
@@ -174,14 +180,24 @@ def prendre(prises, pr, id_tache, par, reprendre, maintenant, prefixe=None):
     return prises, 0, ""
 
 
-def entier_positif(texte):
-    try:
-        n = int(texte)
-    except ValueError:
-        raise argparse.ArgumentTypeError("« %s » n'est pas un entier" % texte)
-    if n <= 0:
-        raise argparse.ArgumentTypeError("« %s » n'est pas positif" % texte)
-    return n
+def pr_dite(texte):
+    """`N`, `owner/repo#N` ou l'adresse d'une PR GitHub, ramenée à `N` ou `owner/repo#N`."""
+    adresse = ADRESSE_PR.match(texte)
+    cle = "%s#%s" % adresse.groups() if adresse else texte
+    if not CLE.match(cle):
+        raise argparse.ArgumentTypeError("« %s » n'est pas une PR (N, owner/repo#N ou son adresse GitHub)" % texte)
+    return cle
+
+
+def cle_de(pr, dossier, prises):
+    """La clé de la PR : `N` pour le dépôt principal, sinon `owner/repo#N`, sous la casse déjà au fichier."""
+    depot, diese, numero = pr.rpartition("#")
+    if diese:
+        import suite_cloud  # à l'appel : suite_cloud importe suivi_cloud, qui importe ce module
+        principal = suite_cloud.depot_github(dossier)
+        if principal and principal.lower() == depot.lower():
+            return numero
+    return next((k for k in prises if k.lower() == pr.lower()), pr)
 
 
 def chiffres(texte):
@@ -200,17 +216,17 @@ def parseur():
 
     a = sous.add_parser("prendre", help="écrit la prise d'une PR")
     commun(a)
-    a.add_argument("--pr", type=entier_positif, required=True)
+    a.add_argument("--pr", type=pr_dite, required=True)
     a.add_argument("--id", type=chiffres, required=True)
     a.add_argument("--par", choices=tuple(NOMS), required=True)
     a.add_argument("--reprendre", action="store_true", help="prend la PR de l'autre, dont la tenante est fermée, ou arrêtée depuis plus de 15 min")
     e = sous.add_parser("etape", help="avance l'étape d'une prise")
     commun(e)
-    e.add_argument("--pr", type=entier_positif, required=True)
+    e.add_argument("--pr", type=pr_dite, required=True)
     e.add_argument("etape", choices=("fusionnee", "publiee"))
     la = sous.add_parser("lacher", help="retire la prise")
     commun(la)
-    la.add_argument("--pr", type=entier_positif, required=True)
+    la.add_argument("--pr", type=pr_dite, required=True)
     li = sous.add_parser("lire", help="écrit les prises en JSON")
     commun(li)
     li.add_argument("--par", choices=tuple(NOMS))
@@ -230,7 +246,7 @@ def main(argv=None):
         print(json.dumps({"prises": prises}, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     maintenant = maintenant_de(args.maintenant)
-    cle = str(args.pr)
+    cle = cle_de(args.pr, args.dossier, prises)
     if args.commande == "prendre":
         ref = numeros.ref_tache(args.id)  # #813 : « RM-700 » et « #700 » gardent « 700 » dans la prise
         if ref:
@@ -238,7 +254,7 @@ def main(argv=None):
             if args.id is None:
                 print("prise_pr : « %s-%s » porte le préfixe d'un autre projet" % ref, file=sys.stderr)
                 return 2
-        prises, code, erreur = prendre(prises, args.pr, args.id, args.par, args.reprendre, maintenant,
+        prises, code, erreur = prendre(prises, cle, args.id, args.par, args.reprendre, maintenant,
                                          numeros.prefixe_du_projet(args.dossier))
         if code:
             print(erreur, file=sys.stderr)

@@ -14,7 +14,8 @@ ID est le numéro de la tâche (« 458 », « #458 ») ou le titre de la carte, 
 (« ☁️ #458 · Ligne prise au départ ») ; BRANCHE est celle que nomme le brief de la carte (`brief_cloud.py
 --branche`). La prise est celle du panneau (`takeCloudLine` de hooks/parse.ts) : `qui:` et `branche:` à la branche,
 `lieu:cloud`, `ouvert:` (aujourd'hui) et `après:-` s'ils manquent, et la ligne monte au bas de « En cours ». Une ligne
-close, absente ou tenue par une autre branche est refusée ; déjà prise en cloud par cette branche, rien ne change.
+close, absente ou tenue par une autre branche est refusée ; déjà prise en cloud par cette branche, rien ne change ;
+tenue par elle sans `lieu:cloud` (task arrêtée, RM-443), la branche reste et le lieu s'ajoute.
 
 Écrit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md), puis donne les deux commandes qui committent ce seul fichier
 et le poussent. Code de retour 2 (message sur stderr) pour un refus ou une roadmap introuvable.
@@ -91,12 +92,12 @@ def _deplacer(texte, ident, aujourdhui, revendiquer, prefixe=None):
 
 def prendre(texte, ident, branche, aujourdhui, prefixe=None):
     """(texte réécrit, ligne prise), comme `takeCloudLine` ; ErreurPrise sinon. Déjà prise en cloud par cette
-    branche : rien ne change."""
+    branche : rien ne change ; tenue par elle sans `lieu:cloud`, la reprise d'une task arrêtée (RM-443)."""
     def revendiquer(champs):
         tenue = next((f for f in champs if f.startswith("branche:")), None)
         if tenue:
-            if tenue[8:].strip() == branche and "lieu:cloud" in champs:
-                return None
+            if tenue[8:].strip() == branche:
+                return None if "lieu:cloud" in champs else ["qui:%s" % branche, "lieu:cloud"]
             raise ErreurPrise("%s est déjà tenue par %s" % (numeros.etiquette(ident, prefixe), tenue[8:]))
         return ["qui:%s" % branche, "branche:%s" % branche, "lieu:cloud"]
     return _deplacer(texte, ident, aujourdhui, revendiquer, prefixe)
@@ -127,6 +128,11 @@ def id_de(texte, prefixe=None):
         return None
     numeros.refuser_etranger(m.group(1), m.group(2), prefixe)
     return m.group(2)
+
+
+def nom_simple(branche):
+    """Un nom de branche qui peut entrer tel quel dans une commande (jumelle d'`isPlainBranch`, RM-443)."""
+    return bool(re.match(r"[A-Za-z0-9][A-Za-z0-9._/-]*\Z", branche)) and ".." not in branche
 
 
 def branche_cloud(nom, ident):

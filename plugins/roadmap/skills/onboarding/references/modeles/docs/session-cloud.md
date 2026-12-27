@@ -4,7 +4,7 @@
 
 Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet de code : elles ne se changent pas ici, `onboarding.py cloud` les remet à jour. Ce qui est propre au projet s'écrit plus bas, sous « Propre à ce projet », et l'emporte en cas d'écart.
 
-<!-- roadmap:regles-cloud v3 -->
+<!-- roadmap:regles-cloud v4 -->
 
 ## La branche et la ligne
 
@@ -27,6 +27,7 @@ Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet d
 ## Ce que la VM n'a pas
 
 - Ni le Mac, ni ses fichiers, ni ses autres dépôts ; ni simulateur, ni appareil, ni production, ni aucun secret. Un geste qui en a besoin se code et se teste jusqu'où c'est possible, puis se dit dans « Pour Maestro ».
+- **Un autre dépôt** : n'appelle jamais `add_repo`, même si un refus de GitHub te le conseille : la personne verrait une demande d'accès à cliquer. Continue sans lui, finis ton travail sur des cas simulés, et écris sous « Pour Maestro » la commande exacte à lancer au Mac pour la preuve réelle, avec le résultat attendu.
 - Ni panneau, ni file des tests, ni verrou : une ressource unique (base, déploiement, compte de test) ne se prend jamais depuis la VM.
 - Un document cité par ta ligne et absent du dépôt : demande-le dans un commentaire de PR, ne le devine pas.
 
@@ -116,7 +117,7 @@ Ton brief dit « Un lot d'une task à lots parallèles » : mène ton seul lot, 
 ## La fin d'une tâche
 
 1. La fusion de ta PR n'est pas la fin : l'app te désabonne, réabonne-toi (`subscribe_pr_activity`) et pose un rappel `send_later` de 15 min nommé « #N · clôture ». À chaque rappel, relis les commentaires de ta PR ; sans clôture, repose-le d'une heure, 24 h au plus après la fusion.
-2. Le signal est le commentaire « ligne close par Maestro … ». Poste alors ton dernier commentaire (« fini, rien en attente : #N close par Maestro le … »), pose un rappel d'une minute nommé « #N · archivage », puis écris ta conclusion, sans aucun outil après elle.
+2. Le signal est le commentaire « ligne close par Maestro … ». Poste alors ton dernier commentaire (« fini, rien en attente : #N close par Maestro le … »), pose un rappel d'une minute nommé « #N · archivage », dont le message commence par ce nom, puis écris ta conclusion, sans aucun outil après elle.
 3. Au rappel, `archive_session` sur toi-même, rien d'autre. Un message à toi attend encore la personne : pas d'archivage, dis-le dans ta PR.
 4. Ne supprime aucun rappel ni tâche planifiée, pas même le tien : la suppression demande un clic et retient ta session.
 

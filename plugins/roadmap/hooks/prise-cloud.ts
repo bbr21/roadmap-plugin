@@ -5,7 +5,7 @@
 // qu'une carte attend, et prend la ligne dès qu'elle paraît. La prise de Maestro au message de l'app reste en filet :
 // les deux sont la même (`takeCloudLine`), et la seconde ne change rien. Fonctions pures : `register.tsx` les appelle.
 
-import { person, taskLabel } from './parse'
+import { cloudStartRefusal, isPlainBranch, launchAdvanceVerdict, person, taskLabel } from './parse'
 
 /** Une carte cloud surveillée : sa tâche, la branche que son brief nomme, le dépôt où la chercher, et quand. */
 export type CloudWatch = {
@@ -30,6 +30,8 @@ export type CloudWatch = {
   proposal?: string
   /** La carte reste : la personne a choisi le cloud au panneau, ou son retrait a été refusé (déjà partie). */
   stays?: boolean
+  /** La carte reprend une task arrêtée sur la branche qui tient déjà sa ligne (RM-443) : la prise n'ajoute que le lieu. */
+  resume?: boolean
 }
 
 /** La clé du store des cartes surveillées d'une version d'avant ou d'une session sans HOME (RM-817 : sinon un fichier par projet). */
@@ -54,6 +56,11 @@ const CLOUD_WATCH_MAX = 20
 export function briefBranchOf(prompt: unknown): string | undefined {
   if (typeof prompt !== 'string') return undefined
   return /Travaille sur la branche `([^`\s]+)`/.exec(prompt)?.[1]
+}
+
+/** Le brief reprend-il une task arrêtée (`cloudResumeRule`, jumelle de `REGLE_REPRISE`) ? */
+export function isResumeBrief(prompt: unknown): boolean {
+  return typeof prompt === 'string' && prompt.includes("Reprise d'une task arrêtée : la branche est déjà poussée")
 }
 
 /** La liste gardée (fichier ou store), les entrées mal formées écartées. */
@@ -117,6 +124,66 @@ export function remoteHeads(stdout: string): Record<string, string> {
   return heads
 }
 
+/** Une commande git dans le dossier de la session qui lance ; `undefined` ou une levée : sans réponse. */
+export type GitRun = (args: string[]) => Promise<{ exitCode: number | null; stdout: string } | undefined>
+
+/**
+ * RM-443 : la session cloud part de la branche de la session qui lance. Elle s'avance au niveau de la principale sur
+ * GitHub (`launchAdvanceVerdict`), jamais de force, jamais avec un commit à elle, sans toucher au dossier, à l'index ni
+ * à la branche d'ici. Rend le refus du départ, ou rien. Git en panne ne lève jamais.
+ */
+export async function advanceBranch(git: GitRun): Promise<string | undefined> {
+  const run = async (...args: string[]) => {
+    try {
+      return await git(args)
+    } catch {
+      return undefined
+    }
+  }
+  const out = async (...args: string[]) => {
+    const ran = await run(...args)
+    return ran?.exitCode === 0 ? ran.stdout.trim() : undefined
+  }
+  const branch = await out('rev-parse', '--abbrev-ref', 'HEAD')
+  // Hors git : rien à contrôler.
+  if (branch === undefined) return undefined
+  const plain = isPlainBranch(branch)
+  const check = async () => {
+    let ahead = await out('rev-list', '--count', '@{u}..HEAD')
+    // L'avance ne pose pas d'amont : sans lui, la tête que GitHub donne à la branche répond.
+    if (ahead === undefined && plain && branch !== 'HEAD') {
+      const listed = await out('ls-remote', '--heads', 'origin', branch)
+      const tip = listed === undefined ? undefined : remoteHeads(listed)[branch]
+      if (tip) ahead = await out('rev-list', '--count', 'HEAD', `^${tip}`)
+    }
+    return cloudStartRefusal({ inGit: true, ...(plain ? { branch } : {}), upstream: ahead !== undefined, ahead: Number(ahead || 0) })
+  }
+  const main = (await out('symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD'))?.replace(/^origin\//, '') || 'main'
+  if (branch === 'HEAD' || branch === main || !plain || !isPlainBranch(main)) return check()
+  if ((await out('fetch', '-q', 'origin', main)) === undefined) return check()
+  const mainSha = await out('rev-parse', '--verify', '-q', `refs/remotes/origin/${main}`)
+  if (!mainSha) return check()
+  const listed = await out('ls-remote', '--heads', 'origin', branch)
+  const remote = listed === undefined ? undefined : (remoteHeads(listed)[branch] ?? '')
+  const inMain = async (ref: string) => {
+    const code = (await run('merge-base', '--is-ancestor', ref, mainSha))?.exitCode
+    return code === 0 ? true : code === 1 ? false : undefined
+  }
+  const headInMain = await inMain('HEAD')
+  let remoteInMain = remote ? await inMain(remote) : undefined
+  // Une tête d'origin inconnue d'ici (poussée d'ailleurs) se lit avant d'être comparée.
+  if (remote && remoteInMain === undefined && (await out('fetch', '-q', 'origin', branch)) !== undefined) remoteInMain = await inMain(remote)
+  const own = !!remote && !(headInMain && remoteInMain)
+  const count = own ? await out('rev-list', '--count', 'HEAD', `^${remote}`, `^${mainSha}`) : undefined
+  const verdict = launchAdvanceVerdict({ branch, main, mainSha, remote, headInMain, remoteInMain, ...(count !== undefined ? { missing: Number(count) } : {}) })
+  if (verdict === 'check') return check()
+  if (verdict === 'pass') return undefined
+  if (verdict !== 'push') return verdict.refusal
+  if ((await out('push', 'origin', `${mainSha}:refs/heads/${branch}`)) !== undefined) return undefined
+  // Push refusé : la branche déjà sur GitHub n'a rien à elle qui manque, le départ passe.
+  return remote ? undefined : cloudStartRefusal({ inGit: true, branch, upstream: false })
+}
+
 /** La branche a paru sur origin depuis la carte : présente, et à une autre tête que celle d'alors. */
 export function pushedSince(w: CloudWatch, heads: Record<string, string>): boolean {
   const sha = heads[w.branch]
@@ -126,9 +193,10 @@ export function pushedSince(w: CloudWatch, heads: Record<string, string>): boole
 /**
  * Ce que la roadmap dit de la ligne #id pour la branche : `take` si elle est ouverte et libre, `taken` si elle est déjà
  * prise en cloud par cette branche (Maestro, ou un autre panneau, est passé avant), `gone` sinon (close, absente, tenue
- * par une autre branche, prise sur le Mac) : la surveillance s'arrête.
+ * par une autre branche, prise sur le Mac) : la surveillance s'arrête. `resume` (RM-443) : la carte reprend cette
+ * branche, une ligne qu'elle tient sans `lieu:cloud` est alors à prendre.
  */
-export function lineVerdict(text: string, id: string, branch: string): 'take' | 'taken' | 'gone' {
+export function lineVerdict(text: string, id: string, branch: string, resume = false): 'take' | 'taken' | 'gone' {
   for (const raw of text.split('\n')) {
     const cut = raw.lastIndexOf('`[')
     if (cut < 0 || !/^- \[[ xX]\] /.test(raw)) continue
@@ -137,7 +205,8 @@ export function lineVerdict(text: string, id: string, branch: string): 'take' | 
     if (!raw.startsWith('- [ ] ')) return 'gone'
     const held = fields.find(f => f.startsWith('branche:'))
     if (!held) return 'take'
-    return held.slice(8).trim() === branch && fields.includes('lieu:cloud') ? 'taken' : 'gone'
+    if (held.slice(8).trim() !== branch) return 'gone'
+    return fields.includes('lieu:cloud') ? 'taken' : resume ? 'take' : 'gone'
   }
   return 'gone'
 }

@@ -77,7 +77,8 @@ back into Maestro's context). Decision in `docs/decisions.md` of the Roadmap rep
   While the gardien is open but its panel is silent, your panel writes the cloud « prête à fusionner » to it as a
   message instead (#759); a message it refuses falls back to you, with « Ton gardien est ouvert ».
   You merge, publish and close as in § 5 and § 6, taking each PR first: `prise_pr.py prendre … --par maestro
-  --reprendre` (the gardien is closed, so its holds are yours to take; #723). While the gardien is open and not stopped for more than 15 minutes, never take a
+  --reprendre` (the gardien is closed, so its holds are yours to take; #723; a PR outside the main repository is
+  `--pr owner/repo#N`). While the gardien is open and not stopped for more than 15 minutes, never take a
   PR it holds: the cloud wake-up says so, and the panel refuses the merge. Post a new gardien card with your next task card (the panel
   reminds you again in a new session; otherwise run `gardien.py carte` yourself). Never both at once: once the new
   gardien is open, stop.
