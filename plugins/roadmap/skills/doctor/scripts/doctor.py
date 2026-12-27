@@ -2202,13 +2202,21 @@ def soucis_de_risque(cfg):
         return []
     if not isinstance(risque, dict):
         return ["risque n'est pas un objet, ignoré : aucune PR ne revient à la personne"]
-    soucis = ["risque.%s inconnu, ignoré (fichiers ou prod_ouverte)" % k
-              for k in sorted(set(risque) - {"fichiers", "prod_ouverte"})]
-    f = risque.get("fichiers", [])
-    if not isinstance(f, (str, list)) or any(not isinstance(x, str) or not x.strip() for x in ([f] if isinstance(f, str) else f)):
-        soucis.append("risque.fichiers n'est pas une liste de chemins : ce qui n'en est pas un ne protège rien")
-    if not isinstance(risque.get("prod_ouverte", False), bool):
-        soucis.append("risque.prod_ouverte n'est ni true ni false, ignoré")
+    soucis = ["risque.%s inconnu, ignoré (fichiers, protections, avant_clients ou prod_ouverte)" % k
+              for k in sorted(set(risque) - {"fichiers", "protections", "avant_clients", "prod_ouverte"})]
+    listes = {}
+    for cle in ("fichiers", "protections"):
+        dits = risque.get(cle, [])
+        dits = [dits] if isinstance(dits, str) else dits
+        listes[cle] = isinstance(dits, list) and all(isinstance(x, str) and x.strip() for x in dits) and dits
+        if listes[cle] is False or (not listes[cle] and dits != []):
+            soucis.append("risque.%s n'est pas une liste de chemins : ce qui n'en est pas un ne protège rien" % cle)
+    for cle in ("avant_clients", "prod_ouverte"):
+        if not isinstance(risque.get(cle, False), bool):
+            soucis.append("risque.%s n'est ni true ni false, ignoré" % cle)
+    if risque.get("avant_clients") is True and not listes["protections"]:  # RM-890 : un doute retient
+        soucis.append("risque.avant_clients sans risque.protections lisible : ignoré, le gardien ne fusionne aucune PR à "
+                      "haut risque")
     return soucis
 
 

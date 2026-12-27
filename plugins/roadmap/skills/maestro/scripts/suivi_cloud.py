@@ -36,8 +36,10 @@ possible (point de reprise : oui) » ou « … : non) » ; le JSON porte `sommei
 
 #808 (finding F250 de #807) : une PR prête qui touche les permissions des sessions (`.claude/settings.json`, la règle
 de `prise_pr.fichier_de_permissions`, jumelle de `permissionFile` du panneau) n'est fusionnée ni par Maestro ni par le
-gardien ; de même un fichier que le projet déclare à haut risque (`risque`, RM-844). Son entrée porte `permissions: True`
-(ou `risque: True`), et son détail, au lieu de « Maestro fusionne », la dit à la personne
+gardien ; de même une protection de Claude ou un fichier que le projet déclare à haut risque (`risque`, RM-844). Avant
+les premiers clients (`risque.avant_clients`, RM-890), ce dernier porte `relecture: True` : au gardien, après une
+relecture de sécurité, sans commande. Son entrée porte `permissions: True`
+(ou `protections: True`, ou `risque: True`), et son détail, au lieu de « Maestro fusionne », la dit à la personne
 avec la commande à lui donner : « prête · à BBR : touche les permissions des sessions (.claude/settings.json), ni
 Maestro ni le gardien ; gh pr merge 352 --merge ». Le nom est le premier de `me` (`brief_cloud.nom_de_la_personne`,
 comme `person()` du panneau), « l'utilisateur » sans nom ; `suivre(personne=)` l'injecte.
@@ -100,7 +102,7 @@ import numeros
 from findings import lire as lire_findings
 from mots_etat import ROUGES, mot_pr
 from prendre_cloud import branche_cloud
-from prise_pr import motifs_a_risque, option_de_fusion, revient_a_la_personne
+from prise_pr import option_de_fusion, qui_fusionne, regles_du_projet
 
 DELAI = 20
 MAX_FILS = 8  # appels `gh` simultanés au plus
@@ -503,13 +505,14 @@ def _pret_depuis(commentaires):
     return None
 
 
-def _a_qui(pr, motifs):
-    """`permissions` (#808) et `risque` (RM-844) d'une entrée : pourquoi sa fusion revient à la personne. Sans raison
-    connue et avec plus de fichiers que lus, `coupee` (lus, total), que `_lire_le_reste` consomme (RM-886)."""
-    pourquoi = revient_a_la_personne(pr, motifs)
-    rendu = {"permissions": pourquoi == "permissions", "risque": pourquoi == "risque"}
+def _a_qui(pr, regles):
+    """`permissions` (#808), `protections` et `risque` (RM-844) d'une entrée : pourquoi sa fusion revient à la personne ;
+    `relecture` (RM-890) : au gardien, après une relecture de sécurité. Sans raison pour la personne et avec plus de
+    fichiers que lus, `coupee` (lus, total), que `_lire_le_reste` consomme (RM-886)."""
+    pourquoi = qui_fusionne(pr, regles)
+    rendu = {cle: pourquoi == cle for cle in ("permissions", "protections", "risque", "relecture")}
     lus, total = len(pr.get("files") or []), pr.get("changedFiles")
-    if not pourquoi and isinstance(total, int) and total > lus:
+    if pourquoi in (None, "relecture") and isinstance(total, int) and total > lus:
         rendu["coupee"] = (lus, total)
     return rendu
 
@@ -535,14 +538,14 @@ def _lire_le_reste(t, depot, repo, run):
     except (OSError, subprocess.SubprocessError, ValueError):
         pass
     chemins = [{"path": f.get(cle)} for f in fichiers for cle in ("filename", "previous_filename")]
-    t.update(_a_qui({"files": chemins}, motifs_a_risque(depot)))
-    if not (t["permissions"] or t["risque"]) and len(fichiers) < total:
-        t["partielle"] = True
+    t.update(_a_qui({"files": chemins}, regles_du_projet(depot)))
+    if not _a_la_main_de_la_personne(t) and len(fichiers) < total:
+        t["partielle"], t["relecture"] = True, False
         t["detail"] = ("pas lue en entier (%d fichiers sur %d) : controle_prete.py dit à qui revient la fusion"
                        % (max(lus, len(fichiers)), total))
 
 
-def etat_pr(prs, motifs=()):
+def etat_pr(prs, regles=None):
     """L'état de la PR d'une branche à partir de la sortie JSON de `gh pr list --head B --state all`. Une PR ouverte
     l'emporte, sinon la plus récente ; rend `{"etat", "url", "numero", "depuis", "dit"}`. Sur une PR ouverte, le mot que
     dit la session en tête de son dernier compte rendu, « attend une réponse » ou « bloquée », l'emporte sur l'état des
@@ -553,7 +556,7 @@ def etat_pr(prs, motifs=()):
     prs = [p for p in prs if isinstance(p, dict) and not p.get("isCrossRepository")]
     if not prs:
         return {"etat": "aucune", "url": None, "numero": None, "depuis": None, "dit": "", "findings": 0,
-                "pret_depuis": None, "permissions": False, "risque": False}
+                "pret_depuis": None, "permissions": False, "protections": False, "risque": False, "relecture": False}
     ouvertes = [p for p in prs if p.get("state") == "OPEN"]
     pool = ouvertes or prs
     pr = max(pool, key=lambda p: p.get("createdAt") or "")
@@ -599,7 +602,7 @@ def etat_pr(prs, motifs=()):
         attend = {"depuis": commentaires[-1].get("createdAt"),
                   "reprise": point_de_reprise(commentaires[-1].get("body")) is not None}
     return {"etat": etat, "url": pr.get("url"), "numero": pr.get("number"), "depuis": pr.get("createdAt"), "dit": dit,
-            "findings": findings, "pret_depuis": pret, "attend": attend, **_a_qui(pr, motifs)}
+            "findings": findings, "pret_depuis": pret, "attend": attend, **_a_qui(pr, regles)}
 
 
 # Le cloud a calé (#416) : la session se dit bloquée par sa VM (environnement, quota, outil absent, réseau), pas
@@ -764,7 +767,7 @@ def pr_de(depot, branche, run, repo=None):
     if not isinstance(prs, list):
         return {"etat": "inconnu", "url": None, "numero": None, "depuis": None, "dit": "", "findings": 0,
                 "pret_depuis": None}
-    return etat_pr(prs, motifs_a_risque(depot))
+    return etat_pr(prs, regles_du_projet(depot))
 
 
 def pr_de_depots(depot, branche, run, repo, secondaires):
@@ -824,7 +827,7 @@ def _sommeil(t, maintenant):
         t["sommeil"], t["reprise"] = True, attend["reprise"]
 
 
-def _orpheline(p, maintenant, motifs=()):
+def _orpheline(p, maintenant, regles=None):
     """L'entrée d'une PR ouverte sans ligne : son dernier compte rendu dit un état, sinon None (#621). `id` est None."""
     commentaires = _comptes_rendus(p)
     mot = mot_du_compte_rendu(commentaires[-1].get("body")) if commentaires else None
@@ -835,7 +838,7 @@ def _orpheline(p, maintenant, motifs=()):
          "dit": premiere_phrase(commentaires[-1].get("body")),
          "findings": len({f["brut"] for c in commentaires for f in lire_findings(c.get("body"))}),
          "pret_depuis": _pret_depuis(commentaires) if mot == "prête" else None, "attend": None,
-         **_a_qui(p, motifs)}
+         **_a_qui(p, regles)}
     if mot == "attend une réponse":
         t["attend"] = {"depuis": commentaires[-1].get("createdAt"),
                        "reprise": point_de_reprise(commentaires[-1].get("body")) is not None}
@@ -843,17 +846,22 @@ def _orpheline(p, maintenant, motifs=()):
     return t
 
 
+def _a_la_main_de_la_personne(t):
+    return bool(t.get("permissions") or t.get("protections") or t.get("risque"))
+
+
 def _a_la_personne(t, qui, option="--merge", repo=None):
-    """#808, RM-844 : une entrée prête dont la PR touche les permissions des sessions, ou un fichier que le projet
-    déclare à haut risque, prend le détail « à <qui> », avec la commande de fusion à lui donner (`bbrMergeNote` du
+    """#808, RM-844 : une entrée prête dont la PR touche les permissions des sessions, une protection de Claude ou un
+    fichier que le projet déclare à haut risque, prend le détail « à <qui> », avec la commande de fusion à lui donner (`bbrMergeNote` du
     panneau) ; une autre entrée ne change pas. `repo`, le `depot` déclaré : le dossier du projet n'est pas forcément ce
     dépôt, la commande le nomme (RM-886)."""
-    if not (t.get("permissions") or t.get("risque")) or t.get("mot") != mot_pr("prête")[0]:
+    if not _a_la_main_de_la_personne(t) or t.get("mot") != mot_pr("prête")[0]:
         return
     vise = t.get("depot") or repo
     cmd = "gh pr merge %s%s %s" % (t["numero"], " -R %s" % vise if vise else "", option)
     t["detail"] = "à %s : touche %s, ni Maestro ni le gardien ; %s" % (
         qui or "l'utilisateur", "les permissions des sessions (.claude/settings.json)" if t.get("permissions")
+        else "les protections de Claude (hooks, .claude/roadmap.json, risque.protections)" if t.get("protections")
         else "un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)", cmd)
 
 
@@ -924,7 +932,9 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
         nonlocal personne
         vise = t.get("depot") or repo or "{owner}/{repo}"
         _lire_le_reste(t, depot, vise, run)
-        if not (t.get("permissions") or t.get("risque")):
+        if t.get("relecture") and t.get("mot") == mot_pr("prête")[0]:
+            t["detail"] = "au gardien, après une relecture de sécurité (RM-890)"
+        if not _a_la_main_de_la_personne(t):
             return
         personne = _personne() if personne is None else personne
         if t.get("mot") == mot_pr("prête")[0]:
@@ -946,8 +956,8 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
         candidates = [p for p in ouvertes if isinstance(p, dict) and not p.get("isCrossRepository")
                       and p.get("state", "OPEN") == "OPEN" and isinstance(p.get("headRefName"), str)
                       and p["headRefName"] and p["headRefName"] not in suivies]
-        motifs = motifs_a_risque(depot)
-        orphelines = [(p, _orpheline(p, quand, motifs)) for p in candidates]
+        regles = regles_du_projet(depot)
+        orphelines = [(p, _orpheline(p, quand, regles)) for p in candidates]
         orphelines = [(p, t) for p, t in orphelines if t]
         for p, t in orphelines:
             if p.get("depot"):
@@ -1011,7 +1021,7 @@ def ligne_texte(t, maintenant=None):
     if t.get("reprise_close"):
         parts.append("ligne close, reprise")
     mot, detail = mot_pr(t["etat"])
-    propre = t.get("permissions") or t.get("risque") or t.get("partielle")
+    propre = _a_la_main_de_la_personne(t) or t.get("relecture") or t.get("partielle")
     parts += [mot, t["detail"] if propre and t.get("detail") else detail]
     if t.get("depot"):
         parts.append("PR %s de %s" % (t["numero"], t["depot"]))

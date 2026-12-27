@@ -57,8 +57,9 @@ Each one is told in full in the file it names; this list only keeps them in sigh
   --merge --match-head-commit <head>` (or the option the repository allows), never `merge --ff-only` then a push of `main`; a conflict keeps both intentions;
   each PR taken first with `prise_pr.py`, never one the other holds (`fusionner.md`).
 - **A PR that touches the sessions' permissions** (`.claude/settings.json`, `.claude/settings.local.json`,
-  `managed-settings.json`) **or a file the project declares at high risk** (`risque.fichiers`, RM-844) is the person's:
-  neither you nor the gardien merges or takes it (#807, `fusionner.md`).
+  `managed-settings.json`) **or one of Claude's protections or a file the project declares at high risk** (`risque`,
+  RM-844) is the person's: neither you nor the gardien merges or takes it (#807, `fusionner.md`). With
+  `risque.avant_clients` (RM-890), a high-risk file goes to the gardien after a security review by a fresh agent.
 - **Publishing**: never without a green whole suite of `main` on the published code (`--sans-suite` only for an
   urgent fix, and said; `fusionner.md`).
 - **Closing**: on proof only; never before the message to send has left (#242); a cloud line only after `findings.py

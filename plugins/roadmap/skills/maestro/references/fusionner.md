@@ -196,9 +196,10 @@ or the gardien merges, runs the suite, publishes or closes, this section wins.
   - `arreter <main folder>` to hold back: no more merge nor publication after the step under way.
 - **It never merges, runs a suite by hand nor publishes while the script is at work** (`lire` shows a queue or a
   series): one delivery at a time.
-- **The person's**: a PR that touches the sessions' permissions or a high-risk file, and any PR that changes
-  `.claude/roadmap.json`, comes to Maestro with its `gh pr merge` command. Give it to the person; once they have
-  merged, `deposer <main folder> --pr N` and the script does the rest.
+- **The person's**: a PR that touches the sessions' permissions, one of Claude's protections or a high-risk file, and
+  any PR that changes `.claude/roadmap.json`, comes to Maestro with its `gh pr merge` command. Give it to the person;
+  once they have merged, `deposer <main folder> --pr N` and the script does the rest. With `risque.avant_clients`
+  (RM-890), a high-risk file comes to the gardien instead, for its security review (« Who may merge a PR »).
 - **Maestro launches nothing again**: a delivery is attached to the person's next message, under « Livré par le script
   depuis ton dernier message ». Say it to the person, tick its step, tell the sessions whose line carries `après:`
   on it, and, for a render, open its proof (§ 6). A session's « fusionne et publie #N » needs no merge from you. A
@@ -276,10 +277,35 @@ may do: neither the gardien nor Maestro merges it, nor takes it with `prise_pr.p
 (`gh pr list --json files`) and says so on its ready line and on its reminders, with `gh pr merge N --merge`:
 « à fusionner par <person>, ni par toi ni par le gardien »; `suivi_cloud.py` says it too (#808): « prête · à <person> : touche les permissions des sessions … ; gh pr merge N --merge », with `permissions: true` in `--json`. Tell the person once, with that command ready to copy, and do not ask again; then close the line once they have merged. Case of origin: bbr21/adbricks#1039,
 2026-12-20, announced ready like the others, refused by the gardien, and found late by the person.
-**Same for a file the project declares at high risk (RM-844)**: `risque.fichiers` of the main folder's
-`.claude/roadmap.json`, and that file itself once something is declared. `controle_prete.py` decides (code 3), on the
-whole diff, adding the list read on the PR's base to the list of every project on this Mac whose `depot` names the
-repository (RM-886). The wake and `suivi_cloud.py` (`risque: true`) announce it too: `suivi_cloud.py` reads a ready PR
-past 100 files in full, and says « pas lue en entier » when it cannot (`partielle: true`); the wake reads 100 files and
-says so. Then `controle_prete.py` decides who merges. Both give the person the `gh pr merge` option the repository
-allows, and its `-R` when the project declares `depot`: its folder may not be that repository. Any other PR merges without the person.
+**Same for Claude's protections and, by default, a file the project declares at high risk (RM-844, RM-890).**
+`risque` of `.claude/roadmap.json` holds `fichiers` (high risk), `protections` (what guards Claude there) and
+`avant_clients`. Once a project declares `fichiers` or `protections`, `.claude/hooks`, `.githooks` and
+`.claude/roadmap.json` are protections too. The first true row wins:
+
+| The PR touches | Without the setting | With `avant_clients` |
+|---|---|---|
+| permissions (above) | the person | the person |
+| a protection | the person | the person |
+| a file of `fichiers` | the person | the gardien, after a security review |
+| none of these | the gardien | the gardien |
+
+`avant_clients` counts only when it is exactly `true` and `protections` names at least one path, all readable: in doubt,
+the PR stays the person's. The rules are read on the PR's base, in the folder given to the control and in every project
+on this Mac whose `depot` or `depots` names the repository (RM-886), never in the PR; the strictest answer wins.
+`controle_prete.py` decides, on the whole diff: code 3, the person; code 4, the gardien after a security review; code 1,
+a blocked review; code 0, nothing holds it; code 2, settings that cannot be read: repair them, nothing merges meanwhile.
+The wake and `suivi_cloud.py` (`protections: true`, `risque: true`, `relecture: true`) announce it too:
+`suivi_cloud.py` reads a ready PR past 100 files in full, and says « pas lue en entier » when it cannot
+(`partielle: true`); the wake reads 100 files and says so. A command given to the person takes the `gh pr merge` option
+the repository allows, and its `-R` when the project declares `depot`. Any other PR merges without the person.
+
+**The security review (code 4, RM-890).** Start a fresh agent that did not write the PR, with the `security-review`
+skill, on the head the control names; write its text to a file, then
+`controle_prete.py <main folder> --pr N --repo owner/repo --relecture FILE --tete <40-char head>` (`--bloquee` when it
+finds a blocking flaw). It posts the text, the line « Relecture de sécurité : rien de bloquant · tête <sha> » (or
+« bloquée ») and the gardien's mark, and refuses when the head has moved. Never write that line by hand. The proof
+counts only from this Mac's `gh` account and for that head: one more commit asks for another review, and the last line
+for a head wins. Run the control again, then merge only on code 0, with `--match-head-commit <sha>`. Blocked: the PR
+goes back to its session. The delivery script (RM-881) reads the rules and that proof again just before each merge,
+`--relue` included. Limit: every session writes under the same account; the mark prevents a mistake, it does not stop a
+session that would cheat.

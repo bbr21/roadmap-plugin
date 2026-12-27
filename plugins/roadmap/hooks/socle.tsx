@@ -13432,7 +13432,8 @@ async function withMergeOption<T extends { gate?: unknown; repo?: string; word?:
   return Promise.all(
     list.map(async e => {
       // La commande ne se dit que sur une « prête » (`word`), ou sur un rappel, qui n'en porte pas.
-      if (!e.gate || (e.word !== undefined && e.word !== 'ready')) return e
+      // RM-890 : une « review » est au gardien, sans commande à dire : rien à lire du dépôt.
+      if (!e.gate || e.gate === 'review' || (e.word !== undefined && e.word !== 'ready')) return e
       const repo = e.repo ?? main
       if (!read.has(repo)) read.set(repo, runGh($, ['api', `repos/${repo}`]))
       const option = mergeOption(await read.get(repo))

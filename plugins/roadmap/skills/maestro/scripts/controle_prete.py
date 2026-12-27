@@ -3,6 +3,7 @@
 
   python3 controle_prete.py DEPOT --pr N [--repo owner/nom] [--renvoyer] [--json]
   python3 controle_prete.py DEPOT --rapport FICHIER|- [--tete REF] [--base REF] [--json]
+  python3 controle_prete.py DEPOT --pr N --relecture FICHIER --tete SHA [--bloquee] [--repo owner/nom]
 
 Deux choses sont vérifiées : la puce « Essayé en vrai » du bloc `**Compte rendu**` (mêmes cas que `triedGap` du
 panneau, tests/essai-cas.ts), quand le diff change du code hors tests ; et chaque test nommé par la carte d'impact,
@@ -13,11 +14,19 @@ dans une copie détachée temporaire de sa tête, retirée ensuite. Rien du cont
 lit des fichiers, les crochets git sont coupés. `--renvoyer` poste le commentaire de renvoi ; lui seul écrit.
 `--rapport` contrôle un texte local contre la branche courante, avant de dire « prête », sans GitHub.
 
-Une PR qui touche les permissions des sessions, ou un fichier que le projet déclare à haut risque (`risque.fichiers` de
-`.claude/roadmap.json`), se fusionne par la personne : code 3, une fois complète. La liste se lit sur la base, jamais
-dans la PR, et dans chaque projet du Mac dont `depot` nomme ce dépôt (RM-886) : les listes s'ajoutent.
+Une PR qui touche les permissions des sessions, une protection de Claude (`.claude/hooks`, `.githooks`,
+`.claude/roadmap.json`, `risque.protections`) ou un fichier que le projet déclare à haut risque (`risque.fichiers`) se
+fusionne par la personne : code 3, une fois complète. Les règles se lisent sur la base, jamais dans la PR, et dans chaque
+projet du Mac dont `depot` ou `depots` nomme ce dépôt (RM-886) : chacun juge avec les siennes, la plus stricte
+l'emporte. Des réglages présents mais illisibles, sur la base ou dans DEPOT : code 2.
 
-Codes : 0 rien ne manque ; 1 à renvoyer à sa session ; 2 PR, dépôt ou carte illisibles ; 3 à fusionner par la personne.
+RM-890 : avec `risque.avant_clients`, un fichier à haut risque va au gardien après une relecture de sécurité (code 4).
+Sa preuve est un commentaire du compte de `gh` sur ce Mac, fini par la marque du gardien, qui porte la ligne « Relecture de
+sécurité : rien de bloquant · tête <sha> » (ou « bloquée ») ; `--relecture` l'écrit et le poste. Toutes les sessions
+écrivent sous le même compte : la marque évite une erreur, elle n'arrête pas une session qui tricherait.
+
+Codes : 0 rien ne manque ; 1 à renvoyer à sa session, ou relecture bloquée ; 2 PR, dépôt ou carte illisibles ; 3 à
+fusionner par la personne ; 4 au gardien, après une relecture de sécurité.
 
 Python 3.9 et plus, bibliothèque standard seulement.
 """
@@ -51,8 +60,12 @@ MOTS_VIDES = {"", "rien", "aucun", "aucune", "neant", "non", "sans code"}
 TETE_DITE = re.compile(r"\btête\s+`?([0-9a-f]{7,40})\b")
 REPLI = re.compile(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)(?:</details>|\Z)", re.I | re.S)
 PAS_LANCE = re.compile(r"^pas lanc[ée]e?s?\s*:?\s*(.*?)\s*(?:\((.*)\))?\s*\.?$", re.I)
+EXTRAIT_MAX = 140  # d'un texte venu d'une PR, dans un message
 AU_PLUS = 20  # sans repli, au-delà, le compte seul ; avec un repli, chaque test absent se nomme
 ESSAIS = 4  # d'un fetch dont la référence est verrouillée, à une seconde d'intervalle
+RANG = ("permissions", "protections", "risque", "relecture")  # ce qui retient une fusion, du plus strict au moins strict
+RELECTURE_FAITE = "Relecture de sécurité : rien de bloquant"
+RELECTURE_BLOQUEE = "Relecture de sécurité : bloquée"
 FORME_DU_REPLI = ("```\n<details><summary>Tests lancés</summary>\n\n<chaque fichier de test lancé, par son nom>\n"
                   "pas lancé : <fichier> (<raison>)\n\n</details>\n```")
 PHRASES_ESSAI = {"absente": "manque", "vide": "est vide", "sans-reponse": "ne répond pas à chaque critère"}
@@ -68,6 +81,13 @@ class Illisible(Exception):
 def nu(texte):
     """Sans accents ni casse."""
     return "".join(c for c in unicodedata.normalize("NFD", texte) if not unicodedata.combining(c)).lower()
+
+
+def propre(texte):
+    """Un texte venu d'une PR (nom de fichier, extrait), bon à mettre dans un message : une ligne, sans accent grave ni
+    caractère de contrôle ou invisible (retournement de texte compris), `EXTRAIT_MAX` caractères au plus."""
+    ligne = " ".join(str(texte).replace("`", "").split())
+    return " ".join("".join(c for c in ligne if unicodedata.category(c)[0] != "C").split())[:EXTRAIT_MAX]
 
 
 def bloc_compte_rendu(texte):
@@ -201,17 +221,49 @@ def controler(rapport, carte, fichiers):
 
 def fichiers_de(depot, avant, sha):
     """Les fichiers que change `avant...sha`, un renommage comptant pour ses deux noms (`changed_files` ne dit que le
-    neuf) et chaque nom tel quel (sans `-z`, git met un nom accentué entre guillemets)."""
+    neuf) et chaque nom tel quel (sans `-z`, git met un nom accentué entre guillemets). Un sous-module compte même si
+    `.gitmodules` demande de l'ignorer."""
     return impact.split_z(impact.run_git(depot, "-c", "core.hooksPath=%s" % os.devnull, "diff", "--no-renames",
-                                         "--name-only", "-z", "%s...%s" % (avant, sha)))
+                                         "--ignore-submodules=none", "--name-only", "-z", "%s...%s" % (avant, sha)))
 
 
-def a_la_personne(fichiers, motifs):
-    """`{"pourquoi", "fichiers"}` quand la fusion revient à la personne, sinon None : le diff entier, là où le panneau
-    ne lit que les 100 premiers fichiers de la PR."""
-    pourquoi = prise_pr.revient_a_la_personne({"files": [{"path": f} for f in fichiers]}, motifs)
-    vus = [f for f in fichiers if prise_pr.fichier_de_permissions(f) or prise_pr.a_risque(f, motifs)]
-    return {"pourquoi": pourquoi, "fichiers": sorted(vus)} if pourquoi else None
+def a_qui(fichiers, regles):
+    """`{"pourquoi", "fichiers"}` de ce qui retient la fusion, sinon None : le diff entier, là où le panneau ne lit que
+    les 100 premiers fichiers de la PR. Chaque règle de `regles` juge, la plus stricte l'emporte ; `fichiers` ne nomme
+    que ceux de la raison dite."""
+    dits = {}
+    for f in fichiers:
+        vus = [prise_pr.qui_fusionne({"files": [{"path": f}]}, r) for r in regles or [None]]
+        vus = [v for v in vus if v]
+        if vus:
+            dits[f] = min(vus, key=RANG.index)
+    if not dits:
+        return None
+    pourquoi = min(dits.values(), key=RANG.index)
+    return {"pourquoi": pourquoi, "fichiers": sorted(f for f, v in dits.items() if v == pourquoi)}
+
+
+def ligne_de_relecture(sha, bloquee):
+    return "%s · tête %s" % (RELECTURE_BLOQUEE if bloquee else RELECTURE_FAITE, sha)
+
+
+def relecture_de(commentaires, sha):
+    """« faite », « bloquée » ou None pour la tête `sha`, des commentaires de `compte_du_mac` finis par la marque du
+    gardien ; la dernière ligne de la tête l'emporte. Un doute retient : « faite » veut la ligne exacte, « bloquée » se
+    lit aussi en gras ou suivie d'un mot."""
+    etat = None
+    for c in commentaires:
+        corps = (c.get("body") or "").rstrip()
+        if not corps.endswith(suivi_cloud.MARQUE_GARDIEN):
+            continue
+        for ligne in corps.splitlines():
+            if ligne.rstrip() == ligne_de_relecture(sha, False):
+                etat = "faite"
+                continue
+            libre = unicodedata.normalize("NFC", re.sub(r"[*_`]", "", ligne)).strip().lstrip("-•+> ").casefold()
+            if re.match(r"relecture de sécurité\s*:\s*bloquée\b", libre) and sha in libre:
+                etat = "bloquée"
+    return etat
 
 
 def a_renvoyer(r, sans_compte_rendu):
@@ -227,7 +279,7 @@ def commentaire(r, sans_compte_rendu):
         sortie += ["", "La puce « Essayé en vrai » du compte rendu %s. Elle dit ce que tu as lancé et vu, ou pourquoi "
                        "tu n'as pas pu, puis une sous-puce par critère : vu en vrai, testé ou pas prouvé, avec sa "
                        "preuve." % PHRASES_ESSAI[r["essai"]]]
-    absents = ["- `%s`" % t for t in r["manquants"]]
+    absents = ["- `%s`" % propre(t) for t in r["manquants"]]
     if absents and r["repli"]:
         sortie += ["", "Tests nommés par la carte d'impact, absents du repli « Tests lancés » :"] + absents
     elif absents:
@@ -236,7 +288,7 @@ def commentaire(r, sans_compte_rendu):
                    % (len(absents), s), "", FORME_DU_REPLI] + (absents if len(absents) <= AU_PLUS else [])
     if r["ambigus"]:
         sortie += ["", "Nom partagé par plusieurs tests, écris-le avec son dossier :"]
-        sortie += ["- `%s`" % t for t in r["ambigus"]]
+        sortie += ["- `%s`" % propre(t) for t in r["ambigus"]]
     if r["manquants"] or r["ambigus"]:
         sortie += ["", "Lance-les, puis redis « prête » avec le repli « Tests lancés »."]
     else:
@@ -262,25 +314,58 @@ def ramener(depot, ref):
             time.sleep(1)
 
 
-def motifs_du_projet(depot, base, repo):
-    """(motifs, où une liste a été trouvée : "base" ou le dossier d'un projet). RM-886 : la configuration d'un projet
-    peut vivre hors du dépôt de son code, dans un dossier du Mac dont `depot` nomme `repo`."""
-    try:
-        motifs = prise_pr.motifs_de(json.loads(git(depot, "show", base + ":" + prise_pr.REGLAGES)))
-    except (ValueError, impact.GitError):
-        motifs = []
-    sources, vus = ["base"] if motifs else [], set()
+def regles_des_projets(depot, base, repo):
+    """(règles, où elles ont été trouvées : "base" ou le dossier d'un projet). RM-886 : la configuration d'un projet
+    peut vivre hors du dépôt de son code, dans un dossier du Mac dont `depot` ou `depots` nomme `repo`. Le dossier
+    contrôlé compte toujours. Des réglages présents mais illisibles, sur la base ou dans ce dossier, sont une panne :
+    les prendre pour « rien de déclaré » laisserait passer ce qu'ils retiennent (RM-890)."""
+    def declare(r):
+        return bool(r["fichiers"] or r["protections"])
+
+    def lire(texte, ou):
+        try:
+            reglages = json.loads(texte)
+        except ValueError:
+            reglages = None
+        if not isinstance(reglages, dict):
+            raise Illisible("%s illisible %s : répare-le, la règle de fusion s'y lit" % (prise_pr.REGLAGES, ou))
+        return prise_pr.regles_de(reglages)
+
+    regles, sources, vus = [], [], {os.path.realpath(depot)}
+    if git(depot, "ls-tree", "--full-tree", "--name-only", base, "--", prise_pr.REGLAGES):
+        lues = lire(git(depot, "show", base + ":" + prise_pr.REGLAGES), "sur la base")
+        if declare(lues):
+            regles, sources = [lues], ["base"]
+    ici = os.path.join(depot, *prise_pr.REGLAGES.split("/"))
+    if os.path.exists(ici):
+        try:
+            with open(ici, encoding="utf-8") as f:
+                lues = lire(f.read(), "dans %s" % depot)
+        except (OSError, UnicodeDecodeError) as e:
+            raise Illisible("%s illisible : %s" % (ici, e))
+        if declare(lues) and lues not in regles:
+            regles, sources = regles + [lues], sources + [depot]
     for dossier in [p["dossier"] for p in annuaire.projets()] + annuaire.branches(depot):
         reel = os.path.realpath(dossier)
         if reel in vus:
             continue
         vus.add(reel)
-        if (suivi_cloud.depot_github(dossier) or "").lower() != repo.lower():
+        siens = [suivi_cloud.depot_github(dossier) or ""] + suivi_cloud.depots_suivis(dossier)
+        if repo.lower() not in (d.lower() for d in siens):
             continue
-        siens = prise_pr.motifs_a_risque(dossier)
-        if siens:
-            motifs, sources = motifs + siens, sources + [dossier]
-    return motifs, sources
+        siennes = prise_pr.regles_du_projet(dossier)
+        if declare(siennes):
+            regles, sources = regles + [siennes], sources + [dossier]
+    return regles, sources
+
+
+def juger(depot, avant, sha, repo):
+    """(ce qui retient la fusion de `sha`, `a_qui`, ou None ; où les règles ont été trouvées), lu à l'instant."""
+    try:
+        regles, sources = regles_des_projets(depot, avant, repo)
+        return a_qui(fichiers_de(depot, avant, sha), regles), sources
+    except impact.GitError as e:
+        raise Illisible("dépôt illisible pour %s : %s" % (sha[:7], e))
 
 
 def carte_de(depot, base, tete=None):
@@ -321,8 +406,22 @@ def gh_json(depot, adresse, run):
         raise Illisible("GitHub illisible (%s) : %s" % (adresse, e))
 
 
-def lire_pr(depot, repo, numero, run):
-    """(PR, comptes rendus de la session : `suivi_cloud._comptes_rendus`)."""
+def compte_du_mac(depot, run):
+    """Le compte GitHub de `gh` sur ce Mac, celui qui poste la relecture : l'auteur d'une PR ne se relit pas lui-même."""
+    dit = gh_json(depot, "user", run)
+    if not isinstance(dit, dict) or not isinstance(dit.get("login"), str) or not dit["login"]:
+        raise Illisible("compte GitHub de ce Mac illisible")
+    return dit["login"]
+
+
+def relecture_du_mac(depot, commentaires, sha, run):
+    """`relecture_de`, sur les seuls commentaires du compte de ce Mac."""
+    compte = compte_du_mac(depot, run)
+    return relecture_de([c for c in commentaires if (c.get("user") or {}).get("login") == compte], sha)
+
+
+def lire_fil(depot, repo, numero, run):
+    """(PR, tous ses commentaires)."""
     pr = gh_json(depot, "repos/%s/pulls/%d" % (repo, numero), run)
     commentaires, page, lus = [], 1, 100
     while lus == 100:
@@ -331,11 +430,22 @@ def lire_pr(depot, repo, numero, run):
             raise Illisible("commentaires de la PR %d illisibles" % numero)
         commentaires += lot
         lus, page = len(lot), page + 1
+    return pr, commentaires
+
+
+def comptes_de(pr, commentaires, numero):
+    """Les comptes rendus de la session (`suivi_cloud._comptes_rendus`)."""
     try:
         vue = {"author": pr["user"], "comments": [{"body": c["body"], "author": c["user"]} for c in commentaires]}
-        return pr, suivi_cloud._comptes_rendus(vue)
+        return suivi_cloud._comptes_rendus(vue)
     except (KeyError, TypeError):
         raise Illisible("PR %d illisible" % numero)
+
+
+def lire_pr(depot, repo, numero, run):
+    """(PR, comptes rendus de la session)."""
+    pr, commentaires = lire_fil(depot, repo, numero, run)
+    return pr, comptes_de(pr, commentaires, numero)
 
 
 def rapport_de(comptes, sha):
@@ -355,7 +465,8 @@ def rapport_de(comptes, sha):
 
 def controle_de_pr(depot, repo, numero, run):
     """(verdict, sans compte rendu) de la PR."""
-    pr, comptes = lire_pr(depot, repo, numero, run)
+    pr, commentaires = lire_fil(depot, repo, numero, run)
+    comptes = comptes_de(pr, commentaires, numero)
     try:
         tete, sha, base = pr["head"]["ref"], pr["head"]["sha"], pr["base"]["ref"]
         fusion = pr.get("merge_commit_sha") if pr.get("merged") else None
@@ -380,13 +491,13 @@ def controle_de_pr(depot, repo, numero, run):
         raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
     carte, fichiers = carte_de(depot, contre, sha)
     rapport = rapport_de(comptes, sha)
-    try:
-        motifs, listes = motifs_du_projet(depot, avant, repo)
-        personne = a_la_personne(fichiers_de(depot, avant, sha), motifs)
-    except impact.GitError as e:
-        raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
-    r = dict(controler(rapport or "", carte, fichiers), personne=personne, repo=repo, listes=listes)
-    if personne:
+    qui, listes = juger(depot, avant, sha, repo)
+    personne, relecture = qui, None
+    if qui and qui["pourquoi"] == "relecture":
+        personne, relecture = None, {"etat": relecture_du_mac(depot, commentaires, sha, run), "fichiers": qui["fichiers"]}
+    r = dict(controler(rapport or "", carte, fichiers), personne=personne, relecture=relecture, tete=sha, repo=repo,
+             listes=listes)
+    if qui:
         r["option"] = prise_pr.option_de_fusion(repo, run, depot)
     return r, rapport is None
 
@@ -404,27 +515,50 @@ def controle_local(depot, chemin, tete, base):
     return controler(rapport, *carte_de(depot, base, tete)), False
 
 
+def noms_dits(fichiers):
+    return ", ".join("`%s`" % propre(f) for f in fichiers[:5]) + (
+        " et %d autres" % (len(fichiers) - 5) if len(fichiers) > 5 else "")
+
+
 def pour_la_personne(r, pr):
     p = r["personne"]
-    noms = ", ".join("`%s`" % f for f in p["fichiers"][:5]) + (
-        " et %d autres" % (len(p["fichiers"]) - 5) if len(p["fichiers"]) > 5 else "")
+    raison = {"permissions": "les permissions des sessions", "protections": "les protections de Claude",
+              "risque": "déclaré à haut risque par le projet"}[p["pourquoi"]]
     return "À la personne, ni à Maestro ni au gardien : la PR touche %s (%s). Donne-lui `gh pr merge %d -R %s %s`." % (
-        noms, "les permissions des sessions" if p["pourquoi"] == "permissions"
-        else "déclaré à haut risque par le projet", pr, r["repo"], r["option"])
+        noms_dits(p["fichiers"]), raison, pr, r["repo"], r["option"])
 
 
-def verdict(r, sans, pr):
+def au_gardien(r, pr, depot, suite=None):
+    """Quoi faire d'une PR à relire, relue ou bloquée (RM-890). `suite` : le geste après la relecture, à la place de
+    la fusion à la main (le livreur)."""
+    etat, fichiers = r["relecture"]["etat"], noms_dits(r["relecture"]["fichiers"])
+    fusion = suite or "`gh pr merge %d -R %s %s --match-head-commit %s`" % (pr, r["repo"], r["option"], r["tete"])
+    if etat == "faite":
+        return "Au gardien : la PR touche %s, sa relecture de sécurité est faite sur cette tête. %s." % (fichiers, fusion)
+    if etat == "bloquée":
+        return ("Relecture de sécurité bloquée sur la tête %s : ne la fusionne pas, rends-la à sa session. Un commit de "
+                "plus demande une autre relecture." % r["tete"])
+    return ("Au gardien, après une relecture de sécurité : la PR touche %s (à haut risque, avant les premiers clients). "
+            "Lance un agent neuf qui n'a pas écrit la PR, avec la skill `security-review`, écris son texte dans un "
+            "fichier, puis `python3 \"%s\" \"%s\" --pr %d --repo %s --relecture FICHIER --tete %s` (ajoute "
+            "--bloquee s'il trouve un défaut bloquant), puis %s." % (
+                fichiers, os.path.abspath(__file__), depot, pr, r["repo"], r["tete"], fusion))
+
+
+def verdict(r, sans, pr, depot=""):
     """La sortie terminal."""
     s = "s" if len(r["couverts"]) > 1 else ""
     sortie = ["%s : %d test%s couvert%s." % ("PR %d" % pr if pr else "Rapport", len(r["couverts"]), s, s)]
     if r["dits"]:
-        sortie += ["Dits pas lancés, à toi de juger :"] + ["- %(test)s (%(raison)s)" % d for d in r["dits"]]
+        sortie += ["Dits pas lancés, à toi de juger :"] + ["- %s (%s)" % (propre(d["test"]), propre(d["raison"])) for d in r["dits"]]
     fin = commentaire(r, sans) if a_renvoyer(r, sans) else "Côté essai et tests, rien ne manque."
     if r.get("personne") and not a_renvoyer(r, sans):
         fin += "\n" + pour_la_personne(r, pr)
+    if r.get("relecture") and not a_renvoyer(r, sans):
+        fin += "\n" + au_gardien(r, pr, depot)
     if r.get("listes") == [] and not a_renvoyer(r, sans):
         fin += ("\nAucune liste de fichiers à haut risque trouvée pour %s, ni dans le dépôt ni dans un projet dont "
-                "`depot` le nomme." % r["repo"])
+                "`depot` ou `depots` le nomme." % r["repo"])
     return "\n".join(sortie + [fin])
 
 
@@ -434,9 +568,31 @@ def poster(depot, repo, numero, texte, run):
     try:
         run(["gh", "api", "repos/%s/issues/%d/comments" % (repo, numero), "-F", "body=@" + f.name], depot)
     except (OSError, subprocess.SubprocessError) as e:
-        raise Illisible("renvoi pas posté : %s\n%s" % (e, texte))
+        raise Illisible("commentaire pas posté : %s\n%s" % (e, texte))
     finally:
         os.remove(f.name)
+
+
+def poster_relecture(depot, repo, numero, fichier, tete, bloquee, run):
+    """Poste la preuve de la relecture de sécurité (RM-890) : le texte du fichier, la ligne, la marque. Rien si la tête
+    de la PR n'est plus `tete` : la relecture ne vaut que pour celle qui a été lue."""
+    try:
+        with open(fichier, encoding="utf-8") as f:
+            texte = f.read().strip()
+    except (OSError, ValueError) as e:
+        raise Illisible("relecture illisible : %s" % e)
+    if not texte:
+        raise Illisible("relecture vide : %s" % fichier)
+    pr = gh_json(depot, "repos/%s/pulls/%d" % (repo, numero), run)
+    try:
+        sha = pr["head"]["sha"]
+    except (KeyError, TypeError):
+        raise Illisible("PR %d illisible" % numero)
+    if sha != tete:
+        raise Illisible("la tête de la PR %d est %s, pas %s : relis la nouvelle tête" % (numero, sha, tete))
+    ligne = ligne_de_relecture(tete, bloquee)
+    poster(depot, repo, numero, "%s\n\n%s\n\n%s" % (texte, ligne, suivi_cloud.MARQUE_GARDIEN), run)
+    return ligne
 
 
 def main(argv=None, run=None):
@@ -446,13 +602,20 @@ def main(argv=None, run=None):
     quoi.add_argument("--pr", type=int)
     quoi.add_argument("--rapport", metavar="FICHIER|-")
     p.add_argument("--repo", help="owner/nom (défaut : `depot` du projet, sinon origin)")
-    p.add_argument("--tete", help="avec --rapport : la réf à contrôler (défaut : la copie de travail)")
+    p.add_argument("--tete", help="avec --rapport : la réf à contrôler (défaut : la copie de travail) ; avec "
+                                  "--relecture : le sha entier de la tête relue")
+    p.add_argument("--relecture", metavar="FICHIER", help="avec --pr : poste la relecture de sécurité de la tête --tete")
+    p.add_argument("--bloquee", action="store_true", help="avec --relecture : un défaut bloquant")
     p.add_argument("--base", help="avec --rapport : la base du diff (défaut : merge-base avec origin/main)")
     p.add_argument("--renvoyer", action="store_true", help="poste le commentaire de renvoi sur la PR")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     if a.renvoyer and a.pr is None:
         p.error("--renvoyer demande --pr")
+    if a.relecture is not None and (a.pr is None or a.renvoyer or not re.match(r"[0-9a-f]{40}\Z", a.tete or "")):
+        p.error("--relecture demande --pr et --tete SHA (40 chiffres), sans --renvoyer")
+    if a.bloquee and a.relecture is None:
+        p.error("--bloquee demande --relecture")
     run = run or suivi_cloud.run_gh
     depot = os.path.abspath(a.depot)
     try:
@@ -464,6 +627,10 @@ def main(argv=None, run=None):
             repo = a.repo or suite_cloud.depot_github(depot)
             if not repo or not suivi_cloud.DEPOT_GITHUB.match(repo):
                 raise Illisible("dépôt GitHub introuvable : passe --repo owner/nom")
+            if a.relecture is not None:
+                print("Posté sur la PR %d : %s" % (a.pr, poster_relecture(depot, repo, a.pr, a.relecture, a.tete,
+                                                                          a.bloquee, run)))
+                return 0
             r, sans = controle_de_pr(depot, repo, a.pr, run)
         if a.renvoyer and a_renvoyer(r, sans):
             poster(depot, repo, a.pr, commentaire(r, sans), run)
@@ -471,8 +638,12 @@ def main(argv=None, run=None):
         print("controle_prete : %s" % e, file=sys.stderr)
         return 2
     print(json.dumps(dict(r, sans_compte_rendu=sans), ensure_ascii=False, indent=2) if a.json
-          else verdict(r, sans, a.pr))
-    return 1 if a_renvoyer(r, sans) else 3 if r.get("personne") else 0
+          else verdict(r, sans, a.pr, depot))
+    if a_renvoyer(r, sans):
+        return 1
+    if r.get("personne"):
+        return 3
+    return {None: 4, "bloquée": 1, "faite": 0}[r["relecture"]["etat"]] if r.get("relecture") else 0
 
 
 if __name__ == "__main__":

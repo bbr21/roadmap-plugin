@@ -3,7 +3,7 @@
 // Fonctions pures, sans appel au moteur : le garde `gh pr merge`, les lignes du réveil et la reprise passent par
 // elles. Il n'importe que `lecture.ts` (qui n'importe rien) : `reveil-cloud.ts` l'importe, jamais l'inverse.
 
-import { taskLabel } from './lecture'
+import { NO_RISK, taskLabel, type RiskRules } from './lecture'
 
 export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
 
@@ -288,8 +288,12 @@ export function touchesPermissions(pr: unknown): boolean {
   return Array.isArray(files) && files.some(f => !!f && typeof f === 'object' && permissionFile((f as { path?: unknown }).path))
 }
 
-/** Pourquoi la fusion d'une PR revient à la personne : les permissions (#807), ou un fichier que le projet déclare à haut risque (RM-844). */
-export type PersonGate = 'permissions' | 'risk'
+/**
+ * Ce qui retient la fusion d'une PR : les permissions (#807), une protection de Claude ou un fichier à haut risque
+ * (RM-844) sont à la personne ; `review`, un fichier à haut risque avant les premiers clients, au gardien après une
+ * relecture de sécurité (RM-890).
+ */
+export type PersonGate = 'permissions' | 'guards' | 'risk' | 'review'
 
 /** Le fichier suit-il un motif ? `*` traverse les dossiers, un dossier vaut tout ce qu'il contient. */
 function matchesRisk(path: string, patterns: readonly string[]): boolean {
@@ -298,12 +302,14 @@ function matchesRisk(path: string, patterns: readonly string[]): boolean {
   return patterns.some(p => new RegExp(`^${rule(foldPath(p))}(?:/[\\s\\S]*)?$`).test(foldPath(path)))
 }
 
-/** `risk` : `riskPatterns` des réglages du dossier principal. Jumelle de `revient_a_la_personne` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`). */
-export function personGate(pr: unknown, risk: readonly string[] = []): PersonGate | undefined {
+/** `risk` : `riskRules` des réglages du dossier principal. Jumelle de `qui_fusionne` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`). */
+export function personGate(pr: unknown, risk: RiskRules = NO_RISK): PersonGate | undefined {
   if (touchesPermissions(pr)) return 'permissions'
   const files = pr && typeof pr === 'object' ? (pr as { files?: unknown }).files : undefined
   const paths = Array.isArray(files) ? files.map(f => (f && typeof f === 'object' ? (f as { path?: unknown }).path : undefined)) : []
-  return paths.some(p => typeof p === 'string' && matchesRisk(p, risk)) ? 'risk' : undefined
+  const touches = (patterns: readonly string[]) => paths.some(p => typeof p === 'string' && matchesRisk(p, patterns))
+  if (touches(risk.guards)) return 'guards'
+  return touches(risk.files) ? (risk.early ? 'review' : 'risk') : undefined
 }
 
 /** RM-886 : `gh pr list` s'arrête à 100 fichiers ; la PR en a-t-elle plus que lus (`changedFiles`) ? Illisible : non. */
@@ -331,8 +337,13 @@ export function mergeOption(repo: unknown): string {
  */
 export function bbrMergeNote(pr: number, repo: string | undefined, who: string, gate: PersonGate = 'permissions', option = '--merge'): string {
   const cmd = `gh pr merge ${pr}${repo ? ` -R ${repo}` : ''} ${option}`
-  const why = gate === 'risk' ? 'un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)' : 'les permissions des sessions (.claude/settings.json)'
-  return ` ; touche ${why} : à fusionner par ${who}, ni par toi ni par le gardien (${gate === 'risk' ? 'RM-844' : '#807'}) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
+  const why = gate === 'risk' ? 'un fichier que le projet déclare à haut risque (risque, .claude/roadmap.json)' : gate === 'guards' ? 'les protections de Claude (hooks, .claude/roadmap.json, risque.protections)' : 'les permissions des sessions (.claude/settings.json)'
+  return ` ; touche ${why} : à fusionner par ${who}, ni par toi ni par le gardien (${gate === 'risk' ? 'RM-844' : gate === 'guards' ? 'RM-890' : '#807'}) ; ne la prends pas (prise_pr.py) et donne-lui la commande \`${cmd}\``
+}
+
+/** Le suffixe d'une « prête » qui attend sa relecture de sécurité (RM-890) : ni commande ni nom de fichier. */
+export function reviewNote(): string {
+  return ' ; touche un fichier à haut risque : au gardien, après une relecture de sécurité (RM-890), controle_prete.py dit comment'
 }
 
 /** Les prises de `me` sans nouvelle étape depuis `RESUME_MS`, pas encore redites (`told` : clés `${pr}:${etape}`), par numéro de PR. */

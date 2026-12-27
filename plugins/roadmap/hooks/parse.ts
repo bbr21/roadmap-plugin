@@ -58,7 +58,7 @@ import {
   depotOf,
   depotsOf,
   livraisonDeclared,
-  riskPatterns,
+  riskRules,
   designLead,
   dueLabel,
   durationLabel,
@@ -4909,7 +4909,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
   // #277 : des `ref:` de coquilles ; une valeur qui n'est pas une chaîne d'une ligne s'ignore.
   const aPreuve = Array.isArray(c.a_preuve) ? c.a_preuve.map(path).filter((x): x is string => x !== undefined) : []
   const axes = axisStylesOf((data as { axes?: unknown }).axes)
-  const risk = riskPatterns(c.risque)
+  const risk = riskRules(c.risque)
   // RM-822 : la boîte mail du projet passe dans la règle de la voix : une chaîne d'une ligne, sans accent grave, courte.
   const boite = typeof c.boite === 'string' && !/[\r\n`]/.test(c.boite) && c.boite.trim() !== '' ? clip(c.boite.trim(), 40) : undefined
   const publier = c.publier === true ? 'Publier' : typeof c.publier === 'string' && !/[\r\n`]/.test(c.publier) && c.publier.trim() !== '' ? clip(c.publier.trim(), 40) : undefined
@@ -4946,7 +4946,7 @@ export function parseProjectConfig(text: string, base: string, defaults: { name:
     ...(depotOf(c.depot) ? { depot: depotOf(c.depot) } : {}),
     ...(depotsOf(c.depots) ? { depots: depotsOf(c.depots) } : {}),
     ...(c.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
-    ...(risk.length > 0 ? { risk } : {}), // RM-844
+    ...(risk.guards.length > 0 ? { risk } : {}), // RM-844
     ...(livraisonDeclared(c.livraison) ? { livraison: true as const } : {}), // RM-881
     ...((c.risque as { prod_ouverte?: unknown } | null | undefined)?.prod_ouverte === true ? { prodOpen: true as const } : {}),
   }

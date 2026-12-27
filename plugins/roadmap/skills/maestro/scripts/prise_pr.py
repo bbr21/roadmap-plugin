@@ -67,24 +67,37 @@ def touche_permissions(pr):
         isinstance(f, dict) and fichier_de_permissions(f.get("path")) for f in fichiers)
 
 
-def motifs_de(reglages):
-    """Les motifs que déclare `risque.fichiers` des réglages d'un projet (`.claude/roadmap.json`), et ce fichier même,
-    qui les porte ; [] quand rien n'est déclaré. Jumelle de `riskPatterns` de hooks/prise-pr.ts."""
+# Les protections de Claude d'office, dès que le projet déclare des fichiers ou des protections.
+PROTECTIONS = [".claude/hooks", ".githooks", REGLAGES]
+
+
+def _chemins(dits):
+    """(chemins, rien d'illisible laissé de côté) d'un chemin ou d'une liste, sans `./` ni `/` au bord."""
+    dits = dits if isinstance(dits, list) else [] if dits is None else [dits]
+    chemins = [re.sub(r"^(?:\./|/)+|/+$", "", m.strip()) if isinstance(m, str) else "" for m in dits]
+    chemins = [m for m in chemins if m]
+    return chemins, len(chemins) == len(dits)
+
+
+def regles_de(reglages):
+    """Les règles de `risque` des réglages d'un projet (`.claude/roadmap.json`), `{"fichiers", "protections",
+    "avant_clients"}`. `avant_clients` ne vaut que s'il est exactement `true` et que `protections` nomme au moins un
+    chemin, sans rien d'illisible : un doute retient (RM-890). Jumelle de `riskRules` de hooks/lecture.ts."""
     risque = reglages.get("risque") if isinstance(reglages, dict) else None
-    dits = risque.get("fichiers") if isinstance(risque, dict) else None
-    dits = [dits] if isinstance(dits, str) else dits if isinstance(dits, list) else []
-    motifs = [re.sub(r"^(?:\./|/)+|/+$", "", m.strip()) for m in dits if isinstance(m, str)]
-    motifs = [m for m in motifs if m]
-    return motifs + [REGLAGES] if motifs else []
+    risque = risque if isinstance(risque, dict) else {}
+    fichiers = _chemins(risque.get("fichiers"))[0]
+    siennes, nettes = _chemins(risque.get("protections"))
+    return {"fichiers": fichiers, "protections": siennes + PROTECTIONS if fichiers or siennes else [],
+            "avant_clients": risque.get("avant_clients") is True and bool(siennes) and nettes}
 
 
-def motifs_a_risque(depot):
-    """`motifs_de` du DEPOT/.claude/roadmap.json : celui du dossier principal, jamais celui de la PR."""
+def regles_du_projet(depot):
+    """`regles_de` du DEPOT/.claude/roadmap.json : celui du dossier principal, jamais celui de la PR."""
     try:
         with open(os.path.join(depot, ".claude", "roadmap.json"), encoding="utf-8") as f:
-            return motifs_de(json.load(f))
+            return regles_de(json.load(f))
     except (OSError, ValueError):
-        return []
+        return regles_de(None)
 
 
 def a_risque(chemin, motifs):
@@ -96,14 +109,20 @@ def a_risque(chemin, motifs):
         re.match(regle(plie(m)) + r"(?:/[\s\S]*)?\Z", plie(chemin)) for m in motifs)
 
 
-def revient_a_la_personne(pr, motifs=()):
-    """Pourquoi la fusion de la PR revient à la personne : "permissions" (#807), "risque" (un fichier que le projet
-    déclare à haut risque, RM-844), ou None. Jumelle de `personGate` de hooks/prise-pr.ts."""
+def qui_fusionne(pr, regles=None):
+    """Ce qui retient la fusion de la PR : "permissions" (#807), "protections" ou "risque" (RM-844) sont à la personne ;
+    "relecture", un fichier à haut risque avant les premiers clients, au gardien après une relecture de sécurité
+    (RM-890) ; None, au gardien. Jumelle de `personGate` de hooks/prise-pr.ts."""
     if touche_permissions(pr):
         return "permissions"
+    regles = regles or regles_de(None)
     fichiers = pr.get("files") if isinstance(pr, dict) else None
-    return "risque" if isinstance(fichiers, list) and any(
-        isinstance(f, dict) and a_risque(f.get("path"), motifs) for f in fichiers) else None
+    chemins = [f.get("path") for f in fichiers if isinstance(f, dict)] if isinstance(fichiers, list) else []
+    if any(a_risque(c, regles["protections"]) for c in chemins):
+        return "protections"
+    if any(a_risque(c, regles["fichiers"]) for c in chemins):
+        return "relecture" if regles["avant_clients"] else "risque"
+    return None
 
 
 def option_de_fusion(repo, run, cwd):

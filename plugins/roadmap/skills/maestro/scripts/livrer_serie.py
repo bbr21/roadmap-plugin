@@ -586,11 +586,19 @@ class Livreur:
                              "PR #%d : %s, sa fusion revient à la personne : `gh pr merge %d -R %s %s`. Puis %s."
                              % (n, raisons, n, self.repo, self.option_de_fusion(), self.redeposer(n)),
                              entree["maestro"])
+        relecture = controle.get("relecture")
+        if verdict["sort"] == "relire" and relecture and relecture.get("etat") != "faite":
+            return self.au_gardien("relire:%d:%s" % (n, court), "PR #%d à relire : %s. %s" % (
+                n, raisons, controle_prete.au_gardien(controle, n, self.depot,
+                                                      suite=self.redeposer(n, "--relue", sha))), entree["maestro"])
         if verdict["sort"] == "relire":
             return self.au_gardien("relire:%d:%s" % (n, court), "PR #%d à relire : %s. Si tu l'acceptes : %s."
                                    % (n, raisons, self.redeposer(n, "--relue", sha)), entree["maestro"])
         texte = controle_prete.commentaire(controle, sans_rapport).replace(suivi_cloud.MARQUE_GARDIEN, "").strip() \
             if controle_prete.a_renvoyer(controle, sans_rapport) else "Renvoyée à sa session."
+        if relecture and relecture.get("etat") == "bloquée":
+            texte += "\n\nLa relecture de sécurité est bloquée sur la tête %s : corrige, pousse, redis « prête » ; la " \
+                     "nouvelle tête sera relue." % court
         if manques:
             texte += "\n\nLe bilan de la PR : %s. Écris-le sous ton compte rendu, sous cette forme, puis redis " \
                      "« prête ».\n\n%s" % (" ; ".join(manques), livraison.FORME_DU_BILAN)
@@ -626,13 +634,25 @@ class Livreur:
 
     def _commentaires(self, pr):
         """(ceux de la session, ceux où chercher une retenue) de la PR, lus à l'instant (`livraison.lus`)."""
+        return livraison.lus(self._fil(pr), self._lue(pr)["user"]["login"])
+
+    def _fil(self, pr):
+        """Tous les commentaires de la PR, lus à l'instant."""
         commentaires, page, lus = [], 1, 100
         while lus == 100:
             lot = controle_prete.gh_json(self.depot, "repos/%s/issues/%d/comments?per_page=100&page=%d" % (
                 self.repo, pr, page), self.gh)
             commentaires += lot
             lus, page = len(lot), page + 1
-        return livraison.lus(commentaires, self._lue(pr)["user"]["login"])
+        return commentaires
+
+    def _part_encore(self, pr, sha):
+        """Les règles et la preuve de relecture, relues à l'instant, laissent-elles partir `sha` (RM-890) ? Le contrôle
+        peut dater : une série arrêtée, des réglages durcis, une version d'avant la règle."""
+        self.git_dit("fetch", "-q", "origin", "main")
+        qui, _ = controle_prete.juger(self.depot, "origin/main", sha, self.repo)
+        return not qui or (qui["pourquoi"] == "relecture" and controle_prete.relecture_du_mac(
+            self.depot, self._fil(pr), sha, self.gh) == "faite")
 
     def _perimee(self, sha, siens):
         """Pourquoi la « prête » ne vaut plus pour la tête, ou None (`livraison.perimee`)."""
@@ -715,6 +735,8 @@ class Livreur:
             if raison:
                 self._ejecter(n)
                 return self._renvoyer_perimee(p, p["sha"][:7], raison)
+            if not self._part_encore(n, p["sha"]):
+                return self._recontroler(p)  # le contrôle la rend à qui elle revient
             _, sortie, erreurs = self.run(["gh", "pr", "merge", str(n), "-R", self.repo, self.option_de_fusion(),
                                            "--match-head-commit", p["sha"]], self.depot)
             lue = self._lue(n)

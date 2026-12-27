@@ -901,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.409.0 (2026-12-27)** : maestro : un projet sans vrais clients peut donner au gardien ses PR à haut risque, après une relecture de sécurité ; les protections de Claude restent à la personne (RM-890)
 - **0.408.2 (2026-12-27)** : Livreur : une session cloud qui écrit après la fusion ne réveille plus le gardien pendant la livraison (RM-888)
 - **0.408.1 (2026-12-27)** : Livreur : une suite coupée se dit « délai dépassé » sans accuser de PR, l'attente dans la file des tests ne compte plus (RM-888)
 - **0.408.0 (2026-12-27)** : Fiche d'une task : les lots d'une même PR font un bloc, avec un seul temps ; un lot codé qui attend sa fusion se voit (RM-887)

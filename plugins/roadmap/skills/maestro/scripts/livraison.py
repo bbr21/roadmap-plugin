@@ -25,6 +25,7 @@ import suivi_cloud  # noqa: E402
 import tasks  # noqa: E402
 
 nu = controle_prete.nu
+propre = controle_prete.propre
 
 # Le repli vide que la session remplit : un champ laissé entre chevrons vaut vide, comme les trois choix recopiés.
 FORME_DU_BILAN = """<details><summary>Bilan</summary>
@@ -48,7 +49,6 @@ NIVEAUX = ["patch", "minor"]
 EXIGEES = ("fait", "ressenti", "cause", "note", "type", "change")
 RIENS = tasks.SANS_SOUCI | tasks.SANS_MANQUE
 PROCHES = ("OWNER", "MEMBER", "COLLABORATOR")  # `author_association` de qui peut aussi retenir une PR
-EXTRAIT_MAX = 140
 MESSAGE_MAX = 300
 A_VERIFIER = re.compile(r"^\s*(?:[-*•]\s+)?\*{0,2}[àÀ] v[ée]rifier\s*\*{0,2}\s*:\s*\*{0,2}\s*(.*(?:→|->).*)$",
                         re.I | re.M)
@@ -92,11 +92,6 @@ def retenue(commentaires, prete_le, ouvertes, prefixe, ident):
     depuis, attendues, cause = tenue
     tient = any(i in ouvertes for i in attendues) if attendues else prete_le <= depuis
     return cause if tient else None
-
-
-def propre(texte):
-    """Un extrait d'une PR, bon à mettre dans un message : une ligne, sans accent grave, 140 caractères au plus."""
-    return " ".join(str(texte).replace("`", "").split())[:EXTRAIT_MAX]
 
 
 def lus(bruts, auteur):
@@ -237,19 +232,25 @@ def pas_prouve(rapport):
 def verdict(controle, sans_rapport, rapport, fichiers, relue, manques_bilan=(), motifs_relire=()):
     """`{"sort": "livrer" | "renvoyer" | "relire" | "personne", "raisons"}` ; `controle` est le dictionnaire de
     `controle_prete.controle_de_pr`. `relue` : le gardien a jugé ce qui était dit pas lancé ou pas prouvé, et les
-    fichiers de `motifs_relire`, le code qui fait le contrôle ou la publication."""
-    if controle_prete.a_renvoyer(controle, sans_rapport) or manques_bilan:
+    fichiers de `motifs_relire`, le code qui fait le contrôle ou la publication. Une PR qui attend sa relecture de
+    sécurité (RM-890) ne se livre qu'avec la preuve « faite » : `relue` ne la remplace pas."""
+    relecture = controle.get("relecture")
+    etat = None if relecture is None else relecture.get("etat")
+    if controle_prete.a_renvoyer(controle, sans_rapport) or manques_bilan or etat == "bloquée":
         raisons = ["pas de compte rendu « prête »"] if sans_rapport else []
         if controle["essai"]:
             raisons.append("la puce « Essayé en vrai » %s" % controle_prete.PHRASES_ESSAI[controle["essai"]])
         raisons += ["test absent du repli « Tests lancés » : %s" % propre(t) for t in controle["manquants"]]
         raisons += ["nom partagé par plusieurs tests : %s" % propre(t) for t in controle["ambigus"]]
+        if etat == "bloquée":
+            raisons.append("la relecture de sécurité est bloquée sur cette tête")
         return {"sort": "renvoyer", "raisons": raisons + list(manques_bilan)}
     personne = controle.get("personne")
     if personne or prise_pr.REGLAGES in map(prise_pr.plie, fichiers):
         pourquoi = (personne or {}).get("pourquoi")
         return {"sort": "personne", "raisons": [
             "la PR touche les permissions des sessions" if pourquoi == "permissions"
+            else "la PR touche une protection de Claude" if pourquoi == "protections"
             else "la PR touche un fichier à haut risque" if pourquoi
             else "la PR change %s" % prise_pr.REGLAGES]}
     doutes = ["pas lancé : %s (%s)" % (propre(d["test"]), propre(d["raison"])) for d in controle["dits"]]
@@ -259,6 +260,9 @@ def verdict(controle, sans_rapport, rapport, fichiers, relue, manques_bilan=(), 
     if relus:
         doutes.append("change le contrôle ou la publication : %s%s" % (
             ", ".join(propre(f) for f in relus[:5]), " et %d autres" % (len(relus) - 5) if len(relus) > 5 else ""))
+    if relecture is not None and etat != "faite":
+        return {"sort": "relire", "raisons": ["relecture de sécurité à faire avant la fusion"]
+                + ([] if relue else doutes)}
     if doutes and not relue:
         return {"sort": "relire", "raisons": doutes}
     return {"sort": "livrer", "raisons": []}

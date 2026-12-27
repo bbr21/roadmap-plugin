@@ -182,8 +182,8 @@ export type Source = {
   cloud?: CloudMode
   /** `a_preuve` (#277) : les `ref:` des coquilles dont les étapes de semaine attendent la preuve, sans report. */
   aPreuve?: string[]
-  /** `risque.fichiers` (RM-844, `riskPatterns`) : une PR qui en touche un se fusionne par la personne. */
-  risk?: string[]
+  /** `risque` (RM-844, RM-890, `riskRules`) : qui fusionne une PR qui touche un fichier à haut risque ou une protection. */
+  risk?: RiskRules
   /** `risque.prod_ouverte` (RM-844) : les sessions du projet atteignent sa prod. */
   prodOpen?: true
   /** `axes` (#286) : la couleur et le libellé choisis pour un axe, par son slug ; sans, le rang et `axisLabel`. */
@@ -282,7 +282,7 @@ export type ProjectSettings = {
   /** `a_preuve` (#277) : les coquilles dont les étapes ne passent pas seules à la semaine suivante ; aucune par défaut. */
   aPreuve: string[]
   /** `risque` (RM-844) : les fichiers dont la PR se fusionne par la personne, et la prod ouverte aux sessions ; rien par défaut. */
-  risk: string[]
+  risk: RiskRules
   prodOpen: boolean
 }
 
@@ -403,7 +403,7 @@ export function projectSettings(source: Source): ProjectSettings {
     ...(depotsOf(source.depots) ? { depots: depotsOf(source.depots) } : {}),
     ...(source.cloud === 'missions' ? { cloud: 'missions' as const } : {}),
     aPreuve: source.aPreuve ?? [],
-    risk: source.risk ?? [],
+    risk: source.risk ?? NO_RISK,
     prodOpen: source.prodOpen === true,
   }
 }
@@ -4726,16 +4726,33 @@ export function livraisonDeclared(said: unknown): boolean {
 }
 
 /**
- * RM-844 : les motifs que déclare `risque.fichiers` de `.claude/roadmap.json`, et ce fichier même, qui les porte ; vide
- * quand rien n'est déclaré. Jumelle de `motifs_de` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`).
+ * Les règles de `risque` de `.claude/roadmap.json` (RM-844, RM-890) : les fichiers à haut risque, les protections de
+ * Claude, et `early`, le réglage `avant_clients` quand il compte.
  */
-export function riskPatterns(risque: unknown): string[] {
-  const said = risque && typeof risque === 'object' ? (risque as { fichiers?: unknown }).fichiers : undefined
-  const list = (Array.isArray(said) ? said : [said])
-    .filter((x): x is string => typeof x === 'string')
-    .map(x => x.trim().replace(/^(?:\.\/|\/)+|\/+$/g, ''))
-    .filter(x => x !== '')
-  return list.length > 0 ? [...list, '.claude/roadmap.json'] : []
+export type RiskRules = { files: readonly string[]; guards: readonly string[]; early: boolean }
+
+export const NO_RISK: RiskRules = { files: [], guards: [], early: false }
+
+/** Les protections de Claude d'office, dès que le projet déclare des fichiers ou des protections. */
+const OWN_GUARDS = ['.claude/hooks', '.githooks', '.claude/roadmap.json']
+
+/** Un chemin ou une liste, sans `./` ni `/` au bord ; `clean` : rien d'illisible n'a été laissé de côté. */
+function riskPaths(said: unknown): { paths: string[]; clean: boolean } {
+  const all: unknown[] = Array.isArray(said) ? said : said === undefined ? [] : [said]
+  const paths = all.map(x => (typeof x === 'string' ? x.trim().replace(/^(?:\.\/|\/)+|\/+$/g, '') : '')).filter(x => x !== '')
+  return { paths, clean: paths.length === all.length }
+}
+
+/**
+ * `early` ne vaut que si `avant_clients` est exactement `true` et que `protections` nomme au moins un chemin, sans rien
+ * d'illisible : un doute retient. Jumelle de `regles_de` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`).
+ */
+export function riskRules(risque: unknown): RiskRules {
+  const said = (risque && typeof risque === 'object' ? risque : {}) as { fichiers?: unknown; protections?: unknown; avant_clients?: unknown }
+  const files = riskPaths(said.fichiers).paths
+  const own = riskPaths(said.protections)
+  if (files.length === 0 && own.paths.length === 0) return NO_RISK
+  return { files, guards: [...own.paths, ...OWN_GUARDS], early: said.avant_clients === true && own.paths.length > 0 && own.clean }
 }
 
 /** « Bertrand, BBR » → ['Bertrand', 'BBR']. */

@@ -112,6 +112,10 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   `livrer_serie.py lire` in place of `prise_pr.py lire`.
 - **Deliver in series**, « One holder per PR » and « A PR that touches the sessions' permissions »: `references/fusionner.md`,
   as soon as one is ready.
+- **A security review to run** (`controle_prete.py` code 4, RM-890): a fresh agent that did not write the PR reads it
+  with the `security-review` skill; post its text by `--relecture`, run the control again, and merge only on code 0
+  (`references/fusionner.md`, « The security review »). Never review it yourself in its place, never write the line by
+  hand.
 
 - **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a
   check before the merge), run them in the gardien's single copy, never in a new copy per PR: `python3 "<skill
