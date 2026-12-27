@@ -52,6 +52,7 @@ import {
   conclusionOf,
   criteriaRule,
   daysBetween,
+  todayOf,
   declaredAxes,
   depotOf,
   depotsOf,
@@ -2340,12 +2341,16 @@ export function withoutTests(alerts: readonly ChildAlert[], ids: ReadonlySet<str
   })
 }
 
-/** La session d'origine d'une tâche (#366) : la session ouverte « #N · … » qui la réalise (ni test, ni vérification, ni routine). */
-export function originSession(rows: readonly unknown[], id: string): string | undefined {
+/**
+ * La session d'origine d'une tâche (#366) : la session ouverte « #N · … » du projet (`cwd` sous l'un des `match`, car
+ * d'autres projets portent les mêmes numéros) qui la réalise (ni test, ni vérification, ni routine).
+ */
+export function originSession(rows: readonly unknown[], id: string, match: readonly string[]): string | undefined {
   for (const raw of rows) {
     if (typeof raw !== 'object' || raw === null) continue
-    const r = raw as { sessionId?: unknown; title?: unknown; isArchived?: unknown }
+    const r = raw as { sessionId?: unknown; title?: unknown; isArchived?: unknown; cwd?: unknown }
     if (r.isArchived === true || typeof r.sessionId !== 'string' || typeof r.title !== 'string') continue
+    if (typeof r.cwd !== 'string' || !match.some(p => (r.cwd as string).startsWith(p))) continue
     if (sessionTitleId(r.title) === id && sessionTitleKind(r.title) === 'work' && !isRoutineTitle(r.title)) return r.sessionId
   }
   return undefined
@@ -2494,6 +2499,29 @@ export const PROPOSAL_OPTIONS = ['model', 'effort', 'source_branch', 'branch_nam
  * qui ferme l'exception de #132) : il ferait une petite-fille de Maestro ; son idée part en finding.
  */
 export const ELSEWHERE_OPTIONS = ['cwd', 'target', 'host', 'environment', 'preset', 'repository'] as const
+
+/**
+ * La carte part-elle vers un autre projet que celui d'ici (`match`, `repo`) : `host`, `preset`, un `cwd` hors du projet,
+ * un `repository` d'un autre dépôt (sans dépôt connu ici, tout `repository` est ailleurs) ? `target` seul ne fait pas un
+ * autre projet. Un `~/…` ne se développe pas ici : il est d'ici s'il finit comme un `match`, ou s'il passe par lui sous le
+ * dossier personnel.
+ */
+export function leavesProject(card: Record<string, unknown>, o: { match: readonly string[]; repo?: string }): boolean {
+  if (card.host !== undefined || card.preset !== undefined) return true
+  const cwd = typeof card.cwd === 'string' ? card.cwd : ''
+  if (cwd !== '' && !underMatch(cwd, o.match)) return true
+  return card.repository !== undefined && (o.repo === undefined || depotOf(card.repository)?.toLowerCase() !== o.repo.toLowerCase())
+}
+
+function underMatch(cwd: string, match: readonly string[]): boolean {
+  if (!cwd.startsWith('~/')) return match.some(p => cwd.startsWith(p))
+  const rest = cwd.slice(2).replace(/\/+$/, '')
+  return match.some(p => {
+    const dir = p.replace(/\/+$/, '')
+    const fromHome = /^\/(?:Users|home)\/[^/]+\/(.+)$/.exec(dir)?.[1]
+    return p.startsWith(cwd) || dir.endsWith(`/${rest}`) || (fromHome !== undefined && rest.startsWith(`${fromHome}/`))
+  })
+}
 
 /** Un brief remonté à Maestro, coupé : Maestro réécrit le sien de toute façon. */
 const PROPOSAL_PROMPT_MAX = 2000
@@ -8710,6 +8738,7 @@ const ARCHIVE_ORDER = { oui: 0, 'pas encore': 1, non: 2 } as const
  */
 export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: readonly Task[], prs: unknown): ArchiveRow[] {
   const rows: { row: ArchiveRow; n: number }[] = []
+  const extra = cloudExtraHeads(tasks.filter(t => !t.done), prs)
   for (const s of sessions) {
     const place = s.cloud ? 'cloud' : 'Mac'
     const num = sessionTitleId(s.title) ?? /^\s*(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)(\d+)\b/.exec(s.title)?.[1]
@@ -8723,7 +8752,7 @@ export function archiveVerdicts(sessions: readonly ArchiveSession[], tasks: read
     else if (s.running) row = make('non', 'tourne encore')
     else {
       const branche = task.branche ?? s.branch
-      const pr = branche ? cloudPrOf(prs, branche) : ({ state: 'none' } as CloudPr)
+      const pr = branche ? cloudPrOfTask(prs, branche, extra.get(task.id ?? '') ?? []) : ({ state: 'none' } as CloudPr)
       const pn = pr.number !== undefined ? `PR ${pr.number}` : 'PR'
       if (!task.done) {
         if (task.attend) row = make('non', `attend : ${archiveCell(task.attend)}`)
@@ -9936,9 +9965,11 @@ export const CLOUD_QUIET_MS = 12 * 3_600_000
  * #566 : le dernier mouvement d'une PR cloud ouverte (`open` ou `red`) quand il remonte à 12 h ou plus. Le plugin ne voit
  * pas si la session cloud est archivée ou supprimée : il ne lit que la ligne de roadmap et la PR.
  */
-export function cloudQuietSince(cloud: Pick<CloudPr, 'state' | 'updatedAt'> | undefined, now: number): number | undefined {
+export function cloudQuietSince(cloud: Pick<CloudPr, 'state' | 'updatedAt' | 'movedAt'> | undefined, now: number): number | undefined {
   if (!cloud || (cloud.state !== 'open' && cloud.state !== 'red') || cloud.updatedAt === undefined) return undefined
-  return now - cloud.updatedAt >= CLOUD_QUIET_MS ? cloud.updatedAt : undefined
+  // RM-443 : une autre PR ouverte de la task, remuée plus tard, compte aussi.
+  const moved = cloud.movedAt ?? cloud.updatedAt
+  return now - moved >= CLOUD_QUIET_MS ? moved : undefined
 }
 
 /** #566 : « depuis le 12 à 18h40 », en heure locale ; d'un autre mois ou d'une autre année que `now` : « depuis le 12/10 à 18h40 ». */
@@ -10282,7 +10313,7 @@ export function localPrStates(tasks: readonly Task[], prs: unknown, now: number,
     const heads = [t.branche, session?.branch].filter((b): b is string => b !== undefined && b !== '')
     const pr =
       heads.map(b => best(raw.filter(p => p.headRefName === b))).find(p => p !== undefined) ??
-      (session ? best(raw.filter(p => cloudTitleId(p.title) === t.id && (p.state === 'OPEN' || now - at(p) <= CLOUD_ADOPT_MS))) : undefined)
+      (session ? best(raw.filter(p => cloudTitleId(p.title, t.prefix) === t.id && (p.state === 'OPEN' || now - at(p) <= CLOUD_ADOPT_MS))) : undefined)
     if (pr?.state === 'OPEN' && pr.isDraft !== true) out.set(t.id, 'open')
     else if (pr?.state === 'MERGED' && !(t.lots && t.lots.done < t.lots.total)) out.set(t.id, 'merged')
   }
@@ -10294,14 +10325,16 @@ export function localPrStates(tasks: readonly Task[], prs: unknown, now: number,
  * #621, deux formes de plus vues chez Splitmybill : un numéro nu en tête suivi de « · » (« 428 · Solo mode … ») et
  * « (id:N) » en fin (« docs: étude … (id:429) »). Jumelle de `titre_id` de suivi_cloud.py.
  */
-export function cloudTitleId(title: unknown): string | undefined {
+export function cloudTitleId(title: unknown, prefix?: string): string | undefined {
   if (typeof title !== 'string') return undefined
+  // Chaque forme capture le préfixe éventuel (1) et le numéro (2).
   const m =
-    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?\[?(?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)(?![\d\w])/) ??
-    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?([1-9]\d*)\s*·/) ??
-    title.match(/\((?:#(?:[A-Z]{2,4}-)?|[A-Z]{2,4}-)([1-9]\d*)\)\s*$/) ??
-    title.match(/\(id:(?:[A-Z]{2,4}-)?([1-9]\d*)\)\s*$/)
-  return m?.[1]
+    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?\[?(?=[#A-Z])#?(?:([A-Z]{2,4})-)?([1-9]\d*)(?![\d\w])/) ??
+    title.match(/^\s*(?:[\u2328\u2601]\uFE0F?\s*)?()([1-9]\d*)\s*·/) ??
+    title.match(/\((?=[#A-Z])#?(?:([A-Z]{2,4})-)?([1-9]\d*)\)\s*$/) ??
+    title.match(/\(id:(?:([A-Z]{2,4})-)?([1-9]\d*)\)\s*$/)
+  if (!m || !refIsLocal({ prefix: m[1] || undefined }, prefix)) return undefined
+  return m[2]
 }
 
 /** Une PR fermée ou fusionnée ne rattache une tâche non prise que si elle a moins de 7 jours (#445). */
@@ -10333,7 +10366,7 @@ export function cloudAdopted(tasks: readonly Task[], prs: unknown, now: number, 
   const taken = new Set(tasks.flatMap(t => (t.branche ? [t.branche] : [])))
   // #571 : une tâche qu'une session du Mac porte (archivée comprise) n'est pas une session cloud : ses PR sont les siennes.
   const freeTasks = tasks.filter(t => !t.done && t.id !== undefined && !t.branche && !held.has(t.id))
-  const free = new Set(freeTasks.map(t => t.id as string))
+  const free = new Map(freeTasks.map(t => [t.id as string, t.prefix]))
   // #621 : la branche que le brief a donnée à chaque tâche libre.
   const byBranch = new Map<string, string[]>()
   for (const t of freeTasks) byBranch.set(cloudBranchOf(t), [...(byBranch.get(cloudBranchOf(t)) ?? []), t.id as string])
@@ -10344,8 +10377,10 @@ export function cloudAdopted(tasks: readonly Task[], prs: unknown, now: number, 
     const pr = p as Record<string, unknown>
     const head = pr.headRefName
     if (typeof head !== 'string' || head === '' || taken.has(head) || pr.isCrossRepository === true) continue
-    const titled = cloudTitleId(pr.title)
-    const ids = new Set([...(titled !== undefined && free.has(titled) ? [titled] : []), ...(byBranch.get(head) ?? [])])
+    const num = cloudTitleId(pr.title)
+    // Le numéro d'un titre préfixé d'un autre projet ne vaut pas pour la task de même numéro d'ici.
+    const titled = num !== undefined && free.has(num) && cloudTitleId(pr.title, free.get(num)) === num ? num : undefined
+    const ids = new Set([...(titled !== undefined ? [titled] : []), ...(byBranch.get(head) ?? [])])
     if (!ids.size) continue
     if (pr.state !== 'OPEN' && !(Number.isFinite(at(pr)) && now - at(pr) <= CLOUD_ADOPT_MS)) continue
     const rank = (x: Record<string, unknown>) => [x.state === 'OPEN' ? 1 : 0, Number.isFinite(at(x)) ? at(x) : -Infinity] as const
@@ -10364,8 +10399,115 @@ export function cloudAdopted(tasks: readonly Task[], prs: unknown, now: number, 
 }
 
 /**
+ * Les autres PR ouvertes d'une task cloud prise ou rattachée (RM-443) : hors fork, titrées de son numéro, sur une branche
+ * qu'aucune `branche:` des `tasks` ne porte. Par id, leurs branches, par `createdAt`. Rien pour une task du Mac, close, ou
+ * tenue par une session du Mac (`held`). Illisible : rien. Jumelle de `autres_prs` de suivi_cloud.py.
+ */
+export function cloudExtraHeads(tasks: readonly Task[], prs: unknown, held: ReadonlySet<string> = new Set()): Map<string, string[]> {
+  const out = new Map<string, string[]>()
+  let list: unknown = prs
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      return out
+    }
+  }
+  if (!Array.isArray(list)) return out
+  // Une close reprise n'a que ses PR d'après la clôture, une entrée chacune (`resumedClosed`).
+  const mine = new Map(tasks.flatMap(t => (!t.done && t.lieu === 'cloud' && t.branche && t.id !== undefined && !held.has(t.id) && !('resumed' in t) ? [[t.id, t.prefix] as const] : [])))
+  if (mine.size === 0) return out
+  const seen = new Set(tasks.flatMap(t => (t.branche ? [t.branche] : [])))
+  const opened = list
+    .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null && (p as { state?: unknown }).state === 'OPEN' && (p as { isCrossRepository?: unknown }).isCrossRepository !== true)
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+  for (const p of opened) {
+    const head = p.headRefName
+    const id = cloudTitleId(p.title)
+    if (typeof head !== 'string' || head === '' || seen.has(head) || id === undefined || !mine.has(id) || cloudTitleId(p.title, mine.get(id)) !== id) continue
+    seen.add(head)
+    out.set(id, [...(out.get(id) ?? []), head])
+  }
+  return out
+}
+
+/** Les PR ouvertes d'une task, de la plus pressante à la moins pressante : un contrôle rouge, une prête, le reste. */
+const CLOUD_ASKING: Partial<Record<CloudPr['state'], number>> = { red: 0, ready: 1, open: 2, unknown: 2 }
+
+/**
+ * La PR qu'une task montre (RM-443) : parmi les ouvertes de sa branche et de ses autres branches (`extra`), la rouge,
+ * puis la prête, puis l'ouverte ; à égalité celle de sa branche, puis l'ordre reçu. Aucune ouverte : celle de sa branche.
+ */
+export function cloudPrOfTask(prs: unknown, branche: string, extra: readonly string[]): CloudPr {
+  const base = cloudPrOf(prs, branche)
+  const asking = [base, ...extra.map(head => cloudPrOf(prs, head))].filter(p => CLOUD_ASKING[p.state] !== undefined)
+  const moved = Math.max(...asking.map(p => p.updatedAt ?? -Infinity))
+  const shown = asking.sort((a, b) => (CLOUD_ASKING[a.state] as number) - (CLOUD_ASKING[b.state] as number))[0] ?? base
+  return shown.updatedAt !== undefined && moved > shown.updatedAt ? { ...shown, movedAt: moved } : shown
+}
+
+/** `cloudPrOfTask` pour une ligne qui a sa `branche:`, ses autres PR tirées de `tasks`. */
+export function cloudPrShown(tasks: readonly Task[], prs: unknown, task: Task): CloudPr {
+  const extra = task.id === undefined ? undefined : cloudExtraHeads(tasks.filter(t => !t.done), prs).get(task.id)
+  return cloudPrOfTask(prs, task.branche ?? '', extra ?? [])
+}
+
+/** `createdAt` (PR) est-il d'après `fait:`, en heure locale (RM-443) ? Sans heure, seulement un jour suivant. */
+export function openedAfterClose(createdAt: unknown, fait: string | undefined): boolean {
+  const at = typeof createdAt === 'string' ? Date.parse(createdAt) : Number.NaN
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?$/.exec(fait ?? '')
+  if (!m || !Number.isFinite(at)) return false
+  if (m[4] === undefined) return todayOf(at) > (fait as string)
+  return at > new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime()
+}
+
+/** Une close ne se reprend que moins de 7 jours après sa clôture, en heure locale. */
+function reopenable(fait: string | undefined, now: number): boolean {
+  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}):(\d{2}))?$/.exec(fait ?? '')
+  if (!m) return false
+  if (m[2] === undefined) return daysBetween(m[1] as string, todayOf(now)) < 7
+  const [y, mo, d] = (m[1] as string).split('-').map(Number) as [number, number, number]
+  return now - new Date(y, mo - 1, d, Number(m[2]), Number(m[3])).getTime() < 7 * 24 * 3_600_000
+}
+
+/**
+ * Les closes reprises (RM-443) : une task close `lieu:cloud` depuis moins de 7 jours, avec une PR ouverte après sa
+ * clôture, hors fork et titrée de son numéro, reparaît ouverte sur la branche de cette PR, une entrée par PR, marquée
+ * `resumed`. Pas une task de `open` encore ouverte, ni une branche qu'une de ses lignes tient, ni une task tenue par une
+ * session du Mac (`held`). Jumelle de `lignes_reprises` de suivi_cloud.py.
+ */
+export function resumedClosed<T extends Pick<Task, 'id' | 'done' | 'lieu' | 'fait' | 'prefix'>>(closed: readonly T[], prs: unknown, now: number, held: ReadonlySet<string> = new Set(), open: readonly Pick<Task, 'id' | 'done' | 'branche'>[] = []): (T & { done: false; branche: string; resumed: true })[] {
+  let list: unknown = prs
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(list)) return []
+  const live = open.filter(t => !t.done)
+  const ids = new Set(live.map(t => t.id))
+  const mine = new Map(closed.flatMap(t => (t.done && t.lieu === 'cloud' && t.id !== undefined && !ids.has(t.id) && !held.has(t.id) && reopenable(t.fait, now) ? [[t.id, t] as const] : [])))
+  if (mine.size === 0) return []
+  const seen = new Set(live.flatMap(t => (t.branche ? [t.branche] : [])))
+  const opened = list
+    .filter((p): p is Record<string, unknown> => typeof p === 'object' && p !== null && (p as { state?: unknown }).state === 'OPEN' && (p as { isCrossRepository?: unknown }).isCrossRepository !== true)
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')))
+  return opened.flatMap(p => {
+    const head = p.headRefName
+    const id = cloudTitleId(p.title)
+    const t = id === undefined ? undefined : mine.get(id)
+    if (typeof head !== 'string' || head === '' || seen.has(head) || !t || cloudTitleId(p.title, t.prefix) !== id || !openedAfterClose(p.createdAt, t.fait)) return []
+    seen.add(head)
+    return [{ ...t, done: false as const, branche: head, resumed: true as const }]
+  })
+}
+
+/**
  * Les lignes cloud du bloc « En cours » et de la bande : les tâches ouvertes `lieu:cloud` déjà prises (`branche:`) et
- * numérotées, chacune avec l'état de sa PR. `red` et `ready` : elle t'attend (`wait`) ; sinon elle tourne (`live`),
+ * numérotées, une rangée chacune, avec l'état de la PR qui demande un geste (`cloudPrOfTask`).
+ * `red` et `ready` : elle t'attend (`wait`) ; sinon elle tourne (`live`),
  * fusionnée comprise (#468 : sa ligne ouverte, la suite de main et la publication restent à faire). `closed` : les
  * lignes déjà closes dans ROADMAP-fait, leur `branche:` rendue par le panneau qui les a vues ouvertes ; close depuis
  * moins de 7 jours et sa PR fusionnée, la ligne est livrée (`delivered`) : finie et archivable (aucune session locale
@@ -10382,10 +10524,12 @@ export function cloudBrandTasks(open: readonly Task[], prs: unknown, now: number
   // rattache à sa tâche par le « #N » de son titre, et sa branche tient lieu de `branche:`.
   const adopted = cloudAdopted(open, prs, now, held)
   const tasks = open.map(t => (t.id !== undefined && adopted.has(t.id) ? { ...t, lieu: 'cloud' as const, branche: adopted.get(t.id) } : t))
+  const extra = cloudExtraHeads(tasks, prs, held)
   const rows = tasks.flatMap(t => {
     if (t.done || t.lieu !== 'cloud' || !t.branche || !t.id) return []
-    const cloud = cloudPrOf(prs, t.branche)
-    const launched = past(takenAt(t.branche)) ?? past(cloud.createdAt)
+    const cloud = cloudPrOfTask(prs, t.branche, extra.get(t.id) ?? [])
+    // La durée reste celle de la prise, sinon de la PR de sa branche, quelle que soit la PR montrée.
+    const launched = past(takenAt(t.branche)) ?? past(cloudPrOf(prs, t.branche).createdAt)
     const row: BrandTask = {
       id: t.id,
       label: t.label,
@@ -10395,6 +10539,14 @@ export function cloudBrandTasks(open: readonly Task[], prs: unknown, now: number
     }
     return [row]
   })
+  // RM-443 : la close reprise a une rangée au travail, à la place de la livrée.
+  const reopened = resumedClosed(closed, prs, now, held, open)
+  for (const id of new Set(reopened.map(t => t.id as string))) {
+    const [first, ...rest] = reopened.filter(t => t.id === id)
+    const cloud = cloudPrOfTask(prs, first!.branche, rest.map(t => t.branche))
+    const launched = past(cloudPrOf(prs, first!.branche).createdAt)
+    rows.push({ id, label: first!.label, state: cloud.state === 'red' || cloud.state === 'ready' ? 'wait' : 'live', resumed: true, ...(launched !== undefined ? { launchedAt: launched, since: launched } : {}), cloud })
+  }
   // #468 : livrée, sa ligne close dans ROADMAP-fait depuis moins de 7 jours et sa PR fusionnée.
   const seen = new Set(rows.map(r => r.id))
   for (const t of closed) {

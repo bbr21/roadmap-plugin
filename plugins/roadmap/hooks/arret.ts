@@ -2,9 +2,10 @@
 // PR à Maestro ; une session qui attend la personne, ou une task prise à l'arrêt sans que rien ne soit demandé (F328),
 // réveille Maestro. Cas d'origine : le gardien en pause de 06:45 à 08:23, la nuit du 24. Fonctions pures : `socle.tsx` lit
 // la liste des sessions et envoie.
-import { durationLabel, person } from './lecture'
+import { durationLabel, person, taskLabel, type Task } from './lecture'
 import { isGardienSession } from './gardien'
-import { RELEASE_WAIT_MS, sessionTitleId } from './parse'
+import { cloudExtraHeads, RELEASE_WAIT_MS, sessionTitleId } from './parse'
+import { isMaestroComment, ownCommentOf, wakeWordOf } from './reveil-cloud'
 
 /** Arrêtée depuis moins longtemps, une session ne compte pas. */
 export const STOPPED_MS = 15 * 60_000
@@ -193,4 +194,63 @@ export function stallNotice(list: readonly Stall[]): string | undefined {
   const first = asks[0]
   if (!first) return undefined
   return `${plain(first.title)} attend ta réponse depuis ${durationLabel(first.minutes * 60_000)}${asks.length > 1 ? `, et ${asks.length - 1} autre${asks.length > 2 ? 's' : ''}` : ''}`
+}
+
+// --- La session cloud muette (RM-443) ----------------------------------------------------------------------------------
+// L'app ne dit pas l'état d'une session cloud : seule sa PR ouverte, immobile, le laisse voir.
+
+/** Le dernier `updatedAt` vu d'une PR, et combien de fois elle a été dite muette. */
+export type CloudQuiet = { at: string; n: number }
+export type QuietCloud = { key: string; id: string; prefix?: string; pr: number; at: string; n: number; minutes: number }
+
+const CLOUD_MUTE_MAX_MS = 2 * 3_600_000
+
+/**
+ * Les PR à dire muettes : ouvertes, hors fork, d'une ligne `lieu:cloud` prise (toutes ses PR), immobiles depuis 15 min,
+ * le double à chaque fois déjà dite, 2 h au plus ; une fois par `updatedAt`. Jamais une task tenue par une session du Mac
+ * (`held`), ni celle qu'une session de `rows` (celles du projet) montre au travail.
+ */
+export function quietCloudPrs(tasks: readonly Task[], prs: unknown, rows: readonly unknown[], now: number, told: Record<string, unknown>, held: ReadonlySet<string> = new Set()): QuietCloud[] {
+  if (!Array.isArray(prs)) return []
+  const working = new Set(rows.map(rowOf).flatMap(r => (r.state === 'working' && typeof r.title === 'string' ? [sessionTitleId(r.title)] : [])))
+  const lines = tasks.filter(t => !t.done && t.lieu === 'cloud' && t.branche && t.id !== undefined && !held.has(t.id) && !working.has(t.id))
+  const extra = cloudExtraHeads(tasks.filter(t => !t.done), prs, held)
+  return lines.flatMap(t => {
+    const heads = [t.branche, ...(extra.get(t.id as string) ?? [])]
+    return heads.flatMap(head => {
+      const p = prs.find(x => {
+        const o = x as { headRefName?: unknown; state?: unknown; isCrossRepository?: unknown } | null
+        return o?.headRefName === head && o?.state === 'OPEN' && o?.isCrossRepository !== true
+      }) as { number?: unknown; updatedAt?: unknown } | undefined
+      if (!p || typeof p.number !== 'number' || typeof p.updatedAt !== 'string') return []
+      const key = String(p.number)
+      const before = told[key] as Partial<CloudQuiet> | undefined
+      if (before?.at === p.updatedAt) return []
+      const n = typeof before?.n === 'number' ? before.n : 0
+      const age = now - Date.parse(p.updatedAt)
+      if (!(age >= Math.min(STOPPED_MS * 2 ** n, CLOUD_MUTE_MAX_MS))) return []
+      return [{ key, id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), pr: p.number, at: p.updatedAt, n, minutes: Math.floor(age / 60_000) }]
+    })
+  })
+}
+
+/**
+ * Le dernier mot de la session (`gh pr view`) explique-t-il son silence ? « prête » : oui ; « attend une réponse » ou
+ * « bloquée » : oui, tant que Maestro n'a rien répondu depuis. Autre mot ou aucun : non.
+ */
+export function quietSaid(pr: unknown): boolean {
+  const own = ownCommentOf(pr as Parameters<typeof ownCommentOf>[0])
+  const word = own ? wakeWordOf(own.last.body) : undefined
+  if (!own || word === undefined) return false
+  if (word === 'ready') return true
+  const comments = (pr as { comments: { body?: unknown; createdAt?: unknown }[] }).comments
+  return !comments.some(c => c && isMaestroComment(c.body) && Date.parse(String(c.createdAt)) > Date.parse(own.at))
+}
+
+/** Le message à Maestro : une ligne par PR, puis le geste ; jamais le texte d'un commentaire. */
+export function quietText(list: readonly QuietCloud[]): string {
+  return [
+    ...list.map(q => `${taskLabel(q.id, q.prefix)} : session cloud sans nouvelles depuis ${durationLabel(q.minutes * 60_000)} (PR ${q.pr}).`),
+    "Réveil du panneau roadmap (RM-443) : lis les derniers événements de la session avant d'agir. Arrêtée : relance-la par un commentaire « Maestro → session de … » sur sa PR. Un test long qui tourne : ne fais rien.",
+  ].join('\n')
 }

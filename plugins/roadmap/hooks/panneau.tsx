@@ -257,7 +257,7 @@ import {
   passesShown,
   passRow,
   blockWord,
-  cloudPrOf,
+  cloudPrShown,
   cloudSessionLinkOf,
   cloudWords,
   zoneDrawn,
@@ -1238,7 +1238,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     ])
     const draft = await readDraft($, ficheSource, deliverables)
     // #435 : une tâche cloud prise a sa PR ; la fiche porte son lien, au motif de « Ouvrir la session ».
-    const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrOf(await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot), current.branche) : undefined
+    const cloudPr = current.lieu === 'cloud' && current.branche ? cloudPrShown(allTasks, await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot), current) : undefined
     const prLink = cloudPr?.url !== undefined ? cloudPr : undefined
     const storedRecap = current.id ? recapOf(recapRaw) : undefined
     const storedChanges = current.id ? changesOf(changesRaw) : undefined
@@ -1898,7 +1898,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const question = (live || inSession) && !current.done ? stepsStatus?.question?.text : undefined
     const shownState = question !== undefined && (headState === undefined || headState === 'live') ? 'wait' : headState ?? (live && !current.done ? 'live' : undefined)
     // #480 : les passes de ses livraisons, dès la deuxième ; la PR de la lecture déjà gardée (60 s), rien à lire sans `livré:`.
-    const fichePr = cloudRow?.mission ? undefined : cloudNow ?? currentPr(await prsOfDelivered($, source, [current]), current)
+    const fichePr = cloudRow?.mission ? undefined : cloudNow ?? currentPr(await prsOfDelivered($, source, [current]), current, allTasks)
     const fichePasses = (current.livre?.length ?? 0) > 0
       ? deliveryPasses(current, { working: cloudNow ? cloudNow.state !== 'delivered' : headState !== undefined && headState !== 'done', ...(fichePr ? { pr: fichePr } : {}) })
       : []

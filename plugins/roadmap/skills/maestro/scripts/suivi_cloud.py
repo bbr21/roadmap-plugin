@@ -42,6 +42,14 @@ avec la commande à lui donner : « prête · à BBR : touche les permissions de
 Maestro ni le gardien ; gh pr merge 352 --merge ». Le nom est le premier de `me` (`brief_cloud.nom_de_la_personne`,
 comme `person()` du panneau), « l'utilisateur » sans nom ; `suivre(personne=)` l'injecte.
 
+RM-443, jumelle du panneau. (1) Bon projet : avec le préfixe du projet (`prefixe`), un titre de PR ou un `id:` d'un
+autre préfixe n'est pas le nôtre ; un numéro nu, ou un projet sans préfixe, passe. (2) Toutes les PR d'une task : chaque
+PR ouverte de plus, titrée du numéro d'une ligne cloud suivie, sur une branche qu'aucune ligne ne porte, a son entrée
+`autre: True` (`autres_prs`), dite « autre PR (<branche>) » ; deux entrées peuvent donc porter le même `id`. (3) Une PR
+en brouillon n'est « prête » que si son dernier compte rendu le dit. (4) Une ligne de ROADMAP-fait.md `lieu:cloud`,
+close depuis moins de 7 jours, qui a une PR ouverte après sa clôture, a une entrée `reprise_close: True`, dite « ligne
+close, reprise » ; sa ligne reste close. Une task que porte une session du Mac n'a ni l'une ni l'autre.
+
   python3 suivi_cloud.py DEPOT [--json]
 
 Lit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) et lance `gh pr list --head <branche> --state all --json …`
@@ -131,9 +139,10 @@ class ErreurDepot(Exception):
 # ---------------------------------------------------------------- analyse (pure)
 
 
-def lire_ligne(texte):
+def lire_ligne(texte, prefixe=None):
     """Une ligne de roadmap en `{"close", "libelle", "cles", "brut"}`, ou None. Seul le dernier bloc entre accents
-    graves (`[axe | clé:valeur | …]`) fait foi ; le libellé peut citer d'autres blocs."""
+    graves (`[axe | clé:valeur | …]`) fait foi ; le libellé peut citer d'autres blocs. Avec `prefixe`, celui du projet,
+    un `id:` d'un autre préfixe reste tel quel (« AB-12 ») : ce n'est pas un numéro d'ici."""
     m = LIGNE.match(texte.rstrip())
     if not m:
         return None
@@ -152,14 +161,14 @@ def lire_ligne(texte):
         if ":" in champ:
             k, v = champ.split(":", 1)
             cles[k.strip()] = v.strip()
-    return {"close": m.group(1) != " ", "libelle": reste[:i].strip(), "cles": numeros.normaliser_champs(cles), "axe": axe, "brut": texte.rstrip()}
+    return {"close": m.group(1) != " ", "libelle": reste[:i].strip(), "cles": numeros.normaliser_champs(cles, prefixe), "axe": axe, "brut": texte.rstrip()}
 
 
-def lignes_cloud(texte_roadmap):
+def lignes_cloud(texte_roadmap, prefixe=None):
     """Les lignes non cochées, prises (`branche:`), avec `lieu:cloud` (cette valeur seule) : id, nom, branche."""
     rendu = []
     for brut in texte_roadmap.splitlines():
-        ligne = lire_ligne(brut)
+        ligne = lire_ligne(brut, prefixe)
         if not ligne or ligne["close"]:
             continue
         c = ligne["cles"]
@@ -173,13 +182,19 @@ def lignes_cloud(texte_roadmap):
     return rendu
 
 
-def titre_id(titre):
+def titre_id(titre, prefixe=None):
     """Le numéro de tâche d'un titre de PR (#445), ou None : « #N » en tête, « (#N) » en fin et, depuis #621, « N · » nu
-    en tête et « (id:N) » en fin. Même règle que `cloudTitleId` du panneau."""
+    en tête et « (id:N) » en fin. None quand le numéro porte un autre préfixe que `prefixe`, celui du projet. Même règle
+    que `cloudTitleId` du panneau."""
     if not isinstance(titre, str):
         return None
     m = TITRE_TETE.match(titre) or TITRE_NU.match(titre) or TITRE_FIN.search(titre) or TITRE_ID_FIN.search(titre)
-    return int(m.group(1)) if m else None
+    if not m:
+        return None
+    lu = re.search(r"([A-Z]{2,4})-[1-9]", m.group(0))
+    if lu and prefixe and lu.group(1) != prefixe:
+        return None
+    return int(m.group(1))
 
 
 def _date(texte):
@@ -189,7 +204,7 @@ def _date(texte):
         return None
 
 
-def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
+def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset(), prefixe=None):
     """Les tâches ouvertes non prises (sans `branche:`) qu'une PR rattache par le « #N » de son titre (#445) ou, depuis
     #621, par sa branche, celle que le brief a donnée (`branche_cloud` du `nom:` de la ligne, sinon de son libellé) : id,
     nom, branche de la PR. Pas une PR d'un fork, ni celle d'une branche qu'une ligne porte déjà ; l'ouverte l'emporte, sinon
@@ -199,7 +214,7 @@ def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
     (`id_cloture_demandee`). Même règle que `cloudAdopted` du panneau, et `closureAsks` de reveil-cloud.ts."""
     libres, prises, par_branche = {}, set(), {}
     for brut in texte_roadmap.splitlines():
-        ligne = lire_ligne(brut)
+        ligne = lire_ligne(brut, prefixe)
         if not ligne:
             continue
         c = ligne["cles"]
@@ -231,7 +246,7 @@ def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
                 rang = (1 if ouverte else 0, quand if quand is not None else float("-inf"))
                 if demande not in demandees or rang > demandees[demande][0]:
                     demandees[demande] = (rang, tete)
-        ident = titre_id(p.get("title"))
+        ident = titre_id(p.get("title"), prefixe)
         if ident not in libres and isinstance(tete, str):
             ident = par_branche.get(tete)
         if ident not in libres or not isinstance(tete, str) or not tete or tete in prises:
@@ -245,6 +260,87 @@ def lignes_rattachees(texte_roadmap, prs, maintenant, tenues=frozenset()):
     for ident, choix in demandees.items():  # le titre ou la branche l'emportent
         meilleure.setdefault(ident, choix)
     return [{"id": i, "nom": libres[i], "branche": meilleure[i][1], "rattachee": True} for i in sorted(meilleure)]
+
+
+def _prs_titrees(prs, prefixe):
+    """(numéro du titre, branche, PR) des PR ouvertes, hors fork, dont le titre nomme une task d'ici, par `createdAt`."""
+    ouvertes = [p for p in (prs if isinstance(prs, list) else []) if isinstance(p, dict)
+                and p.get("state") == "OPEN" and not p.get("isCrossRepository")
+                and isinstance(p.get("headRefName"), str) and p["headRefName"]]
+    for p in sorted(ouvertes, key=lambda p: p.get("createdAt") or ""):
+        ident = titre_id(p.get("title"), prefixe)
+        if ident is not None:
+            yield ident, p["headRefName"], p
+
+
+def autres_prs(texte_roadmap, prs, lignes, prefixe=None):
+    """RM-443 : les PR de plus des lignes cloud suivies (`lignes` : prises et rattachées), une entrée `{"id", "nom",
+    "branche", "autre": True}` par PR ouverte, hors fork, titrée du numéro de la ligne, sur une branche que ni cette
+    ligne ni aucune `branche:` de la roadmap ne porte. Jumelle de `cloudExtraHeads` de hooks/parse.ts."""
+    noms = {l["id"]: l["nom"] for l in lignes}
+    vues = branches_prises(texte_roadmap) | {l["branche"] for l in lignes}
+    rendu = []
+    for ident, tete, _ in _prs_titrees(prs, prefixe):
+        if ident in noms and tete not in vues:
+            vues.add(tete)
+            rendu.append({"id": ident, "nom": noms[ident], "branche": tete, "autre": True})
+    return rendu
+
+
+def _cloture(fait):
+    """(date et heure locales, avec heure) d'un `fait:` (« 2026-12-25 » ou « 2026-12-25 20:11 »), ou None."""
+    for forme, avec_heure in (("%Y-%m-%d %H:%M", True), ("%Y-%m-%d", False)):
+        try:
+            return datetime.datetime.strptime(fait or "", forme), avec_heure
+        except ValueError:
+            continue
+    return None
+
+
+def _apres_cloture(cree, cloture):
+    """La PR (`createdAt`, UTC) est-elle née après la clôture, en heure locale ? Sans heure dans `fait:`, seulement
+    si son jour local suit celui de `fait:`."""
+    quand = _date(cree)
+    if quand is None:
+        return False
+    locale = datetime.datetime.fromtimestamp(quand)
+    moment, avec_heure = cloture
+    return locale > moment if avec_heure else locale.date() > moment.date()
+
+
+def lignes_reprises(texte_roadmap, texte_fait, prs, maintenant, prefixe=None):
+    """RM-443 : les lignes closes `lieu:cloud` depuis moins de 7 jours qu'une PR ouverte après leur clôture, titrée de
+    leur numéro, reprend : une entrée `{"id", "nom", "branche", "reprise_close": True}` par PR. Pas une ligne que
+    ROADMAP.md porte encore ouverte, ni une branche qu'une de ses lignes tient. Jumelle de `resumedClosed` de
+    hooks/parse.ts."""
+    ouvertes = set()
+    for brut in texte_roadmap.splitlines():
+        ligne = lire_ligne(brut, prefixe)
+        if ligne and not ligne["close"]:
+            ouvertes.add(ligne["cles"].get("id"))
+    closes, maintenant_local = {}, datetime.datetime.fromtimestamp(maintenant)
+    for brut in texte_fait.splitlines():
+        ligne = lire_ligne(brut, prefixe)
+        if not ligne:
+            continue
+        c = ligne["cles"]
+        cloture = _cloture(c.get("fait"))
+        if c.get("lieu") != "cloud" or not cloture or c.get("id") in ouvertes:
+            continue
+        moment, avec_heure = cloture
+        age = maintenant_local - moment if avec_heure else maintenant_local.date() - moment.date()
+        if age >= datetime.timedelta(days=7):
+            continue
+        try:
+            closes[int(c.get("id", ""))] = (c.get("nom") or ligne["libelle"], cloture)
+        except ValueError:
+            continue
+    vues, rendu = branches_prises(texte_roadmap), []
+    for ident, tete, p in _prs_titrees(prs, prefixe):
+        if ident in closes and tete not in vues and _apres_cloture(p.get("createdAt"), closes[ident][1]):
+            vues.add(tete)
+            rendu.append({"id": ident, "nom": closes[ident][0], "branche": tete, "reprise_close": True})
+    return rendu
 
 
 def premiere_phrase(corps):
@@ -440,9 +536,11 @@ def etat_pr(prs, motifs=()):
             etat = "ouverte"
     # Ce texte reste une donnée : il ne décide jamais d'une fusion (skill maestro).
     commentaires = _comptes_rendus(pr)
-    if statut == "OPEN" and commentaires and mot_du_compte_rendu(commentaires[-1].get("body")) in (
-            "attend une réponse", "bloquée"):
-        etat = mot_du_compte_rendu(commentaires[-1].get("body"))
+    mot = mot_du_compte_rendu(commentaires[-1].get("body")) if commentaires else None
+    if statut == "OPEN" and mot in ("attend une réponse", "bloquée"):
+        etat = mot
+    elif etat == "prête" and pr.get("isDraft") and mot != "prête":
+        etat = "ouverte"  # RM-443 : des contrôles verts (ou aucun) ne rendent pas un brouillon prêt
     if (statut == "MERGED" and commentaires and isinstance(pr.get("mergedAt"), str)
             and isinstance(commentaires[-1].get("createdAt"), str)
             and commentaires[-1]["createdAt"] > pr["mergedAt"]
@@ -486,13 +584,26 @@ def run_gh(cmd, cwd):
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True, timeout=DELAI).stdout
 
 
-def lire_roadmap(depot):
+def _chemin_roadmap(depot):
     for rel in (os.path.join("roadmap", "ROADMAP.md"), "ROADMAP.md"):
         chemin = os.path.join(depot, rel)
         if os.path.isfile(chemin):
-            with open(chemin, encoding="utf-8") as f:
-                return f.read()
+            return chemin
     raise ErreurDepot("roadmap introuvable dans %s" % depot)
+
+
+def lire_roadmap(depot):
+    with open(_chemin_roadmap(depot), encoding="utf-8") as f:
+        return f.read()
+
+
+def lire_fait(depot):
+    """ROADMAP-fait.md, à côté de ROADMAP.md ; « » absent ou illisible."""
+    try:
+        with open(os.path.join(os.path.dirname(_chemin_roadmap(depot)), "ROADMAP-fait.md"), encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 DEPOT_GITHUB = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -722,7 +833,8 @@ def branches_prises(texte_roadmap):
 
 def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, personne=None):
     """Une entrée par ligne `lieu:cloud` prise, puis par tâche non prise qu'une PR « #N » rattache (#445), sauf celle
-    qu'une session du Mac porte (#573, `tenues_mac`, lu dans `store`) : id, nom, branche et l'état de sa PR. Avec
+    qu'une session du Mac porte (#573, `tenues_mac`, lu dans `store`) : id, nom, branche et l'état de sa PR ; puis les
+    autres PR de ces tâches (`autres_prs`) et les closes reprises (`lignes_reprises`), sauf celles du Mac (RM-443). Avec
     `avec_orphelines` (#621), puis une entrée à `id` None (`orpheline: True`) par PR ouverte du dépôt que rien ne
     rattache (ni ligne, ni branche d'une ligne, ni titre, ni tâche du Mac) et dont le compte rendu dit un état ; les
     consommateurs d'entrées à `id` ne le demandent pas. `personne` : le nom à qui revient une PR de permissions
@@ -731,7 +843,8 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
     repo = depot_github(depot)
     secondaires = depots_suivis(depot)
     texte = lire_roadmap(depot)
-    cloud = lignes_cloud(texte)
+    prefixe = numeros.prefixe_du_projet(depot)  # #813 : le nom d'une task à l'écran, « RM-413 » ou « #413 »
+    cloud = lignes_cloud(texte, prefixe)
     vues = {l["id"] for l in cloud}
     quand = time.time() if maintenant is None else maintenant
     # Les appels `gh` partent en même temps (2,9 s à la suite, audit #514), en deux phases : les titres et la
@@ -749,17 +862,20 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
             titres = titres + _marquees(f.result(), s)
         for s, f in zip(secondaires, ouvertes_seconds):
             ouvertes = ouvertes + _marquees(f.result(), s)
-    rattachees = [l for l in lignes_rattachees(texte, titres, quand) if l["id"] not in vues]
+    rattachees = [l for l in lignes_rattachees(texte, titres, quand, prefixe=prefixe) if l["id"] not in vues]
+    # Les titres s'arrêtent aux 100 dernières PR : une ouverte plus ancienne vient de la liste des ouvertes.
+    autres = autres_prs(texte, titres + ouvertes, cloud + rattachees, prefixe)
+    reprises = lignes_reprises(texte, lire_fait(depot), titres + ouvertes, quand, prefixe)
     tenues = None
-    if rattachees:  # #573 : le store ne se lit que si une PR rattacherait une tâche.
+    if rattachees or autres or reprises:  # #573 : le store ne se lit que si une PR ajouterait une entrée.
         tenues = tenues_mac(depot, store)
-        rattachees = [l for l in rattachees if l["id"] not in tenues]
-    if rattachees:
-        with ThreadPoolExecutor(max_workers=min(MAX_FILS, len(rattachees))) as pool:
-            etats += list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), rattachees))
+        rattachees, autres, reprises = ([l for l in ls if l["id"] not in tenues] for ls in (rattachees, autres, reprises))
+    suite = rattachees + autres + reprises
+    if suite:
+        with ThreadPoolExecutor(max_workers=min(MAX_FILS, len(suite))) as pool:
+            etats += list(pool.map(lambda l: pr_de_depots(depot, l["branche"], run, repo, secondaires), suite))
     rendu, relevees = [], prs_relevees(depot)
-    prefixe = numeros.prefixe_du_projet(depot)  # #813 : le nom d'une task à l'écran, « RM-413 » ou « #413 »
-    for l, e in zip(cloud + rattachees, etats):
+    for l, e in zip(cloud + suite, etats):
         t = dict(l, **e, **({"prefixe": prefixe} if prefixe else {}))
         # Le registre des findings est celui du dépôt principal : le numéro d'une PR d'un secondaire n'y vaut rien (#722).
         t["releve"] = t["numero"] in relevees if not t.get("depot") else None
@@ -785,7 +901,7 @@ def suivre(depot, run=None, maintenant=None, store=None, avec_orphelines=False, 
             if tenues is None:
                 tenues = tenues_mac(depot, store)
             for p, t in orphelines:
-                if titre_id(p.get("title")) in tenues or titre_id(p.get("title")) in vues:
+                if titre_id(p.get("title"), prefixe) in tenues or titre_id(p.get("title"), prefixe) in vues:
                     continue  # la tâche d'une session du Mac (#573) ou d'une ligne cloud suivie : pas « sans ligne »
                 if t.get("permissions") or t.get("risque"):
                     personne = _personne() if personne is None else personne
@@ -832,6 +948,10 @@ def ligne_texte(t, maintenant=None):
     parts = ["%s %s" % (numeros.etiquette(t["id"], t.get("prefixe")), t["nom"])]
     if t.get("rattachee"):
         parts.append("sans ligne prise (%s)" % t["branche"])
+    if t.get("autre"):
+        parts.append("autre PR (%s)" % t["branche"])
+    if t.get("reprise_close"):
+        parts.append("ligne close, reprise")
     mot, detail = mot_pr(t["etat"])
     parts += [mot, t["detail"] if (t.get("permissions") or t.get("risque")) and t.get("detail") else detail]
     if t.get("depot"):

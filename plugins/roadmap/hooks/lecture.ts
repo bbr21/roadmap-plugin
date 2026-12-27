@@ -5068,7 +5068,7 @@ function welcomeRecent(r: Recent): WelcomeRecent {
  * fusionnée mais sa ligne est encore ouverte (la suite de main n'a pas tourné, rien n'est publié) ; `delivered` : sa
  * ligne est close dans ROADMAP-fait, à la publication (#468).
  */
-export type CloudPr = { state: 'none' | 'open' | 'red' | 'ready' | 'merged' | 'delivered' | 'closed' | 'unknown'; url?: string; number?: number; createdAt?: number; /** Le dernier mouvement de la PR, en ms (#566). */ updatedAt?: number; session?: string }
+export type CloudPr = { state: 'none' | 'open' | 'red' | 'ready' | 'merged' | 'delivered' | 'closed' | 'unknown'; url?: string; number?: number; createdAt?: number; /** Le dernier mouvement de la PR, en ms (#566). */ updatedAt?: number; /** RM-443 : celui d'une autre PR ouverte de la task, quand il est plus récent. */ movedAt?: number; session?: string }
 
 /** `owner/repo` d'une adresse d'origine GitHub (ssh ou https) ; rien pour un autre hébergeur ou un nom douteux. */
 export function githubRepoOf(remote: string): string | undefined {

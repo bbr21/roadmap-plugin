@@ -114,7 +114,7 @@ import {
 import { closedSignalMaybe, closedSignalsDue, isRecentClosed, type ClosedTask } from './reveil-cloud'
 import type { CloudWakeState, WakeEvent, WakeRole } from './reveil-cloud'
 import { keptMaestro, withKeptMaestro } from './maestro-garde'
-import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, type Stall, type StallNote } from './arret'
+import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, quietCloudPrs, quietSaid, quietText, type QuietCloud, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, type Livraison, type LivraisonMessage } from './livraison'
 import { livePrises, mergeHoldRefusal, parsePrises, PRISES_PR_FILE, prMergeNumbers, resumeDue, type HoldRole, type PrHold } from './prise-pr'
@@ -407,6 +407,7 @@ import {
   launchTitleRefusal,
   closeLaterReminder,
   closeReminder,
+  leavesProject,
   originSession,
   publishedRelease,
   releaseCommandIds,
@@ -510,8 +511,10 @@ import {
   cloudSessionIdOf,
   cloudTakePickaxe,
   cloudTakenAt,
-  cloudPrOf,
+  cloudExtraHeads,
+  cloudPrShown,
   cloudQuietSince,
+  resumedClosed,
   quietSinceText,
   cloudSessionLinkOf,
   cloudBranchOf,
@@ -2827,7 +2830,7 @@ export async function testAfterRelease($: EngineInterface, command: string, stdo
   const rows = (await readListRows($)).rows
   const tasks = kept.map(t => {
     const id = t.id as string
-    const origin = originSession(rows, id)
+    const origin = originSession(rows, id, source.match)
     return { id, name: t.nom ?? cachedTitle(t, titles) ?? fallbackTitle(t.label), ...(origin ? { origin } : {}), ...(t.prefix ? { prefix: t.prefix } : {}) }
   })
   return closeReminder({ version: pub.version, tasks })
@@ -2839,7 +2842,8 @@ export async function testSessionText($: EngineInterface): Promise<string | unde
   const own = ownSession
   const test = own ? testTitle(own.title) : undefined
   if (!own || !test) return undefined
-  const origin = originSession((await readListRows($)).rows, test.id)
+  const source = await sourceNow($)
+  const origin = source ? originSession((await readListRows($)).rows, test.id, source.match) : undefined
   return testSessionNote({ ...test, ...(origin ? { origin } : {}), ...(own.parent ? { maestro: own.parent } : {}) })
 }
 
@@ -4653,7 +4657,7 @@ export async function recoCardRefusal($: EngineInterface, e: unknown): Promise<s
   if (!(await cloudAllowedNow($))) return undefined
   try {
     const source = await sourceNow($)
-    if (!source) return undefined
+    if (!source || (await cardLeaves($, source, card))) return undefined
     const open = await load($, files(source).open, 'ROADMAP.md')
     if (typeof open === 'string') return undefined
     const task = open.find(t => t.id === id && !t.done)
@@ -10829,7 +10833,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     const closed: ClosedTask[] = typeof doneParsed === 'string' ? [] : doneParsed.filter(t => isRecentClosed(t, now))
     if (!projectSettings(source).depots?.length && !tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) {
       const known = await readCloudPrs($, root, projectSettings(source).depot)
-      if (!cloudWakeAdopts(tasks, known, now) && !closedSignalMaybe(closed, known, now)) return
+      if (!cloudWakeAdopts(tasks, known, now) && !closedSignalMaybe(closed, known, now) && resumedClosed(closed, known, now, new Set(), tasks).length === 0) return
     }
     if (!remindLoadedAt) remindLoadedAt = now
     const lease = await leaseRead($, 'cloud-wake', root)
@@ -10867,11 +10871,11 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
         ? await readRecentMergedPrs($, root, projectSettings(source))
         : []
     const wakePrs = withClosureAsks(prs, recentMerged)
-    const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+    const { held, all } = await withReopened($, source, tasks, closed, wakePrs, now)
     let events: WakeEvent[] = []
     let onSent: (() => Promise<void>) | undefined
     if (due) {
-      const woke = cloudWakes(tasks, wakePrs, state.seen, now, held, projectSettings(source).risk)
+      const woke = cloudWakes(all, wakePrs, state.seen, now, held, projectSettings(source).risk)
       events = woke.events
       // #710 : le filet du cadrage de départ, sur les PR déjà lues : un rappel par session, jamais deux.
       for (const m of cadrageMissing(tasks, prs, now, held)) {
@@ -10899,7 +10903,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
         const stop = gardien && (await stoppedRow($, rows, gardien.sessionId, now))
         if (gardien !== undefined && (stop === undefined || stop.kind === 'paused')) {
           const keys = toGardien.map(wakeKey)
-          const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
+          const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(all))
           const ran = await sendTracked($, gardien.sessionId, wakePrompt(toGardien, 'gardien', ownSession.id, [], { prises, gardienOpen: true }), { kind: 'relay', root, prs: keys }).catch(() => undefined)
           // Un refus ne lève pas (Pièges) : refusé, en erreur ou retenu par l'app (#729), rien n'est remis.
           if (ran && ran.deny === undefined && !ran.isError && !heldByMode(ran.text ?? '')) {
@@ -10919,11 +10923,11 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
       }
     }
     // #621 : le rappel des prêtes qui attendent, chez Maestro seulement ; sa trace reste en mémoire de la session.
-    const reminders = role === 'maestro' ? await withoutScripted($, source, root, cloudReminders(tasks, prs, now, remindReadAt, held, remindKnown, projectSettings(source).risk)) : []
+    const reminders = role === 'maestro' ? await withoutScripted($, source, root, cloudReminders(all, prs, now, remindReadAt, held, remindKnown, projectSettings(source).risk)) : []
     // RM-871 (F184) : un rappel ne se note que remis ; refusé ou perdu, son palier revient à la lecture suivante.
     const remindSaid = () => {
       remindReadAt = now
-      remindKnown = readyPrs(tasks, prs, now, held)
+      remindKnown = readyPrs(all, prs, now, held)
     }
     if (role === 'maestro') {
       remindLookAt = now
@@ -10935,7 +10939,7 @@ async function checkCloudWake($: EngineInterface): Promise<void> {
     // #723 : chaque prête dit qui la tient ; chez Maestro, un gardien ouvert lui fait écrire la prête au gardien au lieu
     // de la fusionner. La liste des sessions ne se lit qu'ici, quand un réveil part.
     const gardienOpen = await gardienOpenFor($, role)
-    const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))
+    const prises = livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(all))
     const markWake = onSent
     queueWake($, wakePrompt(events, role, gardienOfMaestro, reminders, { prises, gardienOpen }), async () => {
       if (reminders.length > 0) remindSaid()
@@ -11007,6 +11011,13 @@ async function checkHoldResume($: EngineInterface): Promise<void> {
   } finally {
     resuming = false
   }
+}
+
+/** Les tâches ouvertes plus les closes reprises (RM-443, `resumedClosed`), et celles qu'une session du Mac tient. */
+async function withReopened($: EngineInterface, source: Source, tasks: readonly Task[], closed: readonly ClosedTask[], prs: unknown, now: number): Promise<{ held: Set<string>; all: (Task | ReturnType<typeof resumedClosed<ClosedTask>>[number])[] }> {
+  const asks = cloudWakeAdopts(tasks, prs, now) || resumedClosed(closed, prs, now, new Set(), tasks).length > 0
+  const held = asks ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+  return { held, all: [...tasks, ...resumedClosed(closed, prs, now, held, tasks)] }
 }
 
 // --- Le relais des PR cloud (#716) ------------------------------------------------------------------------------------
@@ -11100,8 +11111,8 @@ async function checkCloudRelay($: EngineInterface): Promise<void> {
     await postClosedSignals($, closed, prs, recentMerged, read.main, now)
     if (targets.length === 0 || !maestro) return
     const wakePrs = withClosureAsks(prs, recentMerged)
-    const held = cloudWakeAdopts(tasks, wakePrs, now) ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
-    const woke = cloudWakes(tasks, wakePrs, before.seen, now, held, projectSettings(source).risk)
+    const { held, all } = await withReopened($, source, tasks, closed, wakePrs, now)
+    const woke = cloudWakes(all, wakePrs, before.seen, now, held, projectSettings(source).risk)
     if (!(await mine())) return
     const events = await depositReady($, source, root, woke.events, woke.seen, claimed, maestro.session)
     if (events.length > 0) {
@@ -11162,6 +11173,38 @@ async function sessionsInQueue($: EngineInterface, rows: readonly unknown[]): Pr
   return ran?.exitCode === 0 ? queuedSessions(rows, [...q.owners, ...q.waiting].map(e => e.pid), ran.stdout) : new Set()
 }
 
+/** Trois PR au plus par regard se relisent avec leurs commentaires. */
+const QUIET_READS = 3
+
+/**
+ * RM-443 : les sessions cloud muettes (`quietCloudPrs`), sur la liste légère déjà gardée ; les commentaires ne se lisent
+ * que pour elles. `kept` : l'état `cloud` à garder, les PR fermées sorties, les « prête » ou en attente notées vues.
+ * Une lecture en panne ne dit ni ne note rien.
+ */
+async function quietCloud($: EngineInterface, source: Source, tasks: readonly Task[], rows: readonly unknown[], now: number, told: Record<string, unknown>): Promise<{ quiet: QuietCloud[]; kept: Record<string, unknown> }> {
+  const none = { quiet: [], kept: told }
+  if (!tasks.some(t => !t.done && t.lieu === 'cloud' && t.branche)) return none
+  const root = source.root ?? source.dir
+  const depot = projectSettings(source).depot
+  const prs = await readCloudPrs($, root, depot)
+  if (!Array.isArray(prs)) return none
+  const open = new Set(prs.flatMap(p => ((p as { state?: unknown } | null)?.state === 'OPEN' ? [String((p as { number?: unknown }).number)] : [])))
+  const kept = Object.fromEntries(Object.entries(told).filter(([key]) => open.has(key)))
+  const mine = rows.filter(r => source.match.some(prefix => String((r as { cwd?: unknown } | null)?.cwd ?? '').startsWith(prefix)))
+  let found = quietCloudPrs(tasks, prs, mine, now, kept)
+  if (found.length > 0) found = quietCloudPrs(tasks, prs, mine, now, kept, await macHeld($, source, now).catch(() => new Set<string>()))
+  const repo = found.length > 0 ? await cloudRepoOf($, root, depot) : undefined
+  if (!repo) return { quiet: [], kept }
+  const quiet: QuietCloud[] = []
+  for (const q of found.slice(0, QUIET_READS)) {
+    const view = await runGh($, ['pr', 'view', String(q.pr), '-R', repo, '--json', 'number,author,comments,updatedAt,state'])
+    if (!view || typeof view !== 'object') continue
+    if (quietSaid(view)) kept[q.key] = { at: q.at, n: q.n }
+    else quiet.push(q)
+  }
+  return { quiet, kept }
+}
+
 async function checkStalls($: EngineInterface): Promise<void> {
   if (stalling || !knownSource || ownSession?.id === undefined) return
   stalling = true
@@ -11198,6 +11241,7 @@ async function checkStalls($: EngineInterface): Promise<void> {
       }
     }
     const told = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).told)
+    const cloudTold = asMap(asMap(leaseMap('stall-watch', root, lease)[root]).cloud)
     const base = { now, match: source.match, taken, told, open: openTaskIds(tasks) }
     const held = Object.values(livePrises(await loadPrises($, root).catch(() => ({})), openTaskIds(tasks))).some(h => h.par === 'gardien' && now - Date.parse(h.maj) >= STOPPED_MS)
     // Les notes ne se lisent que pour les sessions au repos dont la date a bougé depuis leur arrêt dit : le plus souvent, aucune.
@@ -11210,20 +11254,27 @@ async function checkStalls($: EngineInterface): Promise<void> {
     const known: Stall[] = []
     for (const s of found) if (s.kind === 'idle' && s.maestro !== undefined && s.stop > 0 && relaunchesOf(await storeGet($, `${CHILD_ALERTED_PREFIX}${s.maestro}`).catch(() => undefined))[s.sessionId]?.at === s.stop) known.push(s)
     found = found.filter(s => !known.includes(s))
+    const cloud = await quietCloud($, source, tasks, rows, now, cloudTold)
     // Un arrêt n'est noté que remis ; une session partie de la liste sort des notes.
-    if (!(await leaseCommit($, 'stall-watch', root, { at: now, told: { ...toldKept(told, rows), ...Object.fromEntries(known.map(s => [s.sessionId, toldOf(s)])) } }, lease)) || found.length === 0) return
-    const mark = (list: readonly Stall[]) =>
+    const kept = { at: now, told: { ...toldKept(told, rows), ...Object.fromEntries(known.map(s => [s.sessionId, toldOf(s)])) }, ...(Object.keys(cloud.kept).length > 0 ? { cloud: cloud.kept } : {}) }
+    if (!(await leaseCommit($, 'stall-watch', root, kept, lease)) || (found.length === 0 && cloud.quiet.length === 0)) return
+    const mark = (list: readonly Stall[], quiet: readonly QuietCloud[]) =>
       leaseAmend($, 'stall-watch', root, map => {
         const state = asMap(map[root])
-        return { ...state, told: { ...asMap(state.told), ...Object.fromEntries(list.map(s => [s.sessionId, toldOf(s)])) } }
+        return {
+          ...state,
+          told: { ...asMap(state.told), ...Object.fromEntries(list.map(s => [s.sessionId, toldOf(s)])) },
+          ...(quiet.length > 0 ? { cloud: { ...asMap(state.cloud), ...Object.fromEntries(quiet.map(q => [q.key, { at: q.at, n: q.n + 1 }])) } } : {}),
+        }
       })
+    const textOf = (list: readonly Stall[], quiet: readonly QuietCloud[]) => [...(list.length > 0 ? [stallText(list)] : []), ...(quiet.length > 0 ? [quietText(quiet)] : [])].join('\n')
     const notify = async (list: readonly Stall[]) => {
       const notice = stallNotice(list)
       if (notice !== undefined) await $.tool.call({ tool: 'PushNotification', message: notice, status: 'proactive' }).catch(() => undefined)
     }
     if (maestro) {
-      queueWake($, stallText(found), async () => {
-        await mark(found)
+      queueWake($, textOf(found, cloud.quiet), async () => {
+        await mark(found, cloud.quiet)
         await notify(found)
       })
       await update($, liveVersionAtom, v => v + 1)
@@ -11237,14 +11288,18 @@ async function checkStalls($: EngineInterface): Promise<void> {
       const to = s.maestro !== undefined && open.some(r => r.sessionId === s.maestro) ? s.maestro : project
       if (to !== undefined && to !== me) byMaestro.set(to, [...(byMaestro.get(to) ?? []), s])
     }
+    // RM-443 : les muettes vont au Maestro du projet.
+    const mute = project !== undefined && project !== me ? cloud.quiet : []
+    if (mute.length > 0 && !byMaestro.has(project as string)) byMaestro.set(project as string, [])
     for (const [to, list] of byMaestro) {
-      const ran = await sendTracked($, to, stallText(list)).catch(() => undefined)
+      const quiet = to === project ? mute : []
+      const ran = await sendTracked($, to, textOf(list, quiet)).catch(() => undefined)
       // Un refus ne lève pas (Pièges) : rien n'est noté, et cette session se tait une heure, comme le relais (#729).
       if (!ran || ran.deny !== undefined || ran.isError || heldByMode(ran.text ?? '')) {
         stallNextAt = now + RELAY_REFUSED_MS
         continue
       }
-      await mark(list)
+      await mark(list, quiet)
       await notify(list)
     }
   } catch {
@@ -11455,7 +11510,8 @@ async function depositReady($: EngineInterface, source: Source, root: string, ev
   for (const e of events) {
     const scripted = e.repo === undefined && prises[String(e.pr)]?.par === 'script'
     if (scripted && e.word === 'merged' && !e.after) continue
-    if (e.word === 'ready' && !e.merged && e.repo === undefined && (await runDelivery($, root, depositArgs({ root, pr: e.pr, id: e.id, ...(maestro ? { maestro } : {}) })))) {
+    // RM-443 : jamais la PR d'une close reprise, le livreur clorait une ligne déjà close.
+    if (e.word === 'ready' && !e.merged && !e.resumed && e.repo === undefined && (await runDelivery($, root, depositArgs({ root, pr: e.pr, id: e.id, ...(maestro ? { maestro } : {}) })))) {
       const key = wakeKey(e)
       if (seen[key] !== undefined) marks[key] = seen[key]
       continue
@@ -11781,6 +11837,18 @@ async function treeFor($: EngineInterface, source: Source, task: Task): Promise<
   })
 }
 
+/** La carte vise-t-elle un autre projet (`leavesProject`) ? Le dépôt ne se lit que si elle en porte un ; ceux de `depots` sont d'ici. */
+async function cardLeaves($: EngineInterface, source: Source, card: Record<string, unknown>): Promise<boolean> {
+  let repo: string | undefined
+  if (card.repository !== undefined) {
+    const settings = projectSettings(source)
+    const main = await cloudRepoOf($, source.root ?? source.dir, settings.depot)
+    const want = depotOf(card.repository)?.toLowerCase()
+    repo = settings.depots?.find(d => d.toLowerCase() === want) ?? main
+  }
+  return leavesProject(card, { match: source.match, ...(repo ? { repo } : {}) })
+}
+
 /**
  * Une carte que le modèle écrit lui-même (Maestro, ou une session qui propose), titrée « #N · … » :
  * le même générateur que le ▶ y ajoute la section de l'arbre, si elle ne l'a pas (#237). Sans
@@ -11794,7 +11862,7 @@ export async function withTree($: EngineInterface, e: unknown): Promise<unknown>
   if (done && card.prompt.includes(RESUME_MARK)) return e
   try {
     const source = await sourceNow($)
-    if (!source) return e
+    if (!source || (await cardLeaves($, source, e as Record<string, unknown>))) return e
     const { open, done: doneFile } = files(source)
     const tasks = [open, doneFile].map(async (p, i) => load($, p, i === 0 ? 'ROADMAP.md' : 'ROADMAP-fait.md'))
     const task = (await Promise.all(tasks)).flatMap(t => (typeof t === 'string' ? [] : t)).find(t => t.id === id)
@@ -12036,7 +12104,7 @@ export async function whyText($: EngineInterface, id: string): Promise<string> {
   const { source } = data
   const fiche = srcFile(task.fiche) ? await readInside($, source, `${source.dir}/${task.fiche!.trim()}`) : undefined
   const prs = !task.done && task.branche ? await readCloudPrs($, source.root ?? source.dir, projectSettings(source).depot).catch(() => undefined) : undefined
-  const pr = prs !== undefined && task.branche ? cloudPrOf(prs, task.branche).state : undefined
+  const pr = prs !== undefined && task.branche ? cloudPrShown(data.tasks, prs, task).state : undefined
   return whyContext({
     ...base,
     tasks: data.tasks,
@@ -13348,7 +13416,7 @@ async function stoppedRow($: EngineInterface, rows: readonly unknown[], id: stri
 }
 
 /** Les numéros des tâches ouvertes : une prise dont la tâche est close ne compte plus (#723). */
-function openTaskIds(tasks: readonly Task[]): Set<string> {
+function openTaskIds(tasks: readonly Pick<Task, 'id' | 'done'>[]): Set<string> {
   return new Set(tasks.flatMap(t => (!t.done && typeof t.id === 'string' ? [t.id] : [])))
 }
 
@@ -13478,9 +13546,11 @@ async function prCloudTasksOf($: EngineInterface, source: Source, tasks: readonl
   const root = source.root ?? source.dir
   // #468 : une ligne close dans ROADMAP-fait (à la publication) retrouve sa branche par ce que le panneau a vu.
   const seen = await cloudSeen($, root, wanted, now).catch(() => ({}) as Record<string, string>)
-  const closed = tasks.flatMap(t => {
+  const closed = tasks.flatMap((t): Task[] => {
     const branche = t.done && t.id !== undefined ? seen[`${root}|#${t.id}`] : undefined
-    return branche ? [{ ...t, lieu: 'cloud' as const, branche }] : []
+    if (branche) return [{ ...t, lieu: 'cloud' as const, branche }]
+    // RM-443 : sans branche vue, une close cloud ne se dit pas livrée, mais une PR neuve la reprend.
+    return t.done && t.lieu === 'cloud' ? [{ ...t, branche: undefined }] : []
   })
   const [prs, hidden, taken] = await Promise.all([
     readCloudPrs($, root, projectSettings(source).depot),
@@ -13490,7 +13560,7 @@ async function prCloudTasksOf($: EngineInterface, source: Source, tasks: readonl
   // #571 : l'index des sessions du Mac ne se lit que si une PR « #N » rattacherait une tâche (pas à chaque pas). Une PR
   // de session du Mac paraît pendant que la session vit : elle est alors dans la liste et entre dans l'index.
   const open = tasks.filter(t => !t.done)
-  const held = cloudAdopted(open, prs, now).size > 0 ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
+  const held = cloudAdopted(open, prs, now).size > 0 || cloudExtraHeads(open, prs).size > 0 || resumedClosed(closed, prs, now, new Set(), open).length > 0 ? await macHeld($, source, now).catch(() => new Set<string>()) : new Set<string>()
   const byId = new Map(tasks.flatMap(t => (t.id !== undefined ? [[t.id, t] as const] : [])))
   return cloudBrandTasks(open, prs, now, b => taken.get(b), closed, held)
     .filter(bt => !((bt.cloud?.state === 'merged' || bt.cloud?.state === 'delivered') && hidden.has(`${root}|#${bt.id}`)))
@@ -13538,9 +13608,9 @@ export async function prsOfDelivered($: EngineInterface, source: Source, tasks: 
 }
 
 /** La PR courante d'une tâche d'après les PR lues : rien quand elle n'a pas de branche, ni de PR, ni de lecture. */
-export function currentPr(prs: unknown, t: Task): { number?: number; state: CloudPr['state'] } | undefined {
+export function currentPr(prs: unknown, t: Task, tasks: readonly Task[] = []): { number?: number; state: CloudPr['state'] } | undefined {
   if (!t.branche || prs === undefined) return undefined
-  const pr = cloudPrOf(prs, t.branche)
+  const pr = cloudPrShown(tasks, prs, t)
   return pr.state === 'none' || pr.state === 'unknown' ? undefined : { ...(pr.number !== undefined ? { number: pr.number } : {}), state: pr.state }
 }
 

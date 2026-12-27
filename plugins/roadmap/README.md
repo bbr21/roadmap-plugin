@@ -901,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.405.0 (2026-12-27)** : Sessions cloud : chaque PR d'une task réveille le gardien, une session cloud muette se signale une fois, une task close reprise reparaît en cours (RM-443)
 - **0.404.0 (2026-12-26)** : maestro : une série de PR prêtes se livre par un script, sans réveiller une IA (RM-881)
 - **0.403.0 (2026-12-26)** : panneau : la roadmap s'écrit sans cowork, et cowork ne lit plus aucune roadmap (RM-702)
 - **0.402.1 (2026-12-26)** : cloud : origin/HEAD se pose au départ de la session, et security-review se lance (RM-870)

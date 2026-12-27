@@ -9,7 +9,7 @@
 
 import { waitedTasks } from './lecture'
 import { bbrMergeNote, holdNote, personGate, resumeHead, type PersonGate, type PrHold } from './prise-pr'
-import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudTitleId, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
+import { CLOUD_ADOPT_MS, cloudAdopted, cloudBranchOf, cloudExtraHeads, cloudTitleId, openedAfterClose, parseReportBlock, person, personAsks, taskLabel, type Task } from './parse'
 
 /** Le nom de l'état du réveil (RM-817 : un fichier par projet) ; au store, sa clé, par racine de projet. */
 export const CLOUD_WAKE_KEY = 'cloud-wake'
@@ -200,7 +200,7 @@ export function relayPrompt(events: readonly WakeEvent[], role: WakeRole, maestr
  * `merged` (#759) : l'événement d'une PR fusionnée dont la ligne reste ouverte ; jamais posé sur celui d'une PR ouverte.
  * `after` (#761) : sur une PR fusionnée, la session a écrit après la fusion un commentaire sans mot d'état.
  */
-export type WakeEvent = { id: string; prefix?: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; gate?: PersonGate }
+export type WakeEvent = { id: string; prefix?: string; title: string; pr: number; word: WakeWord; said: string; asks?: string[]; repo?: string; merged?: true; after?: true; gate?: PersonGate; /** RM-443 : la PR d'une ligne close, reprise (`resumedClosed`). */ resumed?: true }
 
 type RawPr = {
   headRefName?: unknown
@@ -216,11 +216,11 @@ type RawPr = {
   repo?: unknown
 }
 
-type WakeTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label' | 'prefix'>
+type WakeTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label' | 'prefix'> & { resumed?: true }
 
-/** Une PR « #N » (ou qui demande la clôture d'une ligne, #782) rattacherait-elle une tâche ouverte non prise ? `register.tsx` ne lit alors l'index des sessions du Mac (`held`) que dans ce cas. */
+/** Une PR « #N » (ou qui demande la clôture d'une ligne, #782) rattacherait-elle une tâche ouverte non prise, ou s'ajouterait-elle à celles d'une task cloud (RM-443) ? L'index des sessions du Mac (`held`) ne se lit que dans ce cas. */
 export function cloudWakeAdopts(tasks: readonly WakeTask[], prs: unknown, now: number): boolean {
-  if (cloudAdopted(tasks.filter(t => !t.done) as Task[], prs, now).size > 0) return true
+  if (cloudAdopted(tasks.filter(t => !t.done) as Task[], prs, now).size > 0 || cloudExtraHeads(tasks as Task[], prs).size > 0) return true
   const list = prList(prs)
   return !!list && closureAsks(tasks, list, now, new Set()).size > 0
 }
@@ -343,12 +343,18 @@ function prText(pr: number, repo?: string): string {
   return repo ? `PR ${pr} de ${repo}` : `PR ${pr}`
 }
 
-/** Les tâches avec leur rattachement par le titre ou la branche (`cloudAdopted`) : celles-là prennent `lieu:cloud` et la branche de leur PR. */
+/**
+ * Les tâches avec leur rattachement par le titre ou la branche (`cloudAdopted`) : celles-là prennent `lieu:cloud` et la
+ * branche de leur PR. RM-443 : une entrée de plus par autre PR ouverte d'une task cloud (`cloudExtraHeads`), après elle.
+ */
 function attachedTasks(tasks: readonly WakeTask[], list: unknown[], now: number, held: ReadonlySet<string>): WakeTask[] {
   const adopted = cloudAdopted(tasks.filter(t => !t.done) as Task[], list, now, held)
   // #782 : la PR qui demande la clôture d'une ligne s'y rattache aussi ; le titre ou la branche l'emportent.
   for (const [id, head] of closureAsks(tasks, list as RawPr[], now, held)) if (!adopted.has(id)) adopted.set(id, head)
-  return tasks.map(t => (t.id !== undefined && adopted.has(t.id) ? { ...t, lieu: 'cloud' as const, branche: adopted.get(t.id) } : t))
+  const attached = tasks.map(t => (t.id !== undefined && adopted.has(t.id) ? { ...t, lieu: 'cloud' as const, branche: adopted.get(t.id) } : t))
+  const extra = cloudExtraHeads(attached as Task[], list, held)
+  if (extra.size === 0) return attached
+  return attached.flatMap(t => [t, ...(!t.done && t.lieu === 'cloud' && t.branche && t.id !== undefined ? (extra.get(t.id) ?? []).map(branche => ({ ...t, branche })) : [])])
 }
 
 /** La PR ouverte de la branche d'une tâche cloud ouverte : la plus récente, jamais un fork. `undefined` : pas une ligne cloud ouverte, ou pas de PR. */
@@ -385,7 +391,7 @@ function cloudPrOf(t: WakeTask, list: readonly RawPr[], withMerged: boolean): (R
 }
 
 /** Le dernier commentaire de l'auteur de la PR qui ne soit pas de Maestro (`isMaestroComment`), avec sa date. `undefined` : pas d'auteur, ou aucun. */
-function ownCommentOf(pr: RawPr & { number: number }): { pr: RawPr & { number: number }; last: OwnComment; at: string } | undefined {
+export function ownCommentOf(pr: RawPr & { number: number }): { pr: RawPr & { number: number }; last: OwnComment; at: string } | undefined {
   const author = pr.author?.login
   if (typeof author !== 'string' || !author || !Array.isArray(pr.comments)) return undefined
   const own = (pr.comments as OwnComment[]).filter(c => c && c.author?.login === author && typeof c.createdAt === 'string' && !isMaestroComment(c.body))
@@ -467,24 +473,32 @@ export function cloudWakes(
   if (!list) return { events: [], seen }
   const events: WakeEvent[] = []
   const nextSeen: Record<string, string> = {}
-  for (const t of attachedTasks(tasks, list, now, held)) {
+  const attached = attachedTasks(tasks, list, now, held)
+  // RM-443 : les tâches qui ont une PR ouverte, sur leur branche ou une autre.
+  const working = new Set(attached.flatMap(t => (openPrOf(t, list) ? [t.id] : [])))
+  for (const t of attached) {
     const pr = cloudPrOf(t, list, true)
     if (!pr) continue
     const isMerged = pr.state === 'MERGED'
+    // Une autre PR de la tâche reste ouverte : la fusionnée de sa branche ne la dit pas à clore.
+    const busy = isMerged && working.has(t.id)
     const mergedAt = isMerged ? Date.parse(String(pr.mergedAt)) : Number.NaN
     const n = prKey(pr)
-    const base = { id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) }
+    const base = { id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr), ...(t.resumed ? { resumed: true as const } : {}) }
     let woke = false
     const found = ownCommentOf(pr)
     if (found) {
       const { last, at } = found
-      nextSeen[n] = at
       const said = wakeWordOf(last.body)
       // Sur une PR fusionnée, tout commentaire posté après la fusion parle (#761), sauf une « prête » (#759) : sans mot
       // d'état, il réveille en « fusionnée », marqué `after` (la session dit ce qui suit la fusion).
       const afterMerge = isMerged && Date.parse(at) > mergedAt
       const word: WakeWord | undefined = isMerged ? (afterMerge && said !== 'ready' ? (said ?? 'merged') : undefined) : said
-      if (word && seen[n] !== at && !(seen[n] === undefined && !(now - Date.parse(at) < CLOUD_WAKE_FRESH_MS))) {
+      // Tu, ce mot n'est pas vu : il se dira quand l'autre PR ne sera plus ouverte.
+      const silent = busy && word === 'merged'
+      const marked = silent ? seen[n] : at
+      if (marked !== undefined) nextSeen[n] = marked
+      if (word && !silent && seen[n] !== at && !(seen[n] === undefined && !(now - Date.parse(at) < CLOUD_WAKE_FRESH_MS))) {
         // #639 : les gestes que la puce de la personne demande au gardien, en libellés fixes (jamais le texte du commentaire).
         const block = parseReportBlock(typeof last.body === 'string' ? last.body : '')
         const asks = block ? personAsks(block) : []
@@ -492,7 +506,7 @@ export function cloudWakes(
         woke = true
       }
     }
-    if (!isMerged) continue
+    if (!isMerged || busy) continue
     // #772 : 2 h, 4 h, 8 h… après la fusion ou le dernier mot de Maestro ou du gardien, jusqu'à la clôture de la ligne.
     const since = mergedSince(pr, mergedAt)
     const palier = stalePalier(now - since)
@@ -633,6 +647,7 @@ export function wakePrompt(
     e =>
       `${taskLabel(e.id, e.prefix)} ${PHRASES[e.word]}, ${prText(e.pr, e.repo)}` +
       (e.merged && e.word !== 'merged' ? ' (PR fusionnée, ligne ouverte)' : '') +
+      (e.resumed ? ' (ligne close, reprise)' : '') +
       (e.after ? ' (la session a écrit sur la PR après la fusion : lis ce commentaire)' : '') +
       (e.asks?.length ? ` ; sa puce « Pour ${person()} » demande à ${person()} un geste qui te revient (${e.asks.join(', ')}, #639) : corrige-la par un commentaire de la PR avant que ${person()} ne le fasse` : '') +
       // #807, RM-844 : une prête qui touche les permissions des sessions, ou un fichier à haut risque, est à la personne, qu'il y ait des prises ou non.
@@ -708,7 +723,16 @@ export function cadrageMissing(
   const list = prList(prs)
   if (!list) return []
   const out: { id: string; prefix?: string; title: string; pr: number; repo?: string }[] = []
-  for (const t of attachedTasks(tasks, list, now, held)) {
+  const attached = attachedTasks(tasks, list, now, held)
+  // RM-443 : le cadrage se dit une fois par task, sur n'importe laquelle de ses PR.
+  const framed = (t: WakeTask) =>
+    list.some(p => {
+      if (!p || typeof p !== 'object' || p.isCrossRepository === true || !Array.isArray(p.comments)) return false
+      const mine = cloudTitleId((p as { title?: unknown }).title, t.prefix) === t.id || attached.some(a => a.id === t.id && a.branche === p.headRefName)
+      return mine && (p.comments as OwnComment[]).some(c => c && c.author?.login === p.author?.login && !isMaestroComment(c.body) && (hasCadrageLine(c.body) || wakeWordOf(c.body) === 'waiting'))
+    })
+  for (const t of attached) {
+    if (t.resumed) continue
     const pr = openPrOf(t, list)
     const author = pr?.author?.login
     if (!pr || typeof author !== 'string' || !author || !Array.isArray(pr.comments)) continue
@@ -719,7 +743,7 @@ export function cadrageMissing(
     const all = (pr.comments as OwnComment[]).filter(c => c && typeof c === 'object')
     const own = all.filter(c => c.author?.login === author && !isMaestroComment(c.body))
     if (!own.length) continue
-    if (own.some(c => hasCadrageLine(c.body) || wakeWordOf(c.body) === 'waiting')) continue
+    if (framed(t)) continue
     if (all.some(c => cadrageReminderSent(c.body))) continue
     out.push({ id: t.id as string, ...(t.prefix ? { prefix: t.prefix } : {}), title: t.nom ?? t.label, pr: pr.number, ...repoOf(pr) })
   }
@@ -732,7 +756,7 @@ export function cadrageMissing(
 export const CLOSED_SIGNAL_DAYS = 7
 
 /** Une tâche close lue dans `ROADMAP-fait.md` : de quoi trouver sa PR et dire quand et avec quelle version elle a été close. */
-export type ClosedTask = Pick<Task, 'id' | 'done' | 'branche' | 'nom' | 'label' | 'fait' | 'livre'>
+export type ClosedTask = Pick<Task, 'id' | 'done' | 'lieu' | 'branche' | 'nom' | 'label' | 'fait' | 'livre' | 'prefix'>
 
 /** Une close récente (#776) : `fait` de 7 jours au plus avant `now` (jour UTC), avec son id. */
 export function isRecentClosed(t: ClosedTask, now: number): boolean {
@@ -755,7 +779,7 @@ function isClosedPr(t: ClosedTask, p: RawPr & { title?: unknown }): boolean {
     typeof p.number === 'number' &&
     !p.isCrossRepository &&
     (p.state === 'OPEN' || p.state === 'MERGED') &&
-    (p.headRefName === t.branche || p.headRefName === closedBranchOf(t) || cloudTitleId(p.title) === t.id || closureAskId(ownCommentOf(p as RawPr & { number: number })?.last.body) === t.id)
+    (p.headRefName === t.branche || p.headRefName === closedBranchOf(t) || cloudTitleId(p.title, t.prefix) === t.id || closureAskId(ownCommentOf(p as RawPr & { number: number })?.last.body) === t.id)
   )
 }
 
@@ -791,12 +815,19 @@ export function closedSignalsDue(closed: readonly ClosedTask[], prs: unknown, no
   if (!list) return []
   const out: { id: string; pr: number; repo?: string; body: string }[] = []
   for (const t of closed.filter(c => isRecentClosed(c, now))) {
-    const mine = list.filter(p => isClosedPr(t, p as RawPr & { title?: unknown })) as (RawPr & { number: number })[]
-    if (!mine.length) continue
-    const found = mine.reduce((a, b) => (String(b.createdAt ?? '') > String(a.createdAt ?? '') ? b : a))
+    const mine = list.filter(p => isClosedPr(t, p as RawPr & { title?: unknown })) as (RawPr & { number: number; title?: unknown })[]
+    // RM-443 : posé sur une de ses PR, il ne se répète pas ; ni sur une PR ouverte après la clôture (la task est
+    // reprise), ni sur celle qu'un titre donne à une autre task sans demander la clôture de celle-ci.
+    if (mine.some(p => Array.isArray(p.comments) && (p.comments as OwnComment[]).some(c => c && closedSignalSent(c.body)))) continue
+    const left = mine.filter(p => {
+      if (openedAfterClose(p.createdAt, t.fait)) return false
+      const named = cloudTitleId(p.title, t.prefix)
+      return named === undefined || named === t.id || closureAskId(ownCommentOf(p)?.last.body) === t.id
+    })
+    if (!left.length) continue
+    const found = left.reduce((a, b) => (String(b.createdAt ?? '') > String(a.createdAt ?? '') ? b : a))
     const own = ownCommentOf(found)
     if (!own || !(now - Date.parse(own.at) < CLOUD_WAKE_FRESH_MS)) continue
-    if (Array.isArray(found.comments) && (found.comments as OwnComment[]).some(c => c && closedSignalSent(c.body))) continue
     const version = [...(t.livre ?? [])].reverse().find(p => p.version)?.version
     const day = /^(\d{4}-\d{2}-\d{2})/.exec(t.fait ?? '')?.[1] ?? ''
     out.push({ id: t.id as string, pr: found.number, ...repoOf(found), body: `ligne close par Maestro le ${day}, ${version ? `version ${version}` : 'sans version'} ${MAESTRO_MARK}` })

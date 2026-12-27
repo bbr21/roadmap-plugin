@@ -10,7 +10,10 @@ task ». A mission (no branch, no PR): `references/missions.md`.
   `python3 "<skill folder>/scripts/suivi_cloud.py" <main folder>` lists every taken `lieu:cloud` line with its PR
   (none yet, checks running, red, ready, merged, closed, or « attend une réponse » / « bloquée » when the session's
   last report says so on an open PR, #580) and the first sentence of its last comment, which is the
-  session's report (« prête à fusionner (tests : …) »). Your own comments on its PR, posted under the same GitHub
+  session's report (« prête à fusionner (tests : …) »). One task can have several rows: each extra open PR titled with its
+  number is listed « autre PR (<branch>) », and a `lieu:cloud` line closed less than 7 days ago with a PR opened since is
+  listed « ligne close, reprise » (its line stays closed). A draft PR is « prête » only when its last report says so.
+  Your own comments on its PR, posted under the same GitHub
   account, never count as its report: start each one with « Maestro → session de #N : … » (or « ligne close par
   Maestro … », « #N publiée … ») and end it with the invisible mark `<!-- roadmap:maestro -->` alone on its last line,
   which both `suivi_cloud.py` and the panel's wake-up skip (#580, #721: a comment without it, posted after a
