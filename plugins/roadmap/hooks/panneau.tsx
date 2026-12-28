@@ -6092,12 +6092,12 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       </Box>
     </Box>
   )
-  // « Tes gestes » (RM-890, lot B, maquette A validée par BBR) : ce que les sessions de tous les projets laissent à sa main,
+  // « Tes gestes » (RM-890, lot B, maquette A validée par BBR) : ce que les sessions de ce projet laissent à sa main,
   // en premier dans le panneau. La case dit « c'est fait », la phrase déplie la commande entière, un bouton copie ou ouvre ;
   // aucun ne la lance. Ses boutons prennent les zones muettes des lignes, pas celles de l'en-tête.
   const shownGestures = view.gestures ?? {}
   const gestureDone = shownGestures.done !== undefined && shownGestures.done.until > now ? shownGestures.done : undefined
-  const gestures = (await gesturesNow($, now)).filter(g => g.key !== gestureDone?.key)
+  const gestures = (await gesturesNow($, now, source.name)).filter(g => g.key !== gestureDone?.key)
   const drawnButton = (key: string, label: string, text: string, press: () => void) => {
     if (!Svg) return <Button key={key} plain label={text} onPress={press} />
     const pill = pillIcon({ text, bg: palette.btn, fg: palette.text, height: SIZE.strut.row, size: TEXT.axis, weight: TEXT.weight.soft })
@@ -6120,7 +6120,9 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     const said = <Text wrap={open ? 'wrap' : 'truncate-end'} hover={{ color: palette.liveOn }}>{g.say}</Text>
     // Dits avant le clic : une copie qui lance plus d'une commande, et l'adresse où mène un lien.
     const warn = g.copy === undefined ? openHost(g.open!) : manyCommands(g.copy) ? 'plusieurs commandes à la suite' : undefined
-    const where = [g.project, ...(warn === undefined ? [] : [warn]), ...(/terminal/i.test(g.say) ? [] : g.kind === 'commande' && !g.copy!.startsWith('/') ? ['dans l’app Terminal du Mac'] : []), agoOf(now - g.at)].join(' · ')
+    const line = [...(warn === undefined ? [] : [warn]), ...(/terminal/i.test(g.say) ? [] : g.kind === 'commande' && !g.copy!.startsWith('/') ? ['dans l’app Terminal du Mac'] : []), agoOf(now - g.at)].join(' · ')
+    // Une adresse garde sa minuscule.
+    const where = g.copy === undefined ? line : line.charAt(0).toUpperCase() + line.slice(1)
     return (
       <Box key={`geste:${i}`} flexDirection="column" paddingX={SPACE.indent} paddingY={SPACE.tight}>
         <Box flexDirection="row" alignItems="center" gap={SPACE.row}>
@@ -6147,7 +6149,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         <Box flexDirection="row" alignItems="center" gap={SPACE.row} paddingLeft={3}>
           <Text size="caption" color={palette.text2} wrap="truncate-end">{where}</Text>
           {g.kind === 'fusion' && g.copy !== undefined && g.open !== undefined && (Svg
-            ? textZone(`geste-pr:${i}`, 'Voir la PR', <Text size="caption" underline color={palette.text2} hover={{ color: palette.liveOn }}>Voir la PR</Text>, visit, { whole: true })
+            ? textZone(`geste-pr:${i}`, zoneLabel('Voir la PR'), <Text size="caption" underline color={palette.text2} hover={{ color: palette.liveOn }}>Voir la PR</Text>, visit, { whole: true })
             : <Button key={`geste-pr:${i}`} plain dimColor label="Voir la PR" onPress={visit} />)}
         </Box>
         {open && (
@@ -6172,7 +6174,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
         name: 'Tes gestes',
         accent: palette.text,
         title: Svg
-          ? textZone('geste-replier', 'Tes gestes', <Text weight="semibold" color={palette.text} wrap="truncate-end">Tes gestes</Text>, gestureFold, { light: true })
+          ? textZone('geste-replier', zoneLabel('Tes gestes'), <Text weight="semibold" color={palette.text} wrap="truncate-end">Tes gestes</Text>, gestureFold, { light: true })
           : <Button key="geste-replier" plain label={`${shownGestures.folded ? '›' : '⌄'} Tes gestes`} onPress={gestureFold} />,
         right: countPill(gestures.length, false, palette.text2),
       })}

@@ -168,7 +168,7 @@ import { computerVerdict, openControl } from './controle'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
-import { askedIn, doneOf, GESTURE_KEEP_MS, gesturesOf, joinAsked, leftOf, mergeRef, type Gesture } from './gestes'
+import { askedIn, doneOf, GESTURE_KEEP_MS, gesturesOf, joinAsked, leftOf, pullOf, type Gesture } from './gestes'
 import { computerReading, parseMachine, readingStale, type ComputerReading, type Machine, type Verdict } from './ordinateur'
 import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
@@ -5578,8 +5578,8 @@ export async function receiveBox($: EngineInterface): Promise<string | undefined
 
 // --- Les gestes laissés à la personne (RM-890, lot B) ----------------------------------------------------------
 // Chaque session écrit les siens dans son fichier d'état (`gestes/<session>`) : deux sessions qui finissent ensemble ne
-// s'écrasent pas. Les faits sont à part (`gestes/faits`), écrits par un clic ou une PR fusionnée. Le panneau de chaque
-// projet lit le dossier entier. Rien ici ne lance une commande.
+// s'écrasent pas. Les faits sont à part (`gestes/faits`), écrits par un clic ou une PR fusionnée. Le panneau lit le
+// dossier et n'en garde que les gestes de son projet (BBR, 2026-12-27). Rien ici ne lance une commande.
 
 const GESTURES_DONE = 'faits'
 /** Une PR dont on attend la fusion ne se redemande pas à GitHub avant ce temps, par session au panneau montré. */
@@ -5639,15 +5639,15 @@ async function readGestures($: EngineInterface): Promise<boolean> {
   return sign !== (before?.sign ?? '')
 }
 
-/** Ce qui reste à faire de la main de la personne, tous projets réunis. */
-export async function gesturesNow($: EngineInterface, now: number): Promise<Gesture[]> {
+/** Ce qui reste à faire de la main de la personne dans un projet, toutes ses sessions réunies. */
+export async function gesturesNow($: EngineInterface, now: number, project: string): Promise<Gesture[]> {
   try {
     if (!gesturesSeen) await readGestures($)
   } catch {
     // dossier illisible : la section attend le pas suivant
   }
   const files = [...(gesturesSeen?.files.values() ?? [])]
-  return leftOf(files.filter(f => f.key !== GESTURES_DONE).map(f => gesturesOf(f.value)), doneOf(files.find(f => f.key === GESTURES_DONE)?.value), now)
+  return leftOf(files.filter(f => f.key !== GESTURES_DONE).map(f => gesturesOf(f.value).filter(g => g.project === project)), doneOf(files.find(f => f.key === GESTURES_DONE)?.value), now)
 }
 
 /** Les écritures des gestes faits, l'une après l'autre : deux coches rapprochées comptent toutes les deux. */
@@ -5679,10 +5679,12 @@ export function markGestures($: EngineInterface, keys: readonly string[], at: nu
 async function gestureStep($: EngineInterface): Promise<void> {
   try {
     if (await readGestures($)) await update($, liveVersionAtom, v => v + 1)
+    const project = (knownSource ?? (await sourceNow($)))?.name
+    if (project === undefined) return
     const now = await $.clock.now()
     const gone: string[] = []
-    for (const g of await gesturesNow($, now)) {
-      const ref = g.kind === 'fusion' ? mergeRef(g.key) : undefined
+    for (const g of await gesturesNow($, now, project)) {
+      const ref = pullOf(g)
       if (!ref || now - (mergeAsked.get(g.key) ?? 0) < MERGE_ASK_MS) continue
       mergeAsked.set(g.key, now)
       const pr = (await runGh($, ['pr', 'view', ref.n, '-R', ref.repo, '--json', 'state'])) as { state?: unknown } | undefined

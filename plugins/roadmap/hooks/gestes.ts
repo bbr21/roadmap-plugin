@@ -80,7 +80,8 @@ function blockCommand(lines: readonly string[]): string | undefined {
   return start >= 0 && isCommand(kept[start]!.trim(), true) ? kept.slice(start).join('\n').trim() : undefined
 }
 
-type Item = { text: string[]; blocks: string[][] }
+/** `aside` : une puce hors de la citation du « À toi » ; elle raconte souvent la suite, seule sa commande compte (RM-892). */
+type Item = { text: string[]; blocks: string[][]; aside?: boolean }
 
 /** Les demandes d'un message : le texte et les blocs de code de chaque « À toi », une par puce quand il en a. */
 function itemsOf(answer: string): Item[] {
@@ -89,6 +90,7 @@ function itemsOf(answer: string): Item[] {
   let fence: string[] | undefined
   let mark = ''
   let gap = false
+  let quoted = false
   for (const raw of answer.split('\n')) {
     const line = unquoted(raw)
     const fenced = /^\s*(`{3,}|~{3,})/.exec(line)
@@ -109,6 +111,7 @@ function itemsOf(answer: string): Item[] {
     if (lead) {
       at = undefined
       gap = false
+      quoted = /^\s*>/.test(raw)
       if (NOTHING.test(lead[1]!)) continue
       at = { text: [lead[1]!], blocks: [] }
       items.push(at)
@@ -121,7 +124,7 @@ function itemsOf(answer: string): Item[] {
     }
     const bullet = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/.exec(line)
     if (bullet) {
-      at = { text: [bullet[1]!], blocks: [] }
+      at = { text: [bullet[1]!], blocks: [], aside: quoted && !/^\s*>/.test(raw) }
       items.push(at)
       gap = false
     } else if ((gap && !/^\s*>/.test(raw) && !/^\s{2,}/.test(line)) || /^\s*(?:#|\*\*[^*]+:\s*\*\*|\|)/.test(line)) at = undefined
@@ -192,6 +195,12 @@ export function mergeRef(key: string): { repo: string; n: string } | undefined {
   return m ? { repo: m[1]!, n: m[2]! } : undefined
 }
 
+/** La PR dont la fin enlève un geste : celle d'une fusion, ou d'une page qui n'est que cette PR (RM-892). */
+export function pullOf(g: Asked): { repo: string; n: string } | undefined {
+  const page = g.kind === 'page' ? PULL.exec(g.open ?? '') : null
+  return page ? { repo: page[1]!, n: page[2]! } : g.kind === 'fusion' ? mergeRef(g.key) : undefined
+}
+
 const prUrl = (key: string): string | undefined => {
   const ref = mergeRef(key)
   return ref && `https://github.com/${ref.repo}/pull/${ref.n}`
@@ -227,7 +236,7 @@ export function askedIn(answer: string): Asked[] {
       const own = i === 0 && say !== '' ? say : merge ? `Fusionner la PR ${mergeRef(merge)!.n}` : `Lancer ${clip(copy.split('\n')[0]!, 60)}`
       found.set(key, { key, kind: merge ? 'fusion' : 'commande', say: own, copy, ...(open ? { open } : {}) })
     })
-    if (commands.length === 0 && url !== undefined) {
+    if (commands.length === 0 && url !== undefined && !item.aside) {
       // Une PR à fusionner donnée par son lien : sa fin se lit sur GitHub, comme celle d'une commande de fusion.
       const pr = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/.exec(url)
       const merge = pr && /fusionn|\bmerge/i.test(text)
