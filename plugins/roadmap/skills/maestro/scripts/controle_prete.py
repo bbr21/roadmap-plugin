@@ -59,7 +59,8 @@ VU = re.compile(r"\bvue?s? en vrai\b")
 MOTS_VIDES = {"", "rien", "aucun", "aucune", "neant", "non", "sans code"}
 TETE_DITE = re.compile(r"\btête\s+`?([0-9a-f]{7,40})\b")
 REPLI = re.compile(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)(?:</details>|\Z)", re.I | re.S)
-PAS_LANCE = re.compile(r"^pas lanc[ée]e?s?\s*:?\s*(.*?)\s*(?:\((.*)\))?\s*\.?$", re.I)
+# La parenthèse d'une route (`app/(dash)/`) suit un « / » : elle n'ouvre pas la raison.
+PAS_LANCE = re.compile(r"^pas lanc[ée]e?s?\s*:?\s*(.*?)(?:\s*(?<!/)\((.*)\))?\s*\.?$", re.I)
 EXTRAIT_MAX = 140  # d'un texte venu d'une PR, dans un message
 AU_PLUS = 20  # sans repli, au-delà, le compte seul ; avec un repli, chaque test absent se nomme
 ESSAIS = 4  # d'un fetch dont la référence est verrouillée, à une seconde d'intervalle
@@ -174,7 +175,7 @@ def couverture(donnes, tests):
     """({test: nom qui le couvre}, tests dont le nom nu est partagé par plusieurs)."""
     couverts, ambigus = {}, set()
     for nom in donnes:
-        touches = [t for t in tests if couvre(nom, t)]
+        touches = [nom] if nom in tests else [t for t in tests if couvre(nom, t)]
         if "/" not in nom and "*" not in nom and len(touches) > 1:
             ambigus.update(touches)
         else:
@@ -289,7 +290,10 @@ def commentaire(r, sans_compte_rendu):
     if r["ambigus"]:
         sortie += ["", "Nom partagé par plusieurs tests, écris-le avec son dossier :"]
         sortie += ["- `%s`" % propre(t) for t in r["ambigus"]]
-    if r["manquants"] or r["ambigus"]:
+    if r["manquants"]:
+        sortie += ["", "Un test qui a déjà tourné sur cette tête ne se rejoue pas : `tests_lances.py prete` complète le "
+                       "repli. Lance les autres, puis redis « prête » avec le repli « Tests lancés »."]
+    elif r["ambigus"]:
         sortie += ["", "Lance-les, puis redis « prête » avec le repli « Tests lancés »."]
     else:
         sortie += ["", "Complète le compte rendu, puis redis « prête »."]

@@ -77,8 +77,8 @@ The merge itself:
   folder>/scripts/controle_prete.py" <main folder> --pr N --renvoyer` reads the session's report and compares its « Tests
   lancés » fold with the tests the impact map names. A later one-line « ready » does not
   hide the full report while the head that report names is still the PR's. Code 0: review it, and judge yourself what it lists as « pas lancé »
-  or « pas prouvé ». Code 1: it has posted on the PR what is missing (« Essayé en vrai », or the tests not run) and the PR
-  goes back to its session: release it (`prise_pr.py lacher`), tell a Mac session by message, go on with the others.
+  or « pas prouvé ». Code 1: it has posted on the PR what is missing (« Essayé en vrai », or the tests not run; the session
+  fills the fold with `tests_lances.py prete`, without rerunning what ran on that head, RM-895) and the PR goes back to its session: release it (`prise_pr.py lacher`), tell a Mac session by message, go on with the others.
   Code 3: nothing is missing, but the merge is the person's (below, « A PR that touches »): give them the command it
   prints. Code 2: nothing could be read, check by hand. A doc or tests-only PR needs no « Essayé en vrai ».
 - **Fast but right, several ready at the same time: a series** (#136, #431, #804): merge them one after the other, in the

@@ -901,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.411.0 (2026-12-28)** : maestro : la liste des tests lancés s'écrit de ce qui a tourné, et se contrôle avant « prête » (RM-895)
 - **0.410.1 (2026-12-27)** : panneau : Tes gestes ne montre que les gestes de son projet, et son titre ne s'écrit plus deux fois (RM-892)
 - **0.410.0 (2026-12-27)** : panneau : Tes gestes, les commandes, les fusions et les pages que les sessions te laissent, en tête du panneau, à copier ou à ouvrir d'un clic (RM-890)
 - **0.409.0 (2026-12-27)** : maestro : un projet sans vrais clients peut donner au gardien ses PR à haut risque, après une relecture de sécurité ; les protections de Claude restent à la personne (RM-890)

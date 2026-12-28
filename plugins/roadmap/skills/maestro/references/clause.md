@@ -19,7 +19,9 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   the branch, settle the conflict yourself and rerun those tests; push it, open your PR if the project has them;
 - end criteria (RM-844), for a task that changes code: with the « Cadrage » line, one to six results anyone can see from
   outside, each with where it is proven; none for a doc, a rule or tests only. Use what you changed the way the person will,
-  then answer each one in the « Essayé en vrai » bullet, and name every test file you ran in a « Tests lancés » fold of the PR comment;
+  then answer each one in the « Essayé en vrai » bullet; run the tests through `tests_lances.py lancer -- <command>` (the end of the
+  impact map gives the exact line, RM-895), then `tests_lances.py prete --rapport <file>` writes the « Tests lancés » fold of the PR
+  comment from what really ran on your head and runs the gardien's check: post « prête » only on its code 0;
 - do not merge into `main`: Maestro, or its gardien when it has one (#528), merges, one branch at a time, or the
   delivery script does (RM-881, `references/fusionner.md`, « Delivered by a script »); your
   « prête à fusionner » reaches the right one by itself;

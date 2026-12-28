@@ -13121,18 +13121,23 @@ const STEP_LEAD = /^(?:[\s({]|(?:do|then|else|elif|if|while|until|!)(?=[\s({]))*
 /** `bash|sh|zsh … -c "§i§"` (RM-872) : ce qui précède (les affectations) et le numéro du texte qui est une commande. */
 const SHELL_C = /^((?:(?:[A-Za-z_]\w*=\S*|time|exec|command)\s+)*)(?:\S*\/)?(?:ba|z)?sh\s+(?:(?:[-+][A-Za-z]*o\s+\w+|--?[A-Za-z][\w-]*)\s+)*?-[A-Za-z]*c\s+"§(\d+)§"/
 
+/** `tests_lances.py lancer --` (RM-895), avec ou sans `python3` : ses affectations, puis le mot qui nomme le script, par
+ * son chemin ou par une variable. */
+const LANCER = /^((?:(?:[A-Za-z_]\w*=\S*|time|exec|command)\s+)*)(?:(?:uv\s+run\s+)?(?:\S*\/)?python(?:3(?:\.\d+)?)?\s+(?:-\S+\s+)*)?(\S+)\s+lancer\s+--(?=\s|$)\s*/
+
 /**
  * Les étapes de `command` (#323) : le corps des heredocs ôté (`<<EOF` jusqu'à la ligne `EOF`, `<<-` et
  * guillemets compris, la fin de la ligne d'ouverture gardée), les textes entre guillemets remplacés par
  * `"§i§"` (`quotes[i]` les redonne), puis le découpage aux séparateurs. Le corps d'un heredoc est un texte,
  * jamais une commande. Le texte d'un `bash -c` en est une : ses étapes prennent sa place, après ses
- * affectations, sur 4 niveaux au plus (RM-872).
+ * affectations, sur 4 niveaux au plus (RM-872). Ce que `tests_lances.py lancer --` enveloppe se lit sans lui (RM-895).
  */
 function commandSteps(command: string, quotes: string[] = [], depth = 0): { steps: string[]; quotes: string[] } {
   const noDoc = command.replace(/(?<!<)<<(?!<)-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?=\n|$)/g, '$3')
   const bare = noDoc.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, q => `"§${quotes.push(q) - 1}§"`)
   const steps = bare.split(/&&|\|\||[;|&\n]/).flatMap(raw => {
-    const step = raw.replace(STEP_LEAD, '')
+    const step = raw.replace(STEP_LEAD, '').replace(LANCER, (all, env: string, script: string) =>
+      /(?:^|\/)tests_lances\.py$|^\$\{?\w+\}?$/.test(unquote(script, quotes)) ? env : all)
     const shell = depth < 4 ? SHELL_C.exec(step) : null
     if (!shell) return [step]
     const quoted = quotes[Number(shell[2])]!

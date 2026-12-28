@@ -60,7 +60,8 @@ found none of them; a systematic text scan found all three. Comparison:
   left out (named up to 8 too). A test that imports it from a file that re-exports it (`export * from`,
   `export { x } from`, two levels) does reach it (RM-844). Swift, Kotlin and other languages without file imports keep every test that names it.
 - Only real test files are tests (`*.test.*`, `test_*`, `*_test.*`, `*Tests.swift`, `__tests__/`); a
-  helper under `tests/` is listed as code.
+  helper under `tests/` is listed as code, and so are, under `__tests__/`, a data file (a JSON snapshot) and a
+  helper that holds no test case (RM-895).
 - **« Hooks d'outil atteints »** (JSON: `hooks`, `[{key, via, tests}]`, #762): a tool hook
   (`on('tool.call', { tool: X }, …)`, X a literal or a constant resolved to its string) is reached
   by every test that fires that tool, without naming the file or the function it runs. It is listed
@@ -143,6 +144,11 @@ The project lists them in `.claude/roadmap.json`, kept up to date from the CI lo
 Each one the map names is marked « lourd : en dernier » (JSON: `heavy`, `{path: seconds}`): run it
 last, with the other tests of the map, through the test queue (#448: the marks keep the order and
 the time, not a ban).
+
+**Run them through `tests_lances.py`** (RM-895): the map ends with its exact command. `lancer -- <command>` runs the tests
+as usual and notes which files really ran, on which content (vitest and jest hide the green files from an agent);
+`prete --rapport <file>` then writes the « Tests lancés » fold of the report and runs the gardien's check. Commit and
+push first: a file changed after the tests makes them count no more.
 
 Run only the tests the map names, plus the controls it lists. A task without code (doc, rule,
 roadmap line, skill text) runs the project's check script plus the controls the map lists, so the map

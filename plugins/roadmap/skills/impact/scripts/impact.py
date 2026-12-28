@@ -28,6 +28,8 @@ two levels, RM-844), the others counted in `unreached`. Only real test files are
 (`*.test.*`, `*.spec.*`, `test_*`, `*_test.*`, `*_spec.*`, `*Test(s).*`) or under `__tests__/`; a helper
 under `tests/` is code. Each list is sorted tests first, then code; docs (`docs/`, `.md`) are only
 counted; the code list is cut at 15, never the tests.
+A data file, or a JS file under `__tests__/` that holds no case (`has_case`), is listed as code and not as a test to
+run, unless the project declares it; a map that names a test ends with the `tests_lances.py` commands (RM-895).
 
 Two links no name gives (#762): a tool hook (`on('tool.call', { tool: X }, …)`) whose body the diff touches, or
 that names a changed symbol its file imports or declares, gives the tests that fire that tool (`hooks`); a test
@@ -366,6 +368,22 @@ def is_test(path):
     base = parts[-1]
     return ("__tests__" in parts[:-1] or base.startswith("test_") or ".test." in base or ".spec." in base
             or re.search(r"Tests?\.\w+$", base) is not None or re.search(r"_(?:test|spec)\.\w+$", base) is not None)
+
+
+# A case call (`it(`, `test.each`…`), not a method of something else (`/x/.test(s)`).
+CASE_CALL = re.compile(r"(?<![\w$.`])(?:test|it|describe|bench)(?:\.\w+)*(?:\(|<[^\n]*>\(|(?<=\.each)`)")
+
+
+def has_case(path, text):
+    """Is there something to run in this test file? Data never; a JS file that is only under `__tests__/`
+    needs a case."""
+    low = path.lower()
+    if low.endswith(NOT_CODE_EXT + (".snap",)):
+        return False
+    base = low.rsplit("/", 1)[-1]
+    if "__tests__" in path.split("/")[:-1] and low.endswith(JS_EXT) and ".test." not in base and ".spec." not in base:
+        return CASE_CALL.search(text) is not None
+    return True
 
 
 PROSE_EXT = (".md", ".markdown", ".txt")
@@ -1023,6 +1041,7 @@ def impact(repo, base="HEAD", files=None, symbols=None):
         "texts": [] if planned else cited_texts(repo, base, files, texts),
         "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
     }
+    drop_caseless(result, texts)
     controls, result["control_problems"] = project_controls(repo)
     result["controls"] = matching_controls(files, controls)
     heavy = heavy_tests(repo)
@@ -1030,6 +1049,22 @@ def impact(repo, base="HEAD", files=None, symbols=None):
     result["heavy"] = {p: heavy[p] for p in sorted(named) if p in heavy}
     result["ranked"] = ranked(result)
     return result
+
+
+def drop_caseless(result, texts):
+    """Takes out of every `tests` what has no case to run (the project's declared tests stay); an entry that has a
+    `code` list keeps the file there, except the changed file itself."""
+    declared = {t for e in result["files"] for t in e["declared"]}
+
+    def runs(t):
+        return t in declared or has_case(t, texts.get(t, ""))
+
+    for e in result["files"] + result["symbols"] + result["hooks"]:
+        moved = [t for t in e["tests"] if not runs(t)]
+        e["tests"] = [t for t in e["tests"] if t not in moved]
+        if "code" in e:
+            e["code"] = sorted(set(e["code"]) | {t for t in moved if t != e.get("path")})
+    result["texts"] = [t for t in result["texts"] if runs(t["test"])]
 
 
 def reached(result):
@@ -1049,6 +1084,9 @@ def ranked(result):
 
 
 HEAVY_MARK = " (lourd : en dernier)"
+# Writes the « Tests lancés » block from what ran (RM-895).
+TESTS_LANCES = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                             "..", "..", "maestro", "scripts", "tests_lances.py"))
 
 
 def shown_path(p, heavy=()):
@@ -1136,6 +1174,10 @@ def render(result):
     out += ["", "À faire : chaque test nommé se lance (ou se met à jour), chaque fichier de code nommé se relit ; "
             "un symbole changé sans test en reçoit un ; la suite entière ne se lance pas ici, Maestro la rejoue sur main "
             "(#448)%s." % also]
+    if result["ranked"]:
+        script = 'python3 "%s"' % TESTS_LANCES
+        out.append("Lance les tests par `%s lancer -- <commande>`, puis `%s prete --rapport <fichier>` avant « prête » : "
+                   "le repli « Tests lancés » s'écrit de ce qui a tourné." % (script, script))
     return "\n".join(out)
 
 

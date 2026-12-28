@@ -4,7 +4,7 @@
 
 Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet de code : elles ne se changent pas ici, `onboarding.py cloud` les remet à jour. Ce qui est propre au projet s'écrit plus bas, sous « Propre à ce projet », et l'emporte en cas d'écart.
 
-<!-- roadmap:regles-cloud v4 -->
+<!-- roadmap:regles-cloud v5 -->
 
 ## La branche et la ligne
 
@@ -34,6 +34,7 @@ Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet d
 ## Les tests
 
 - Lance les seuls tests que nomme ta carte d'impact (skill `roadmap:impact` ; sans elle, un `grep` des fichiers et symboles changés), puis chaque contrôle qu'elle liste (`controles` de `.claude/roadmap.json`). Jamais la suite entière, qui tourne après la fusion ; une tâche sans code ne lance que les contrôles.
+- Lance chaque test et chaque contrôle par `tests_lances.py lancer -- <commande>` : la fin de ta carte d'impact en donne la ligne exacte. Il note ce qui a vraiment tourné et sur quel contenu ; vitest et jest cachent les fichiers verts à un agent.
 - Écris chaque commande et son résultat dans un commentaire de ta PR avant « prête » : c'est la preuve que lit Maestro.
 - La VM tourne en administrateur : un test qui suppose un fichier protégé peut y être rouge sans que ton changement y soit pour rien. Dis-le, ne l'affaiblis pas.
 
@@ -61,7 +62,7 @@ Sous la phrase « prête à fusionner », ces sept puces, toutes, dans cet ordre
 
 - **Méthode** : `python3 <dossier de la skill roadmap:impact>/../tasks/scripts/mesures.py session`, lancé juste avant, donne la puce avec tes skills, puis une ligne `mesure <jour> …` par jour : colle les deux, ta VM emporte ses comptes. Une reprise : la personne ou Maestro t'a demandé de refaire le travail de cette PR ; zéro se dit aussi. Script absent : écris la puce à la main.
 - La puce de la personne ne demande jamais un geste de Maestro ou du gardien : fusion, publication, déploiement, suppression de branche.
-- Sous le bloc, le repli `<details><summary>Tests lancés</summary>`, puis `</details>` : chaque fichier de test que nomme la carte d'impact, par son nom, ou `pas lancé : <fichier> (<raison>)`. Le gardien le compare à la carte avant de fusionner et te renvoie un oubli.
+- Sous le bloc, le repli `<details><summary>Tests lancés</summary>`, puis `</details>` : chaque fichier de test que nomme la carte d'impact, par son nom, ou `pas lancé : <fichier> (<raison>)`. Ne l'écris pas à la main : `tests_lances.py prete --rapport <fichier>`, ton compte rendu dans un fichier et ta branche poussée, l'écrit depuis ce qui a tourné sur ta tête, puis passe le contrôle du gardien. Code 0 : poste le fichier. Code 1 : il nomme ce qui manque ; un test déjà passé sur cette tête ne se rejoue pas. Script absent : écris le repli à la main.
 - Puis `**À vérifier** : <où regarder> → <quoi voir>` pour une tâche publiée, le bloc `**Ce qui a changé**` (une puce par zone, `- **Zone** (fichiers) — en quoi le changement sert la demande`), tes findings et le bloc de fin.
 
 ## Le bloc de fin

@@ -169,8 +169,10 @@ REGLE_CRITERES = (
     "pas à la fin. Tu peux en ajouter, jamais en retirer sans le oui de la personne. Avant « prête », sers-toi de ce "
     "que tu as changé comme la personne s'en servira ; la puce « Essayé en vrai » du compte rendu dit ce que tu as "
     "lancé et vu, ou pourquoi tu n'as pas pu, puis répond à chaque critère : vu en vrai, testé ou pas prouvé, avec "
-    "sa preuve. Dessous, un repli « Tests lancés » nomme chaque fichier de test lancé. Sans la puce, ou avec un test "
-    "de la carte d'impact absent du repli, ta PR te revient avant la fusion."
+    "sa preuve. Dessous, le repli « Tests lancés » nomme chaque fichier de test lancé : `tests_lances.py`, dont ta "
+    "carte d'impact donne la commande, lance tes tests, écrit ce repli et passe le contrôle du gardien ; « prête » "
+    "attend son code 0. Sans la puce, ou avec un test de la carte d'impact absent du repli, ta PR te revient avant la "
+    "fusion."
 )
 
 # #537 : le bloc fixe qui ouvre le compte rendu « prête », que Maestro lit sans ouvrir la session. `REGLE_BLOC` est la
