@@ -907,6 +907,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.414.0 (2026-12-31)** : maestro : une commande dit où en est chaque task prise, sans l'app, et une session qu'elle ne peut pas lire est dite « inconnue », jamais « arrêtée » (RM-899)
 - **0.413.1 (2026-12-31)** : tasks : deux sessions qui changent deux tasks d'un même thème arrivent toutes les deux, la phrase d'état la plus récente reste (RM-901)
 - **0.413.0 (2026-12-31)** : tests : l'écran Ordinateur vu du cloud écrit par la porte (RM-897)
 - **0.412.0 (2026-12-31)** : maestro : une task ne se prend qu'une fois, le refusé voit qui la tient, et elle se libère ou se reprend après une panne (RM-896)

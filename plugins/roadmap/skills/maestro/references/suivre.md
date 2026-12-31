@@ -29,6 +29,10 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
 - **Read**: each end of turn of a sub-session reaches Maestro (the start of its report);
   `list_sessions` with `linked: true` gives the status of all of them (running, waiting, PR). A note
   is not proof: reread the branch's diff and tests before calling it ready.
+- **A new Maestro, without any conversation** (RM-899): `python3 "<skill folder>/scripts/etat_tasks.py" <main folder>` lists every
+  taken task, read-only and without the app: place, model, whether its session is alive, branch, PR, what it waits for. The same
+  command serves Codex. « inconnue » never means « arrêtée »: a cloud session always reads « inconnue » from the Mac; resume only a
+  task whose session is said « arrêtée » or « archivée ».
 - **Read the fixed block of a « prête » report** (#537): a ready report opens, under its first
   sentence, with `**Compte rendu**` and seven bullets (PR and head, tests with their counts, what was tried for real, gaps
   from the brief, « Pour Maestro », « Pour <la personne> », method; the template is in
