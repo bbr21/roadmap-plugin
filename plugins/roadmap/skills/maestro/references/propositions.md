@@ -64,9 +64,10 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
     for one subject): `findings.py sort <main folder> F<n> --ligne <id>` once its line is opened
     through the `tasks` skill (then the card, as for a proposal), `--rattache <id>` when a line
     already covers it (enrich that line), or `--ecarte "<raison>"`. `--ligne` and `--rattache`
-    refuse a task that is not in the roadmap. Commit the ledger on `main` with the roadmap
-    (`git -C <main folder> commit <ledger> -m …`, then push), with `ROADMAP-mesures.csv` when `relever` says it
-    poured the session's measures there (RM-732). A ledger left uncommitted no longer
+    refuse a task that is not in the roadmap. Send the ledger with its task (RM-898): `python3 "<tasks skill
+    folder>/scripts/tasks.py" commit <roadmap folder> --ids <the finding's task>,<the task its fate names> -m … --pousser`
+    takes that task's findings, PR traces and measures (`ROADMAP-mesures.csv`, when `relever` says it poured some, RM-732)
+    along with its lines, and names what it leaves for another task. A ledger left uncommitted no longer
     blocks `release.py release` (#648): the release leaves it in place, outside its version commit,
     and says so; commit it afterwards all the same.
   - **Say it once**: one line per finding, on the next turn the person starts (« F2 de #523 :

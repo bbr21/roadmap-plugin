@@ -310,11 +310,20 @@ def git(depot, *args, env=None):
 
 @contextlib.contextmanager
 def atelier(depot):
-    """Un dépôt git à part, vide et temporaire, qui lit les objets de `depot` : une tête s'y pose et s'y compare sans rien
-    écrire dans `depot`. Les réglages de `depot` n'y valent pas, ses crochets non plus."""
+    """Un dépôt git à part et temporaire (`preparer_atelier`), retiré à la sortie."""
     temporaire = tempfile.mkdtemp(prefix="controle-prete-")
     try:
         copie = os.path.join(temporaire, "copie")
+        preparer_atelier(depot, copie)
+        yield copie
+    finally:
+        shutil.rmtree(temporaire, ignore_errors=True)
+
+
+def preparer_atelier(depot, copie):
+    """Un dépôt git vide dans `copie`, qui lit les objets de `depot` : une tête s'y pose et s'y compare sans rien écrire dans
+    `depot`. Les réglages de `depot` n'y valent pas, ses crochets non plus."""
+    try:
         subprocess.run(["git", "init", "-q", "--template=", copie], check=True, capture_output=True)
         lancerait = _lancerait(copie)
         if lancerait:
@@ -329,11 +338,8 @@ def atelier(depot):
             f.write("".join(o + "\n" for o in [objets] + (siens.split(os.pathsep) if siens else [])))
         with contextlib.suppress(FileNotFoundError):  # un clone superficiel : l'histoire s'arrête aux mêmes commits
             shutil.copy(_dossier_git(depot, "shallow"), os.path.join(copie, ".git", "shallow"))
-        yield copie
     except (OSError, subprocess.SubprocessError) as e:
         raise Illisible("copie à part impossible : %s" % e)
-    finally:
-        shutil.rmtree(temporaire, ignore_errors=True)
 
 
 # Les crochets que git lance quand une tête se pose dans l'atelier.

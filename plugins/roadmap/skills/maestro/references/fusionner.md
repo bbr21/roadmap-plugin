@@ -248,9 +248,10 @@ Written for the gardien; without one, Maestro does the same, `--par maestro`.
 
 ## Who may merge a PR (§ 7)
 
-**One holder per PR (#723).** A ready PR is held by one session: the gardien when it is open, else Maestro. The trace is
-a local file of the main folder, `.git/roadmap-prises-pr.json` (else `.claude/`), written by `python3 "<skill
-folder>/scripts/prise_pr.py"` and read by the panel; nothing goes to GitHub. Four commands: `prendre <main folder> --pr N
+**One holder per PR (#723).** A ready PR is held by one session: the gardien when it is open, else Maestro. The holds
+live on origin, in the branch `prise/pr` (RM-898: the first writer wins, `.git` closed or not); `.git/roadmap-prises-pr.json` of the main folder (else `.claude/`), which the panel reads, is its copy,
+and the only trace in a project without an origin. Never push nor delete it by hand. `python3 "<skill
+folder>/scripts/prise_pr.py"` writes both; origin silent: code 2, nothing changes. Four commands: `prendre <main folder> --pr N
 --id ID --par gardien|maestro [--reprendre]` before merging (refused, code 3, when the other holds it, unless
 `--reprendre`: its holder is closed, or stopped for more than 15 minutes; refused to every role, `--reprendre` included,
 when the control keeps the PR for the person, RM-898: give them the command it prints; code 2 when GitHub or the rules
@@ -266,6 +267,8 @@ than 20 minutes old gets « Reprends #N : PR M … », once per hold, per step a
 rest. **A stopped gardien**, and the wake that says so: `references/gardien.md`, « Maestro's side ».
 Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
 guarded.
+
+**A reviewer that is not Claude** (RM-898) may hold a PR while it reads it, and never merges: `references/gardien.md`.
 
 **A PR that touches the sessions' permissions is the person's (#807).** A ready PR that changes `.claude/settings.json`,
 `.claude/settings.local.json` (at the root or below) or `managed-settings.json` widens or narrows what Claude sessions

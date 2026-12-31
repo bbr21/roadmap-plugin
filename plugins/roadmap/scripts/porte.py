@@ -7,7 +7,8 @@ Le rejeu se fait dans une copie de travail temporaire, à part : le dossier n'av
   python3 porte.py envoyer DOSSIER [--sans-pousser] [--miens SHA…] [--json]   finit une écriture coupée et envoie ce
                                         qui attend ; `--miens` : les commits de l'appelant, à relire s'ils sont écartés
   python3 porte.py ecrire --json        (entrée de `commit_exact.py` sur stdin : écrit, enregistre, pousse)
-  python3 porte.py fusion %O %A %B %P   (pilote de fusion de git : par task, ou par ligne pour un journal)
+  python3 porte.py fusion %O %A %B %P   (pilote de fusion de git : par task, par ligne pour un journal, par entrée
+                                        pour le registre des findings, RM-898)
 
 Code de retour : 0 c'est fait, 2 à relire, 3 pas partie (enregistrée ici), 1 refusé : `ecrire` n'a rien écrit ; pour
 `envoyer`, les commits en attente restent où ils sont. La phrase dit la suite. Spec : docs/plans/feat-clever-wiles-cad2eb/spec.md. Python 3.9, bibliothèque standard seule, lancé par
@@ -35,6 +36,7 @@ DELAI = 60
 ESSAIS = 3
 COPIE = "roadmap-porte-"
 JOURNAL = "roadmap-porte.json"
+REGISTRE = "ROADMAP-findings.json"
 CODES = {"poussee": 0, "locale": 0, "a_relire": 2, "en_attente": 3, "refusee": 1}
 OUVERTS = (("MERGE_HEAD", "une fusion"), ("rebase-merge", "un rebase"), ("rebase-apply", "un rebase"),
            ("CHERRY_PICK_HEAD", "un cherry-pick"), ("REVERT_HEAD", "un revert"))
@@ -249,9 +251,78 @@ def fusionner_journal(base, nous, eux):
     return _coller(sortie, eux or nous)
 
 
+def entrees(texte):
+    """[(clé, entrée)] du registre des findings, ou None s'il est illisible. La clé d'un finding est sa task et sa ligne,
+    celle d'une PR relevée son dépôt et son numéro ; le numéro `n`, lui, se donne sur chaque Mac."""
+    try:
+        lues = json.loads(texte) if texte.strip() else []
+        if not isinstance(lues, list):
+            return None
+        sortie, vus = [], Counter()
+        for e in lues:
+            cle = (("finding", e.get("de"), e.get("brut")) if "n" in e
+                   else ("pr", (e.get("depot") or "").lower(), e["pr"]))
+            sortie.append(((*cle, vus[cle]), e))  # deux fois la même : la seconde a sa propre clé
+            vus[cle] += 1
+        return sortie
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+def ecrire_entrees(liste):
+    """Le texte du registre, tel que `findings.py` l'écrit."""
+    return json.dumps(liste, ensure_ascii=False, indent=2) + "\n"
+
+
+def fusionner_registre(base, nous, eux):
+    """Le registre des deux côtés, entrée par entrée. Deux relevés d'une même PR : celui de la PR finie, puis le plus
+    récent. Deux sorts différents du même finding : un conflit. Un numéro pris des deux côtés : le nôtre se refait."""
+    lus = [entrees(t) for t in (base, nous, eux)]
+    # Un registre vidé d'un coup est un fichier abîmé ; `[]`, lui, dit qu'il ne reste rien.
+    if None in lus or base.strip() and not (nous.strip() and eux.strip()):
+        return None, [REGISTRE + " illisible"]
+    b, n, e = map(dict, lus)
+    sans = lambda x: x and {k: v for k, v in x.items() if k != "n"}
+    fini = lambda x: (x.get("etat") in ("MERGED", "CLOSED"), str(x.get("releve") or ""))
+    sortie, conflits = [], []
+    for cle, leur in e.items():
+        avant, notre = sans(b.get(cle)), n.get(cle)
+        if sans(notre) == avant or sans(notre) == sans(leur):
+            garde = leur
+        elif avant == sans(leur):
+            garde = notre and dict(notre, **({"n": leur["n"]} if "n" in leur else {}))
+        elif notre and cle[0] == "pr":
+            garde = max(leur, notre, key=fini)
+        elif notre:
+            conflits.append("F%s" % leur["n"])
+            continue
+        else:
+            garde = leur
+        if garde:
+            sortie.append(garde)
+    pris = {x["n"] for x in sortie if "n" in x}
+    for cle, notre in n.items():
+        if cle in e or sans(notre) == sans(b.get(cle)):
+            continue
+        if notre.get("n") in pris:
+            notre = dict(notre, n=max(pris) + 1)
+        pris.update([notre["n"]] if "n" in notre else [])
+        sortie.append(notre)
+    return (None, conflits) if conflits else (ecrire_entrees(sortie), [])
+
+
+def renumerotes(avant, apres):
+    """« F1 devient F2 » : les findings que la fusion a renumérotés, d'un texte du registre à l'autre."""
+    a, b = (dict(entrees(t or "") or ()) for t in (avant, apres))
+    paires = [(e["n"], b[c]["n"]) for c, e in a.items() if c in b and "n" in e and e["n"] != b[c]["n"]]
+    return ", ".join("F%s devient F%s" % p for p in sorted(paires))
+
+
 def _fusion(chemin, base, nous, eux):
     if chemin.endswith(".csv"):
         return fusionner_journal(base, nous, eux), []
+    if os.path.basename(chemin) == REGISTRE:
+        return fusionner_registre(base, nous, eux)
     return fusionner(base, nous, eux)
 
 
@@ -266,7 +337,10 @@ def _lire(chemin):
 
 def pilote(o, a, b, chemin):
     """`git merge-file` à notre façon : le résultat dans %A, sortie 1 en cas de conflit."""
-    texte, conflits = _fusion(chemin, _lire(o) or "", _lire(a) or "", _lire(b) or "")
+    nous, eux = _lire(a) or "", _lire(b) or ""
+    if os.path.basename(chemin) == REGISTRE:
+        nous, eux = eux, nous  # %A est la version en ligne, dont les numéros restent ; %B, notre commit rejoué
+    texte, conflits = _fusion(chemin, _lire(o) or "", nous, eux)
     if texte is None:
         note = os.environ.get("ROADMAP_PORTE_CONFLITS")
         if note:
@@ -579,7 +653,15 @@ def _avancer(d, vieux, neuf):
         range_ = _index(d, chemin)
         existe = os.path.lexists(os.path.join(d.top, chemin))
         if lettre == "A" and existe and range_ is None and sur_disque != sha:
-            return "%s existe ici sans être suivi par git" % chemin
+            if not (_de_la_roadmap(d, chemin) and chemin.endswith((".csv", REGISTRE))):
+                return "%s existe ici sans être suivi par git" % chemin
+            # Le premier relevé de chaque Mac crée ces fichiers : les deux se joignent (RM-898).
+            ici = _lire(os.path.join(d.top, chemin))
+            texte, conflits = _fusion(chemin, "", ici or "", montrer(neuf, chemin))
+            if texte is None:
+                return "%s n'est pas suivi par git et ne se joint pas à celui en ligne (%s)" % (chemin, ", ".join(conflits))
+            disque[chemin] = {"avant": ici, "apres": texte}
+            continue
         if chemin not in sales or (lettre == "D" and not existe):
             continue
         a_fusionner = sur_disque != sha
@@ -590,7 +672,7 @@ def _avancer(d, vieux, neuf):
             continue
         if not (a_fusionner or prepare):
             continue
-        if not (_de_la_roadmap(d, chemin) and chemin.endswith((".md", ".csv"))):
+        if not (_de_la_roadmap(d, chemin) and chemin.endswith((".md", ".csv", REGISTRE))):
             return "%s a un changement pas enregistré" % chemin
         base, eux = montrer(vieux, chemin), montrer(neuf, chemin)
         if a_fusionner:
@@ -674,7 +756,8 @@ def _rejouer(d, sommet, commits):
     """Les commits en attente reposés sur `sommet`, un par un, dans une copie à part. Rend (tête, mis de côté)."""
     copie = tempfile.mkdtemp(prefix=COPIE)
     attributs, notes = copie + ".attrs", copie + ".conflits"
-    _ecrire_fichier(attributs, "ROADMAP.md merge=roadmap\nROADMAP-fait.md merge=roadmap\nROADMAP*.csv merge=roadmap\n")
+    _ecrire_fichier(attributs, "ROADMAP.md merge=roadmap\nROADMAP-fait.md merge=roadmap\nROADMAP*.csv merge=roadmap\n"
+                     + REGISTRE + " merge=roadmap\n")
     pilote_git = " ".join(shlex.quote(x).replace("%", "%%") for x in (sys.executable, "-I", os.path.abspath(__file__)))
     # Les hooks du dépôt valent pour le commit d'origine et pour le push, pas pour le rejouer.
     conf = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.attributesFile=" + attributs, "-c", "rerere.enabled=false",
@@ -778,7 +861,12 @@ def _synchroniser(d, amont, miens, tirer=True):
         for c in a_partir:  # écarté à un essai d'avant, parti à celui-ci
             if c not in ecartes and _sha(d.top, "refs/roadmap/ecartees/" + c):
                 _git(d.top, "update-ref", "-d", "refs/roadmap/ecartees/" + c)
+        registres = [c for c, *_ in _changes(d, tete, cible) if os.path.basename(c) == REGISTRE and _de_la_roadmap(d, c)] \
+            if retard else []
+        avant = {c: _lire(os.path.join(d.top, c)) for c in registres}
         raison = _avancer(d, tete, cible) if retard else ""
+        refaits = ", ".join(filter(None, (renumerotes(avant[c], _git(d.top, "show", "%s:%s" % (cible, c)).stdout if raison
+                                                      else _lire(os.path.join(d.top, c))) for c in registres)))
         for c in attente:
             ref = "refs/roadmap/reglees/" + c
             if raison:
@@ -786,6 +874,7 @@ def _synchroniser(d, amont, miens, tirer=True):
             elif _sha(d.top, ref):
                 _git(d.top, "update-ref", "-d", ref)
         r = _dire("poussee", list(ecartes.values()), miens, "Poussée." if cible != sommet else "",
+                  "Numéros de findings refaits, déjà pris en ligne : %s." % refaits if refaits else "",
                   "Le dossier n'a pas avancé : %s." % raison if raison else "")
         # Le disque porte encore le changement mis de côté : le relire ferait croire qu'il est passé.
         return r._replace(etat="refusee") if raison and r.etat == "a_relire" else r

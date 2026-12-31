@@ -574,22 +574,28 @@ const HOLD_LIFTED = /\b(?:retenue\s+levee|n'est plus retenue)\b/
 /**
  * RM-871 : la PR est-elle retenue, sa cause dite ? Le dernier commentaire de Maestro ou du gardien (même compte que la
  * PR) qui dit « retenue : … » la fait taire dans les rappels : « retenue : attend #N » jusqu'à ce que #N ne soit plus
- * ouverte ; une autre cause jusqu'à une nouvelle « prête » de la session (`readyAt`) ; « retenue levée » dans les deux
- * cas. Un autre mot de Maestro n'y change rien.
+ * ouverte ; une autre cause jusqu'à une nouvelle « prête » de la session (`readyAt`). Les deux se cumulent (RM-898) ;
+ * « retenue levée » lève tout. Un autre mot de Maestro n'y change rien.
  */
 function heldPr(t: WakeTask, pr: RawPr, readyAt: number, open: ReadonlySet<string>): boolean {
   const author = pr.author?.login
-  let hold: { at: number; waits: string[] } | undefined
+  let waits: string[] = []
+  let heldAt: number | undefined
   const own = (Array.isArray(pr.comments) ? (pr.comments as OwnComment[]) : []).filter(c => c && c.author?.login === author && typeof c.createdAt === 'string' && isMaestroComment(c.body))
   for (const c of own.sort((a, b) => Date.parse(String(a.createdAt)) - Date.parse(String(b.createdAt)))) {
     for (const raw of String(c.body).split('\n')) {
       const line = plain(bare(raw))
-      if (HOLD_LIFTED.test(line)) hold = undefined
-      else if (HOLD_LINE.test(line)) hold = { at: Date.parse(String(c.createdAt)), waits: waitedTasks(raw, t.prefix).filter(id => id !== t.id) }
+      if (HOLD_LIFTED.test(line)) {
+        waits = []
+        heldAt = undefined
+      } else if (HOLD_LINE.test(line)) {
+        const waited = waitedTasks(raw, t.prefix).filter(id => id !== t.id)
+        if (waited.length > 0) waits = waited
+        else heldAt = Date.parse(String(c.createdAt))
+      }
     }
   }
-  if (!hold) return false
-  return hold.waits.length > 0 ? hold.waits.some(id => open.has(id)) : readyAt <= hold.at
+  return waits.some(id => open.has(id)) || (heldAt !== undefined && readyAt <= heldAt)
 }
 
 /** Les PR prêtes et rattachées de cette lecture, quel que soit leur âge : le `known` de la lecture suivante (#621). */

@@ -630,7 +630,8 @@ Then:
    `ROADMAP-bilans.csv` that sit directly in the roadmap folder (never a `sauvegarde-*/` backup, tracked or
    not, #738), only the added or removed lines whose own `id:N` field (in the line's `[… | id:N | …]` block,
    not an `id:` cited in its text, #738) is one of those numbers, and leaves on disk,
-   uncommitted, what another session changed and has not committed yet (it names them); with none of
+   uncommitted, what another session changed and has not committed yet (it names them). The task's findings, PR traces and
+   measures (`ROADMAP-findings.json`, `ROADMAP-mesures.csv`) leave with it the same way, entry by entry (RM-898). With none of
    its lines changed, or another file already staged, it stops and says so. Never `git commit` the
    whole file: it carries the other sessions' changes, and the plugin's guard refuses it as soon as it
    touches two task numbers. The backup is not committed. `--pousser` (RM-897) sends it through the plugin's single write gate

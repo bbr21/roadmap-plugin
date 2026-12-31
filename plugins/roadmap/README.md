@@ -907,6 +907,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.416.0 (2026-12-31)** : findings et mesures : ils partent sur GitHub avec leur task, sans emporter ceux d'une autre session (RM-898)
 - **0.415.0 (2026-12-31)** : maestro : une question se pose à un seul endroit, la session de la task ; sa réponse n'est jamais redemandée (RM-902) ; contrôle d'une PR : une PR réservée à la personne ne se prend plus, et le contrôle n'écrit plus dans le dépôt (RM-898)
 - **0.414.0 (2026-12-31)** : maestro : une commande dit où en est chaque task prise, sans l'app, et une session qu'elle ne peut pas lire est dite « inconnue », jamais « arrêtée » (RM-899)
 - **0.413.1 (2026-12-31)** : tasks : deux sessions qui changent deux tasks d'un même thème arrivent toutes les deux, la phrase d'état la plus récente reste (RM-901)

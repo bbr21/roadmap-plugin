@@ -7,17 +7,21 @@ import { NO_RISK, taskLabel, type RiskRules } from './lecture'
 
 export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
 
-/** `script` : le livreur (`livrer_serie.py`, RM-881), qui fusionne, publie et clôt seul la PR qu'il tient. */
-export type HoldRole = 'gardien' | 'maestro' | 'script'
+/**
+ * `script` : le livreur (`livrer_serie.py`, RM-881), qui fusionne, publie et clôt seul la PR qu'il tient. `relecteur` : un
+ * autre modèle qui la lit (`relecteur.py`, RM-898), sous sa `session` ; il ne fusionne jamais.
+ */
+export type HoldRole = 'gardien' | 'maestro' | 'script' | 'relecteur'
 export type HoldStep = 'prise' | 'fusionnee' | 'publiee'
-export type PrHold = { id: string; par: HoldRole; depuis: string; etape: HoldStep; maj: string; reprise?: HoldRole }
+export type PrHold = { id: string; par: HoldRole; depuis: string; etape: HoldStep; maj: string; reprise?: HoldRole; session?: string }
 
 /** Une prise sans nouvelle étape depuis ce délai se redit à sa tenante (« Reprends »). */
 export const RESUME_MS = 20 * 60_000
 
-const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro' || v === 'script'
+const isRole = (v: unknown): v is HoldRole => v === 'gardien' || v === 'maestro' || v === 'script' || v === 'relecteur'
 const isStep = (v: unknown): v is HoldStep => v === 'prise' || v === 'fusionnee' || v === 'publiee'
-const nameOf = (r: HoldRole): string => (r === 'gardien' ? 'le gardien' : r === 'script' ? 'le livreur' : 'Maestro')
+const HOLDER = { gardien: 'le gardien', maestro: 'Maestro', script: 'le livreur', relecteur: 'un relecteur' } as const
+const nameOf = (r: HoldRole): string => HOLDER[r]
 
 // RM-443 : la clé d'une prise est `N` pour le dépôt principal, `owner/repo#N` pour un autre, comparée sans la casse.
 const HOLD_KEY = /^(?:[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*#)?[1-9]\d*$/
@@ -60,6 +64,7 @@ export function parsePrises(text: unknown): Record<string, PrHold> {
     if (e.maj !== undefined && typeof e.maj !== 'string') continue
     const hold: PrHold = { id: e.id, par: e.par, depuis: e.depuis, etape: e.etape, maj: (e.maj as string | undefined) ?? e.depuis }
     if (isRole(e.reprise)) hold.reprise = e.reprise
+    if (typeof e.session === 'string' && /^[\w.-]{1,60}$/.test(e.session)) hold.session = e.session
     out[pr] = hold
   }
   return out
@@ -128,7 +133,11 @@ function shellSteps(source: string, text = false): string[][] {
     const c = source[at]!
     const next = source[at + 1]
     if (quote === "'" || quote === "$'") {
-      if (quote === "$'" && c === '\\') word += source[++at] ?? ''
+      if (quote === "$'" && c === '\\') {
+        const e = source[++at] ?? ''
+        // `\n` sépare deux commandes ; un code (`\x33`, `\063`) reste illisible, donc refusé.
+        word += e === 'n' ? '\n' : e === 't' ? '\t' : /[\\'"?]/.test(e) ? e : '$'
+      }
       else if (c === "'") quote = ''
       else word += c
       continue
@@ -192,7 +201,7 @@ function shellSteps(source: string, text = false): string[][] {
           body.push(line)
         }
         if (shell || !ended) steps.push(...shellSteps(body.join('\n')))
-        else if (!d.quoted) steps.push(...shellSteps(body.join('\n'), true))
+        if (!d.quoted) steps.push(...shellSteps(body.join('\n'), true))
       }
       docs = []
     } else if (c === '(') open(')', true)
@@ -356,8 +365,15 @@ export function mergeHoldRefusal(o: {
       return `Refusé (RM-881) : la PR ${numberOfKey(pr)} (${taskLabel(h.id, o.prefix)}) est tenue par le livreur depuis ${h.depuis} (étape ${h.etape}) : il la fusionne, la publie et clôt sa ligne seul. Ne la fusionne pas, ne fais rien.`
     }
   }
+  // RM-898 : un relecteur la lit ; son avis d'abord. Arrêté, sa prise se reprend, gardien ouvert ou non.
+  for (const pr of o.prs) {
+    const h = holdOf(o.prises, pr)
+    if (h?.par === 'relecteur') {
+      return `Refusé (RM-898) : la PR ${numberOfKey(pr)} (${taskLabel(h.id, o.prefix)}) est lue par un relecteur${h.session ? ` (${h.session})` : ''} depuis ${h.depuis}. Attends son avis, posté sur la PR. S'il est arrêté : \`python3 "${o.script}" prendre "${o.dossier}" --pr ${pr} --id ${h.id} --par ${o.me} --reprendre\`, puis relance la fusion.`
+    }
+  }
   const free = o.me === 'maestro' && !o.gardienOpen
-  if (o.unread !== undefined && (!free || Object.values(o.prises).some(h => h.par === 'script'))) {
+  if (o.unread !== undefined && (!free || Object.values(o.prises).some(h => h.par === 'script' || h.par === 'relecteur'))) {
     return `Refusé (RM-443) : « ${o.unread.slice(0, 80)} » dans cette fusion ne se lit pas, la prise de sa PR ne peut pas se vérifier. Relance avec le numéro de la PR et le nom du dépôt en clair : \`gh pr merge N -R owner/repo\`.`
   }
   if (free) return undefined
@@ -369,7 +385,7 @@ export function mergeHoldRefusal(o: {
     const named = numberOfKey(pr)
     if (h && h.par === o.me) continue
     if (h && !o.openIds.has(h.id)) {
-      return `Refusé (#723) : la PR ${named} est tenue par ${nameOf(other)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
+      return `Refusé (#723) : la PR ${named} est tenue par ${nameOf(h.par)} pour ${taskLabel(h.id, o.prefix)} depuis ${h.depuis} (étape ${h.etape}), mais la ligne ${taskLabel(h.id, o.prefix)} est close : cette prise est un reste. Reprends-la avec \`${take(pr, h.id, true)}\`, puis relance la fusion.`
     }
     if (h && o.otherOpen && o.stopped === undefined) {
       const ask = o.me === 'maestro' ? 'écris-la au gardien en une ligne (SendMessage)' : 'écris à Maestro en une ligne (SendMessage)'
@@ -391,6 +407,7 @@ export function holdNote(pr: number, prises: Record<string, PrHold>, me: HoldRol
     const since = `depuis ${h.depuis} (étape ${h.etape})`
     if (h.par === me) return ` ; tenue par toi ${since}`
     if (h.par === 'script') return ` ; tenue par le livreur ${since} : il la livre, n'en fais rien`
+    if (h.par === 'relecteur') return ` ; lue par un relecteur ${since} : attends son avis sur la PR`
     // Chez Maestro, le gardien qui la tient est fermé : la PR lui revient, par une reprise notée.
     if (me === 'maestro' && !gardienOpen) return ` ; tenue par le gardien ${since}, fermé ou arrêté : reprends-la (prise_pr.py prendre${prOption(key)} --reprendre) avant de fusionner`
     return ` ; tenue par ${nameOf(h.par)} ${since} : ne la fusionne pas`

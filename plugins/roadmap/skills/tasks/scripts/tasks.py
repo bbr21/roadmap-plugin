@@ -3530,7 +3530,7 @@ def migration_prio(ctx):
     return {"operations": operations, "skipped": laissees}
 
 
-FICHIERS_ROADMAP = ("ROADMAP.md", "ROADMAP-fait.md", "ROADMAP-bilans.csv")
+FICHIERS_ROADMAP = ("ROADMAP.md", "ROADMAP-fait.md", "ROADMAP-bilans.csv", REGISTRE_FINDINGS, mesures.JOURNAL)
 _GROUPE_CROCHETS = re.compile(r"\[([^\[\]]*)\]")
 _CHAMP_ID = re.compile(r"id:(?:[A-Z]{2,4}-)?(\d+)")
 
@@ -3546,13 +3546,14 @@ def _git(racine, *args, entree=None, ok=(0,)):
 
 
 def _numero_de_ligne(chemin, ligne):
-    """Le numéro de tâche qu'une ligne porte : champ `id:N` d'une ligne .md, colonne `id` du CSV (#684)."""
+    """Le numéro de tâche qu'une ligne porte : champ `id:N` d'une ligne .md, colonne `id` ou `task` du CSV (#684, RM-898)."""
     if chemin.endswith(".csv"):
         try:
             champs = next(csv.reader([ligne.strip("\r\n")]))
         except (csv.Error, StopIteration):
             return set()
-        ref = audit.ref_tache(champs[1]) if len(champs) > 1 else None
+        colonne = 2 if os.path.basename(chemin) == mesures.JOURNAL else 1
+        ref = audit.ref_tache(champs[colonne]) if len(champs) > colonne else None
         return {ref[1]} if ref else set()
     # le numéro de la ligne est le champ `id:N` de son bloc de champs, le dernier groupe `[…]` qui en porte un ;
     # un `id:N` cité dans le texte n'en est pas un (#738)
@@ -3573,6 +3574,10 @@ def _fusion_lignes(chemin, tete, travail, ids):
     import difflib
     a, b = tete.splitlines(keepends=True), travail.splitlines(keepends=True)
     out, autres, nous = [], {}, 0
+    entete = None
+    if chemin.endswith(".csv") and b and a[:1] != b[:1]:
+        # l'en-tête d'un journal neuf, ou qui gagne une colonne, part avec la première ligne qui s'en sert (RM-898)
+        entete, a, b = b[0], a[1:], b[1:]
 
     def a_nous(ligne, bloc_nous=False):
         # une ligne vide d'un bloc changé qui porte nos lignes les suit : sinon elle ne serait jamais committée
@@ -3599,7 +3604,32 @@ def _fusion_lignes(chemin, tete, travail, ids):
                 nous += 1
             else:
                 laisse(ligne)
-    return "".join(out), autres, nous
+    return (entete or "") + "".join(out), autres, nous
+
+
+def _fusion_registre(tete, travail, ids):
+    """`_fusion_lignes` pour le registre des findings (RM-898) : une entrée est à la task qui l'a trouvée, et à celle que
+    son sort nomme. L'ordre est celui du disque. None : registre illisible."""
+    avant, apres = porte.entrees(tete), porte.entrees(travail)
+    if avant is None or apres is None or tete.strip() and not travail.strip():
+        return None
+    avant, apres, autres, nous, out = dict(avant), dict(apres), {}, 0, []
+
+    def a_nous(*versions):
+        return any(str(x.get("de")) in ids or str((x.get("sort") or {}).get("tache")) in ids for x in versions if x)
+
+    for cle in list(apres) + [c for c in avant if c not in apres]:
+        vieux, neuf = avant.get(cle), apres.get(cle)
+        garde = neuf
+        if vieux != neuf and a_nous(vieux, neuf):
+            nous += 1
+        elif vieux != neuf:
+            garde = vieux
+            de = str((neuf or vieux).get("de"))
+            autres[de] = autres.get(de, 0) + 1
+        if garde:
+            out.append(garde)
+    return porte.ecrire_entrees(out), autres, nous
 
 
 def _lignes(n):
@@ -3663,7 +3693,7 @@ def commit_lignes(dossier, ids, message):
                if n and os.path.basename(n) not in FICHIERS_ROADMAP and n not in fiches]
     if indexes:
         raise Erreur("l'index contient déjà d'autres fichiers (%s) : rien n'a été committé" % ", ".join(indexes))
-    plans, autres_tot, nous_tot = [], {}, 0
+    plans, autres_tot, nous_tot, illisibles = [], {}, 0, ""
     for chemin in fichiers:
         tete = "" if pas_de_tete else _git(racine, "show", "HEAD:" + chemin, ok=(0, 128)).stdout
         try:
@@ -3671,7 +3701,14 @@ def commit_lignes(dossier, ids, message):
                 travail = f.read()
         except FileNotFoundError:
             travail = ""
-        contenu, autres, nous = _fusion_lignes(chemin, tete, travail, ids)
+        if os.path.basename(chemin) == REGISTRE_FINDINGS:
+            lu = _fusion_registre(tete, travail, ids)
+            if lu is None:
+                illisibles = " %s illisible : laissé hors du commit, à réparer." % REGISTRE_FINDINGS
+                continue
+            contenu, autres, nous = lu
+        else:
+            contenu, autres, nous = _fusion_lignes(chemin, tete, travail, ids)
         for n, k in autres.items():
             autres_tot[n] = autres_tot.get(n, 0) + k
         if nous:
@@ -3686,7 +3723,8 @@ def commit_lignes(dossier, ids, message):
     etiquette = ", ".join(_nom(i) for i in sorted(ids, key=int))
     if not plans:
         reste = " ; autres changements : " + _liste_autres(autres_tot) if autres_tot else ""
-        raise RienACommitter("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s" % (etiquette, reste))
+        raise RienACommitter("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s%s" % (
+            etiquette, reste, illisibles and "." + illisibles.rstrip(".")))
     for chemin, contenu in plans:
         sha = _git(racine, "hash-object", "-w", "--stdin", entree=contenu).stdout.strip()
         ls = _git(racine, "ls-files", "-s", "--", chemin).stdout.split()
@@ -3704,7 +3742,7 @@ def commit_lignes(dossier, ids, message):
     rapport = "Commit %s : %s (%s)." % (court, etiquette, _lignes(nous_tot))
     if autres_tot:
         rapport += " Laissé hors du commit, pas commité : %s." % _liste_autres(autres_tot)
-    return rapport
+    return rapport + illisibles
 
 
 def _change(racine, sha, ids):

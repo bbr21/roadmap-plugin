@@ -309,6 +309,17 @@ def charger(dossier):
 def verser(dossier, rangs):
     """Pose les lignes au journal et rend le nombre de celles qui ont changé. La plus complète d'une session et d'un
     jour gagne ; ce qu'un relevé ne sait pas (sa task, son essai) ne s'efface pas."""
+    sys.path.append(os.path.join(ICI, "..", "..", "..", "scripts"))
+    import porte  # à l'appel : une session cloud qui se mesure n'en a pas besoin
+
+    try:
+        with porte.verrou(dossier):  # `findings.py` y verse aussi (RM-898)
+            return _verser(dossier, rangs)
+    except porte.Refus as e:
+        raise Erreur(str(e))
+
+
+def _verser(dossier, rangs):
     entete, journal = charger(dossier)
     par_cle = {(r["date"], r["session"]): r for r in journal}
     changees = set()

@@ -125,6 +125,9 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   (`references/fusionner.md`, « The security review »). Never review it yourself in its place, never write the line by
   hand.
 
+- **A reviewer that is not Claude** (RM-898, below) may hold a PR while it reads it (« lue par un relecteur »): wait for
+  its comment on the PR, then go on. Your own role does not change.
+
 - **One test copy, reused** (#746): when a PR's tests must run outside its session's own folder (a cloud PR, a
   check before the merge), run them in the gardien's single copy, never in a new copy per PR: `python3 "<skill
   folder>/scripts/copie_gardien.py" preparer <main folder> --pr N` puts `Gardien-<project>`, next to the main folder,
@@ -162,6 +165,18 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 - **A cloud « bloquée » or « attend une réponse »** in its wake-up is Maestro's (a fallback on the Mac is a launch):
   one line to Maestro, no answer of its own. On a merged PR it is the gardien's: close the line (#772).
 - **It is quiet**: nothing to the person on a turn woken by a session; its step list shows where things stand.
+
+## A reviewer that is not Claude (RM-898)
+
+Another model (Codex…) may read a PR; it never merges, publishes or closes.
+`python3 "<skill folder>/scripts/relecteur.py" brief <main folder> --pr N --id ID --session NAME` writes all it needs, with
+plain commands and no Claude tool: give it that text alone. It takes the PR (`--par relecteur --session NAME`), runs the
+control, opens the head in a folder apart (`ouvrir`), and posts its opinion (`rendre --renvoyer|--rien`), which drops the
+hold. Sent back: the comment carries a « Retenue : » line, and the delivery script holds the PR until a newer « prête »; the
+control does not read that line, so by hand read the opinion first. While it reads, the panel's guard refuses the merge and
+the script takes the PR out of its queue, `--relue` included, and writes you how to put it back; stopped, take its hold with
+`--reprendre`. It is not the security review of
+code 4: its opinion cannot carry that line. « Rien » is one opinion more, not a permission to merge: the control decides.
 
 ## Without code
 

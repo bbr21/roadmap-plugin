@@ -47,7 +47,8 @@ IDENTIFIANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,}\Z")
 SIGNATURE = re.compile(r"^Co-Authored-By:\s*((?:Claude|Codex|GPT)\b[^<\n]*)<", re.I | re.M)
 ATTENTE_PR = {"prête": "sa PR est prête : à fusionner", "rouges": "contrôles de sa PR rouges",
               "en cours": "contrôles de sa PR en cours", "attend une réponse": "une réponse, dite sur sa PR",
-              "bloquée": "déblocage, dit sur sa PR", "fusionnée": "sa PR est fusionnée : ligne à clore",
+              "bloquée": "déblocage, dit sur sa PR",
+              "fusionnée": "sa PR est fusionnée : relire son « fini quand » avant de clore",
               "fermée": "sa PR est fermée sans fusion", "inconnu": "PR pas lue"}
 LIEUX = {"mac": "au Mac", "cloud": "en cloud", "inconnu": "lieu inconnu"}
 

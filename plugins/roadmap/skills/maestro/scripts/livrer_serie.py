@@ -458,13 +458,14 @@ class Livreur:
         return controle_prete.gh_json(self.depot, "repos/%s/pulls/%d" % (self.repo, pr), self.gh)
 
     def _ejecter(self, pr, cle=None, texte=None):
-        """Sort une PR de la série, lâche sa prise et, avec `cle`, le dit au gardien."""
+        """Sort une PR de la série, le dit au gardien avec `cle`, puis lâche sa prise : ce geste écrit sur l'origin, et son
+        échec ne doit rien taire (RM-898)."""
         maestro = self._maestro([pr])
         with modifier(self.depot) as etat:
             etat["serie"]["prs"] = [p for p in etat["serie"]["prs"] if p["pr"] != pr]
-        self._lacher(pr)
         if cle:
             self.au_gardien(cle, texte, maestro)
+        self._lacher(pr)
 
     # -- contrôle
 
@@ -522,9 +523,9 @@ class Livreur:
     def _controler(self, entree, essais=ESSAIS_GITHUB):
         """Passe une entrée de la file dans la série, si sa PR est à livrer ; vrai quand elle y entre."""
         n = entree["pr"]
-        tenue = prise_pr.lire_prises(prise_pr.chemin_du(self.depot)).get(str(n), {})
-        if not entree["relue"] and tenue.get("par") in ("gardien", "maestro"):
-            return self._sortir(entree)
+        tenue = self._tenue_ailleurs(self._prises(lambda livre: livre.lire()), entree)
+        if tenue:
+            return self._laisser(entree, tenue)
         lu = self._lecture(entree, essais)
         if not lu:
             return False
@@ -569,7 +570,9 @@ class Livreur:
             if verdict["sort"] != "livrer":
                 self._sortir(entree)
                 return self._refuser(entree, sha, verdict, controle, sans_rapport, manques)
-        self._prendre(n, ident)
+        tenue = self._prendre(entree, ident)
+        if tenue:  # prise par un autre pendant le contrôle
+            return self._laisser(entree, tenue)
         pr = dict(entree, id=ident, etape="prete", sha=sha, branche=lue["head"]["ref"], titre=lue["title"],
                   bilan=bilan, manques=manques, check=next(filter(None, map(livraison.a_verifier, corps)), None),
                   tests=controle["couverts"] + [d["test"] for d in controle["dits"]]
@@ -694,18 +697,51 @@ class Livreur:
         motifs = livraison.motifs_a_relire(dit)
         return ["*"] if motifs is None else motifs
 
-    def _prendre(self, pr, ident):
-        fichier = prise_pr.chemin_du(self.depot)
-        prises, code, _ = prise_pr.prendre(prise_pr.lire_prises(fichier), pr, ident, "script", True, self.heure())
-        if not code:
-            prise_pr.ecrire_prises(fichier, prises)
+    def _prises(self, geste):
+        """`geste(livre)` sur les prises de PR, qui vivent sur l'origin (RM-898) ; muet, quelques essais, puis une panne."""
+        for essai in range(ESSAIS_FUSION):
+            try:
+                return geste(prise_pr.Livre(self.depot))
+            except prise_pr.prise.Injoignable as e:
+                raison = livraison.propre(e)
+                if essai < ESSAIS_FUSION - 1:
+                    self.dormir(PAUSE_FUSION)
+        raise Panne("les prises de PR ne se lisent ou ne s'écrivent pas sur l'origin : %s" % raison)
+
+    def _tenue_ailleurs(self, prises, entree):
+        """La prise qui retient l'entrée, ou None. `relue` dit que le gardien ou Maestro la rend au livreur, jamais qu'un
+        relecteur a fini (RM-898)."""
+        tenue = prises.get(str(entree["pr"]), {})
+        return tenue if tenue.get("par") in (("relecteur",) if entree["relue"] else ("gardien", "maestro", "relecteur")) \
+            else None
+
+    def _laisser(self, entree, tenue):
+        """Sort de la file une PR qu'un autre tient. Son gardien ou Maestro la redépose de lui-même ; un relecteur, non."""
+        n = entree["pr"]
+        self._sortir(entree)
+        if tenue["par"] == "relecteur":
+            self.au_gardien("relecteur:%d:%s" % (n, tenue.get("depuis")),
+                            "PR #%d sortie de la file : lue par %s. Son avis posté, ou s'il est arrêté sa prise reprise puis "
+                            "lâchée, redépose-la : %s." % (n, livraison.propre(prise_pr.tenante(tenue)), self.redeposer(
+                                n, *(("--relue", entree["relue"]) if entree["relue"] else ()))), entree["maestro"], redire=True)
+        return False
+
+    def _prendre(self, entree, ident):
+        """Prend la PR, ou rend la prise qui la retient, relue au moment d'écrire."""
+        def geste(prises):
+            tenue = self._tenue_ailleurs(prises, entree)
+            if tenue:
+                return tenue, 3, ""
+            return prise_pr.prendre(prises, entree["pr"], ident, "script", True, self.heure())
+        rendue, code, _ = self._prises(lambda livre: livre.changer(geste))
+        return rendue if code else None
 
     def _lacher(self, pr):
-        fichier = prise_pr.chemin_du(self.depot)
-        prises = prise_pr.lire_prises(fichier)
-        if prises.get(str(pr), {}).get("par") == "script":
-            del prises[str(pr)]
-            prise_pr.ecrire_prises(fichier, prises)
+        def geste(prises):
+            if prises.get(str(pr), {}).get("par") == "script":
+                del prises[str(pr)]
+            return prises, 0, ""
+        self._prises(lambda livre: livre.changer(geste))
 
     # -- fusion
 
@@ -748,8 +784,8 @@ class Livreur:
                 return self._ejecter(n)
             raison = self._perimee(p["sha"], siens)
             if raison:
-                self._ejecter(n)
-                return self._renvoyer_perimee(p, p["sha"][:7], raison)
+                self._renvoyer_perimee(p, p["sha"][:7], raison)
+                return self._ejecter(n)
             if not self._part_encore(n, p["sha"]):
                 return self._recontroler(p)  # le contrôle la rend à qui elle revient
             _, sortie, erreurs = self.run(["gh", "pr", "merge", str(n), "-R", self.repo, self.option_de_fusion(),
@@ -778,9 +814,9 @@ class Livreur:
             if fois <= RECONTROLES:
                 etat["file"].append(entree)
         if fois > RECONTROLES:
-            self._lacher(n)
-            return self.au_gardien("tete:%d" % n, "PR #%d : sa tête change à chaque contrôle. Quand elle est stable, "
-                                   "%s." % (n, self.redeposer(n)), p["maestro"])
+            self.au_gardien("tete:%d" % n, "PR #%d : sa tête change à chaque contrôle. Quand elle est stable, "
+                            "%s." % (n, self.redeposer(n)), p["maestro"])
+            return self._lacher(n)
         self._controler(entree)
 
     def _fusionnee(self, pr, fusion):
@@ -790,11 +826,11 @@ class Livreur:
         self._etape_de_prise(pr, "fusionnee")
 
     def _etape_de_prise(self, pr, etape):
-        fichier = prise_pr.chemin_du(self.depot)
-        prises = prise_pr.lire_prises(fichier)
-        if str(pr) in prises:
-            prises[str(pr)].update(etape=etape, maj=self.heure())
-            prise_pr.ecrire_prises(fichier, prises)
+        def geste(prises):
+            if str(pr) in prises:
+                prises[str(pr)].update(etape=etape, maj=self.heure())
+            return prises, 0, ""
+        self._prises(lambda livre: livre.changer(geste))
 
     def _tirer(self):
         """`pull --ff-only` ; quand une autre session a committé sans pousser encore, après quelques essais, la porte
@@ -994,10 +1030,10 @@ class Livreur:
             try:
                 self._clore_une(ident, siennes)
             except Panne as e:
-                for p in siennes:
-                    self._lacher(p["pr"])
                 self.au_gardien("cloture:%d" % siennes[-1]["pr"], "%s livrée, mais %s. Finis-la à la main (skill "
                                 "tasks)." % (self.nom(ident), str(e).rstrip(".")), siennes[-1]["maestro"])
+                for p in siennes:
+                    self._lacher(p["pr"])
                 self._oublier(ident)
 
     def _oublier(self, ident):
@@ -1011,7 +1047,7 @@ class Livreur:
         for essai in range(3):  # deux reprises, sur la version relue, si une autre écriture a écarté la nôtre
             for p in prs:
                 self._relever(p)
-            self._committer_releve()
+            self._committer_releve(ident)
             ligne = self._ligne(ident)
             derniere = prs[-1]
             bilan, version = derniere["bilan"], next((p["version"] for p in reversed(prs) if p["version"]), None)
@@ -1069,13 +1105,9 @@ class Livreur:
     def _relever(self, p):
         self.python(findings.__file__, "relever", self.depot, "--pr", str(p["pr"]), "--de", p["id"])
 
-    def _committer_releve(self):
-        dossier = os.path.relpath(findings.dossier_roadmap(self.depot), self.depot)
-        fichiers = [os.path.normpath(os.path.join(dossier, f)) for f in (findings.REGISTRE, mesures.JOURNAL)]
-        changes = [f for f in fichiers if self.git_dit("status", "--porcelain", "--", f)]
-        if changes:
-            self.git_dit("add", "--", *changes)
-            self.git_dit("commit", "-q", "-m", "roadmap: relevé des findings (RM-881)", "--", *changes)
+    def _committer_releve(self, ident):
+        """Les findings et les mesures de cette task ; ceux d'une autre session restent sur le disque (RM-898)."""
+        self._committer([ident], "roadmap: relevé des findings (RM-881)")
 
     def _operations(self, ident, ligne, prs, version):
         """(opérations de `tasks.py`, pourquoi la ligne reste ouverte et le geste, fiche de ses lots)."""
@@ -1144,11 +1176,13 @@ class Livreur:
                     break
         raise Panne("clôture de %s refusée : %s" % (self.nom(ident), livraison.propre(erreurs or sortie)))
 
-    def _committer_lignes(self, ids, fiche):
-        code, sortie, erreurs = self.python(tasks.__file__, "commit", self.depot, "--ids", ",".join(ids), "-m",
-                                            "roadmap: close %s, livrée par le script (RM-881)" % self.nom(ids[0]))
+    def _committer(self, ids, message):
+        code, sortie, erreurs = self.python(tasks.__file__, "commit", self.depot, "--ids", ",".join(ids), "-m", message)
         if code and "rien à committer" not in erreurs:  # déjà committé avant une coupure
             raise Panne("commit refusé : %s" % livraison.propre(erreurs or sortie))
+
+    def _committer_lignes(self, ids, fiche):
+        self._committer(ids, "roadmap: close %s, livrée par le script (RM-881)" % self.nom(ids[0]))
         if fiche and self.git_dit("status", "--porcelain", "--", fiche):  # une fiche hors de `fiches/<id>.md`
             self.git_dit("commit", "-q", "-m", "roadmap: lots de %s (RM-881)" % self.nom(ids[0]), "--", fiche)
 
@@ -1167,13 +1201,13 @@ class Livreur:
     def _finir(self, ident, prs, version, dit, close):
         serie = self.etat()["serie"]
         heure = self.heure()
+        for p in prs:  # avant le journal : en échec, `relancer` refait la fin sans y écrire deux fois
+            self._lacher(p["pr"])
         with open(chemin(self.depot, JOURNAL), "a", encoding="utf-8") as f:
             for p in prs:
                 f.write("\t".join(str(v or "") for v in (
                     p["pr"], p["id"], p["depose"], p["fusionnee"], p["publie"] and serie.get("suite_debut"),
                     p["publie"] and serie.get("suite_fin"), p.get("publiee"), heure if close else "", p["version"], p["fichiers"])) + "\n")
-        for p in prs:
-            self._lacher(p["pr"])
         self.dire("livree:%d" % prs[-1]["pr"], "maestro", "%s %s" % (self.nom(ident), dit), prs[-1]["maestro"],
                   reveille=False, clos=[ident] if close else [], redire=True)
         if close:

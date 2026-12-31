@@ -13992,6 +13992,16 @@ export async function loadPrises($: EngineInterface, root: string): Promise<Reco
   return kept.prises
 }
 
+/**
+ * Les prises relues là où elles vivent, l'origin (RM-898), par `prise_pr.py lire`, qui remet aussi le fichier à jour : une
+ * prise faite d'un autre Mac ou d'un bac à sable n'est pas encore dans le fichier. Une panne garde le fichier.
+ */
+async function freshPrises($: EngineInterface, root: string): Promise<Record<string, PrHold>> {
+  const ran = await runPython($, [`${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, 'lire', root], root, 20_000).catch(() => undefined)
+  if (ran?.exitCode === 0 && ran.stdout.trimStart().startsWith('{')) return parsePrises(ran.stdout)
+  return loadPrises($, root)
+}
+
 /** L'arrêt d'une session de la liste, d'après son identifiant (RM-857) et ce qu'elle a daté dans sa note (F360). */
 async function stoppedRow($: EngineInterface, rows: readonly unknown[], id: string, now: number): Promise<ReturnType<typeof sessionStopped>> {
   return sessionStopped(rows.find(r => (r as { sessionId?: unknown } | null)?.sessionId === id), now, await stallNoteOf($, id))
@@ -14034,7 +14044,7 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const prs = holdKeys(targets, main, settings.depots)
     const unread = unreadRepo(targets)
     // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
-    const prises = await loadPrises($, root)
+    const prises = await freshPrises($, root)
     return mergeHoldRefusal({ prs, ...(unread !== undefined ? { unread } : {}), me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: root })
   } catch {
     return undefined

@@ -48,7 +48,9 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   word of Maestro or the gardien on the PR (`cloudWakes`): a word puts the reminder off, only the closing ends it.
 - **The measures** (RM-732): on its first turn of the day, Maestro runs
   `python3 "<tasks skill folder>/scripts/mesures.py" relever <main folder>`: one row per session of this computer and
-  per day in `ROADMAP-mesures.csv` (counts and skill names, never a text), then commits that file and pushes. The
+  per day in `ROADMAP-mesures.csv` (counts and skill names, never a text), then commits that whole file, many of its rows
+  having no task (`git -C <main folder> commit <file> -m …`, after a `git add <file>` the first time), and sends it by
+  `python3 "<plugin folder>/scripts/porte.py" envoyer <main folder>` (RM-898), never a bare push. The
   cloud's rows come by `findings.py relever --pr`, from the « mesure … » lines of the session's report.
 - **The weekly reading of frictions** (#462): once a week, Maestro reads the bilans for frictions that come
   back, so the person does not have to notice them. On its first turn of the day it runs

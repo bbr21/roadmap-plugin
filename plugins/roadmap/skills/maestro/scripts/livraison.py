@@ -73,8 +73,8 @@ def _attendues(texte, prefixe):
 def retenue(commentaires, prete_le, ouvertes, prefixe, ident):
     """La cause qui retient la PR, ou None (jumelle de `heldPr`). `commentaires` : `{"body", "createdAt"}` du compte de
     la PR ; seuls ceux de Maestro ou du gardien comptent. « attend #N » tient tant que #N est dans `ouvertes`, une autre
-    cause jusqu'à une « prête » (`prete_le`) plus neuve ; « retenue levée » lève les deux."""
-    tenue = None
+    cause jusqu'à une « prête » (`prete_le`) plus neuve ; les deux se cumulent, « retenue levée » lève tout."""
+    attente = defaut = None
     for c in sorted(commentaires, key=lambda c: c["createdAt"]):
         if not suivi_cloud.commentaire_maestro(c["body"]):
             continue
@@ -82,16 +82,18 @@ def retenue(commentaires, prete_le, ouvertes, prefixe, ident):
             nue = re.sub(r"^[>\s\-•+]+", "", re.sub(r"[*_]", "", brute)).strip()
             ligne = controle_prete.nu(nue)
             if RETENUE_LEVEE.search(ligne):
-                tenue = None
+                attente = defaut = None
             elif RETENUE.search(ligne):
                 cause = re.sub(r"<!--.*?-->", "", nue[re.search("retenue", nue, re.I).end():]).strip(" :,.")
-                tenue = (c["createdAt"], [i for i in _attendues(brute, prefixe) if i != ident],
-                         propre(cause) or "sans cause dite")
-    if not tenue:
-        return None
-    depuis, attendues, cause = tenue
-    tient = any(i in ouvertes for i in attendues) if attendues else prete_le <= depuis
-    return cause if tient else None
+                cause = propre(cause) or "sans cause dite"
+                attendues = [i for i in _attendues(brute, prefixe) if i != ident]
+                if attendues:
+                    attente = (attendues, cause)
+                else:
+                    defaut = (c["createdAt"], cause)
+    if attente and any(i in ouvertes for i in attente[0]):
+        return attente[1]
+    return defaut[1] if defaut and prete_le <= defaut[0] else None
 
 
 def lus(bruts, auteur):
