@@ -46,6 +46,8 @@ TASK = re.compile(r"- \[[ xX]\] ")
 # Le bloc des champs : le dernier de la ligne qui porte un `id:`, du texte peut le suivre (ROADMAP-fait).
 CHAMPS = re.compile(r"`\[([^`]*)\]`")
 NUMERO = re.compile(r"(?:^|\|)\s*id:\s*((?:[A-Z]{2,4}-)?\d+)\s*(?:\||$)")
+# La phrase d'état d'un thème (RM-833) : chaque écriture sur une de ses tasks la refait.
+ETAT = re.compile(r"état:\d{4}-\d\d-\d\d \d\d:\d\d ")
 TITRE = re.compile(r"#{1,6}\s")
 # Une capture jointe à une task (`captureRel`, hooks/capture-jointe.ts) : elle suit sa ligne.
 CAPTURE = re.compile(r"(?:^|/)docs/retours/[A-Za-z0-9-]+/[^/]+\.(?:png|jpg|webp|gif)")
@@ -97,6 +99,30 @@ def _valeurs(morceaux):
     return {k: (t.rstrip("\r\n"), s) for k, t, s in morceaux if k}
 
 
+def _sans_etat(texte):
+    """(la task sans sa phrase d'état, cette phrase ou "")."""
+    ligne, saut, suite = texte.partition("\n")
+    for m in reversed(list(CHAMPS.finditer(ligne))):
+        if NUMERO.search(m[1]):
+            champs = [c.strip() for c in m[1].split("|")]
+            etats = [c for c in champs if ETAT.match(c)]
+            reste = " | ".join(c for c in champs if c not in etats)
+            return ligne[:m.start(1)] + reste + ligne[m.end(1):] + saut + suite, "".join(etats)
+    return texte, ""
+
+
+def _phrase_recente(x, y, z):
+    """RM-901 : la version à garder d'un thème dont seule la phrase d'état a changé des deux côtés : la plus récente
+    (une phrase ôtée cède à une phrase écrite ; à la même minute, le même choix des deux côtés). None : autre chose
+    a changé."""
+    if not (x and y and z):
+        return None
+    (rx, _), (ry, ey), (rz, ez) = (_sans_etat(v[0]) for v in (x, y, z))
+    if (rx, x[1]) != (ry, y[1]) or (rx, x[1]) != (rz, z[1]):
+        return None
+    return y if ey > ez else z
+
+
 def _hors(morceaux, vides=False):
     return [t.rstrip("\r\n") for k, t, _ in morceaux if not k and (vides or t.strip())]
 
@@ -137,9 +163,11 @@ def fusionner(base, nous, eux):
     conflits, voulu = [], {}
     for k in dict.fromkeys(list(b) + list(n) + list(e)):
         x, y, z = b.get(k), n.get(k), e.get(k)
-        if y != z and x not in (y, z):
-            conflits.append(k)
         voulu[k] = z if y == x else y
+        if y != z and x not in (y, z):
+            voulu[k] = _phrase_recente(x, y, z)
+            if voulu[k] is None:
+                conflits.append(k)
 
     nb, nn, ne = _hors(mb), _hors(mn), _hors(me)
     if nn != nb and ne != nb and nn != ne:

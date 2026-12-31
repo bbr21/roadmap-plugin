@@ -638,6 +638,7 @@ Then:
    Exit 2: the same task changed on both sides, the online version stays, redo your change on the line it prints;
    3: committed here, not pushed yet, the reason is printed; 1: refused, nothing sent, a commit it
    printed stays here, do what the message says. Never `git pull --rebase` there by hand.
+   Two sessions that touched two tasks of one theme both pass: only the latest `état:` sentence stays (RM-901).
 3. **The report, under the verdict** (#232, #275). The last block `write` prints, after the
    changed lines, is the report: one bullet per task, `- Roadmap :` first, no glyph, and it goes
    into the answer (ADHD mode, after the verdict) **without rewriting, reordering or summing it
