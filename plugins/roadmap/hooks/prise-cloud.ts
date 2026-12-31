@@ -5,7 +5,7 @@
 // qu'une carte attend, et prend la ligne dès qu'elle paraît. La prise de Maestro au message de l'app reste en filet :
 // les deux sont la même (`takeCloudLine`), et la seconde ne change rien. Fonctions pures : `register.tsx` les appelle.
 
-import { cloudStartRefusal, isPlainBranch, launchAdvanceVerdict, person, taskLabel } from './parse'
+import { cloudStartRefusal, isPlainBranch, launchAdvanceVerdict, lineHolder, person, taskLabel } from './parse'
 
 /** Une carte cloud surveillée : sa tâche, la branche que son brief nomme, le dépôt où la chercher, et quand. */
 export type CloudWatch = {
@@ -32,6 +32,10 @@ export type CloudWatch = {
   stays?: boolean
   /** La carte reprend une task arrêtée sur la branche qui tient déjà sa ligne (RM-443) : la prise n'ajoute que le lieu. */
   resume?: boolean
+  /** La prise lue quand la carte de reprise a été posée : `prise.py --reprendre` la cite (RM-896). */
+  prise?: string
+  /** Un autre tient la task (RM-896) : qui, où, depuis quand. La carte attend que la session qui l'a posée l'apprenne. */
+  refused?: string
 }
 
 /** La clé du store des cartes surveillées d'une version d'avant ou d'une session sans HOME (RM-817 : sinon un fichier par projet). */
@@ -124,6 +128,45 @@ export function remoteHeads(stdout: string): Record<string, string> {
   return heads
 }
 
+// --- La prise unique (RM-896) -------------------------------------------------------------------------------------------
+// `scripts/prise.py` donne la task au premier qui la demande (une branche `prise/<task>` d'origin), avant que la ligne ne
+// s'écrive. Son code de sortie est le contrat ; son JSON dit qui tient.
+
+/** Ce que `prise.py` a répondu : `mine` c'est fait, `other` un autre la tient, `silent` rien n'a pu se lire ni se poser. */
+export type PriseAnswer = { got: 'mine' | 'other' | 'silent'; said: string; held: boolean; branch?: string; prise?: string; fresh: boolean }
+
+export function priseAnswer(ran: { exitCode: number | null; stdout: string; stderr?: string } | undefined): PriseAnswer {
+  let o: Record<string, unknown> = {}
+  try {
+    o = JSON.parse(ran?.stdout ?? '') as Record<string, unknown>
+  } catch {
+    // pas de JSON (python3 absent, script en panne) : le code de sortie parle seul
+  }
+  const said = typeof o.texte === 'string' ? o.texte : (ran?.stderr ?? '').trim()
+  return {
+    got: ran?.exitCode === 0 ? 'mine' : ran?.exitCode === 2 ? 'other' : 'silent',
+    said,
+    held: o.etat === 'tenue',
+    ...(typeof o.branche === 'string' ? { branch: o.branche } : {}),
+    ...(typeof o.prise === 'string' ? { prise: o.prise } : {}),
+    fresh: o.neuve === true,
+  }
+}
+
+/** Ce que lit la session qui a lancé une session cloud sur une task qu'un autre tenait déjà. */
+export function refusedTakeText(watches: readonly Pick<CloudWatch, 'branch' | 'refused'>[]): string {
+  return [
+    `Task déjà tenue (message du plugin roadmap, pas de ${person()}) :`,
+    ...watches.map(w => `- ${(w.refused ?? '').replace(/\.$/, '')}. La session cloud partie d'ici sur \`${w.branch}\` fait doublon.`),
+    `Sa ligne n'est pas prise. Dis-le à ${person()} et arrête la session en double avant qu'elle n'avance. Si celle qui tient est morte : \`prendre_cloud.py <dossier> <task> --etat\` dit si elle a du travail, puis \`--reprendre\` ou \`--liberer\`.`,
+  ].join('\n')
+}
+
+/** Le refus d'un ▶ sur une task qu'un autre tient, quand sa ligne ne le dit pas encore ici. */
+export function heldLaunchText(said: string): string {
+  return `${said.replace(/\.$/, '')}. Rien n'est lancé.`
+}
+
 /** Une commande git dans le dossier de la session qui lance ; `undefined` ou une levée : sans réponse. */
 export type GitRun = (args: string[]) => Promise<{ exitCode: number | null; stdout: string } | undefined>
 
@@ -203,9 +246,9 @@ export function lineVerdict(text: string, id: string, branch: string, resume = f
     const fields = raw.slice(cut + 2, raw.endsWith(']`') ? -2 : undefined).split('|').map(f => f.trim())
     if (!fields.some(f => new RegExp(`^id:(?:[A-Z]{2,4}-)?${id}$`).test(f))) continue
     if (!raw.startsWith('- [ ] ')) return 'gone'
-    const held = fields.find(f => f.startsWith('branche:'))
-    if (!held) return 'take'
-    if (held.slice(8).trim() !== branch) return 'gone'
+    const holder = lineHolder(fields)
+    if (holder !== '' && holder !== branch) return 'gone'
+    if (!fields.some(f => f.startsWith('branche:'))) return 'take'
     return fields.includes('lieu:cloud') ? 'taken' : resume ? 'take' : 'gone'
   }
   return 'gone'

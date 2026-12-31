@@ -94,14 +94,22 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
   writes the panel's take (`takeCloudLine`): `qui:<branche> | branche:<branche> | lieu:cloud`, `ouvert:` and
   `après:-` if missing, the line moved to the bottom of « En cours »; then commit that file alone and push, by the two
   commands it prints. The panel then shows the cloud session from its start, before its PR (#502 and #447 of adBricks,
-  started by BBR on 2026-11-11, stayed invisible for want of a line and a PR). A line held by another branch is
-  refused (exit 2): say so in one line. A line already taken by that branch in the cloud is left as it is: most
+  started by BBR on 2026-11-11, stayed invisible for want of a line and a PR). The script first gets the task's
+  single take (RM-896): a file-less branch `prise/<task>` on origin, shared by the panel, this script and a Mac session,
+  that GitHub grants only to the first. Exit 2: someone else holds the task; the message says who, where and since when:
+  nothing was written, say it in one line and stop the session that duplicates it. Exit 3: GitHub did not answer, nothing
+  is taken: run it again later. A `qui:` naming a session holds the line even without `branche:`; `qui:<person>` does not. A line already taken by that branch in the cloud is left as it is: most
   often the panel took it first (#474). The app tells you only at your next wake-up, so the brief makes the session
   push its branch in its first minute, and the panel, which saw your cloud card pass its `start_session` hook,
   watches that branch on origin (once a minute at most, while a card waits) and takes the line itself the same way;
   your take at the app's message stays the safety net. The VM gets
   a `claude/…` branch from the app; the brief makes it switch to the line's branch. A card the person switched to the
-  Mac at Start is a Mac session: take its line the Mac way.
+  Mac at Start is a Mac session: it takes its own line, by the same script with `--mac`.
+- **After a crash** (RM-896): `prendre_cloud.py <main folder> <id> --etat` says who holds the task and whether work exists
+  (files on its branch, uncommitted worktree, PR). Work exists: resume on the same branch, `prendre_cloud.py <main folder>
+  <id> <branche> --reprendre <prise>` (`--mac` for a Mac session). Nothing: `--liberer <prise>`, then the task is free
+  again. `<prise>` is the commit `--etat` shows: if someone moved first, the gesture is refused. A take never expires on its
+  own, and `tasks.py write` removes it when the line closes: never push or delete `prise/…` by hand.
 - **Your branch is moved for you** (#426, RM-443): a cloud session starts from the branch of the session that posts
   its card. Just before the card, the plugin brings that branch up to `origin/main` on GitHub (never forced, the local
   branch and files untouched) when it carries no commit of its own. When it does, it stays where it is, and pushing is

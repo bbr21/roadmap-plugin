@@ -901,6 +901,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.412.0 (2026-12-31)** : maestro : une task ne se prend qu'une fois, le refusé voit qui la tient, et elle se libère ou se reprend après une panne (RM-896)
 - **0.411.0 (2026-12-28)** : maestro : la liste des tests lancés s'écrit de ce qui a tourné, et se contrôle avant « prête » (RM-895)
 - **0.410.1 (2026-12-27)** : panneau : Tes gestes ne montre que les gestes de son projet, et son titre ne s'écrit plus deux fois (RM-892)
 - **0.410.0 (2026-12-27)** : panneau : Tes gestes, les commandes, les fusions et les pages que les sessions te laissent, en tête du panneau, à copier ou à ouvrir d'un clic (RM-890)

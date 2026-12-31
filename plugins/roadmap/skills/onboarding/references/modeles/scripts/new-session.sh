@@ -116,8 +116,9 @@ cat <<EOF
 Prêt : $dir, branche $branch.
 $( (( plan )) && echo "Plan : docs/plans/$plan_slug/spec.md et plan.md, à committer ou à supprimer s'ils ne servent pas." )
 
-1. Si ce n'est pas déjà fait : dans $main_dir/{{RM}}ROADMAP.md, mettre la ligne dans « En cours »
-   avec qui:$branch et branche:$branch, puis tasks.py commit "$main_dir" --ids <N> -m "roadmap: take $slug"
+1. Si ce n'est pas déjà fait, prendre la task : prendre_cloud.py "$main_dir" <N> $branch --mac (skill roadmap:maestro,
+   une seule prise par task : refusé, un autre la tient), qui met sa ligne « En cours » dans $main_dir/{{RM}}ROADMAP.md,
+   puis tasks.py commit "$main_dir" --ids <N> -m "roadmap: take $slug"
    (skill roadmap:tasks : ne committe que les lignes de ce numéro, #684)
 2. Travailler uniquement dans $dir (chemins absolus, ou changer le dossier de la session).
 3. Fusionner : git rebase main, tests, puis git -C "$main_dir" merge --ff-only $branch

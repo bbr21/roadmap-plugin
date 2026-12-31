@@ -20,6 +20,9 @@ vient du registre des findings, puis de la preuve (« PR 147 », « PR owner/rep
 Maestro le …, version X.Y.Z, lots:3/6 » sur la PR du lot (#795 : `pr`, sinon `branch`, sinon le titre « #N · … · lot C »),
 et dit « NON posté » avec la commande `gh pr comment` quand il n'y arrive pas.
 
+Après l'écriture aussi, la prise `prise/<task>` des lignes closes, abandonnées ou rendues (prise morte levée) s'enlève
+(`ENLEVER_PRISES`, RM-896), en un appel ; jamais bloquant : « Prise pas enlevée » donne la commande à refaire.
+
 Le chrono d'un `write` sur une roadmap de la taille des plus grosses : `banc_tasks.py` (#649,
 docs/plans/feat-tasks-py-write-plus-rapide/note.md).
 
@@ -36,6 +39,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import unicodedata
@@ -2112,6 +2116,23 @@ def _poster_signal(dossier, signal):
 POSTER_SIGNAL = _poster_signal
 
 
+# RM-896 : plugins/roadmap/scripts, où vit prise.py.
+SCRIPTS_PLUGIN = os.path.normpath(os.path.join(ICI, "..", "..", "..", "scripts"))
+
+
+def _enlever_prises(depot, ids):
+    """RM-896 : enlève les branches `prise/<task>` de ces lignes, en un seul appel ; rend les noms de celles qui en
+    avaient une. Lève quand ça rate (`prise.Refus`, `prise.Injoignable`, OSError)."""
+    if SCRIPTS_PLUGIN not in sys.path:
+        sys.path.append(SCRIPTS_PLUGIN)
+    import prise  # ici : seule une écriture qui clôt ou rend une ligne en a besoin
+    return prise.enlever(prise.Registre(depot), [prise.nom_de(depot, i) for i in ids])
+
+
+# Remplaçable en test : un essai ne parle jamais à origin.
+ENLEVER_PRISES = _enlever_prises
+
+
 def _etat_prise(dossier, branche):
     """#750 : l'état de la prise d'une ligne (`qui:` et `branche:`) : {"etat": "vivante"|"fusionnee"|"morte"|"inconnue",
     "raison"}. PR ouverte : vivante ; PR fusionnée : fusionnee (la ligne se coche) ; PR toutes fermées sans fusion :
@@ -3312,7 +3333,7 @@ def ecrire(dossier, chemin_ops, appliquer=False, maintenant=None, en_json=False)
         raise Erreur("le contexte porte sur %s, pas sur la roadmap de %s" % (ctx["roadmap"], dossier))
     decl = ob.declarations(ctx["dossier"])
     fichiers, bilan = preparer(ctx, props, maintenant)
-    bilan.update(ecrit=False, sauvegarde=None)
+    bilan.update(ecrit=False, sauvegarde=None, prises=[])
     if appliquer:
         if decl["ecriture_illisible"]:
             raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
@@ -3327,6 +3348,7 @@ def ecrire(dossier, chemin_ops, appliquer=False, maintenant=None, en_json=False)
             bilan["ecrit"] = True
     if bilan["ecrit"]:
         bilan["signaux"] = _poster_les_signaux(ctx["dossier"], bilan["signaux"])
+        bilan["prises"] = _enlever_les_prises(ctx["dossier"], bilan)
     outil = decl["ecriture"]["outil"] if decl["ecriture"] else None
     bilan["etat"] = "ecrit" if bilan["ecrit"] else ("outil" if outil else "essai")
     bilan["markdown"] = rendre_compte_rendu(bilan["compte_rendu"], bilan["etat"], bilan["jour"], outil,
@@ -3348,6 +3370,24 @@ def _poster_les_signaux(dossier, signaux):
             etat, pr, raison = "echec", signal.get("pr"), "%s" % (e or type(e).__name__)
         rendus.append(dict(signal, etat=etat, pr=pr, raison=raison, **({"depot": res["depot"]} if res.get("depot") else {})))
     return rendus
+
+
+def _enlever_les_prises(dossier, bilan):
+    """RM-896 : la prise des lignes closes, abandonnées ou rendues s'enlève, sans jamais lever (la roadmap est écrite) ;
+    rend ce que la sortie en dit."""
+    ids = list(dict.fromkeys(i for i in bilan["cochees"] + bilan["abandonnees"]
+                             + [x["id"] for x in bilan["prises_levees"]] if i))
+    if not ids:
+        return []
+    try:
+        faites = ENLEVER_PRISES(dossier, ids)
+    except Exception as e:  # noqa: BLE001 : une prise restée ne défait pas l'écriture
+        noms = [_nom(i).lstrip("#") for i in ids]
+        commande = " ".join(["python3", shlex.quote(os.path.join(SCRIPTS_PLUGIN, "prise.py")), "enlever",
+                             shlex.quote(dossier)] + noms)
+        raison = " ".join(str(e).split()).rstrip(".") or type(e).__name__
+        return ["Prise pas enlevée (%s) : %s. À refaire : %s" % (raison, ", ".join(noms), commande)]
+    return ["Prise enlevée : %s." % ", ".join(faites)] if faites else []
 
 
 def _lignes_signaux(signaux):
@@ -3476,6 +3516,8 @@ def afficher(bilan, decl, en_json=False):
     for ligne in bilan.get("avertissements") or []:
         print(ligne)
     for ligne in _lignes_signaux(bilan.get("signaux") or []):
+        print(ligne)
+    for ligne in bilan.get("prises") or []:
         print(ligne)
     for ligne in _lignes_conclusions(bilan.get("conclusions") or [], bilan["ecrit"]):
         print(ligne)

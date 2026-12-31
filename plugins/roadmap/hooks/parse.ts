@@ -9477,19 +9477,33 @@ export function cloudBranchOf(task: Task): string {
 
 /**
  * La prise d'une ligne pour une session cloud (#416), par le panneau : `qui:` et `branche:` à la branche, `lieu:cloud`,
- * `après:-` si rien n'est dit, et la ligne monte au bas de « En cours ». Une ligne tenue par une autre branche, close
+ * `après:-` si rien n'est dit, et la ligne monte au bas de « En cours ». Une ligne tenue par une autre session, close
  * ou absente est refusée ; déjà prise en cloud par cette branche, elle reste telle quelle ; tenue par cette branche
  * sans `lieu:cloud`, c'est la reprise d'une task arrêtée (RM-443) : la branche reste, le lieu s'ajoute. Rend le texte réécrit et la
  * ligne prise (jumelle de `prendre_cloud.prendre`, #510).
  */
 export function takeCloudLine(text: string, id: string, branch: string, today: string, prefix?: string): { text: string; line: string } | { error: string } {
   return takeLine(text, id, today, prefix, fields => {
-    const held = fields.find(f => f.startsWith('branche:'))
+    const refused = heldRefusal(fields, id, prefix, branch)
+    if (refused) return refused
     // #510 : la prise rejouée (le panneau au départ, puis Maestro au message de l'app) ne change rien, comme en Python.
-    if (held && held.slice(8).trim() === branch) return fields.includes('lieu:cloud') ? null : [`qui:${branch}`, 'lieu:cloud']
-    if (held) return { error: `${taskLabel(id, prefix)} est déjà tenue par ${held.slice(8)}` }
+    if (fields.some(f => f.startsWith('branche:'))) return fields.includes('lieu:cloud') ? null : [`qui:${branch}`, 'lieu:cloud']
     return [`qui:${branch}`, `branche:${branch}`, 'lieu:cloud']
   })
+}
+
+/** Qui tient la ligne : sa `branche:`, sinon un `qui:` qui nomme une session (`heldBySession`) ; '' si elle est libre (RM-896). */
+export function lineHolder(fields: readonly string[]): string {
+  const value = (key: string) => fields.find(f => f.startsWith(key))?.slice(key.length).trim() ?? ''
+  const qui = value('qui:')
+  return value('branche:') || (heldBySession({ qui }) ? qui : '')
+}
+
+/** Le refus d'une ligne qu'une autre session que `branch` tient (jumelle de `prendre_cloud._refuser_tenue`). */
+function heldRefusal(fields: readonly string[], id: string, prefix: string | undefined, branch?: string): { error: string } | undefined {
+  const holder = lineHolder(fields)
+  if (holder === MISSION_QUI) return { error: `${taskLabel(id, prefix)} est déjà partie en mission` }
+  return holder !== '' && holder !== branch ? { error: `${taskLabel(id, prefix)} est déjà tenue par ${holder}` } : undefined
 }
 
 /**
@@ -9527,12 +9541,7 @@ export const MISSION_QUI = 'mission'
  * déjà tenue (`branche:`), déjà en mission, close ou absente est refusée.
  */
 export function takeMissionLine(text: string, id: string, today: string, prefix?: string): { text: string; line: string } | { error: string } {
-  return takeLine(text, id, today, prefix, fields => {
-    const held = fields.find(f => f.startsWith('branche:'))
-    if (held) return { error: `${taskLabel(id, prefix)} est déjà tenue par ${held.slice(8)}` }
-    if (fields.includes(`qui:${MISSION_QUI}`)) return { error: `${taskLabel(id, prefix)} est déjà partie en mission` }
-    return [`qui:${MISSION_QUI}`, 'lieu:cloud']
-  })
+  return takeLine(text, id, today, prefix, fields => heldRefusal(fields, id, prefix) ?? [`qui:${MISSION_QUI}`, 'lieu:cloud'])
 }
 
 /**

@@ -79,6 +79,9 @@ import {
   isResumeBrief,
   advanceBranch,
   lineVerdict,
+  priseAnswer,
+  refusedTakeText,
+  heldLaunchText,
   missionStartList,
   pushedSince,
   remoteHeads,
@@ -89,7 +92,7 @@ import {
   unclickedCards,
   startedAtCall,
 } from './prise-cloud'
-import type { CloudWatch } from './prise-cloud'
+import type { CloudWatch, PriseAnswer } from './prise-cloud'
 import {
   CLOUD_REMIND_EVERY_MS,
   CLOUD_WAKE_EVERY_MS,
@@ -394,6 +397,7 @@ import {
   idProblems,
   taskKey,
   taskLabel,
+  heldBySession,
   prefixOf,
   parseRoadmap,
   partialCloseNote,
@@ -4479,12 +4483,38 @@ export async function takeMissionOnCard($: EngineInterface, m: { source: Source;
 
 /** La prise d'une mission à son départ (#510) : `qui:mission | lieu:cloud` ; déjà prise, rien à refaire. Rend l'erreur, sinon rien. */
 async function takeMissionNow($: EngineInterface, source: Source, id: string): Promise<string | undefined> {
+  const claim = takeMissionLine(await $.fs.read(files(source).open).catch(() => ''), id, todayOf(await $.clock.now()), source.prefix)
+  // Maestro l'a déjà prise : rien à refaire.
+  if ('error' in claim) return /déjà partie en mission/.test(claim.error) ? undefined : claim.error
+  // RM-896 : la prise d'abord ; sans elle, la ligne ne s'écrit pas.
+  const prise = await askPrise($, source, ['prendre', id, '--branche', MISSION_QUI, '--lieu', 'cloud'])
+  if (prise.got !== 'mine') return prise.said || 'la prise ne se pose pas.'
   const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (${taskLabel(id, source.prefix)}, cloud)`, async (text): Promise<Written> => {
     const again = takeMissionLine(text, id, todayOf(await $.clock.now()), source.prefix)
     // Maestro l'a déjà prise : rien à refaire.
     return 'error' in again ? (/déjà partie en mission/.test(again.error) ? {} : again) : { 'ROADMAP.md': again.text }
   }).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }))
-  return 'error' in done ? done.error : undefined
+  if (!('error' in done)) return undefined
+  // Une prise sans ligne bloquerait le départ suivant : elle se rend.
+  if (prise.fresh) await askPrise($, source, ['enlever', id, '--branche', MISSION_QUI])
+  return done.error
+}
+
+/**
+ * RM-896 : un geste de `scripts/prise.py` sur la roadmap de ce projet, sa réponse lue (`priseAnswer`). Ne lève jamais : un
+ * python3 absent ou un GitHub muet rend `silent`, et rien n'est pris.
+ */
+async function askPrise($: EngineInterface, source: Source, args: readonly [geste: string, id: string, ...rest: string[]]): Promise<PriseAnswer> {
+  const root = source.root ?? source.dir
+  const [geste, id, ...rest] = args
+  const ran = await runPython($, [`${$.plugin.root}/scripts/prise.py`, geste, root, id, ...rest, '--json'], root, 120_000).catch(() => undefined)
+  return priseAnswer(ran)
+}
+
+/** Le refus d'un ▶ quand la prise dit qu'un autre que `branch` tient la task ; illisible, le départ passe : la prise tranchera. */
+async function heldLaunchRefusal($: EngineInterface, source: Source, id: string, branch: string | undefined): Promise<string | undefined> {
+  const now = await askPrise($, source, ['etat', id, '--bref'])
+  return now.got === 'mine' && now.held && now.branch !== branch ? heldLaunchText(now.said) : undefined
 }
 
 /** Les cartes de mission posées par ce module (la garde du store est partagée ; celle-ci tient si le store est en panne). */
@@ -8288,7 +8318,10 @@ async function releaseCloudTake($: EngineInterface, own: Source | undefined, roo
     return { 'ROADMAP.md': out.text }
   })
   if ('error' in wrote) throw new Error(wrote.error)
+  let note = wrote.note
   if (branch !== undefined) {
+    const prise = await askPrise($, source, ['enlever', id, '--branche', branch])
+    if (prise.got !== 'mine') note = [note, `Sa prise reste posée : ${prise.said || 'sans réponse'}`].filter(Boolean).join(' ')
     controlCloudMem = undefined
     try {
       await update($, liveVersionAtom, v => v + 1)
@@ -8297,7 +8330,7 @@ async function releaseCloudTake($: EngineInterface, own: Source | undefined, roo
       // le panneau se redessine à son prochain pas
     }
   }
-  return { ...(branch !== undefined ? { branch } : {}), ...(wrote.note ? { note: wrote.note } : {}) }
+  return { ...(branch !== undefined ? { branch } : {}), ...(note ? { note } : {}) }
 }
 
 /**
@@ -10063,7 +10096,10 @@ export async function watchCloudCard($: EngineInterface, id: string, prompt: unk
     const proposal = proposalIdIn(posted)
     // Le cloud choisi au panneau par la personne reste son choix : sa carte l'attend (RM-857).
     const kept = panelChoiceIn(prompt) === 'cloud'
-    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(from !== undefined ? { from, ...(cloudRequested(posted) ? { by: from } : {}) } : {}), ...(proposal !== undefined ? { proposal } : {}), ...(kept ? { stays: true as const } : {}), ...(isResumeBrief(prompt) ? { resume: true as const } : {}) }
+    const resume = isResumeBrief(prompt)
+    // RM-896 : la prise qu'on remplace se cite ; changée d'ici au départ, la reprise est refusée.
+    const seen = resume ? await askPrise($, source, ['etat', id, '--bref']) : undefined
+    const entry: CloudWatch = { key: `${root}|${id}`, root, id, branch, repo, base: heads?.[branch] ?? '', at: now, checkedAt: now, ...(from !== undefined ? { from, ...(cloudRequested(posted) ? { by: from } : {}) } : {}), ...(proposal !== undefined ? { proposal } : {}), ...(kept ? { stays: true as const } : {}), ...(resume ? { resume: true as const } : {}), ...(seen?.held && seen.prise ? { prise: seen.prise } : {}) }
     const own = await fileWatches($, root)
     if (!own) await storeSet($, CLOUD_WATCH_KEY, addWatch(await storedWatches($), entry) as unknown as StoreValue)
     // Un fichier abîmé récent n'est pas écrasé : la prise de Maestro au message de l'app reste le filet.
@@ -10094,7 +10130,8 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
     cloudWatchArmed = armed
     const pushed: CloudWatch[] = []
     for (const repo of new Set(look.map(w => w.repo))) {
-      const group = look.filter(w => w.repo === repo)
+      const group = look.filter(w => w.repo === repo && w.refused === undefined)
+      if (group.length === 0) continue
       const heads = await remoteHeadsOf($, repo, group.map(w => w.branch))
       if (heads) pushed.push(...group.filter(w => pushedSince(w, heads)))
     }
@@ -10103,7 +10140,7 @@ async function checkCloudWatches($: EngineInterface): Promise<void> {
       cloudWatchArmed = (await dropWatches($, root, done)) > 0 || waiting
       await update($, liveVersionAtom, v => v + 1)
     }
-    await tellSilentStarts($, source, root, now)
+    if (!(await tellRefusedTakes($, root))) await tellSilentStarts($, source, root, now)
   } catch {
     // un regard raté : la minute suivante réessaie
   } finally {
@@ -10129,6 +10166,21 @@ async function tellSilentStarts($: EngineInterface, source: Source, root: string
   if (silent.length === 0 || !(await markWatches($, root, new Set(silent.map(w => w.key)), { told: true }))) return
   queueWake($, silentStartText(silent, source.prefix))
   await update($, liveVersionAtom, v => v + 1)
+}
+
+/** RM-896 : une task que tenait déjà un autre se dit une fois, à la session qui a posé la carte ; la garde tombe une fois le message remis. */
+async function tellRefusedTakes($: EngineInterface, root: string): Promise<boolean> {
+  if (wakeInFlight || wakeOutbox !== undefined || launchOutbox !== undefined) return false
+  const cards = ((await fileWatches($, root))?.cards ?? (await storedWatches($)).filter(w => w.root === root)).filter(w => w.refused !== undefined)
+  if (cards.length === 0) return false
+  const own = (await readOwnSession($)).id
+  const mine = cards.filter(w => w.from === undefined || w.from === own)
+  if (mine.length === 0) return false
+  queueWake($, refusedTakeText(mine), async () => {
+    await dropWatches($, root, new Set(mine.map(w => w.key)))
+  })
+  await update($, liveVersionAtom, v => v + 1)
+  return true
 }
 
 /** Ce que le retrait des cartes sans clic peut prendre au message qui le porte ; au-delà, le reste attend le message suivant. */
@@ -10190,7 +10242,7 @@ export async function moveUnclicked($: EngineInterface, text: string): Promise<v
 }
 
 /** Note ces cartes (leur silence dit, leur retrait tenté), l'état relu juste avant ; faux si l'écriture n'a pas pris. */
-async function markWatches($: EngineInterface, root: string, keys: ReadonlySet<string>, note: Pick<CloudWatch, 'told' | 'stays'>): Promise<boolean> {
+async function markWatches($: EngineInterface, root: string, keys: ReadonlySet<string>, note: Pick<CloudWatch, 'told' | 'stays' | 'refused'>): Promise<boolean> {
   const mark = (list: readonly CloudWatch[]) => list.map(w => (keys.has(w.key) ? { ...w, ...note } : w))
   const own = await fileWatches($, root)
   if (own) return !own.held && (await stateWrite($, 'cloud-watch', root, { at: own.at, cartes: mark(own.cards) }))
@@ -10324,13 +10376,32 @@ async function takeWatchedLines($: EngineInterface, source: Source, watches: rea
   const { open } = files(source)
   const read = await $.fs.read(open)
   const wanted: CloudWatch[] = []
+  const refuse = (w: CloudWatch, refused: string) => markWatches($, w.root, new Set([w.key]), { refused })
+  const free: CloudWatch[] = []
   for (const w of watches) {
-    if (lineVerdict(read, w.id, w.branch, w.resume) === 'take') wanted.push(w)
-    else done.add(w.key)
+    if (w.refused !== undefined) continue
+    if (lineVerdict(read, w.id, w.branch, w.resume) === 'take') {
+      free.push(w)
+      continue
+    }
+    // Close, absente ou déjà prise : la garde s'arrête. Tenue par un autre : celui qui a lancé l'apprend (RM-896).
+    const claim = takeCloudLine(read, w.id, w.branch, '', source.prefix)
+    if (!('error' in claim) || !/déjà (?:tenue|partie)/.test(claim.error) || !(await refuse(w, claim.error))) done.add(w.key)
   }
+  // RM-896 : la prise d'abord. Un autre la tient : dit à celui qui a lancé ; GitHub muet : la carte reste guettée.
+  const fresh = new Set<string>()
+  await Promise.all(
+    free.map(async w => {
+      const prise = await askPrise($, source, ['prendre', w.id, '--branche', w.branch, '--lieu', 'cloud', ...(w.prise ? ['--reprendre', w.prise] : [])])
+      if (prise.got === 'mine') wanted.push(w)
+      if (prise.got === 'mine' && prise.fresh) fresh.add(w.key)
+      if (prise.got === 'other') await refuse(w, prise.said)
+    }),
+  )
   if (wanted.length === 0) return done
   const settled: CloudWatch[] = []
   const taken: CloudWatch[] = []
+  const lost: CloudWatch[] = []
   const name = (w: CloudWatch) => taskLabel(w.id, source.prefix)
   const message = () => {
     const [first, ...rest] = taken.length > 0 ? taken : wanted
@@ -10341,8 +10412,10 @@ async function takeWatchedLines($: EngineInterface, source: Source, watches: rea
     let next = text
     for (const w of wanted) {
       // Relue après le pull : Maestro, ou un autre panneau, est peut-être passé entre-temps.
-      if (lineVerdict(next, w.id, w.branch, w.resume) !== 'take') {
+      const verdict = lineVerdict(next, w.id, w.branch, w.resume)
+      if (verdict !== 'take') {
         settled.push(w)
+        if (verdict === 'gone') lost.push(w)
         continue
       }
       const again = takeCloudLine(next, w.id, w.branch, today, source.prefix)
@@ -10353,7 +10426,10 @@ async function takeWatchedLines($: EngineInterface, source: Source, watches: rea
     }
     return next === text ? {} : { 'ROADMAP.md': next }
   })
-  if (!('error' in wrote)) for (const w of settled) done.add(w.key)
+  if ('error' in wrote) return done
+  for (const w of settled) done.add(w.key)
+  // Close ou prise par un autre pendant l'échange : la prise qui vient de se poser se rend.
+  for (const w of lost) if (fresh.has(w.key)) await askPrise($, source, ['enlever', w.id, '--branche', w.branch])
   return done
 }
 
@@ -12029,6 +12105,9 @@ async function launchTask($: EngineInterface, source: Source, task: Task, shortT
       return
     }
     const mode = await ownMode($)
+    // RM-896 : la ligne d'ici peut retarder ; la prise dit si un autre a déjà la task.
+    const taken = kind === '' && task.id !== undefined ? await heldLaunchRefusal($, source, task.id, held) : undefined
+    if (taken !== undefined) return void (await fail(taken))
     const layer = layerKind === 'mac' ? macLayer($, brief, launch, mode, projet) : cloudLayer($, source, task, brief.title, layerKind === 'mission')
     const prepared = await layer.prepare()
     if ('why' in prepared) return void (await fail(prepared.why))
@@ -14291,6 +14370,8 @@ async function writeClose(
   await $.fs.write(done, out.done)
   await $.fs.write(open, out.open)
   if (written.length > 2) await $.fs.write(log, logNext)
+  // RM-896 : la prise d'une task close s'enlève, sans retenir la clôture ; restée, elle ne gêne que sa réouverture.
+  if (heldBySession(task)) void askPrise($, source, ['enlever', out.id])
   const done1 = (id: string, note?: string) => ({ id, ...(note ? { note } : {}) })
   if (!inGit) return done1(out.id, parentNote)
   const commit = await commitExact(
