@@ -72,37 +72,141 @@ export function livePrises(prises: Record<string, PrHold>, openIds: ReadonlySet<
   return out
 }
 
-/** Découpe une ligne shell en étapes (`;`, `&&`, `||`, `|`, `&`, fin de ligne hors guillemets), chacune en mots sans guillemets. */
-function shellSteps(command: string): string[][] {
+// Un shell quelque part sur la ligne : un here-doc lui est peut-être donné (`cat <<EOF | bash`, `env bash <<EOF`).
+const SOME_SHELL = /\b(?:ba|z|da|k)?sh\b/
+const baseName = (w: string | undefined): string => w?.split('/').pop() ?? ''
+
+/**
+ * Découpe une ligne shell en étapes (`;`, `&&`, `||`, `|`, `&`, parenthèses, fin de ligne hors guillemets), chacune en mots
+ * sans guillemets. Une commande dans `$(…)` ou entre accents graves est une étape de plus, et vaut `$(…)` dans la sienne
+ * (RM-898). Les redirections et les commentaires sortent ; le corps d'un here-doc est un texte, sauf au moindre shell sur la
+ * ligne, ou sans fin trouvée : dans le doute, ses lignes se lisent comme des commandes. La garde évite une erreur, elle
+ * n'arrête pas qui la contourne (un `case` dans `$(…)`, `bash -c`, `eval` ne se lisent pas).
+ * `text` : la source est un tel texte, où seules les substitutions lancent quelque chose.
+ */
+function shellSteps(source: string, text = false): string[][] {
+  const shell = SOME_SHELL.test(source)
   const steps: string[][] = []
   let words: string[] = []
   let word = ''
   let has = false
-  let quote = ''
+  let quote = text ? 'text' : ''
+  let operand = false // le mot qui vient est la cible d'une redirection
+  // Ce qui attend la fin d'un `$(…)`, d'un accent grave ou d'une parenthèse ouverte.
+  const outer: { close: string; words: string[]; word: string; has: boolean; quote: string; operand: boolean; group: boolean }[] = []
+  let docs: { end: string; dash: boolean; quoted: boolean }[] = []
   const endWord = (): void => {
-    if (has) words.push(word)
+    if (has && !operand) words.push(word)
+    if (has && operand && shell) steps.push(...shellSteps(word)) // `bash <<<'…'`
+    if (has) operand = false
     word = ''
     has = false
   }
   const endStep = (): void => {
     endWord()
+    operand = false
     if (words.length) steps.push(words)
     words = []
   }
-  for (const c of command) {
-    if (quote) {
+  const open = (close: string, group: boolean): void => {
+    if (group) endStep()
+    outer.push({ close, words, word, has, quote, operand, group })
+    words = []
+    word = ''
+    has = operand = false
+    quote = ''
+  }
+  const close = (): void => {
+    endStep()
+    const o = outer.pop()!
+    ;({ words, word, has, quote, operand } = o)
+    if (o.group) return
+    word += '$(…)'
+    has = true
+  }
+  for (let at = 0; at < source.length; at++) {
+    const c = source[at]!
+    const next = source[at + 1]
+    if (quote === "'" || quote === "$'") {
+      if (quote === "$'" && c === '\\') word += source[++at] ?? ''
+      else if (c === "'") quote = ''
+      else word += c
+      continue
+    }
+    if (c === '\\') {
+      if (next === '\r' && source[at + 2] === '\n') at += 2
+      else if (next === '\n') at++
+      else if (next !== undefined && (!quote || /["$`\\]/.test(next))) {
+        word += next
+        has = true
+        at++
+      } else word += c
+      continue
+    }
+    if (c === '`' && outer[outer.length - 1]?.close === '`' && !quote) close()
+    else if (c === '`') open('`', false)
+    else if (c === '$' && next === '(') {
+      open(')', false)
+      at++
+    } else if (quote) {
       if (c === quote) quote = ''
       else word += c
     } else if (c === '"' || c === "'") {
       quote = c
       has = true
-    } else if (c === ';' || c === '&' || c === '|' || c === '\n' || c === '\r') endStep()
+    } else if (c === '$' && next === "'") {
+      quote = "$'"
+      has = true
+      at++
+    } else if (c === '&' && next === '>') {
+      endWord() // `&>` : une redirection, l'étape continue
+    } else if (c === '#' && !has && !/\d/.test(next ?? '')) {
+      while (at + 1 < source.length && source[at + 1] !== '\n') at++
+    } else if ((c === '<' || c === '>') && next === '(') {
+      open(')', false)
+      at++
+    } else if (c === '<' || c === '>') {
+      if (/^\d+$/.test(word)) has = false // `2>` : le numéro d'un flux, pas un mot
+      endWord()
+      const doc = /^<<(-?)[ \t]*(?:'([^'\n]+)'|"([^"\n]+)"|(\\?)([\w.-]+))/.exec(source.slice(at, at + 200))
+      if (doc && next === '<' && source[at + 2] !== '<') {
+        docs.push({ end: doc[2] ?? doc[3] ?? doc[5]!, dash: doc[1] === '-', quoted: doc[5] === undefined || doc[4] !== '' })
+        at += doc[0].length - 1
+        continue
+      }
+      while (/[<>|&]/.test(source[at + 1] ?? '')) at++
+      operand = true
+    } else if (c === '\n' && docs.length > 0) {
+      endStep()
+      for (const d of docs) {
+        const body: string[] = []
+        let ended = false
+        while (at < source.length - 1) {
+          const end = source.indexOf('\n', at + 1)
+          const line = source.slice(at + 1, end < 0 ? source.length : end)
+          at = end < 0 ? source.length - 1 : end
+          if ((d.dash ? line.replace(/^\t+/, '') : line).replace(/\r$/, '') === d.end) {
+            ended = true
+            break
+          }
+          body.push(line)
+        }
+        if (shell || !ended) steps.push(...shellSteps(body.join('\n')))
+        else if (!d.quoted) steps.push(...shellSteps(body.join('\n'), true))
+      }
+      docs = []
+    } else if (c === '(') open(')', true)
+    else if (c === ')' && outer[outer.length - 1]?.close === ')') close()
+    else if (/[;&|\n\r)]/.test(c)) endStep()
     else if (/\s/.test(c)) endWord()
     else {
       word += c
       has = true
     }
   }
+  // Une substitution jamais refermée : son étape, puis celles qui l'attendaient.
+  while (outer.length > 0) close()
+  if (text) return steps
   endStep()
   return steps
 }
@@ -112,20 +216,32 @@ const VALUE_OPTIONS = new Set(['--match-head-commit', '-R', '--repo', '-t', '--s
 // Les options globales de `gh` qui peuvent précéder `pr` : `gh -R o/r pr merge 3` vise bien la PR 3.
 const GLOBAL_VALUE_OPTIONS = new Set(['-R', '--repo'])
 
-export type MergeTarget = { pr: number; repo?: string }
+/** `unread` : ce qui ne se lit pas dans la fusion (`$N`, un dépôt par son numéro) ; `pr` vaut alors 0. */
+export type MergeTarget = { pr: number; repo?: string; unread?: string }
 
 /** `[HOST/]owner/repo` ou une adresse GitHub (https, ssh, git), ramené à `owner/repo` ; autre chose reste tel quel (`unreadRepo`). */
 const repoName = (value: string): string => value.replace(/^(?:[a-z]+:\/\/)?(?:[\w.-]+@)?(?:www\.)?github\.com[:/]/i, '').replace(/(?:\.git)?\/?$/, '')
 const PLAIN_REPO = /^[A-Za-z0-9][\w-]*\/[\w.-]+$/
 
-/** Le premier dépôt visé qui ne se lit pas (`$REPO`, un autre hôte) : jamais pris pour un dépôt étranger au projet. */
+/** Le premier dépôt, ou la première PR, qui ne se lit pas (`$REPO`, `$N`, un autre hôte) : jamais pris pour étranger au projet. */
 export function unreadRepo(targets: readonly MergeTarget[]): string | undefined {
-  return targets.find(t => t.repo !== undefined && !PLAIN_REPO.test(t.repo))?.repo
+  const t = targets.find(x => x.unread !== undefined || (x.repo !== undefined && !PLAIN_REPO.test(x.repo)))
+  return t?.unread ?? t?.repo
 }
 
+// L'adresse REST d'une fusion : `repos/o/r/pulls/3/merge`, entière ou non, `{owner}/{repo}` valant le dépôt courant.
+const MERGE_ENDPOINT = /^(?:https?:\/\/[^/]+\/(?:api\/v3\/)?|\/)?repos\/([^/]+(?:\/[^/]+)?)\/pulls\/(\d+)\/merge\/?(?:[?#].*)?$/i
+// Les autres adresses qui fusionnent : la PR ou le dépôt par une variable, le dépôt par son numéro, une branche (`merges`).
+const OTHER_MERGE = /^(?:https?:\/\/[^/]+\/(?:api\/v3\/)?|\/)?(?:repos|repositories)\/\S+?\/(?:pulls\/[^/\s]+\/merge|merges)\/?(?:[?#].*)?$/i
+// Ce qui peut précéder `gh` dans une étape.
+const LEADS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', 'env', 'command', 'builtin', 'exec', 'time', 'nohup', 'nice', 'timeout', 'gtimeout', 'sudo', 'xargs'])
+const isGh = (w: string): boolean => baseName(w) === 'gh'
+const CURRENT_REPO = /^(?:\{owner\}\/\{repo\}|:owner\/:repo)$/
+
 /**
- * La PR et le dépôt visés par chaque `gh pr merge` d'une ligne shell (`-R`, `--repo`, `-Ro/r`, avant ou après `pr`, ou
- * l'adresse de la PR, sinon `GH_REPO=` ; sans dépôt nommé, `repo` manque), sans doublon, dans l'ordre. Un nom de branche ne donne rien.
+ * La PR et le dépôt visés par chaque `gh pr merge`, ou `gh api …/pulls/N/merge` quelle que soit la méthode (RM-898), d'une
+ * ligne shell (`-R`, `--repo`, `-Ro/r`, avant ou après `pr`, ou l'adresse de la PR, sinon `GH_REPO=` ; sans dépôt nommé,
+ * `repo` manque), sans doublon, dans l'ordre. Un nom de branche ne donne rien ; une variable donne `unread`.
  */
 export function prMergeTargets(command: unknown): MergeTarget[] {
   if (typeof command !== 'string') return []
@@ -138,7 +254,8 @@ export function prMergeTargets(command: unknown): MergeTarget[] {
     let i = 0
     let repo = exported
     for (; i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]); i++) repo = envRepo(words[i]) ?? repo
-    if (i >= words.length || words[i].split('/').pop() !== 'gh') continue
+    if (LEADS.has(words[i] ?? '')) for (; i < words.length && !isGh(words[i]!); i++) repo = envRepo(words[i]) ?? repo
+    if (i >= words.length || !isGh(words[i]!)) continue
     // Rend le nombre de mots que prend l'option de dépôt placée en `at` ; 0 : ce n'en est pas une.
     const repoAt = (at: number): number => {
       const w = words[at]!
@@ -152,6 +269,24 @@ export function prMergeTargets(command: unknown): MergeTarget[] {
     }
     i++
     while (i < words.length && words[i].startsWith('-')) i += repoAt(i) || 1
+    const add = (pr: number, named: string | undefined): void => {
+      const key = `${named ?? ''}#${pr}`.toLowerCase()
+      if (!(pr > 0) || seen.has(key)) return
+      seen.add(key)
+      out.push({ pr, ...(named ? { repo: named } : {}) })
+    }
+    const unreadable = (what: string): void => {
+      if (!seen.has(what)) out.push({ pr: 0, unread: what })
+      seen.add(what)
+    }
+    if (words[i] !== 'pr' && words.includes('api', i)) {
+      for (const w of words.slice(i + 1)) {
+        const m = MERGE_ENDPOINT.exec(w)
+        if (m) add(Number(m[2]), !CURRENT_REPO.test(m[1]!) ? m[1] : repo ? repoName(repo) : undefined)
+        else if (OTHER_MERGE.test(w)) unreadable(w)
+      }
+      continue
+    }
     if (words[i] !== 'pr' || words[i + 1] !== 'merge') continue
     let target: string | undefined
     for (i += 2; i < words.length; i++) {
@@ -165,15 +300,13 @@ export function prMergeTargets(command: unknown): MergeTarget[] {
       target ??= w // le premier argument positionnel seul
     }
     if (target === undefined) continue
+    if (target.includes('$')) {
+      unreadable(target)
+      continue
+    }
     const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(target)
     const m = url ? undefined : (/^#?(\d+)$/.exec(target) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(target))
-    const pr = Number(url?.[2] ?? m?.[1] ?? 0)
-    if (!(pr > 0)) continue
-    const named = url?.[1] ?? (repo ? repoName(repo) : undefined)
-    const key = `${named ?? ''}#${pr}`.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    out.push({ pr, ...(named ? { repo: named } : {}) })
+    add(Number(url?.[2] ?? m?.[1] ?? 0), url?.[1] ?? (repo ? repoName(repo) : undefined))
   }
   return out
 }
@@ -185,6 +318,7 @@ export function prMergeTargets(command: unknown): MergeTarget[] {
  */
 export function holdKeys(targets: readonly MergeTarget[], main: string | undefined, depots: readonly string[] = []): (number | string)[] {
   return targets.flatMap(t => {
+    if (t.unread !== undefined) return []
     if (!t.repo || t.repo.toLowerCase() === main?.toLowerCase()) return [t.pr]
     const own = depots.find(d => d.toLowerCase() === t.repo!.toLowerCase())
     return own !== undefined ? [holdKey(t.pr, own)] : main ? [] : [t.pr]
@@ -224,7 +358,7 @@ export function mergeHoldRefusal(o: {
   }
   const free = o.me === 'maestro' && !o.gardienOpen
   if (o.unread !== undefined && (!free || Object.values(o.prises).some(h => h.par === 'script'))) {
-    return `Refusé (RM-443) : le dépôt « ${o.unread.slice(0, 80)} » de ce \`gh pr merge\` ne se lit pas, la prise de sa PR ne peut pas se vérifier. Relance avec son nom en clair : \`-R owner/repo\`.`
+    return `Refusé (RM-443) : « ${o.unread.slice(0, 80)} » dans cette fusion ne se lit pas, la prise de sa PR ne peut pas se vérifier. Relance avec le numéro de la PR et le nom du dépôt en clair : \`gh pr merge N -R owner/repo\`.`
   }
   if (free) return undefined
   const other: HoldRole = o.me === 'maestro' ? 'gardien' : 'maestro'

@@ -494,8 +494,9 @@ class Livreur:
                     return self.au_gardien("fork:%d" % n, "PR #%d vient d'un autre dépôt (%s) : le livreur ne la "
                                            "fusionne jamais. À juger à la main." % (
                                                n, livraison.propre(origine or "inconnu")), entree["maestro"])
+                self._ramener(lue)
                 return (lue, comptes) + controle_prete.controle_de_pr(self.depot, self.repo, n, self.gh)
-            except (controle_prete.Illisible, subprocess.SubprocessError, ValueError) as e:
+            except (controle_prete.Illisible, Panne, subprocess.SubprocessError, ValueError) as e:
                 raison = livraison.propre(e)
                 if essai < essais - 1:
                     self.dormir(MINUTE)
@@ -505,6 +506,18 @@ class Livreur:
             self.au_gardien("illisible:%s:%s" % (nom, self.heure()), "%s illisible sur GitHub après %d essais (%s). "
                             "Puis %s." % (nom, essais, raison, self.redeposer(entree["pr"] or "<numéro>")),
                             entree["maestro"])
+
+    def _ramener(self, lue):
+        """La base et la tête de la PR dans le dépôt, que la suite de la livraison relit : le contrôle, lui, n'y écrit
+        rien (RM-898). Une PR fusionnée dont la branche est partie se lit par `refs/pull`, si GitHub la garde."""
+        base, tete = lue["base"]["ref"], lue["head"]["ref"]
+        if base.startswith("-") or tete.startswith("-"):
+            raise Panne("branche douteuse : %s, %s" % (base, tete))
+        self.git_dit("fetch", "-q", "origin", "refs/heads/" + base)  # en entier : une étiquette peut porter le même nom
+        if self.git("fetch", "-q", "origin", "refs/heads/" + tete)[0]:
+            ailleurs = self.git("fetch", "-q", "origin", "refs/pull/%d/head" % lue["number"])[0] if "number" in lue else 1
+            if ailleurs and not lue.get("merged"):
+                raise Panne("la branche %s n'est plus sur origin" % tete)
 
     def _controler(self, entree, essais=ESSAIS_GITHUB):
         """Passe une entrée de la file dans la série, si sa PR est à livrer ; vrai quand elle y entre."""

@@ -85,6 +85,14 @@ back into Maestro's context). Decision in `docs/decisions.md` of the Roadmap rep
 - **A form's answer may come with a message** (RM-871, « Relire avant d'agir »): a message another session sent while a
   form was waiting reaches the asking session with the answer, unseen by the person. The panel says so with every
   answer: read it first; if it changes what was chosen, do nothing, say the change in one sentence and ask again.
+- **A stopped gardien (RM-857, the person's standing yes of 2026-12-24)**: waiting on an approval card or a form,
+  failed, or paused by the app, for more than 15 minutes. Maestro then takes its ready PRs (`prendre … --par maestro
+  --reprendre`), tests, merges and publishes them without asking again; the panel's guard gives that command instead of
+  refusing. A long test, or a wait in the test queue (« working »), is not a stop. Two things stay the person's: a PR that
+  touches the sessions' permissions (#807), and the command left on the gardien's card, never replayed elsewhere.
+  **The wake**: every three minutes, one awake session of the project (Maestro, gardien or task) reads the session list; a
+  session that has waited for the person for more than 15 minutes, a stopped gardien, or the session of a taken task at
+  rest without having asked anything (F328) wakes Maestro, once per stop, with a notification when the person is awaited.
 
 ## The gardien's side
 
@@ -144,7 +152,7 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   ends with the mark `<!-- roadmap:gardien -->` alone on its last line (#721): without it, posted after a session's
   « prête », it hides that report from the cloud wake-up and `suivi_cloud.py`. It writes no code of a task. Sent back twice, it tells Maestro in one line.
 - **Never**: open or take a line, post a task card, launch a session, hand over a unique resource other than the
-  publication, answer a session's question to the person, speak to the person except for a need of theirs (a secret,
+  publication, answer a session's question to the person or put it to them (refused by the plugin, RM-902), speak to the person except for a need of theirs (a secret,
   a gesture only they can do).
 - **What needs a new line or a card after a delivery** (the proof of a render, #455; an example for the cloud judge,
   #461) is Maestro's: say it in the delivery line. One exception (#772): the leftover's line, which `handoff` opens as

@@ -196,6 +196,21 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   asks no question (« à archiver », « fini, rien en attente ») is not waiting for the person. Same
   rule as archiving (§ 6, #110). Remind only of the questions of its own sessions: those of
   another open Maestro belong to that one.
+- **One question, one place** (RM-902, the person, 2026-12-31: « c'est pas possible d'avoir 2 fois la même question »):
+  the plugin refuses, every time, a form or an end box of yours (or of the gardien) about a task an open session holds, Mac
+  or cloud, even when it names no number (AB-959: three questions put here and in the session, four minutes apart, with opposite advice).
+  Telling the session « I am asking them » protects nothing: busy, it reads too late.
+  - **Refused**: send the session the message the refusal gives (its question whole, your advice), then end the turn. It
+    asks. Never write the question in your message instead: the plugin does not read prose, this rule does.
+  - **Really yours** (which task to launch, where to file a new request, a gesture no session carries): say so in its
+    words, « Je lance #N ? », « Nouvelle demande : … », « Hors session : … ». A « Hors session » that looks like a
+    session's subject is refused once, then passes. A question
+    with no link at all to an open session (« Peux-tu brancher le Mac ? ») is refused once, then passes as is.
+  - **The person answers here anyway**: pass it on in that turn, without making them repeat, by `SendMessage`: « Réponse de
+    <the person> (donnée à Maestro) : « their exact words » », then « Question : « … » » on its own line. Words they did
+    not write are refused; your advice goes on another line. The plugin keeps the answer for the session, which is
+    refused its form on that point, or says the gap once when it holds a different answer. A cloud session gets the
+    same two lines as a PR comment, which nothing checks: copy, never sum up.
 - **A document to validate** (#587, the person, 2026-11-13: they must never have to look for the
   file themselves): the person reads in Maestro, so a sub-session copies the document it asks
   to read or validate into Maestro's folder, `.claude/a-valider/<id>/` (Maestro's `cwd`), and puts

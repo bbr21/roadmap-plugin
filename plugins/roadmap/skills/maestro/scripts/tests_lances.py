@@ -355,8 +355,7 @@ def arbre(racine):
         env = dict(os.environ, GIT_INDEX_FILE=copie)
         sortie = b""
         for args in (["add", "-A"], ["write-tree"]):
-            p = subprocess.run(["git", "-C", racine, "-c", "core.hooksPath=%s" % os.devnull, *args], env=env,
-                               capture_output=True)
+            p = subprocess.run(["git", "-C", racine, *args], env=env, capture_output=True)
             if p.returncode:
                 raise impact.GitError(p.stderr.decode("utf-8", "replace").strip())
             sortie = p.stdout

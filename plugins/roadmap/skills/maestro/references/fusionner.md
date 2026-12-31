@@ -252,22 +252,18 @@ Written for the gardien; without one, Maestro does the same, `--par maestro`.
 a local file of the main folder, `.git/roadmap-prises-pr.json` (else `.claude/`), written by `python3 "<skill
 folder>/scripts/prise_pr.py"` and read by the panel; nothing goes to GitHub. Four commands: `prendre <main folder> --pr N
 --id ID --par gardien|maestro [--reprendre]` before merging (refused, code 3, when the other holds it, unless
-`--reprendre`: its holder is closed, or stopped for more than 15 minutes), `etape <main folder> --pr N fusionnee|publiee` after each step, `lacher <main
+`--reprendre`: its holder is closed, or stopped for more than 15 minutes; refused to every role, `--reprendre` included,
+when the control keeps the PR for the person, RM-898: give them the command it prints; code 2 when GitHub or the rules
+cannot be read: nothing is taken), `etape <main folder> --pr N fusionnee|publiee` after each step, `lacher <main
 folder> --pr N` when the line is closed, `lire <main folder> [--par …]` to see the holds. A PR of a repository of `depots` is
 named `owner/repo#N` in `--pr` (or by its GitHub address), and held under that key: the same number in the main
 repository is another PR (RM-443). **The panel's guard**: at
 Maestro or its gardien, `gh pr merge N` is refused when the other holds PR N (still open, task not closed) and, while a
-gardien is open (or at the gardien itself), when nobody holds it (« prends-la d'abord »); a PR named by its branch
-passes. **The resume**: once a minute, the holder with a hold whose task is still open and whose last step is more
+gardien is open (or at the gardien itself), when nobody holds it (« prends-la d'abord »); `gh api …/pulls/N/merge` is
+read the same way, whatever its method (RM-898); a PR named by its branch passes. The guard is a Claude Code hook: it
+holds Claude's sessions only, never Codex, a script or a hand in a terminal; those stop at the refused take. **The resume**: once a minute, the holder with a hold whose task is still open and whose last step is more
 than 20 minutes old gets « Reprends #N : PR M … », once per hold, per step and per panel load: finish it before the
-rest. **A stopped gardien (RM-857, the person's standing yes of 2026-12-24)**: waiting on an approval card or a form,
-failed, or paused by the app, for more than 15 minutes. Maestro then takes its ready PRs (`prendre … --par maestro
---reprendre`), tests, merges and publishes them without asking again; the panel's guard gives that command instead of
-refusing. A long test, or a wait in the test queue (« working »), is not a stop. Two things stay the person's: a PR that
-touches the sessions' permissions (#807), and the command left on the gardien's card, never replayed elsewhere.
-**The wake**: every three minutes, one awake session of the project (Maestro, gardien or task) reads the session list; a
-session that has waited for the person for more than 15 minutes, a stopped gardien, or the session of a taken task at
-rest without having asked anything (F328) wakes Maestro, once per stop, with a notification when the person is awaited.
+rest. **A stopped gardien**, and the wake that says so: `references/gardien.md`, « Maestro's side ».
 Without an open gardien nothing changes for Maestro: it merges as before. A branch merged without a PR is not
 guarded.
 
@@ -300,7 +296,8 @@ The wake and `suivi_cloud.py` (`protections: true`, `risque: true`, `relecture: 
 the repository allows, and its `-R` when the project declares `depot`. Any other PR merges without the person.
 
 **The security review (code 4, RM-890).** Start a fresh agent that did not write the PR, with the `security-review`
-skill, on the head the control names; write its text to a file, then
+skill, on the head the control names (the control leaves nothing in the repository, RM-898: the agent fetches it first,
+`git fetch origin <branch>`, or reads `gh pr diff`); write its text to a file, then
 `controle_prete.py <main folder> --pr N --repo owner/repo --relecture FILE --tete <40-char head>` (`--bloquee` when it
 finds a blocking flaw). It posts the text, the line « Relecture de sécurité : rien de bloquant · tête <sha> » (or
 « bloquée ») and the gardien's mark, and refuses when the head has moved. Never write that line by hand. The proof

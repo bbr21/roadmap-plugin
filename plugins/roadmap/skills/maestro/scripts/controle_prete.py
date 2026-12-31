@@ -10,8 +10,9 @@ panneau, tests/essai-cas.ts), quand le diff change du code hors tests ; et chaqu
 présent dans le repli « Tests lancés » ou couvert par un contrôle du projet cité dans le compte rendu.
 
 `--pr` lit la PR et ses commentaires par REST (`gh api` : GraphQL est refusé dans une VM cloud) et calcule la carte
-dans une copie détachée temporaire de sa tête, retirée ensuite. Rien du contenu de la PR n'est exécuté : la carte
-lit des fichiers, les crochets git sont coupés. `--renvoyer` poste le commentaire de renvoi ; lui seul écrit.
+dans un git à part et temporaire (`atelier`), qui lit les objets du dépôt sans rien y écrire : un bac à sable qui ferme
+`.git` n'empêche rien (RM-898). Rien du contenu de la PR n'est exécuté : la carte lit des fichiers, et les crochets du
+dépôt ne sont pas réglés dans l'atelier. `--renvoyer` poste le commentaire de renvoi ; lui seul écrit.
 `--rapport` contrôle un texte local contre la branche courante, avant de dire « prête », sans GitHub.
 
 Une PR qui touche les permissions des sessions, une protection de Claude (`.claude/hooks`, `.githooks`,
@@ -31,6 +32,7 @@ fusionner par la personne ; 4 au gardien, après une relecture de sécurité.
 Python 3.9 et plus, bibliothèque standard seulement.
 """
 import argparse
+import base64
 import contextlib
 import fnmatch
 import json
@@ -40,8 +42,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
+import urllib.parse
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [ICI, os.path.join(ICI, "..", "..", "impact", "scripts")]
@@ -63,7 +65,6 @@ REPLI = re.compile(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)(?:</det
 PAS_LANCE = re.compile(r"^pas lanc[ée]e?s?\s*:?\s*(.*?)(?:\s*(?<!/)\((.*)\))?\s*\.?$", re.I)
 EXTRAIT_MAX = 140  # d'un texte venu d'une PR, dans un message
 AU_PLUS = 20  # sans repli, au-delà, le compte seul ; avec un repli, chaque test absent se nomme
-ESSAIS = 4  # d'un fetch dont la référence est verrouillée, à une seconde d'intervalle
 RANG = ("permissions", "protections", "risque", "relecture")  # ce qui retient une fusion, du plus strict au moins strict
 RELECTURE_FAITE = "Relecture de sécurité : rien de bloquant"
 RELECTURE_BLOQUEE = "Relecture de sécurité : bloquée"
@@ -224,8 +225,8 @@ def fichiers_de(depot, avant, sha):
     """Les fichiers que change `avant...sha`, un renommage comptant pour ses deux noms (`changed_files` ne dit que le
     neuf) et chaque nom tel quel (sans `-z`, git met un nom accentué entre guillemets). Un sous-module compte même si
     `.gitmodules` demande de l'ignorer."""
-    return impact.split_z(impact.run_git(depot, "-c", "core.hooksPath=%s" % os.devnull, "diff", "--no-renames",
-                                         "--ignore-submodules=none", "--name-only", "-z", "%s...%s" % (avant, sha)))
+    return impact.split_z(impact.run_git(depot, "diff", "--no-renames", "--ignore-submodules=none", "--name-only", "-z",
+                                         "%s...%s" % (avant, sha)))
 
 
 def a_qui(fichiers, regles):
@@ -303,23 +304,86 @@ def commentaire(r, sans_compte_rendu):
 # ---------------------------------------------------------------- entrées-sorties
 
 
-def git(depot, *args):
-    return impact.run_git(depot, "-c", "core.hooksPath=%s" % os.devnull, *args).strip()
+def git(depot, *args, env=None):
+    return impact.run_git(depot, *args, env=env).strip()
 
 
-def ramener(depot, ref):
-    """`git fetch origin <ref>`, repris quand une autre session du même dépôt tient le verrou de la référence."""
-    for essai in range(1, ESSAIS + 1):
+@contextlib.contextmanager
+def atelier(depot):
+    """Un dépôt git à part, vide et temporaire, qui lit les objets de `depot` : une tête s'y pose et s'y compare sans rien
+    écrire dans `depot`. Les réglages de `depot` n'y valent pas, ses crochets non plus."""
+    temporaire = tempfile.mkdtemp(prefix="controle-prete-")
+    try:
+        copie = os.path.join(temporaire, "copie")
+        subprocess.run(["git", "init", "-q", "--template=", copie], check=True, capture_output=True)
+        lancerait = _lancerait(copie)
+        if lancerait:
+            raise Illisible("%s est réglé pour tout ce compte : il partirait sur la copie de la PR, et pourrait lancer un "
+                            "script qu'elle porte" % lancerait)
+        os.makedirs(os.path.join(copie, ".git", "info"), exist_ok=True)
+        with open(os.path.join(copie, ".git", "info", "attributes"), "w", encoding="utf-8") as f:
+            f.write("* -filter -ident -text -working-tree-encoding !diff !merge\n")  # tels que git les garde, sans pilote
+        objets = _dossier_git(depot, "objects")
+        siens = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        with open(os.path.join(copie, ".git", "objects", "info", "alternates"), "w", encoding="utf-8") as f:
+            f.write("".join(o + "\n" for o in [objets] + (siens.split(os.pathsep) if siens else [])))
+        with contextlib.suppress(FileNotFoundError):  # un clone superficiel : l'histoire s'arrête aux mêmes commits
+            shutil.copy(_dossier_git(depot, "shallow"), os.path.join(copie, ".git", "shallow"))
+        yield copie
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Illisible("copie à part impossible : %s" % e)
+    finally:
+        shutil.rmtree(temporaire, ignore_errors=True)
+
+
+# Les crochets que git lance quand une tête se pose dans l'atelier.
+CROCHETS_DE_POSE = ("post-checkout", "post-index-change", "reference-transaction")
+
+
+def _lancerait(copie):
+    """Le réglage du compte qui ferait partir un programme dans l'atelier, ou None. Il se constate, il ne se coupe pas : le
+    couper d'ici serait passer outre le garde d'un projet (RM-898)."""
+    def lu(*args):
         try:
-            return git(depot, "fetch", "-q", "origin", ref)
-        except impact.GitError as e:
-            if essai == ESSAIS or ".lock" not in str(e) and "cannot lock ref" not in str(e):
-                raise
-            time.sleep(1)
+            return git(copie, "config", *args)
+        except impact.GitError:  # pas réglé
+            return ""
+    crochets = lu("--type=path", "--get", "core.hooksPath")
+    if crochets and (not os.path.isabs(crochets) or any(
+            os.access(os.path.join(crochets, c), os.X_OK) for c in CROCHETS_DE_POSE)):
+        return "core.hooksPath (%s)" % crochets
+    crochet = lu("--name-only", "--get-regexp", r"^hook\..*\.command$")
+    if crochet:
+        return crochet.splitlines()[0]
+    if lu("--get", "core.fsmonitor").lower() not in ("", "true", "false", "yes", "no", "on", "off", "1", "0"):
+        return "core.fsmonitor"
+    return None
+
+
+def _dossier_git(depot, nom):
+    return os.path.realpath(os.path.join(depot, git(depot, "rev-parse", "--git-path", nom)))
+
+
+def rapatrier(depot, copie, *refs):
+    """Ramène dans `copie` ces références de l'origin de `depot`, et rend `{référence: commit}` de celles qui existent. Le
+    fetch part de `depot`, avec son adresse et ses accès, mais n'y laisse ni objet, ni référence, ni FETCH_HEAD."""
+    vues = {r: c for c, r in (l.split("\t", 1) for l in git(depot, "ls-remote", "origin", *refs).splitlines())}
+    vues = {r: vues[r] for r in refs if r in vues}
+    if vues:
+        env = dict(os.environ, GIT_OBJECT_DIRECTORY=os.path.join(copie, ".git", "objects"),
+                   GIT_ALTERNATE_OBJECT_DIRECTORIES=_dossier_git(depot, "objects"))
+        entier = []
+        with contextlib.suppress(impact.GitError):  # un clone partiel : l'atelier ne saurait pas chercher ce qui lui manque
+            if git(depot, "config", "--get-regexp", r"^remote\.origin\.(promisor|partialclonefilter)$"):
+                entier = ["--no-filter", "--refetch"]
+        git(depot, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", "--no-tags", "--no-recurse-submodules",
+            "--no-write-fetch-head", "--refmap=", *entier, "origin", *vues, env=env)
+    return vues
 
 
 def regles_des_projets(depot, base, repo):
-    """(règles, où elles ont été trouvées : "base" ou le dossier d'un projet). RM-886 : la configuration d'un projet
+    """(règles, où elles ont été trouvées : "base" ou le dossier d'un projet) ; `base` : le texte de `.claude/roadmap.json`
+    sur la base de la PR, None sans ce fichier. RM-886 : la configuration d'un projet
     peut vivre hors du dépôt de son code, dans un dossier du Mac dont `depot` ou `depots` nomme `repo`. Le dossier
     contrôlé compte toujours. Des réglages présents mais illisibles, sur la base ou dans ce dossier, sont une panne :
     les prendre pour « rien de déclaré » laisserait passer ce qu'ils retiennent (RM-890)."""
@@ -336,8 +400,8 @@ def regles_des_projets(depot, base, repo):
         return prise_pr.regles_de(reglages)
 
     regles, sources, vus = [], [], {os.path.realpath(depot)}
-    if git(depot, "ls-tree", "--full-tree", "--name-only", base, "--", prise_pr.REGLAGES):
-        lues = lire(git(depot, "show", base + ":" + prise_pr.REGLAGES), "sur la base")
+    if base is not None:
+        lues = lire(base, "sur la base")
         if declare(lues):
             regles, sources = [lues], ["base"]
     ici = os.path.join(depot, *prise_pr.REGLAGES.split("/"))
@@ -363,30 +427,43 @@ def regles_des_projets(depot, base, repo):
     return regles, sources
 
 
-def juger(depot, avant, sha, repo):
-    """(ce qui retient la fusion de `sha`, `a_qui`, ou None ; où les règles ont été trouvées), lu à l'instant."""
+def juger(depot, avant, sha, repo, lu=None):
+    """(ce qui retient la fusion de `sha`, `a_qui`, ou None ; où les règles ont été trouvées), lu à l'instant. `lu` : le git
+    qui porte les deux commits, quand ce n'est pas `depot`."""
+    lu = lu or depot
     try:
-        regles, sources = regles_des_projets(depot, avant, repo)
-        return a_qui(fichiers_de(depot, avant, sha), regles), sources
+        base = None
+        if git(lu, "ls-tree", "--full-tree", "--name-only", avant, "--", prise_pr.REGLAGES):
+            base = git(lu, "show", avant + ":" + prise_pr.REGLAGES)
+        regles, sources = regles_des_projets(depot, base, repo)
+        return a_qui(fichiers_de(lu, avant, sha), regles), sources
     except impact.GitError as e:
         raise Illisible("dépôt illisible pour %s : %s" % (sha[:7], e))
 
 
 def carte_de(depot, base, tete=None):
-    """(carte, fichiers changés) de la copie de travail contre `base`, ou de `tete` contre `base` dans une copie
-    détachée temporaire, retirée même après une erreur. Les tests supprimés ne se réclament pas."""
-    temporaire = tempfile.mkdtemp(prefix="controle-prete-") if tete else None
-    dossier = depot
+    """(carte, fichiers changés) de la copie de travail contre `base`, ou de `tete` contre `base` dans un atelier. Les tests
+    supprimés ne se réclament pas."""
+    if not tete:
+        return _carte(depot, base)
+    with atelier(depot) as copie:
+        try:
+            base, tete = (git(depot, "rev-parse", "--verify", r + "^{commit}") for r in (base, tete))
+        except impact.GitError as e:
+            raise Illisible("carte d'impact illisible : %s" % e)
+        return _carte(copie, base, tete)
+
+
+def _carte(dossier, base, tete=None):
     try:
         if tete:
-            dossier = os.path.join(temporaire, "copie")
-            git(depot, "worktree", "add", "-q", "--detach", dossier, tete)
-        dossier_git = git(dossier, "rev-parse", "--show-toplevel")
-        fichiers = impact.changed_files(dossier_git, base)
+            git(dossier, "checkout", "-q", "--detach", tete)
+        dossier = git(dossier, "rev-parse", "--show-toplevel")
+        fichiers = impact.changed_files(dossier, base)
         if not fichiers:
             raise Illisible("le diff est vide : rien à contrôler")
-        carte = impact.impact(dossier_git, base)
-        existe = {t for t in tests_de(carte) if os.path.isfile(os.path.join(dossier_git, t))}
+        carte = impact.impact(dossier, base)
+        existe = {t for t in tests_de(carte) if os.path.isfile(os.path.join(dossier, t))}
         for cle in ("files", "symbols", "hooks"):
             for e in carte[cle]:
                 e["tests"] = [t for t in e["tests"] if t in existe]
@@ -396,17 +473,53 @@ def carte_de(depot, base, tete=None):
         raise
     except Exception as e:  # la carte lit le contenu d'une PR : toute panne vaut « illisible »
         raise Illisible("carte d'impact illisible : %s" % e)
-    finally:
-        if temporaire:
-            if os.path.isdir(dossier) and dossier != depot:
-                subprocess.run(["git", "-C", depot, "worktree", "remove", "--force", dossier], capture_output=True)
-            shutil.rmtree(temporaire, ignore_errors=True)
 
 
 def gh_json(depot, adresse, run):
     try:
         return json.loads(run(["gh", "api", adresse], depot))
     except (OSError, subprocess.SubprocessError, ValueError) as e:
+        raise Illisible("GitHub illisible (%s) : %s" % (adresse, e))
+
+
+def reservee(depot, repo, numero, run):
+    """Ce qui réserve la PR à la personne (`{"personne", "repo", "option"}`, pour `pour_la_personne`), ou None : au gardien,
+    après une relecture de sécurité ou non, ou déjà fusionnée. Tout se lit sur GitHub, sans git : `prise_pr.py prendre` le
+    demande avant d'écrire une prise (RM-898). Un doute (fichiers pas tous lus, réglages illisibles) lève `Illisible`."""
+    pr = gh_json(depot, "repos/%s/pulls/%d" % (repo, numero), run)
+    try:
+        if pr["merged"] is True:
+            return None
+        base, attendus = pr["base"]["ref"], int(pr["changed_files"])
+        fichiers, page, lus = [], 1, 100
+        while lus == 100:
+            lot = gh_json(depot, "repos/%s/pulls/%d/files?per_page=100&page=%d" % (repo, numero, page), run)
+            fichiers += [[f["filename"], f.get("previous_filename") or f["filename"]] for f in lot]
+            lus, page = len(lot), page + 1
+    except (KeyError, TypeError, ValueError):
+        raise Illisible("PR %d illisible" % numero)
+    if len(fichiers) != attendus:
+        raise Illisible("la PR %d change %d fichiers, GitHub en liste %d : à juger sur le diff entier" % (
+            numero, attendus, len(fichiers)))
+    regles, _ = regles_des_projets(depot, _reglages_de_la_base(depot, repo, base, run), repo)
+    qui = a_qui([nom for noms_du_fichier in fichiers for nom in noms_du_fichier], regles)
+    if not qui or qui["pourquoi"] == "relecture":
+        return None
+    return {"personne": qui, "repo": repo, "option": prise_pr.option_de_fusion(repo, run, depot)}
+
+
+def _reglages_de_la_base(depot, repo, base, run):
+    """Le texte de `.claude/roadmap.json` sur la branche `base`, lu sur GitHub ; None quand il n'existe pas."""
+    adresse = "repos/%s/contents/%s?ref=%s" % (repo, prise_pr.REGLAGES, urllib.parse.quote(base, safe="/"))
+    try:
+        lu = json.loads(run(["gh", "api", adresse], depot))
+        return base64.b64decode(lu["content"]).decode("utf-8")
+    except subprocess.CalledProcessError as e:
+        if "HTTP 404" in str(e.stderr):  # sans ce fichier, ou une branche, un accès qui manquent ? la branche se lit, ou lève
+            gh_json(depot, "repos/%s/git/ref/heads/%s" % (repo, urllib.parse.quote(base, safe="/")), run)
+            return None
+        raise Illisible("GitHub illisible (%s) : %s" % (adresse, e))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
         raise Illisible("GitHub illisible (%s) : %s" % (adresse, e))
 
 
@@ -478,24 +591,21 @@ def controle_de_pr(depot, repo, numero, run):
             raise Illisible("tête ou base de la PR %d douteuse" % numero)
     except (KeyError, TypeError, AttributeError):
         raise Illisible("PR %d illisible" % numero)
-    try:
-        ramener(depot, base)
+    base, tete = "refs/heads/" + base, "refs/heads/" + tete
+    with atelier(depot) as copie:
         try:
-            ramener(depot, tete)
-        except impact.GitError:
-            if not fusion:
-                raise
-            # Fusionnée, sa branche est partie. La tête est arrivée avec la base, sauf en squash ou en rebase.
-            with contextlib.suppress(impact.GitError):
-                ramener(depot, "refs/pull/%d/head" % numero)
-        # Fusionnée, la base porte déjà la tête : on compare à la base d'avant la fusion.
-        avant = fusion + "^1" if fusion else "origin/" + base
-        contre = git(depot, "merge-base", avant, sha)
-    except impact.GitError as e:
-        raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
-    carte, fichiers = carte_de(depot, contre, sha)
+            # Fusionnée, sa branche est partie. La tête arrive avec la base, sauf en squash ou en rebase.
+            vues = rapatrier(depot, copie, base, tete, *(["refs/pull/%d/head" % numero] if fusion else []))
+            if base not in vues or not fusion and tete not in vues:
+                raise impact.GitError("%s n'est plus sur origin" % (base if base not in vues else tete))
+            # Fusionnée, la base porte déjà la tête : on compare à la base d'avant la fusion.
+            avant = fusion + "^1" if fusion else vues[base]
+            contre = git(copie, "merge-base", avant, sha)
+        except impact.GitError as e:
+            raise Illisible("dépôt illisible pour la PR %d : %s" % (numero, e))
+        carte, fichiers = _carte(copie, contre, sha)
+        qui, listes = juger(depot, avant, sha, repo, copie)
     rapport = rapport_de(comptes, sha)
-    qui, listes = juger(depot, avant, sha, repo)
     personne, relecture = qui, None
     if qui and qui["pourquoi"] == "relecture":
         personne, relecture = None, {"etat": relecture_du_mac(depot, commentaires, sha, run), "fichiers": qui["fichiers"]}

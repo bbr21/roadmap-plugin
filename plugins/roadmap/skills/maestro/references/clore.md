@@ -146,7 +146,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   « close en partie » line, nor a render task whose chantier holds `maquettes.html`: it still gives the capture
   instruction after the publication, #455, nor one whose last message still awaits the person, #674: an
   « À toi » or « Une question » quote, a `Cross-projet : <target>` line followed by its prompt in a code block, or an
-  end-box question other than archiving; the result says « … reste ouverte : son dernier message attend … » with its
+  end-box question other than archiving, nor one with a question still unanswered, even asked before its last message, RM-902; the result says « … reste ouverte : … » with its
   id, and it stays in the « Finies » band for the person's click once the prompt is copied; never archived on its own
   later). In Auto mode, or when the app refuses its call, the command's result
   carries « Plugin roadmap (#669) : … archive-les dans ce tour » with the ids: call `archive_session` for each, in the same turn, one tool call, no
@@ -160,8 +160,8 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   merge (an older one, kept for its proof before #772) does not hold it back: the line is closed later, the session is not
   needed for that (its last report stays readable through `search_session_transcripts`). Only exceptions: a PR not
   merged, Maestro, the gardien itself (#617), a session whose task has `lots:` and a lot still to merge (#774: it is
-  not archived before the last lot; a lot session of parallel lots, #793, is archived once its lot is counted), and a session whose last message still awaits the person (#674: its
-  question would be lost; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
+  not archived before the last lot; a lot session of parallel lots, #793, is archived once its lot is counted), and a session whose last message, or an earlier question, still awaits the person (#674, RM-902: its
+  question would be lost; `archive_session` is refused while its line is closed; say so in the line to Maestro). With the app's « archive after the PR merge » setting on, a Mac
   session is often archived already at the merge, before the publication: nothing to do. A publication held back
   (red suite of `main`, `serie_main.py` naming the task) reopens the faulty session first (`unarchive_session`),
   then sends it back (#767 on 2026-12-10). A cloud session archives itself on the closure comment (#709); its line

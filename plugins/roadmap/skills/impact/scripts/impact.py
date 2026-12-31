@@ -120,9 +120,9 @@ class GitError(Exception):
     pass
 
 
-def run_git(repo, *args):
+def run_git(repo, *args, env=None):
     try:
-        out = subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False)
+        out = subprocess.run(["git", "-C", repo, *args], capture_output=True, check=False, env=env)
     except OSError as e:
         raise GitError(str(e))
     if out.returncode != 0:

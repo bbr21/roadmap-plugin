@@ -53,7 +53,8 @@ task ». A mission (no branch, no PR): `references/missions.md`.
   keeps `qui:` and `branche:`, so the pushed work is not lost, and prints the instruction for the Mac session (fetch
   and switch to that branch). Commit and push `main`, then post the Mac card with that instruction as an extra
   message; on a turn the person typed, launch it directly (`user_asked`, RM-857): its next step is
-  known. A question from a cloud session is not a stall: answer it by PR comment.
+  known. A question from a cloud session is not a stall: answer it by PR comment, unless it is the person's to settle: they
+  answer it in that session (RM-902).
 
 - **A task with a render** goes to the cloud too (#409, #427): its recommendation (#416) says « cloud », the reason
   naming the mockups and the fidelity proof; only a real need of the Mac (real site in the browser pane, simulator…)

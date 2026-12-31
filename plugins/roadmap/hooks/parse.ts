@@ -1797,6 +1797,11 @@ export function awaitsPersonKey(sessionId: string): string {
   return `awaits-person:${sessionId}`
 }
 
+/** « rien », « aucune, le sujet est tranché » après « À toi : » ou « Une question : » : rien n'attend (RM-902). */
+export function nothingAwaited(said: string): boolean {
+  return /^\s*(?:rien|aucune?)(?![\p{L}])[^?]*$/iu.test(said)
+}
+
 /**
  * #674 : ce que le dernier message d'une session (et la question de sa boîte de fin) attend encore de la personne, en
  * quelques mots, sinon `undefined`. Signaux de début de ligne seulement, jamais un mot au fil d'une phrase ni une ligne
@@ -1809,8 +1814,8 @@ export function awaitsPerson(answer: string | undefined, box?: string): string |
   let crossAt = -1
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? '').replace(/^[\s>*-]+/, '').replace(/\*\*/g, '')
-    if (/^à toi\s*:/i.test(line) && !/^à toi\s*:\s*(rien|aucune?)\s*\.?\s*$/i.test(line)) return '« À toi »'
-    if (/^une question\s*:/i.test(line)) return 'une question'
+    const asked = /^(à toi|une question)\s*:(.*)$/i.exec(line)
+    if (asked && !nothingAwaited(asked[2]!)) return /^à/i.test(asked[1]!) ? '« À toi »' : 'une question'
     const m = /^cross[ -]projet\s*[:·]\s*(.+)$/i.exec(line)
     if (m && cross === undefined) {
       cross = (m[1] ?? '').split(/[,;(:]/)[0]?.trim().replace(/\.+$/, '').trim().slice(0, 60) ?? ''

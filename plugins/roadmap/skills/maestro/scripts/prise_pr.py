@@ -13,11 +13,15 @@ Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roa
 `{"prises": {"<N ou owner/repo#N>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
 (sa tenante est fermée, ou arrêtée depuis plus de 15 minutes, RM-857) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
 
+RM-898 : une PR que le contrôle réserve à la personne (permissions, protections, haut risque) ne se prend pas, à aucun
+rôle, `--reprendre` compris : `prendre` lit d'abord ses fichiers et les règles de sa base sur GitHub
+(`controle_prete.reservee`). Une PR à relire (code 4 du contrôle) ou déjà fusionnée se prend. Rien de lisible : rien n'est pris.
+
 `PR` : `N`, `owner/repo#N` ou l'adresse GitHub d'une PR (RM-443). Le dépôt principal (`depot` de
 .claude/roadmap.json, sinon le remote origin) garde la clé `N`, un autre `owner/repo#N`, comparée sans la casse.
 
-Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER (ou arguments invalides) ; 3 prise refusée (PR tenue par l'autre)
-ou étape d'une PR sans prise.
+Codes : 0 ; 2 sans `.git` ni `.claude` dans DOSSIER, arguments invalides, ou PR illisible sur GitHub ; 3 prise refusée (PR
+tenue par l'autre, ou réservée à la personne) ou étape d'une PR sans prise.
 
 #808 : `fichier_de_permissions` et `touche_permissions`, jumelles de `permissionFile` et `touchesPermissions` de
 `hooks/prise-pr.ts` (#807) : une PR qui touche les permissions des sessions n'est prise ni par Maestro ni par le
@@ -219,6 +223,24 @@ def cle_de(pr, dossier, prises):
     return next((k for k in prises if k.lower() == pr.lower()), pr)
 
 
+def refus_reservee(dossier, cle, run=None):
+    """(code, message) qui refuse la prise d'une PR réservée à la personne (3) ou illisible (2), sinon (0, "") (RM-898)."""
+    import controle_prete  # à l'appel : controle_prete importe ce module
+    import suite_cloud
+    import suivi_cloud
+    depot, _, numero = cle.rpartition("#")
+    depot = depot or suite_cloud.depot_github(dossier)
+    if not depot:
+        return 2, "prise_pr : dépôt GitHub introuvable, rien n'est pris : passe la PR en `owner/repo#N`."
+    try:
+        qui = controle_prete.reservee(dossier, depot, int(numero), run or suivi_cloud.run_gh)
+    except controle_prete.Illisible as e:
+        return 2, "prise_pr : %s ; rien n'est pris." % e
+    if qui:
+        return 3, "prise_pr : rien n'est pris. %s" % controle_prete.pour_la_personne(qui, int(numero))
+    return 0, ""
+
+
 def chiffres(texte):
     if not texte.isdigit() and not numeros.ref_tache(texte):
         raise argparse.ArgumentTypeError("« %s » n'est pas un numéro de tâche (700, #700, RM-700)" % texte)
@@ -252,12 +274,15 @@ def parseur():
     return p
 
 
-def main(argv=None):
+def main(argv=None, run=None):
     args = parseur().parse_args(argv)
     chemin = chemin_du(args.dossier)
     if chemin is None:
         print("prise_pr : ni .git ni .claude dans %s" % args.dossier, file=sys.stderr)
         return 2
+    refus = 0, ""
+    if args.commande == "prendre":  # GitHub d'abord, sans tenir les prises : une autre session peut en poser une entre-temps
+        refus = refus_reservee(args.dossier, cle_de(args.pr, args.dossier, {}), run)
     prises = lire_prises(chemin)
     if args.commande == "lire":
         if args.par:
@@ -273,8 +298,13 @@ def main(argv=None):
             if args.id is None:
                 print("prise_pr : « %s-%s » porte le préfixe d'un autre projet" % ref, file=sys.stderr)
                 return 2
-        prises, code, erreur = prendre(prises, cle, args.id, args.par, args.reprendre, maintenant,
-                                         numeros.prefixe_du_projet(args.dossier))
+        code, erreur = refus
+        if code == 3 and prises.get(cle, {}).get("par") == args.par:  # devenue réservée depuis sa prise, qui tombe
+            del prises[cle]
+            ecrire_prises(chemin, prises)
+        if not code:
+            prises, code, erreur = prendre(prises, cle, args.id, args.par, args.reprendre, maintenant,
+                                           numeros.prefixe_du_projet(args.dossier))
         if code:
             print(erreur, file=sys.stderr)
             return code

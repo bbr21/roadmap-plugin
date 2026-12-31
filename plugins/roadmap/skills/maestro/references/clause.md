@@ -69,6 +69,11 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   that task's number in its text (`#P`; without a number it still counts as open); a single `aucun` when
   faithful; `fidelite.py verifier` green, commit the page and its capture on #M's branch, which then
   closes. `--fenetre` is refused (exit 2): the session never captures the screen;
+- your questions to the person are asked here, by the form, and nowhere else (RM-902). An answer they gave in Maestro
+  reaches you word for word (« Réponse de … (donnée à Maestro) »): apply it, do not ask again; the plugin refuses
+  the form that would. If it contradicts the answer they gave here, do not choose: say the gap once, by a form that quotes both and
+  says « dans Maestro ». A question without an answer keeps your session open at the closing, even asked several turns
+  ago; when it no longer stands, write « Question levée : <why> » at the start of a line;
 - your « prête à fusionner » report opens, right under its first sentence, with the fixed block
   Maestro reads without opening your session (#537), the title alone on its line then its seven
   bullets, all of them, in this order, a bullet with nothing to say saying so in one word

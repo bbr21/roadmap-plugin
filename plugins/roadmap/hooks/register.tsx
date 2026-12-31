@@ -22,6 +22,7 @@ import { withTargetTitle } from './titre'
 import { secretShown, secretText, type Shown } from './secrets'
 import { MAC_BASES, forgetOldTests, oldTestAfterWrite } from './vieux-tests'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStart, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
+import { afterForm, archiveHeld, beforeBox, beforeForm, heldAsk, openQuestionTurn, personSpoke, relayAnswer, relayedNews, waitingForMaestro } from './question'
 import { cardTargetOf, cloudOffRefusal, DISMISS_TASK_TOOL } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
 import { cloudMailTarget, cloudMailText, heldByMode } from './courrier'
@@ -976,6 +977,10 @@ export const register: Register = (on, options) => {
     } catch {
       // réglages ou état de session illisibles : le message passe sans eux
     }
+    // RM-902 : ses mots ferment les questions de cette session ; chez Maestro, ils se transmettent à celle qui attend.
+    if (typed) await personSpoke($, e.text ?? '')
+    const answers = typed && maestroSeen ? await waitingForMaestro($) : maestroSeen ? undefined : await relayedNews($)
+    if (answers !== undefined) texts.push(answers)
     // RM-881 : ce que le script a livré sans réveiller personne se joint au message que la personne tape chez Maestro.
     const delivered = typed && maestroSeen ? await deliveredForMaestro($) : undefined
     if (delivered !== undefined) texts.push(delivered)
@@ -1351,7 +1356,11 @@ export const register: Register = (on, options) => {
       const route = cloud !== undefined ? await cloudMailRoute($, cloud) : undefined
       if (cloud !== undefined && route !== undefined) return { deny: cloudMailText('refusal', { to: cloud, ...route }) }
       if (cloud !== undefined) return { deny: cloudMailText('no-pr', { to: cloud }, person()) }
+      // RM-902 : une réponse de la personne se transmet mot pour mot, et se garde pour la session.
+      const relay = fromModel && !fromAgent(e) ? await relayAnswer($, e) : {}
+      if (relay.deny !== undefined) return { deny: relay.deny }
       const ran = await next(e)
+      if (ran.deny !== undefined || ran.isError === true) await relay.undo?.().catch(() => undefined)
       if (!fromModel || ran.deny !== undefined) return ran
       const said = ran.text ?? JSON.stringify(ran.result ?? '')
       // F363 : une session n'est « relancée » que d'un message vraiment parti.
@@ -1371,6 +1380,9 @@ export const register: Register = (on, options) => {
     // #617 : la personne a demandé l'archivage ; Maestro et son gardien se désépinglent d'abord, jamais une session de tâche.
     const own = next.origin.plugin === 'engine' && !fromAgent(e)
     const target = (e as { session_id?: unknown }).session_id
+    // RM-902 : une question sans réponse garde sa session ; la demande de la personne l'emporte.
+    const kept = next.origin.plugin === 'engine' && !archiveOrdered ? await archiveHeld($, target) : undefined
+    if (kept !== undefined) return { deny: kept }
     const plan = own && archiveOrdered ? await unpinForArchive($, target) : { unpinned: [] }
     // RM-871 : l'épingle que le plugin a posée pour les lots d'une task close, elle, part avec l'archivage.
     if (own) await unpinLotsSession($, target)
@@ -1398,6 +1410,9 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: ASK_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return cloudAsk($, e, next)
     if (fromAgent(e)) return next(e)
+    // RM-902 : la question d'une session ne se pose pas chez Maestro ; déjà répondue dans Maestro, elle ne se repose pas ici.
+    const elsewhere = await heldAsk($, e, 'formulaire')
+    if (elsewhere !== undefined) return { deny: elsewhere }
     // #756 : un formulaire de choix ou de validation suit le lien (ou le texte à relire) écrit dans le message, et son aperçu ne porte jamais un texte à relire ;
     // le texte se vide après chaque formulaire du fil principal, refusé ou non : un refus demande d'écrire le lien, puis de reposer.
     // RM-838 : sur le point de refuser, la conversation se relit (`formCheck`).
@@ -1406,6 +1421,8 @@ export const register: Register = (on, options) => {
     // Le choix tenté compte pour la planche même refusé : son rappel dit ce que le refus ne voit pas, les versions de la page (#671).
     reportTurn.choice = true
     if (gate) return gate
+    const known = await beforeForm($, e)
+    if (known !== undefined) return { deny: known }
     // « T'attendent » passe par ce formulaire (#244).
     reportTurn.asked = true
     if (capture && isMockupCall(ASK_TOOL, e)) {
@@ -1425,7 +1442,7 @@ export const register: Register = (on, options) => {
       // #322 : une option choisie telle quelle, sans note, vaut le oui de la maquette en attente.
       if (capture?.mockupAwaiting !== undefined && ran.deny === undefined && formApproval(e, ran.result ?? ran.text)) capture.mockupAwaiting = undefined
       // RM-871 : un message arrivé pendant le formulaire se relit avant d'agir.
-      return formAnswered(ran)
+      return await afterForm($, e, formAnswered(ran))
     } finally {
       await noteChild($, withoutQuestion)
       // Le formulaire a attendu BBR : de l'attente, pas du travail (#314).
@@ -1441,7 +1458,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: WRAP_UP_TOOL }, async ($, e, next) => {
     if (await inCloud($)) return next(e)
     const ask = (e as { ask?: unknown }).ask
-    const refusal = fromAgent(e) ? undefined : ((othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await stayAsk($, ask)) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await proposalAsk($, e)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
+    const refusal = fromAgent(e) ? undefined : ((await heldAsk($, e, 'boite')) ?? (await beforeBox($, e)) ?? (othersArchiveAsk(ask) ? othersArchiveRefusal() : undefined) ?? (await stayAsk($, ask)) ?? (await unsentAsk($, ask)) ?? (await openLineAsk($, ask)) ?? (await proposalAsk($, e)) ?? (await launchAsk($, e as never)) ?? (await pendingAsk($, ask)))
     if (refusal !== undefined) return { deny: refusal }
     // #244 : le compte rendu du tour ; des questions sans formulaire refusent la boîte, une fois par tour.
     const report = fromAgent(e) ? undefined : await turnReport($).catch(() => undefined)
@@ -1628,6 +1645,7 @@ export const register: Register = (on, options) => {
       setTurnText('')
       setTurnThought('')
       formTrail = freshFormTrail(formTrail.turns + 1)
+      openQuestionTurn()
       setSourceTurn({ reads: 0 })
     }
     if (e.agentId === undefined) {
@@ -1722,7 +1740,7 @@ export const register: Register = (on, options) => {
     // La fiche de fin de la session se garde pour la fiche de sa tâche (#144).
     if (!e.isAborted) await saveEndFiche($, e.answer)
     // #674 : son dernier message attend-il la personne ? Le repère garde la session ouverte à une clôture (le Stop relancé, #307, compris).
-    if (!e.isAborted) await noteAwaitsPerson($, e.answer, wakeBox.ask, stopTurn.id === e.turnId ? stopTurn.awaits : undefined)
+    if (!e.isAborted) await noteAwaitsPerson($, e.answer, wakeBox.ask, stopTurn.id === e.turnId ? stopTurn.awaits : undefined, stopTurn.id === e.turnId ? stopTurn.said : undefined)
     // #678 : et, pour une session de tâche, le point de reprise de ce message, que Maestro lira si la réponse tarde plus d'une heure.
     if (!e.isAborted) {
       const why = awaitsPerson(e.answer, wakeBox.ask) ?? (stopTurn.id === e.turnId ? stopTurn.awaits : undefined)

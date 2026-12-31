@@ -54,6 +54,7 @@ import {
   optimizationTableReminder,
   blockingPlanReminder,
   parseProjectConfig,
+  person,
   plancheGap,
   plancheReminder,
   postsPrComment,
@@ -83,6 +84,7 @@ import { cloudOutputsReminder, unnamedOutputs } from './livrables'
 import { lessonGap, lessonReminder } from './lecon'
 import { CLOUD_BASES, forgetOldTests, oldTestAfterWrite, oldTestsGap } from './vieux-tests'
 import { secretShown, secretText, type Shown } from './secrets'
+import { askedOf, awaitedAfterTurn, awaitedQuestions, questionLifted, questionsAsked, type AwaitMark } from './question-seule'
 import type { Design, SessionPrefs } from './parse'
 
 /** La clé du store où les réglages lus du brief survivent à une reprise de la VM ou à un rechargement du module. */
@@ -90,6 +92,9 @@ export const CLOUD_PREFS_KEY = 'cloud-prefs'
 
 /** La clé du store où une liste d'étapes posée survit à un rechargement du module (RM-871, F284). */
 export const CLOUD_LIST_KEY = 'cloud-step-list'
+
+/** La clé du store où les questions sans réponse de cette session survivent à une reprise de la VM (RM-902). */
+export const CLOUD_AWAITS_KEY = 'cloud-awaits'
 
 /** Les réglages lus du brief : de quoi redire le bloc entier et les rappels aux messages suivants. */
 type CloudKnown = { prefs: SessionPrefs; error?: string; who?: string; project?: string }
@@ -166,6 +171,30 @@ let turn: CloudTurn = freshTurn()
 let opening: { text: string; said: string; reminder: boolean } | undefined
 /** Les derniers messages d'une autre session ou d'un plugin : recouverts par un autre, ils n'ouvrent rien non plus. */
 let foreign: string[] = []
+/** RM-902 : les questions sans réponse ; `undefined`, pas encore lues du store. */
+let awaited: AwaitMark | 'aucune' | undefined
+
+async function readAwaited($: EngineInterface): Promise<AwaitMark | undefined> {
+  if (awaited === undefined) {
+    const kept = await storeGet($, CLOUD_AWAITS_KEY).catch(() => undefined)
+    awaited = awaitedQuestions(kept).length > 0 ? (kept as AwaitMark) : 'aucune'
+  }
+  return awaited === 'aucune' ? undefined : awaited
+}
+
+async function keepAwaited($: EngineInterface, mark: AwaitMark | undefined): Promise<void> {
+  const before = await readAwaited($)
+  if (before === undefined && mark === undefined) return
+  awaited = mark ?? 'aucune'
+  await storeSet($, CLOUD_AWAITS_KEY, (mark ?? false) as never).catch(() => undefined)
+}
+
+/** Une fin de tour, ou un formulaire qui s'affiche : ses questions s'ajoutent à celles qui attendent. */
+async function noteAwaited($: EngineInterface, questions: readonly string[], lifted = false): Promise<void> {
+  const next = awaitedAfterTurn(await readAwaited($), { questions, lifted }, Date.now())
+  await keepAwaited($, next)
+}
+
 /** Ce que la session fait avant de lire ses notifications sans avoir commencé son travail. */
 const BEFORE_WORK = new Set(['ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList'])
 // #756, RM-838 : ce que le garde du formulaire retient.
@@ -267,6 +296,8 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
   const origin = (e.origin as { kind?: string } | undefined)?.kind
   opening = { text: (e.text ?? '').trim(), said: cloudPersonWords(e.text, origin), reminder: archiveReminder(e.text, undefined, origin) }
   if ((origin === 'peer' || origin === 'plugin' || origin === 'task-notification') && !opening.reminder && opening.text !== '') foreign = [...foreign.slice(-19), opening.text]
+  // RM-902 : un mot de la personne répond à ce qui attendait ; le rappel « · archivage », sans origine, n'en est pas un.
+  if (opening.said.trim() !== '' && !opening.reminder) await keepAwaited($, undefined)
   const texts: string[] = []
   // Le rappel laissé par un Stop sauté au tour d'avant, en tête (#140).
   if (pending !== undefined) {
@@ -344,6 +375,7 @@ export async function cloudSessionEnd<E extends { reason?: string; sessionId?: s
     pending = undefined
     carried = false
     planned = false
+    await keepAwaited($, undefined)
     await storeSet($, CLOUD_LIST_KEY, false as never).catch(() => undefined)
     skills = []
     methodAsked.clear()
@@ -410,6 +442,9 @@ const ARCHIVE_TOOL = /^mcp__(?:claude-code-remote|ccd_session_mgmt)__archive_ses
 const ARCHIVE_REFUSAL =
   "Refusé (RM-443) : une session cloud ne s'archive pas dans le tour de sa conclusion, qui ne serait jamais vue. Pose un rappel `send_later` d'une minute, nommé « #N · archivage », dont le message commence lui aussi par « #N · archivage » (N : ta task). Écris ta conclusion en dernier, sans outil après elle. Appelle `archive_session` au tour du rappel. La demande de la personne, de ses mots, l'ouvre aussi. Sous-agent : n'archive pas, rends la main."
 
+const awaitedRefusal = (questions: readonly string[]): string =>
+  `Refusé (RM-902) : ${questions.map(q => `« ${q.replace(/[`\s]+/g, ' ').slice(0, 200)} »`).join(' ; ')} attend encore la réponse de ${person()}. La session s'archive après sa réponse, sur sa demande, ou quand tu écris « Question levée : … » avec la raison.`
+
 /** L'appel vise-t-il cette session : sans `session_id`, « self », ou son identifiant d'ici (`cse_…` et `session_…` se valent). */
 async function targetsHere($: EngineInterface, target: unknown): Promise<boolean> {
   if (typeof target !== 'string' || target === '' || target === 'self') return true
@@ -432,6 +467,11 @@ export async function cloudToolCall<E extends { tool?: unknown }, R extends Ran>
   // RM-443, lot F : avant l'appel, sous-agents compris.
   if (model && ARCHIVE_TOOL.test(tool as string) && (fromAgent(e) || !(turn.reminder || askedThisTurn(archiveOrder)))) {
     if (await targetsHere($, (e as { session_id?: unknown }).session_id)) return { deny: ARCHIVE_REFUSAL } as R
+  }
+  // RM-902 : le rappel « · archivage » attend la réponse à une question, même posée avant le dernier message.
+  if (own && ARCHIVE_TOOL.test(tool as string) && (turn.reminder || !askedThisTurn(archiveOrder))) {
+    const waits = awaitedQuestions(await readAwaited($))
+    if (waits.length > 0 && (await targetsHere($, (e as { session_id?: unknown }).session_id))) return { deny: awaitedRefusal(waits) } as R
   }
   // RM-443, lot J : avant la carte d'accès de l'app, sous-agents compris.
   if (model && /add_repo$/.test(tool as string) && (fromAgent(e) || !askedThisTurn(addRepoOrder))) return { deny: CLOUD_OTHER_REPO_RULE } as R
@@ -509,7 +549,11 @@ export async function cloudAsk<E extends { agentId?: unknown }, R>($: EngineInte
   turn.asked = true
   if (gate) return gate as unknown as R
   // RM-871 : un message arrivé pendant le formulaire se relit avant d'agir.
-  return formAnswered((await next(e)) as object) as R
+  const before = await readAwaited($)
+  await noteAwaited($, askedOf(e).map(q => q.question))
+  const ran = await next(e)
+  if ((ran as Ran).deny === undefined && (ran as Ran).isError !== true) await keepAwaited($, before)
+  return formAnswered(ran as object) as R
 }
 
 /** Le texte des réponses du fil principal, gardé pour le tour (60 000 derniers signes), comme au Mac. */
@@ -562,6 +606,7 @@ export async function cloudTurnComplete<E extends { agentId?: unknown; turnId?: 
       // état du tour illisible : pas de rappel
     }
   }
+  if (e.reason === 'answer' && !e.isAborted) await noteAwaited($, questionsAsked(e.answer), questionLifted(e.answer))
   // RM-443, lot G : au-delà du seuil, la VM se compacte comme le Mac (#657), aux mêmes conditions.
   if (e.reason === 'answer' && !e.isAborted && !leaving) await compactPastThreshold($)
   return result

@@ -88,7 +88,8 @@ Each one is told in full in the file it names; this list only keeps them in sigh
    the facts, then `> **À toi :** …` for a need of theirs, once (`suivre.md`).
 3. **In this order**: unblock whatever keeps a session from moving; give what is ready to its delivery (you, or the
    gardien when it is open); launch what has a place; open the lines of what is new. Never relay to the person a
-   question a session already asks them (#151).
+   question a session already asks them (#151), nor put to them a question about a task a session holds: the plugin
+   refuses it (RM-902, `suivre.md`).
 4. **A note is not proof**: read the diff, the tests, the PR or the line itself before calling anything ready, merged
    or closed.
 5. **At each status change, and after each merge or publication before the next command**: send the whole step list

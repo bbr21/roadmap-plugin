@@ -168,6 +168,7 @@ import { TRI_MS, triDrop, triHold, triInText, triSplit, triUndo } from './tri'
 import type { TriGesture } from './tri'
 import { gardienBandRow, gardienCardRefusal, gardienLateKey, gardienLateOf, gardienOf, gardienRelayKey, gardienRelayText, gardienReminder, readGardienLate, goesToGardien, isGardienSession, maestroOpenFor, relayTarget, wakeRoleOf, withoutGardien } from './gardien'
 import { computerVerdict, openControl } from './controle'
+import { awaitedAfterTurn, awaitedQuestions, questionLifted, questionsAsked } from './question-seule'
 import { RESUME_MARK, readResumePoint, resumeBriefBlock, resumePointKey, resumePointOf, withResumeBlock } from './sommeil'
 import type { ResumePoint } from './sommeil'
 import type { ControlDeps } from './controle'
@@ -884,7 +885,7 @@ export function storeSet($: EngineInterface, key: string, value: StoreValue): Pr
 }
 
 /** Une clé déjà absente ne se supprime pas (#526) : le moteur prendrait le verrou pour rien. */
-function storeDelete($: EngineInterface, key: string): Promise<void> {
+export function storeDelete($: EngineInterface, key: string): Promise<void> {
   return retryOnLock(async () => {
     if (await storeHolds($, key, undefined)) return
     await $.store.delete(key)
@@ -6180,6 +6181,8 @@ async function finishedFacts(
 ): Promise<FinishedFacts> {
   const id = sessionTitleId(child.title)
   const facts: FinishedFacts = { running: child.running, question: liveQuestion(status, child) !== undefined, openChildren, dirty: undefined, landed: undefined, ...(id ? { line: `#${id}` } : {}) }
+  // RM-902 : une question posée avant son dernier message la garde ouverte aussi.
+  if (!facts.question && awaitedQuestions(await storeGetKept($, awaitsPersonKey(child.id)).catch(() => undefined)).length > 0) facts.question = true
   if (facts.running || facts.question || openChildren > 0 || !child.cwd) return facts
   const cwd = child.cwd
   const known = await lines()
@@ -6535,6 +6538,12 @@ export async function purgeChildNotes($: EngineInterface): Promise<void> {
       const value = await storeGet($, key)
       const ats = typeof value === 'object' && value !== null ? Object.values(value).map(v => (v as { at?: unknown } | null)?.at) : []
       if (!ats.some(fresh)) await storeDelete($, key)
+    } else if (/^(?:relayed|given)-answers:/.test(key)) {
+      // RM-902 : une réponse passée d'une session à l'autre ne sert plus après une semaine.
+      const value = await storeGet($, key)
+      const { answers, told } = (Array.isArray(value) ? { answers: value } : (value ?? {})) as { answers?: unknown; told?: unknown }
+      const ats = [told, ...(Array.isArray(answers) ? answers.map(a => (a as { at?: unknown } | null)?.at) : [])]
+      if (!ats.some(fresh)) await storeDelete($, key)
     } else if (key === SURFACE_LOG_KEY) {
       await storeDelete($, key)
     } else if (key === PERF_KEY) {
@@ -6712,6 +6721,12 @@ export async function archiveFinished($: EngineInterface, list: readonly Finishe
   const refused = new Map<string, string>()
   const asked: LiveEntry[] = []
   for (const s of list) {
+    // RM-902 : en lot, une session dont une question attend reste ouverte ; son propre bouton l'archive encore.
+    const pending = awaitedQuestions(await storeGet($, awaitsPersonKey(s.sessionId)).catch(() => undefined))
+    if (pending.length > 0) {
+      refused.set(s.sessionId, `une question attend ${person()} : « ${clip(pending[0]!, 80)} »`)
+      continue
+    }
     const entry = { sessionId: s.sessionId, startedAt: Date.now(), title: s.title }
     const done = await archiveSession($, `session:${s.sessionId}`, entry, asked)
     if (done === 'archived') archived++
@@ -6865,7 +6880,7 @@ export function setListDeniedTick(v: typeof listDeniedTick): typeof listDeniedTi
  * minute plus tard ; refusée par le contrôle du mode auto, en panne ou illisible : la dernière lue (#185 :
  * vidée, Maestro perdait ses sessions et son bloc « En cours »). Un outil absent ne dit rien.
  */
-async function readListRows($: EngineInterface): Promise<{ rows: unknown[]; note: string }> {
+export async function readListRows($: EngineInterface): Promise<{ rows: unknown[]; note: string }> {
   const kept = () => ({ rows: lastListRows, note: lastListRows.length > 0 ? '' : sessionScanNote('denied') })
   if (listDenied && pollTick - listDeniedTick < LIST_RETRY_TICKS) return kept()
   // #539 : une seule lecture en vol ; sans réponse dans son temps, la dernière liste lue, et la réponse
@@ -13124,16 +13139,20 @@ export async function archiveSession($: EngineInterface, key: string, entry: Liv
  * l'archivage d'office d'une clôture la laisse ouverte. `why` calculé d'avance (le Stop qui a relancé Claude, #307) l'emporte
  * sur celui de la réponse. Une clé déjà à la même raison ne se réécrit pas (`at` changerait à chaque tour). Ne lève jamais.
  */
-export async function noteAwaitsPerson($: EngineInterface, answer: string | undefined, box?: string, earlier?: string): Promise<void> {
+export async function noteAwaitsPerson($: EngineInterface, answer: string | undefined, box?: string, earlier?: string, before?: string): Promise<void> {
   try {
     const id = (await readOwnSession($)).id
     if (id === undefined) return
     const why = awaitsPerson(answer, box) ?? earlier
     const key = awaitsPersonKey(id)
-    if (why === undefined) return await storeDelete($, key)
     const held = await storeGet($, key).catch(() => undefined)
-    if (held && typeof held === 'object' && (held as { why?: unknown }).why === why) return
-    await storeSet($, key, { why, at: await $.clock.now() })
+    // RM-902 : une question sans réponse tient d'un tour à l'autre ; seule sa réponse, ou « Question levée », la retire.
+    const said = [before, answer].filter((t): t is string => typeof t === 'string').join('\n')
+    const mark = awaitedAfterTurn(held, { ...(why !== undefined ? { why } : {}), questions: questionsAsked(said, box), lifted: questionLifted(said) }, await $.clock.now())
+    if (mark === undefined) return await storeDelete($, key)
+    const same = (m: unknown) => JSON.stringify([(m as { why?: unknown } | null)?.why, awaitedQuestions(m)])
+    if (held && typeof held === 'object' && same(held) === same(mark)) return
+    await storeSet($, key, mark)
   } catch {
     // stockage indisponible : le repère reste tel quel, l'archivage d'office se décidera sans lui
   }
@@ -13211,11 +13230,13 @@ async function archiveLines($: EngineInterface, source: Source, ids: readonly st
     if (rendu.has(s.id)) continue
     const mark = await storeGet($, awaitsPersonKey(s.sessionId)).catch(() => undefined)
     const why = mark && typeof mark === 'object' ? (mark as { why?: unknown }).why : undefined
-    if (typeof why === 'string') waiting.set(s.sessionId, why)
+    // RM-902 : la question elle-même, posée au dernier message ou avant.
+    const questions = (mark as { questions?: unknown } | undefined)?.questions !== undefined ? awaitedQuestions(mark) : []
+    if (typeof why === 'string') waiting.set(s.sessionId, questions.length > 0 ? `une question attend ${person()} : ${questions.map(q => `« ${clip(q.replace(/[`\s]+/g, ' '), 160)} »`).join(' ; ')}` : `son dernier message attend ${person()} (${why})`)
   }
   for (const s of all) {
     const why = waiting.get(s.sessionId)
-    if (why !== undefined) refused.push({ title: s.title, sessionId: s.sessionId, why: `son dernier message attend ${person()} (${why})` })
+    if (why !== undefined) refused.push({ title: s.title, sessionId: s.sessionId, why })
   }
   const found = all.filter(s => !rendu.has(s.id) && !waiting.has(s.sessionId))
   const asModel: typeof found = []

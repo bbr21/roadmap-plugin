@@ -8,7 +8,9 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   1. **Understand first.** Search the folder, near spellings included (a typo, an accent, a letter
      missing or extra: « Najeu » for the client « Najeau »). Then frame it with the person by
      `AskUserQuestion`: two to four questions, recommendation first (what, for whom, on which
-     platforms, what is already in place), until the request is clear. This form comes before the
+     platforms, what is already in place), until the request is clear. Ask only what keeps you from writing the line
+     (RM-902): every other choice goes into it as « À trancher avec <the person> : … » and is asked in the task's
+     session. While sessions are open, start each question with « Nouvelle demande : ». This form comes before the
      launch menu (« Je lance lesquelles ? ») and is never mixed with it in the same send.
   2. **Open the task's line** with the `tasks` skill, with what the framing taught, and its short
      name in `nom:` (40 characters at most, #263). Never by hand (#255): `tasks.py match` first, and
