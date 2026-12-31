@@ -4229,13 +4229,23 @@ const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i
 
 /**
  * Où peut être un chemin de la ligne : tel quel s'il est absolu, sinon sous la racine du projet
- * (la grammaire et `check.mjs` y lisent `fiche:` et `spec:`), puis sous le dossier de la roadmap.
+ * (la grammaire et `check.mjs` y lisent `fiche:` et `spec:`), puis sous le dossier de la roadmap. `read` (RM-897) : puis
+ * sous `documents`, pour ce qui ne fait qu'ouvrir ou montrer.
  */
-export function pathCandidates(source: Source, path: string): string[] {
+export function pathCandidates(source: Source, path: string, reach: Reach = 'own'): string[] {
   if (URL_RE.test(path)) return []
   if (path.startsWith('/')) return [path]
   const rel = path.replace(/^\.\//, '')
-  return [...new Set([source.root ?? source.dir, source.dir])].map(base => `${base}/${rel}`)
+  return [...new Set([source.root ?? source.dir, source.dir, ...(reach === 'read' ? (source.documents ?? []) : [])])].map(base => `${base}/${rel}`)
+}
+
+/** `own` : le projet seul, pour ce qui écrit, se joint à un brief ou part à un modèle ; `read` : `documents` aussi. */
+export type Reach = 'own' | 'read'
+
+/** RM-897 : le même chemin relatif sous chaque dossier de `documents`, pour un chemin du projet qui n'y est pas. */
+export function documentTwins(source: Source, path: string): string[] {
+  const rels = [source.root ?? source.dir, source.dir].flatMap(base => (path.startsWith(`${base}/`) ? [path.slice(base.length + 1)] : []))
+  return [...new Set((source.documents ?? []).flatMap(folder => rels.map(rel => `${folder}/${rel}`)))]
 }
 
 /** Les chemins que le panneau vérifie avant d'écrire le brief : seuls ceux qui existent y sont donnés à lire. */
@@ -11183,11 +11193,14 @@ export type OpenVerdict = 'ok' | 'missing' | 'outside' | 'notDocument'
  * Ce que décide `openFile` avant tout `open` (#349) : `real`, le chemin réel (liens résolus) et son genre,
  * `undefined` s'il n'existe pas ; `bases`, les chemins réels du projet (racine et dossier de la roadmap).
  * Hors de toute base : refusé ; un dossier (un paquet .app) : introuvable ; une extension qui n'est pas
- * d'un document, lue sur le chemin réel : refusée.
+ * d'un document, lue sur le chemin réel : refusée. `documents` (RM-897), les chemins réels du second dossier : un
+ * dossier ou un fichier caché n'y compte pas.
  */
-export function openVerdict(real: { path: string; kind: string } | undefined, bases: (string | undefined)[]): OpenVerdict {
+export function openVerdict(real: { path: string; kind: string } | undefined, bases: (string | undefined)[], documents: (string | undefined)[] = []): OpenVerdict {
   if (!real) return 'missing'
-  if (!bases.some(b => b !== undefined && b !== '' && real.path.startsWith(`${b.replace(/\/+$/, '')}/`))) return 'outside'
+  const under = (b: string | undefined) => (b !== undefined && b !== '' && real.path.startsWith(`${b.replace(/\/+$/, '')}/`) ? real.path.slice(b.replace(/\/+$/, '').length + 1) : undefined)
+  const second = documents.some(d => under(d)?.split('/').every(part => !part.startsWith('.')) === true)
+  if (!second && !bases.some(b => under(b) !== undefined)) return 'outside'
   if (real.kind !== 'file') return 'missing'
   return isDocumentPath(real.path) ? 'ok' : 'notDocument'
 }

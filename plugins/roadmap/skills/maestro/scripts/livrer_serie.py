@@ -42,12 +42,14 @@ import zlib
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [ICI, os.path.join(ICI, "..", "..", "tasks", "scripts"), os.path.join(ICI, "..", "..", "audit", "scripts")]
+sys.path.append(os.path.join(ICI, "..", "..", "..", "scripts"))
 import audit  # noqa: E402
 import controle_prete  # noqa: E402
 import findings  # noqa: E402
 import livraison  # noqa: E402
 import mesures  # noqa: E402
 import numeros  # noqa: E402
+import porte  # noqa: E402
 import prise_pr  # noqa: E402
 import serie_main  # noqa: E402
 import suite_cloud  # noqa: E402
@@ -782,13 +784,32 @@ class Livreur:
             prise_pr.ecrire_prises(fichier, prises)
 
     def _tirer(self):
-        """`pull --ff-only` ; quand une autre session a committé sans pousser encore, après quelques essais,
-        `pull --rebase`."""
+        """`pull --ff-only` ; quand une autre session a committé sans pousser encore, après quelques essais, la porte
+        (RM-897), qui n'ouvre jamais de fusion dans le dossier."""
         for essai in range(3):
             if not self.git("pull", "-q", "--ff-only")[0]:
                 return
             self.dormir(PAUSE_FUSION)
-        self.git_dit("pull", "-q", "--rebase")
+        r = self._envoyer()
+        if r["etat"] not in ("poussee", "locale") or self.git("merge-base", "--is-ancestor", "@{u}", "HEAD")[0]:
+            raise Panne("porte : %s" % livraison.propre(r["texte"]))
+        self._dire_ecartes(r["ecartes"])
+
+    def _envoyer(self, miens=()):
+        """La porte dans son propre processus : sa réponse (`etat`, `texte`, `ecartes`)."""
+        code, sortie, erreurs = self.run([sys.executable, "-I", porte.__file__, "envoyer", self.depot, "--json", "--miens", *sorted(miens)],
+                                         self.depot)
+        try:
+            return json.loads(sortie)
+        except ValueError:
+            raise Panne("porte : %s" % livraison.propre(erreurs or sortie or "coupée, code %s" % code))
+
+    def _dire_ecartes(self, ecartes):
+        """Un commit d'une autre session mis de côté par la porte : jamais en silence."""
+        for e in ecartes:
+            self.au_gardien("ecarte:%s" % e["sha"][:7], "Mis de côté par la porte, la même task ayant changé des deux "
+                            "côtés : « %s », gardé sous refs/roadmap/ecartees/%s. Relis la ligne."
+                            % (livraison.propre(e["sujet"]), e["sha"]), self._maestro())
 
     def _ecarter_annulees(self):
         """Une PR de la série annulée sur main (`git revert`) ne se publie ni ne se clôt comme livrée."""
@@ -974,22 +995,26 @@ class Livreur:
         return serie_main.lignes_roadmap(self._lire_roadmap(), self.prefixe).get(ident)
 
     def _clore_une(self, ident, prs):
-        for p in prs:
-            self._relever(p)
-        self._committer_releve()
-        ligne = self._ligne(ident)
-        derniere = prs[-1]
-        bilan, version = derniere["bilan"], next((p["version"] for p in reversed(prs) if p["version"]), None)
-        laissee, fiche = None, None
-        if ligne:
-            operations, laissee, fiche = self._operations(ident, ligne, prs, version)
-            if operations:
-                self._ecrire_cloture(ident, operations)
-        close = not self._ligne(ident)
-        mere = ligne and ligne["cles"].get("parent")
-        ids = [ident] + ([mere] if mere and mere != "-" and not self._ligne(mere) else [])
-        self._committer_lignes(ids, fiche)
-        self._pousser()
+        for essai in range(3):  # deux reprises, sur la version relue, si une autre écriture a écarté la nôtre
+            for p in prs:
+                self._relever(p)
+            self._committer_releve()
+            ligne = self._ligne(ident)
+            derniere = prs[-1]
+            bilan, version = derniere["bilan"], next((p["version"] for p in reversed(prs) if p["version"]), None)
+            laissee, fiche = None, None
+            if ligne:
+                operations, laissee, fiche = self._operations(ident, ligne, prs, version)
+                if operations:
+                    self._ecrire_cloture(ident, operations)
+            close = not self._ligne(ident)
+            mere = ligne and ligne["cles"].get("parent")
+            ids = [ident] + ([mere] if mere and mere != "-" and not self._ligne(mere) else [])
+            self._committer_lignes(ids, fiche)
+            if self._pousser(ident):
+                break
+        else:
+            raise Panne("clôture croisée trois fois par une autre écriture, rien n'en est parti")
         if laissee:
             self.au_gardien("ouverte:%d" % derniere["pr"], "%s livrée%s, sa ligne reste ouverte : %s (skill tasks)."
                             % (self.nom(ident), " " + version if version else "", laissee), derniere["maestro"])
@@ -1114,13 +1139,17 @@ class Livreur:
         if fiche and self.git_dit("status", "--porcelain", "--", fiche):  # une fiche hors de `fiches/<id>.md`
             self.git_dit("commit", "-q", "-m", "roadmap: lots de %s (RM-881)" % self.nom(ids[0]), "--", fiche)
 
-    def _pousser(self):
-        for essai in range(3):
-            code, sortie, erreurs = self.git("push", "-q")
-            if not code:
-                return
-            self.git("pull", "-q", "--rebase")
-        raise Panne("push refusé : %s" % livraison.propre(erreurs or sortie))
+    def _pousser(self, ident):
+        """Faux : la version d'en face a écarté un commit de la clôture de `ident`, qui se refait."""
+        attente = self.git_dit("log", "--format=%H %s", "@{u}..HEAD").splitlines()
+        # Les commits de ce script pour cette ligne ; ceux d'une autre, restés d'un passage coupé, ne se refont pas ici.
+        nom = re.compile(r"(?<!\w)(%s|relevé des findings)(?!\w)" % re.escape(self.nom(ident)))
+        miens = {l.split()[0] for l in attente if l.endswith("(RM-881)") and nom.search(l)}
+        r = self._envoyer(miens)
+        self._dire_ecartes([e for e in r["ecartes"] if e["sha"] not in miens])
+        if r["etat"] in ("refusee", "en_attente"):
+            raise Panne("push refusé : %s" % livraison.propre(r["texte"]))
+        return not any(e["sha"] in miens for e in r["ecartes"])
 
     def _finir(self, ident, prs, version, dit, close):
         serie = self.etat()["serie"]

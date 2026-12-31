@@ -3,16 +3,18 @@
 session cloud que la personne vient de démarrer (au message de l'app « The user started your suggested background task
 "<titre>" in a separate cloud session », jamais avant : une ligne prise d'avance bloque le ▶ du panneau).
 
-  python3 prendre_cloud.py DEPOT ID|TITRE BRANCHE [--mac] [--reprendre PRISE]
+  python3 prendre_cloud.py DEPOT ID|TITRE BRANCHE [--mac [--session S]] [--reprendre PRISE]
   python3 prendre_cloud.py DEPOT ID|TITRE --mission
   python3 prendre_cloud.py DEPOT ID|TITRE --etat
-  python3 prendre_cloud.py DEPOT ID|TITRE --liberer [PRISE]
+  python3 prendre_cloud.py DEPOT ID|TITRE --liberer [PRISE] [--session S]
 
 La prise s'obtient d'abord (`scripts/prise.py` : une branche `prise/<task>` d'origin, que GitHub n'accorde qu'au premier),
 la ligne s'écrit ensuite. Un autre la tient : rien ne s'écrit, et le refus dit qui, où et depuis quand. `--mac` : la
-session du Mac prend pour elle-même, sans `lieu:cloud`, à son identifiant (`CLAUDE_CODE_SESSION_ID`). `--etat` : qui tient
-la task, et si du travail existe. Après une panne, `--reprendre` garde la branche, `--liberer` rend la task (refusé si du
-travail existe) ; les deux citent la prise que montre `--etat`.
+session du Mac prend pour elle-même, sans `lieu:cloud`, à son identifiant (`--session`, sinon `CLAUDE_CODE_SESSION_ID`).
+En cloud, cet identifiant est celui du lancement (`par`) : le panneau et Maestro de la même session prennent deux fois sans
+rien changer. La même branche ne suffit pas : sans cette preuve, le refus donne la commande `--reprendre` à lancer.
+`--etat` : qui tient la task, et si du travail existe. Après une panne, `--reprendre` garde la branche, `--liberer` rend la
+task (refusé si du travail existe) ; les deux citent la prise que montre `--etat`.
 
 Une mission (projet sans code, #476) se prend de même au départ, sans branche : `qui:mission | lieu:cloud`, comme
 `takeMissionLine` du panneau (#510).
@@ -25,8 +27,8 @@ close, absente, tenue par une autre branche ou par le `qui:` d'une session est r
 reste prenable ; déjà prise en cloud par cette branche, rien ne change ; tenue par elle sans `lieu:cloud` (task arrêtée,
 RM-443), la branche reste et le lieu s'ajoute.
 
-Écrit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md), puis donne les deux commandes qui committent ce seul fichier
-et le poussent. Code de retour : 0 c'est fait, 2 (message sur stderr) un refus ou une roadmap introuvable, 3 GitHub n'a pas
+Écrit DEPOT/roadmap/ROADMAP.md (ou DEPOT/ROADMAP.md) sous le verrou de la porte (RM-897), puis donne la commande
+`tasks.py commit … --pousser` qui committe la seule ligne de la task et la pousse par la porte. Code de retour : 0 c'est fait, 2 (message sur stderr) un refus ou une roadmap introuvable, 3 GitHub n'a pas
 répondu et rien n'est pris.
 
 Python 3.9 et plus, bibliothèque standard seulement.
@@ -44,8 +46,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numeros  # noqa: E402
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+import porte  # noqa: E402
 import prise  # noqa: E402
 
+TASKS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tasks", "scripts",
+                                      "tasks.py"))
 MISSION = "mission"  # le qui: d'une mission (MISSION_QUI du panneau)
 
 
@@ -218,11 +223,10 @@ def _ecrire(chemin, texte):
         f.write(texte)
 
 
-def _commandes(depot, rel, message):
+def _commandes(depot, ident, message):
     """La branche vient de la roadmap : tout s'échappe, la commande se lance telle quelle."""
-    d = shlex.quote(depot)
-    return ("Committe ce seul fichier, puis pousse :\ngit -C %s commit %s -m %s\ngit -C %s push"
-            % (d, shlex.quote(rel), shlex.quote("roadmap: " + message), d))
+    mots = ["python3", TASKS, "commit", depot, "--ids", ident, "-m", "roadmap: " + message, "--pousser"]
+    return "Committe sa seule ligne et pousse-la :\n%s" % " ".join(shlex.quote(m) for m in mots)
 
 
 def _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel):
@@ -246,13 +250,21 @@ def _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel):
         if tenue and tenue["etat"] == "tenue":
             raise ErreurPrise("%s\n%s" % (e, prise.tenue_par(tache, tenue)))
         raise
-    session = os.environ.get("CLAUDE_CODE_SESSION_ID") if a.mac else None  # en cloud, ce serait celle de Maestro
-    tenue = prise.prendre(reg, tache, qui, "mac" if a.mac else "cloud", session, a.reprendre)
+    ici = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    # En cloud, la session d'ici n'est pas celle qui travaille : elle n'est que le lancement.
+    session, par = (a.session or ici, None) if a.mac else (None, ici)
     try:
-        nouveau, ligne = reecrire()
-        if nouveau is not None:
-            _ecrire(chemin, nouveau)
-    except (ErreurPrise, OSError):
+        tenue = prise.prendre(reg, tache, qui, "mac" if a.mac else "cloud", session, a.reprendre, par)
+    except prise.Refus as r:
+        if not r.prise:
+            raise
+        raise prise.Refus("%s.\n%s" % (r, _reprise(a, ident, r.prise)))
+    try:
+        with porte.verrou(os.path.dirname(chemin)):
+            nouveau, ligne = reecrire()
+            if nouveau is not None:
+                _ecrire(chemin, nouveau)
+    except (ErreurPrise, OSError, porte.Refus):
         if tenue.get("neuve") and not a.reprendre:
             prise.relacher(reg, tache, tenue)
         raise
@@ -261,7 +273,16 @@ def _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel):
         return "%s déjà prise %s par %s : rien à écrire.\n%s" % (nom, ou, qui, ligne)
     take = "take %s (%s%s)" % (re.sub(r"^feat/", "", qui), nom, "" if a.mac else ", cloud")
     return "%s prise pour %s (%s) dans %s :\n%s\n\n%s" % (nom, qui, "lieu:mac" if a.mac else "lieu:cloud", rel, ligne,
-                                                      _commandes(a.depot, rel, take))
+                                                      _commandes(a.depot, ident, take))
+
+
+def _reprise(a, ident, vu):
+    """La commande entière, à copier : la branche et la session viennent d'ailleurs, tout s'échappe."""
+    mots = ["python3", os.path.abspath(__file__), a.depot, ident]
+    mots += ["--mission"] if a.mission else [a.branche]
+    mots += ["--mac"] if a.mac else []
+    mots += ["--session", a.session] if a.session else []
+    return " ".join(shlex.quote(m) for m in mots + ["--reprendre", vu])
 
 
 def _dire_etat(a, ident, prefixe, chemin):
@@ -275,18 +296,26 @@ def _dire_etat(a, ident, prefixe, chemin):
 
 
 def _liberer(a, ident, nom, prefixe, chemin, rel):
-    """La prise d'abord, la ligne ensuite. Une ligne d'avant RM-896 n'a pas de prise : seule sa branche se contrôle."""
+    """La prise d'abord, la ligne ensuite. Une ligne d'avant RM-896 n'a pas de prise : seule sa branche se contrôle.
+    Une prise que son tenant a déjà rendue, au nom de cette branche : il ne reste que la ligne."""
     reg, tache = prise.Registre(a.depot), prise.nom_de(a.depot, ident)
     ligne = tenue_a_la_ligne(_lire(chemin), ident, prefixe)
-    avant = prise.liberer(reg, tache, a.liberer, os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    if avant["etat"] != "tenue" and ligne:
-        prise.refuser_travail(reg, ligne)
+    avant = prise.liberer(reg, tache, a.liberer, a.session or os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    jugee = avant["etat"] == "libre" and avant.get("jugee") and avant.get("branche") == ligne
+    if avant["etat"] != "tenue" and ligne and not jugee:
+        # Aucune prise à citer : la reprendre d'abord donne la preuve qui manque.
+        mots = ["python3", os.path.abspath(__file__), a.depot, ident, ligne, "--mac"]
+        mots += ["--session", a.session] if a.session else []
+        prise.refuser_travail(reg, ligne, "Reprends la même branche : %s ; puis --liberer depuis cette même session"
+                              " (sans CLAUDE_CODE_SESSION_ID, ajoute le même --session S aux deux)"
+                              % " ".join(shlex.quote(m) for m in mots))
     if not ligne and avant["etat"] == "tenue":
         return "%s est libre ; sa ligne l'était déjà." % nom
-    nouveau, rendue, qui = rendre(_lire(chemin), ident, prefixe)
-    _ecrire(chemin, nouveau)
+    with porte.verrou(os.path.dirname(chemin)):
+        nouveau, rendue, qui = rendre(_lire(chemin), ident, prefixe)
+        _ecrire(chemin, nouveau)
     return "%s est libre, rendue par %s dans %s :\n%s\n\n%s" % (
-        nom, qui, rel, rendue, _commandes(a.depot, rel, "release %s (%s)" % (re.sub(r"^feat/", "", qui), nom)))
+        nom, qui, rel, rendue, _commandes(a.depot, ident, "release %s (%s)" % (re.sub(r"^feat/", "", qui), nom)))
 
 
 def main(argv=None):
@@ -296,6 +325,7 @@ def main(argv=None):
     p.add_argument("branche", nargs="?", help="la branche du brief ; absente avec --mission")
     p.add_argument("--mission", action="store_true", help="une mission (#476, #510) : qui:mission, sans branche")
     p.add_argument("--mac", action="store_true", help="une session du Mac prend pour elle-même, sans lieu:cloud")
+    p.add_argument("--session", metavar="S", help="avec --mac ou --liberer : l'identifiant de la session, à défaut CLAUDE_CODE_SESSION_ID")
     p.add_argument("--reprendre", metavar="PRISE", help="après une panne : la prise que montre --etat")
     p.add_argument("--etat", action="store_true", help="qui tient la task, et si du travail existe ; n'écrit rien")
     p.add_argument("--liberer", metavar="PRISE", nargs="?", const="", help="rendre la task : la prise que montre --etat")
@@ -306,6 +336,8 @@ def main(argv=None):
         if ident is None:
             raise ErreurPrise("« %s » ne donne aucun #N" % a.id)
         lire = a.etat or a.liberer is not None
+        if a.session and not (a.mac or a.liberer is not None):
+            raise ErreurPrise("--session ne va qu'avec --mac ou --liberer")
         if lire and (a.branche or a.mission or a.mac or a.reprendre or (a.etat and a.liberer is not None)):
             raise ErreurPrise("--etat et --liberer s'emploient seuls")
         if not lire and bool(a.mission) == bool(a.branche):
@@ -320,11 +352,11 @@ def main(argv=None):
             dit = _liberer(a, ident, nom, prefixe, chemin, rel)
         else:
             dit = _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel)
-    except (ErreurPrise, numeros.NumeroEtranger, prise.Refus) as e:
+    except (ErreurPrise, numeros.NumeroEtranger, prise.Refus, porte.Refus) as e:
         print("prendre_cloud : %s" % e, file=sys.stderr)
         return 2
     except prise.Injoignable as e:
-        print("prendre_cloud : GitHub n'a pas répondu, rien n'est pris ni changé : %s" % e, file=sys.stderr)
+        print("prendre_cloud : rien n'est pris ni changé : %s" % e, file=sys.stderr)
         return 3
     print(dit)
     return 0

@@ -31,6 +31,7 @@ Python 3.9 et plus, bibliothèque standard seulement. Hérite du moteur d'écrit
 lisent et écrivent une ligne de la même façon.
 """
 
+import contextlib
 import csv
 import datetime
 import functools
@@ -52,6 +53,8 @@ import cout  # noqa: E402
 import mesures  # noqa: E402
 import importer as im  # noqa: E402
 import onboarding as ob  # noqa: E402
+
+import porte  # noqa: E402 : audit a mis plugins/roadmap/scripts sur le chemin
 
 Erreur = im.Erreur
 
@@ -2116,21 +2119,8 @@ def _poster_signal(dossier, signal):
 POSTER_SIGNAL = _poster_signal
 
 
-# RM-896 : plugins/roadmap/scripts, où vit prise.py.
-SCRIPTS_PLUGIN = os.path.normpath(os.path.join(ICI, "..", "..", "..", "scripts"))
-
-
-def _enlever_prises(depot, ids):
-    """RM-896 : enlève les branches `prise/<task>` de ces lignes, en un seul appel ; rend les noms de celles qui en
-    avaient une. Lève quand ça rate (`prise.Refus`, `prise.Injoignable`, OSError)."""
-    if SCRIPTS_PLUGIN not in sys.path:
-        sys.path.append(SCRIPTS_PLUGIN)
-    import prise  # ici : seule une écriture qui clôt ou rend une ligne en a besoin
-    return prise.enlever(prise.Registre(depot), [prise.nom_de(depot, i) for i in ids])
-
-
 # Remplaçable en test : un essai ne parle jamais à origin.
-ENLEVER_PRISES = _enlever_prises
+ENLEVER_PRISES = audit._enlever_prises
 
 
 def _etat_prise(dossier, branche):
@@ -3332,20 +3322,22 @@ def ecrire(dossier, chemin_ops, appliquer=False, maintenant=None, en_json=False)
     if os.path.realpath(os.path.dirname(ctx["roadmap"])) != os.path.realpath(rdir):
         raise Erreur("le contexte porte sur %s, pas sur la roadmap de %s" % (ctx["roadmap"], dossier))
     decl = ob.declarations(ctx["dossier"])
-    fichiers, bilan = preparer(ctx, props, maintenant)
-    bilan.update(ecrit=False, sauvegarde=None, prises=[])
-    if appliquer:
-        if decl["ecriture_illisible"]:
-            raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
-                         "corrigée (skill doctor)")
-        if decl["ecriture"]:
-            raise Erreur("ce projet écrit sa roadmap par %s (%s) : passe-lui les lignes de l'essai à blanc"
-                         % (decl["ecriture"]["outil"], decl["ecriture"]["consigne"]))
-        if fichiers:
-            lieu = audit.lieu_de_sauvegarde(ctx["dossier"], rdir)
-            bilan["sauvegarde"] = audit._sauvegarder(lieu, maintenant, fichiers, prefixe="sauvegarde-tasks-")
-            im._ecrire_tout(fichiers)
-            bilan["ecrit"] = True
+    # RM-897 : le contrôle « a changé depuis le contexte », la sauvegarde et l'écriture ne se séparent pas.
+    with porte.verrou(rdir) if appliquer else contextlib.nullcontext():
+        fichiers, bilan = preparer(ctx, props, maintenant)
+        bilan.update(ecrit=False, sauvegarde=None, prises=[])
+        if appliquer:
+            if decl["ecriture_illisible"]:
+                raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
+                             "corrigée (skill doctor)")
+            if decl["ecriture"]:
+                raise Erreur("ce projet écrit sa roadmap par %s (%s) : passe-lui les lignes de l'essai à blanc"
+                             % (decl["ecriture"]["outil"], decl["ecriture"]["consigne"]))
+            if fichiers:
+                lieu = audit.lieu_de_sauvegarde(ctx["dossier"], rdir)
+                bilan["sauvegarde"] = audit._sauvegarder(lieu, maintenant, fichiers, prefixe="sauvegarde-tasks-")
+                im._ecrire_tout(fichiers)
+                bilan["ecrit"] = True
     if bilan["ecrit"]:
         bilan["signaux"] = _poster_les_signaux(ctx["dossier"], bilan["signaux"])
         bilan["prises"] = _enlever_les_prises(ctx["dossier"], bilan)
@@ -3373,21 +3365,10 @@ def _poster_les_signaux(dossier, signaux):
 
 
 def _enlever_les_prises(dossier, bilan):
-    """RM-896 : la prise des lignes closes, abandonnées ou rendues s'enlève, sans jamais lever (la roadmap est écrite) ;
-    rend ce que la sortie en dit."""
+    """La prise des lignes closes, abandonnées ou rendues (RM-896), par le geste partagé avec l'audit."""
     ids = list(dict.fromkeys(i for i in bilan["cochees"] + bilan["abandonnees"]
                              + [x["id"] for x in bilan["prises_levees"]] if i))
-    if not ids:
-        return []
-    try:
-        faites = ENLEVER_PRISES(dossier, ids)
-    except Exception as e:  # noqa: BLE001 : une prise restée ne défait pas l'écriture
-        noms = [_nom(i).lstrip("#") for i in ids]
-        commande = " ".join(["python3", shlex.quote(os.path.join(SCRIPTS_PLUGIN, "prise.py")), "enlever",
-                             shlex.quote(dossier)] + noms)
-        raison = " ".join(str(e).split()).rstrip(".") or type(e).__name__
-        return ["Prise pas enlevée (%s) : %s. À refaire : %s" % (raison, ", ".join(noms), commande)]
-    return ["Prise enlevée : %s." % ", ".join(faites)] if faites else []
+    return audit.enlever_les_prises(dossier, ids, ENLEVER_PRISES)
 
 
 def _lignes_signaux(signaux):
@@ -3631,16 +3612,28 @@ def _liste_autres(autres):
     return ", ".join((audit.etiquette(n, audit.PREFIXE_COURANT) if n.isdigit() else n) + " (%s)" % _lignes(autres[n]) for n in sorted(autres, key=cle))
 
 
-def commit_lignes(dossier, ids, message):
-    """Committe, dans les fichiers de roadmap du dossier, les seules lignes changées qui portent `ids` (#684) :
-    le reste part tel qu'il est dans HEAD, les changements des autres lignes restent sur le disque, nommés au compte rendu.
-    Écrit l'index sans toucher au dossier de travail ; ne pousse pas."""
+class RienACommitter(Erreur):
+    """Aucune ligne changée ne porte les numéros demandés."""
+
+
+def _numeros_demandes(dossier, ids):
     # #813 : `815` et `RM-815` sont le même numéro ; un autre préfixe que celui du projet est refusé
     prefixe = audit.fixer_prefixe(dossier)
     refs = [audit.ref_tache(i) for i in ids]
     if not ids or not all(refs) or any(r[0] and prefixe and r[0] != prefixe for r in refs):
         raise Erreur("commit : --ids attend des numéros de tâche (448 ou 448,450, ou RM-448 avec le préfixe du projet)")
-    ids = {r[1] for r in refs}
+    return {r[1] for r in refs}
+
+
+def _dossiers_de_roadmap(racine, dossier):
+    return {os.path.realpath(d) for d in (ob.trouver_roadmap(racine), ob.trouver_roadmap(dossier), dossier) if d}
+
+
+def commit_lignes(dossier, ids, message):
+    """Committe, dans les fichiers de roadmap du dossier, les seules lignes changées qui portent `ids` (#684) :
+    le reste part tel qu'il est dans HEAD, les changements des autres lignes restent sur le disque, nommés au compte rendu.
+    Écrit l'index sans toucher au dossier de travail ; ne pousse pas."""
+    ids = _numeros_demandes(dossier, ids)
     if not message or not message.strip():
         raise Erreur("commit : -m attend un message")
     racine = _git(dossier, "rev-parse", "--show-toplevel").stdout.strip()
@@ -3652,7 +3645,7 @@ def commit_lignes(dossier, ids, message):
     noms += _git(racine, "ls-files", "--others", "--exclude-standard", "-z").stdout
     # seuls les fichiers posés directement dans un dossier de roadmap en sont : une sauvegarde, dans un sous-dossier,
     # suivie ou non, .gitignore ou pas, n'en est jamais une (#738)
-    dossiers = {os.path.realpath(d) for d in (ob.trouver_roadmap(racine), ob.trouver_roadmap(dossier), dossier) if d}
+    dossiers = _dossiers_de_roadmap(racine, dossier)
 
     def dans_la_roadmap(n):
         return (os.path.basename(n) in FICHIERS_ROADMAP
@@ -3693,7 +3686,7 @@ def commit_lignes(dossier, ids, message):
     etiquette = ", ".join(_nom(i) for i in sorted(ids, key=int))
     if not plans:
         reste = " ; autres changements : " + _liste_autres(autres_tot) if autres_tot else ""
-        raise Erreur("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s" % (etiquette, reste))
+        raise RienACommitter("rien à committer pour %s : aucune ligne changée ne porte ce numéro%s" % (etiquette, reste))
     for chemin, contenu in plans:
         sha = _git(racine, "hash-object", "-w", "--stdin", entree=contenu).stdout.strip()
         ls = _git(racine, "ls-files", "-s", "--", chemin).stdout.split()
@@ -3712,6 +3705,74 @@ def commit_lignes(dossier, ids, message):
     if autres_tot:
         rapport += " Laissé hors du commit, pas commité : %s." % _liste_autres(autres_tot)
     return rapport
+
+
+def _change(racine, sha, ids):
+    """Vrai quand ce commit change une ligne de `ids`."""
+    return any(l[:1] in "+-" and _numero_de_ligne("ROADMAP.md", l[1:]) & ids
+               for l in _git(racine, "show", "--format=", "-U0", "--no-color", sha).stdout.split("\n"))
+
+
+def _en_attente(racine, ids):
+    """(les commits pas encore partis, ceux d'entre eux qui changent une ligne de `ids`)."""
+    attente = _git(racine, "rev-list", "@{u}..HEAD", ok=(0, 128)).stdout.split()
+    return attente, [sha for sha in attente if _change(racine, sha, ids)]
+
+
+def _version_ecartee(racine, ids):
+    """La dernière version de `ids` que la porte a mise de côté : l'envoi d'une autre session a pu avancer le dossier."""
+    refs = _git(racine, "for-each-ref", "--sort=-committerdate", "--format=%(refname) %(committerdate:short)",
+                "refs/roadmap/ecartees").stdout.splitlines()
+    for ref, jour in (l.split(" ") for l in refs):
+        if _change(racine, ref, ids):
+            return (" Une version du %s a été mise de côté, celle en ligne ayant changé aussi : git -C %s show %s. Si c'est "
+                    "la tienne, relis la ligne et refais ton changement." % (jour, shlex.quote(racine), ref))
+    return ""
+
+
+def _a_relire(dossier, racine, ids, ecartes, bloque):
+    """Ce que la version d'en face a mis à la place des nôtres, et comment refaire."""
+    noms = ", ".join(_nom(i) for i in sorted(ids, key=int))
+    gardes = ["Ton commit est gardé sous refs/roadmap/ecartees/%s (git -C %s show refs/roadmap/ecartees/%s)."
+              % (e["sha"], shlex.quote(racine), e["sha"]) for e in ecartes if e["mien"]]
+    if bloque:
+        return "\n".join(["Ta version de %s n'est pas en ligne, même si le disque la montre encore." % noms] + gardes + [
+            "À faire : quand la ligne qui retient le dossier est enregistrée ou rendue par sa session, relance "
+            "`commit --pousser` : il montrera la version en ligne, à reprendre."])
+    lignes = ["La version en ligne l'emporte sur le disque : ton changement n'y est plus. %s, tel que maintenant :" % noms]
+    for d in sorted(_dossiers_de_roadmap(racine, dossier)):
+        for nom in FICHIERS_ROADMAP[:2]:
+            for l in (audit._lire_fichier(os.path.join(d, nom)) or "").split("\n"):
+                if _numero_de_ligne(nom, l) & ids:
+                    lignes.append("  %s : %s" % (nom, l.rstrip("\r")))
+    lignes += gardes
+    lignes.append("À faire : relis ces lignes, refais le changement, puis relance `commit --pousser`, qui le recommitte.")
+    return "\n".join(lignes)
+
+
+def commit_et_pousser(dossier, ids, message):
+    """RM-897 : `commit_lignes` puis la porte, sous le même verrou. Rend (code de la porte, ce qu'il faut en dire)."""
+    with porte.verrou(dossier):
+        # Les gardes de la porte avant le commit : un `git commit` conclurait la fusion ouverte d'une autre session.
+        avant = porte.envoyer(dossier, pousser=False)
+        if avant.etat == "refusee":
+            return porte.CODES[avant.etat], avant.texte
+        numeros = _numeros_demandes(dossier, ids)
+        try:
+            rapport = commit_lignes(dossier, ids, message)
+            racine = _git(dossier, "rev-parse", "--show-toplevel").stdout.strip()
+            miens = [_git(racine, "rev-parse", "HEAD").stdout.strip()] + _en_attente(racine, numeros)[1]
+        except RienACommitter as e:
+            racine = _git(dossier, "rev-parse", "--show-toplevel").stdout.strip()
+            attente, miens = _en_attente(racine, numeros)
+            if not attente:
+                raise RienACommitter("%s%s" % (e, _version_ecartee(racine, numeros)))
+            rapport = "Rien de neuf à committer : ce qui attendait part."
+        r = porte.envoyer(dossier, miens=miens)
+        dits = [avant.texte, rapport, r.texte or "Rien à pousser."]
+        if any(e["mien"] for e in r.ecartes):
+            dits.append(_a_relire(dossier, racine, numeros, r.ecartes, r.etat != "a_relire"))
+        return porte.CODES[r.etat], "\n".join(x for x in dits if x)
 
 
 def main(argv=None):
@@ -3743,6 +3804,8 @@ def main(argv=None):
     k.add_argument("--ids", action="append", required=True, help="task numbers, 448 or 448,450; repeat it")
     k.add_argument("-m", dest="messages", metavar="MESSAGE", action="append", required=True,
                    help="the commit message; repeat it, each value is a paragraph, as in git commit (RM-830)")
+    k.add_argument("--pousser", action="store_true",
+                   help="then push through the single write gate (RM-897): exit 2 reread, 3 committed but not pushed")
     for s in (c, r, lo, gr, m, e):
         s.add_argument("--day", dest="jour", help="YYYY-MM-DD (today by default)")
         s.add_argument("--perso", default="~/.claude/roadmap-perso.json", help=argparse.SUPPRESS)
@@ -3751,8 +3814,13 @@ def main(argv=None):
         if args.commande == "context":
             print(json.dumps(contexte(args.dossier, args.jour, args.perso), ensure_ascii=False, indent=2))
         elif args.commande == "commit":
-            print(commit_lignes(args.dossier, [x.strip() for v in args.ids for x in v.split(",") if x.strip()],
-                                "\n\n".join(args.messages)))
+            ids = [x.strip() for v in args.ids for x in v.split(",") if x.strip()]
+            if args.pousser:
+                code, dit = commit_et_pousser(args.dossier, ids, "\n\n".join(args.messages))
+                print(dit, file=sys.stderr if code else sys.stdout)
+                return code
+            with porte.verrou(args.dossier):
+                print(commit_lignes(args.dossier, ids, "\n\n".join(args.messages)))
         elif args.commande == "lots":
             print(json.dumps({"questions": lots(contexte(args.dossier, args.jour, args.perso))}, ensure_ascii=False, indent=2))
         elif args.commande == "groupes":
@@ -3774,7 +3842,7 @@ def main(argv=None):
             if args.jour:
                 maintenant = datetime.datetime.combine(datetime.date.fromisoformat(args.jour), maintenant.time())
             ecrire(args.dossier, args.operations, args.appliquer, maintenant, args.en_json)
-    except Erreur as err:
+    except (Erreur, porte.Refus) as err:
         print("Refusé : %s" % err, file=sys.stderr)
         return 1
     return 0

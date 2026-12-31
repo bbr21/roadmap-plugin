@@ -28,6 +28,8 @@ export type CloudWatch = {
   /** La session qui a posé la carte, et l'identifiant que l'app lui a rendu : elle seule peut la retirer. */
   from?: string
   proposal?: string
+  /** La même session, telle que la voit `CLAUDE_CODE_SESSION_ID` (`from` est l'identifiant de l'app) : `prise.py --par` (RM-897). */
+  session?: string
   /** La carte reste : la personne a choisi le cloud au panneau, ou son retrait a été refusé (déjà partie). */
   stays?: boolean
   /** La carte reprend une task arrêtée sur la branche qui tient déjà sa ligne (RM-443) : la prise n'ajoute que le lieu. */

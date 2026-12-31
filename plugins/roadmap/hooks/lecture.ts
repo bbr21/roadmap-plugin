@@ -133,6 +133,11 @@ export type Source = {
    * `.claude/roadmap.json`. Sans elle (fichier local, roadmap à la racine), `dir`.
    */
   root?: string
+  /**
+   * `documents` (RM-897) : d'autres dossiers où se lisent les chemins d'une ligne, en lecture seule. Il ne vient que de
+   * `~/.claude/roadmap-perso.json` : écrit dans un dépôt, il ferait lire n'importe quel dossier du Mac.
+   */
+  documents?: string[]
   me: string[]
   subjects: string[]
   /** Les réglages bruts de `.claude/roadmap.json` (#76) ; `projectSettings` les résout. `mode` force le travail (#176). */
@@ -3300,14 +3305,16 @@ export function parseSources(text: string): Source[] {
     )
     .map(s => {
       // `axes` (#286) s'écrit en français dans le fichier : relu comme celui de `.claude/roadmap.json`.
-      const { axes: raw, travail: declared, prefixe: rawPrefix, ...rest } = s as Source & { axes?: unknown; travail?: unknown; prefixe?: unknown }
+      const { axes: raw, travail: declared, prefixe: rawPrefix, documents: rawDocuments, ...rest } = s as Source & { axes?: unknown; travail?: unknown; prefixe?: unknown; documents?: unknown }
+      // RM-897 : des dossiers absolus ou `~/…`, que `readPerso` déplie ; `/` seul ouvrirait tout le Mac.
+      const documents = (Array.isArray(rawDocuments) ? rawDocuments : []).flatMap(d => (typeof d === 'string' && /^(~\/|\/)/.test(d) && d.replace(/\/+$/, '').replace(/^~$/, '') !== '' ? [d.replace(/\/+$/, '')] : []))
       const axes = axisStylesOf(raw)
       // #508 : `travail` d'une entrée est la nature déclarée, comme dans `.claude/roadmap.json` ; brute, elle prendrait
       // la place de la détection (`Source.travail`), que le panneau écrase ensuite. Une autre valeur s'ignore.
       const nature = NATURES.find(n => n === declared)
       // #813 : `prefixe` s'écrit en français comme dans `.claude/roadmap.json`.
       const prefix = prefixOf(rawPrefix) ?? prefixOf(rest.prefix)
-      return { ...rest, ...(axes ? { axes } : {}), ...(nature ? { nature } : {}), ...(prefix ? { prefix } : {}) }
+      return { ...rest, ...(documents.length > 0 ? { documents } : {}), ...(axes ? { axes } : {}), ...(nature ? { nature } : {}), ...(prefix ? { prefix } : {}) }
     })
 }
 

@@ -98,8 +98,10 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
   single take (RM-896): a file-less branch `prise/<task>` on origin, shared by the panel, this script and a Mac session,
   that GitHub grants only to the first. Exit 2: someone else holds the task; the message says who, where and since when:
   nothing was written, say it in one line and stop the session that duplicates it. Exit 3: GitHub did not answer, nothing
-  is taken: run it again later. A `qui:` naming a session holds the line even without `branche:`; `qui:<person>` does not. A line already taken by that branch in the cloud is left as it is: most
-  often the panel took it first (#474). The app tells you only at your next wake-up, so the brief makes the session
+  is taken: run it again later. A `qui:` naming a session holds the line even without `branche:`; `qui:<person>` does not. The branch alone proves nothing (RM-897): a held take passes again, nothing
+  rewritten, only for the same launch, the session that posted the card (its `CLAUDE_CODE_SESSION_ID`), in the same
+  place: most often the panel took it first (#474). Anyone else gets exit 2 with the whole `--reprendre` command,
+  also a relay Maestro or a resumed task (RM-443): run it only when the take is yours or its session is stopped. The app tells you only at your next wake-up, so the brief makes the session
   push its branch in its first minute, and the panel, which saw your cloud card pass its `start_session` hook,
   watches that branch on origin (once a minute at most, while a card waits) and takes the line itself the same way;
   your take at the app's message stays the safety net. The VM gets
@@ -108,7 +110,8 @@ with « Cible : en local, … » and the recommendation. What changes for Maestr
 - **After a crash** (RM-896): `prendre_cloud.py <main folder> <id> --etat` says who holds the task and whether work exists
   (files on its branch, uncommitted worktree, PR). Work exists: resume on the same branch, `prendre_cloud.py <main folder>
   <id> <branche> --reprendre <prise>` (`--mac` for a Mac session). Nothing: `--liberer <prise>`, then the task is free
-  again. `<prise>` is the commit `--etat` shows: if someone moved first, the gesture is refused. A take never expires on its
+  again. No git in the folder, or the code lives in the repo named by `depot`: unpushed work cannot be seen, the state says
+  so, only the session that holds the take can release it, and `--reprendre` is the way out. `<prise>` is the commit `--etat` shows: if someone moved first, the gesture is refused. A take never expires on its
   own, and `tasks.py write` removes it when the line closes: never push or delete `prise/…` by hand.
 - **Your branch is moved for you** (#426, RM-443): a cloud session starts from the branch of the session that posts
   its card. Just before the card, the plugin brings that branch up to `origin/main` on GitHub (never forced, the local

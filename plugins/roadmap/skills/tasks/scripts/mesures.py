@@ -282,6 +282,10 @@ def essai(texte):
 # ---------------------------------------------------------------- le journal
 
 
+def _appels(r):
+    return int(r["appels"]) if re.fullmatch(r"[0-9]+", r.get("appels") or "") else 0
+
+
 def charger(dossier):
     """(colonnes, lignes) du journal ; ses colonnes par défaut quand il n'existe pas encore."""
     chemin = os.path.join(dossier, JOURNAL)
@@ -293,7 +297,13 @@ def charger(dossier):
     if not {"date", "session"} <= set(entete) or any(
             None in r or not re.fullmatch(JOUR, r["date"] or "") for r in rangs):
         raise Erreur("%s illisible : rien n'est écrit, répare-le d'abord" % chemin)
-    return entete + [c for c in COLONNES if c not in entete], [{k: v or "" for k, v in r.items()} for r in rangs]
+    # La porte (RM-897) garde les lignes des deux côtés : la plus complète d'une session et d'un jour compte.
+    par_cle = {}
+    for r in rangs:
+        moins, plus = sorted((par_cle.get((r["date"], r["session"]), {}), r), key=_appels)
+        par_cle[r["date"], r["session"]] = dict(moins, **{k: v for k, v in plus.items() if v or k not in moins})
+    return (entete + [c for c in COLONNES if c not in entete],
+            [{k: v or "" for k, v in r.items()} for r in par_cle.values()])
 
 
 def verser(dossier, rangs):

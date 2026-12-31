@@ -624,8 +624,8 @@ Then:
 1. `python3 "<onboarding skill folder>/scripts/onboarding.py" verifier <folder>`
    (« Conforme au format. »).
 2. In a repository: a commit of the lines this write changed only, on `main` in the main checkout
-   with code, then push: `python3 <this skill folder>/scripts/tasks.py commit <folder> --ids <the
-   numbers of the report> -m "roadmap: …"` (#684; several `-m` follow each other as paragraphs, title
+   with code, and its push: `python3 <this skill folder>/scripts/tasks.py commit <folder> --ids <the
+   numbers of the report> -m "roadmap: …" --pousser` (#684; several `-m` follow each other as paragraphs, title
    then body, as in `git commit`, RM-830). It commits, in the `ROADMAP.md`, `ROADMAP-fait.md` and
    `ROADMAP-bilans.csv` that sit directly in the roadmap folder (never a `sauvegarde-*/` backup, tracked or
    not, #738), only the added or removed lines whose own `id:N` field (in the line's `[… | id:N | …]` block,
@@ -633,7 +633,11 @@ Then:
    uncommitted, what another session changed and has not committed yet (it names them); with none of
    its lines changed, or another file already staged, it stops and says so. Never `git commit` the
    whole file: it carries the other sessions' changes, and the plugin's guard refuses it as soon as it
-   touches two task numbers. The backup is not committed.
+   touches two task numbers. The backup is not committed. `--pousser` (RM-897) sends it through the plugin's single write gate
+   (`porte.py`), which replays local commits task by task on the online version and never leaves a merge open.
+   Exit 2: the same task changed on both sides, the online version stays, redo your change on the line it prints;
+   3: committed here, not pushed yet, the reason is printed; 1: refused, nothing sent, a commit it
+   printed stays here, do what the message says. Never `git pull --rebase` there by hand.
 3. **The report, under the verdict** (#232, #275). The last block `write` prints, after the
    changed lines, is the report: one bullet per task, `- Roadmap :` first, no glyph, and it goes
    into the answer (ADHD mode, after the verdict) **without rewriting, reordering or summing it

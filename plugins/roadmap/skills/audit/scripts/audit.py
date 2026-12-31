@@ -4,6 +4,8 @@ doublons possibles), puis l'application des propositions validées (découpages,
 fusions, fermetures, dépendances, valeurs), tout ou rien, sauvegardée et prouvée par un bilan qui
 retrouve chaque fragment du texte d'origine.
 
+`apply` écrit sous le verrou de la porte (RM-897), puis enlève la prise des lignes qu'il a closes (RM-896).
+
 python3 audit.py survey FOLDER [--day YYYY-MM-DD] > survey.json
 python3 audit.py apply FOLDER --proposals proposals.json [--day YYYY-MM-DD]
 python3 audit.py pending FOLDER [--add questions.json] [--resolve KEY ...]
@@ -21,6 +23,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import sys
 import unicodedata
@@ -28,6 +31,11 @@ import unicodedata
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "onboarding", "scripts"))
 import importer as im  # noqa: E402
 import onboarding as ob  # noqa: E402
+
+# RM-896, RM-897 : plugins/roadmap/scripts, où vivent prise.py et porte.py.
+SCRIPTS_PLUGIN = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+sys.path.append(SCRIPTS_PLUGIN)
+import porte  # noqa: E402
 
 Erreur = im.Erreur
 FICHIER_OUVERT, FICHIER_FAIT = im.FICHIER_OUVERT, im.FICHIER_FAIT
@@ -2684,6 +2692,37 @@ def purger_sauvegardes(rdir, prefixe, maintenant):
     return parties
 
 
+def _enlever_prises(depot, ids):
+    """RM-896 : enlève les branches `prise/<task>` de ces lignes, en un seul appel ; rend les noms de celles qui en
+    avaient une. Lève quand ça rate (`prise.Refus`, `prise.Injoignable`, OSError)."""
+    import prise  # ici : seule une écriture qui clôt ou rend une ligne en a besoin
+    return prise.enlever(prise.Registre(depot), [prise.nom_de(depot, i) for i in ids])
+
+
+# Remplaçable en test : un essai ne parle jamais à origin.
+ENLEVER_PRISES = _enlever_prises
+
+
+def enlever_les_prises(dossier, ids, enlever):
+    """RM-896 : la prise de ces lignes s'enlève, sans jamais lever (la roadmap est écrite) ; rend ce que la sortie en
+    dit. `tasks.py` passe par ici aussi."""
+    if not ids:
+        return []
+    try:
+        faites = enlever(dossier, ids)
+    except Exception as e:  # noqa: BLE001 : une prise restée ne défait pas l'écriture
+        noms = [nom_tache(i).lstrip("#") for i in ids]
+        commande = " ".join(["python3", shlex.quote(os.path.join(SCRIPTS_PLUGIN, "prise.py")), "enlever",
+                             shlex.quote(dossier)] + noms)
+        raison = " ".join(str(e).split()).rstrip(".") or type(e).__name__
+        return ["Prise pas enlevée (%s) : %s. À refaire : %s" % (raison, ", ".join(noms), commande)]
+    return ["Prise enlevée : %s." % ", ".join(faites)] if faites else []
+
+
+def _ouvertes(texte):
+    return {_num(im.champ(t, "id")) for t in im.lire_checklist(texte or "")[0] if not t["fait"]} - {None}
+
+
 def lignes_changees(avant, apres):
     vues = set((avant or "").split("\n"))
     return [l for l in apres.split("\n") if l.strip() and l not in vues]
@@ -2693,28 +2732,35 @@ def appliquer(dossier, chemin_props, maintenant=None):
     """Prépare, vérifie, sauvegarde puis écrit les propositions validées ; affiche et rend le bilan.
     Quand le projet écrit sa roadmap par son outil (`ecriture`, #159), montre les lignes sans écrire."""
     maintenant = maintenant or datetime.datetime.now()
+    closes = []
     props, rel = _charger_props(chemin_props)
     projet, rdir, _ = situer(dossier)
     if os.path.realpath(os.path.dirname(rel["roadmap"])) != os.path.realpath(rdir):
         raise Erreur("le relevé porte sur %s, pas sur la roadmap de %s" % (rel["roadmap"], dossier))
-    decl = ob.declarations(projet)
-    if decl["ecriture_illisible"]:
-        raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
-                     "corrigée (skill doctor)")
-    fichiers, bilan = preparer(rel, props, maintenant)
-    bilan.update(sauvegarde=None, ecrit=False, ecriture=decl["ecriture"],
-                 lignes={(os.path.relpath(p, projet) if os.path.relpath(p, projet) in bilan["fiches"] else os.path.basename(p)):
-                        lignes_changees(_lire_fichier(p), t) for p, t in fichiers.items()})
-    if fichiers and not decl["ecriture"]:
-        # Une fiche se copie sous son chemin relatif au projet (`/` devient `__`), une fiche neuve a son dossier à créer.
-        fiches = {p: os.path.relpath(p, projet).replace(os.sep, "__") for p in fichiers
-                  if os.path.relpath(p, projet) in bilan["fiches"]}
-        bilan["sauvegarde"] = _sauvegarder(lieu_de_sauvegarde(projet, rdir), maintenant, fichiers, noms=fiches)
-        for p in fichiers:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-        im._ecrire_tout(fichiers)
-        bilan["ecrit"] = True
+    # RM-897 : le contrôle « a changé depuis le relevé », la sauvegarde et l'écriture ne se séparent pas.
+    with porte.verrou(rdir):
+        decl = ob.declarations(projet)
+        if decl["ecriture_illisible"]:
+            raise Erreur("ecriture de .claude/roadmap.json est illisible : rien ne s'écrit tant qu'elle n'est pas "
+                         "corrigée (skill doctor)")
+        fichiers, bilan = preparer(rel, props, maintenant)
+        bilan.update(sauvegarde=None, ecrit=False, ecriture=decl["ecriture"],
+                     lignes={(os.path.relpath(p, projet) if os.path.relpath(p, projet) in bilan["fiches"] else os.path.basename(p)):
+                            lignes_changees(_lire_fichier(p), t) for p, t in fichiers.items()})
+        if fichiers and not decl["ecriture"]:
+            # Une fiche se copie sous son chemin relatif au projet (`/` devient `__`), une fiche neuve a son dossier à créer.
+            fiches = {p: os.path.relpath(p, projet).replace(os.sep, "__") for p in fichiers
+                      if os.path.relpath(p, projet) in bilan["fiches"]}
+            bilan["sauvegarde"] = _sauvegarder(lieu_de_sauvegarde(projet, rdir), maintenant, fichiers, noms=fiches)
+            closes = sorted(_ouvertes(_lire_fichier(rel["roadmap"]))
+                            - _ouvertes(fichiers.get(rel["roadmap"], _lire_fichier(rel["roadmap"]))), key=int)
+            for p in fichiers:
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+            im._ecrire_tout(fichiers)
+            bilan["ecrit"] = True
     afficher_bilan(bilan)
+    for ligne in enlever_les_prises(projet, closes, ENLEVER_PRISES):
+        print(ligne)
     return bilan
 
 
@@ -2840,7 +2886,7 @@ def main(argv=None):
                 maintenant = datetime.datetime.combine(datetime.date.fromisoformat(args.jour), maintenant.time())
             geste = montrer_rangement if args.commande == "arrange" else appliquer
             geste(args.dossier, args.propositions, maintenant)
-    except Erreur as e:
+    except (Erreur, porte.Refus) as e:
         print("Refusé : %s" % e, file=sys.stderr)
         return 1
     return 0

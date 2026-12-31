@@ -3,7 +3,7 @@
 la tient. Elle fait foi ; la ligne de la roadmap s'écrit ensuite. Chaque changement est un commit posé sur celui qu'on a
 lu : deux preneurs partis du même état, GitHub n'accepte que le premier, sans jamais forcer.
 
-  python3 prise.py prendre DEPOT ID --branche B --lieu mac|cloud [--session S] [--reprendre PRISE]
+  python3 prise.py prendre DEPOT ID --branche B --lieu mac|cloud [--session S] [--par LANCEUR] [--reprendre PRISE]
   python3 prise.py etat    DEPOT ID [--bref]                  (--bref : qui tient, sans chercher le travail fait)
   python3 prise.py liberer DEPOT ID --vu PRISE | --session S
   python3 prise.py enlever DEPOT ID [ID…] [--branche B]       (à la clôture)
@@ -12,9 +12,13 @@ DEPOT est le dossier de la roadmap ; ID, le numéro (« 896 », « RM-896 ») ; 
 `--json` rend l'état en JSON. Code de retour : 0 c'est fait, 2 tenue par un autre (ou demande refusée), 3 GitHub n'a pas
 répondu et rien n'est pris.
 
-Même branche, même prise : le panneau puis Maestro prennent pour la même session cloud (#510). Une session connue ne se
-remplace qu'en citant la prise qu'on a lue, même sur sa branche ; une mission, sans branche, ne part qu'une fois. Une
-prise ne se libère jamais à l'heure, et jamais tant que sa branche porte du travail.
+La branche ne prouve rien : deux Maestro qui lancent la même task ont la même. Une prise tenue ne repasse, sans rien
+poser, que si le preneur montre qu'elle est la sienne : même lieu, et même `session` (au Mac) ou même `par`, la session
+d'où la carte cloud est partie (le panneau puis Maestro, #510). Sinon il cite la prise qu'on a lue. Une mission ne part
+qu'une fois. Une prise ne se libère jamais à l'heure, et jamais tant que sa branche porte du travail.
+
+Avec un origin, rien ne s'écrit dans le git du projet : les objets naissent dans un dossier temporaire et partent sur
+l'origin, pour le preneur qui ne peut pas écrire dans `.git`.
 
 Sans origin où pousser (pas de GitHub, ou un dépôt « porte », #475), la même chaîne vit dans le git du dossier,
 `refs/prises/<task>`, ou dans `.claude/prises.git` sans git : elle vaut pour cette machine.
@@ -33,7 +37,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import uuid
+import weakref
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "maestro", "scripts"))
 import numeros  # noqa: E402
@@ -47,7 +53,11 @@ QUI = {"GIT_AUTHOR_NAME": "roadmap", "GIT_AUTHOR_EMAIL": "roadmap@localhost",
 
 
 class Refus(Exception):
-    """La task est tenue par un autre, ou la demande ne tient pas (code 2)."""
+    """La task est tenue par un autre, ou la demande ne tient pas (code 2). `prise` : celle à citer pour la reprendre."""
+
+    def __init__(self, texte, prise=None):
+        super().__init__(texte)
+        self.prise = prise
 
 
 class Injoignable(Exception):
@@ -56,6 +66,8 @@ class Injoignable(Exception):
 
 def _derniere(texte):
     lignes = [l.strip() for l in texte.split("\n") if l.strip()]
+    # Cette phrase de git vient après la vraie raison, celle du serveur ou d'un crochet du dossier.
+    lignes = [l for l in lignes if not l.startswith("error: failed to push some refs")] or lignes
     return lignes[-1] if lignes else "sans message"
 
 
@@ -66,14 +78,34 @@ class Registre:
         self.depot = depot
         self.prives = os.path.join(depot, ".claude", "prises.git")
         self.base = ["-C", depot]
+        self.objets = {}
         self.en_git = self.git("rev-parse", "--git-dir").returncode == 0
-        url = self.git("remote", "get-url", "--push", "origin").stdout.strip() if self.en_git else ""
-        self.distant = bool(url) and "PUSH-INTERDIT" not in url
+        self.url = self.git("remote", "get-url", "--push", "origin").stdout.strip() if self.en_git else ""
+        self.distant = bool(self.url) and "PUSH-INTERDIT" not in self.url
         if not self.en_git:
             self.base = ["--git-dir", self.prives]
+        if self.distant:
+            self._objets_a_part()
+
+    def _dossier_git(self, *args):
+        return os.path.realpath(os.path.join(self.depot, self.git("rev-parse", *args).stdout.strip()))
+
+    def _objets_a_part(self):
+        """Les objets de la prise naissent hors du projet, ceux du dépôt restent lisibles."""
+        communs = [self._dossier_git("--git-path", "objects")]
+        deja = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        try:
+            temporaire = tempfile.mkdtemp(prefix="prise-objets-")
+        except OSError as e:
+            raise Injoignable("aucun dossier temporaire ne se crée (%s)" % e)
+        # Retiré avec le registre, ou à la sortie, même après une erreur.
+        weakref.finalize(self, shutil.rmtree, temporaire, True)
+        self.objets = {"GIT_OBJECT_DIRECTORY": temporaire,
+                       "GIT_ALTERNATE_OBJECT_DIRECTORIES": os.pathsep.join(communs + ([deja] if deja else []))}
 
     def git(self, *args, entree=None):
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C", **QUI)
+        env.update(self.objets)
         try:
             return subprocess.run(["git"] + self.base + list(args), input=entree, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=DELAI, env=env)
@@ -107,7 +139,7 @@ class Registre:
         lu = self.git("cat-file", "commit", sha)
         if lu.returncode != 0 and self.distant:
             # Ni FETCH_HEAD ni référence locale : rien ne bouge chez les autres sessions du dossier.
-            self.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", self.ref(nom))
+            self.chercher(self.ref(nom))
             lu = self.git("cat-file", "commit", sha)
         try:
             donnees = json.loads(lu.stdout.strip().split("\n")[-1])
@@ -115,12 +147,30 @@ class Registre:
         except (ValueError, KeyError, TypeError):
             raise Injoignable("la prise %s ne se lit pas (%s)" % (self.ref(nom), _derniere(lu.stderr)))
 
+    def chercher(self, *voulus):
+        """Rapatrie sans écrire de référence, ni laisser git ranger le dépôt."""
+        self.git("-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
+                 "--refmap=", "origin", *voulus)
+
+    def _refus_d_ecrire(self, raison):
+        """La raison d'un échec d'écriture ; sur ce Mac, elle nomme les dossiers qu'un bac à sable doit ouvrir."""
+        if self.distant:
+            return raison
+        racine = self._dossier_git("--git-common-dir") if self.en_git else os.path.realpath(self.prives)
+        return "%s (le registre des prises doit pouvoir s'écrire : %s et %s)" % (
+            raison.rstrip("."), os.path.join(racine, "objects"), os.path.join(racine, "refs"))
+
     def _preparer(self):
         """Le petit git des prises, créé à côté puis renommé : deux créateurs ensemble n'en font qu'un."""
         if self.en_git or os.path.isdir(self.prives):
             return
-        os.makedirs(os.path.dirname(self.prives), exist_ok=True)
-        neuf = tempfile.mkdtemp(prefix=".prises-", dir=os.path.dirname(self.prives))
+        parent = os.path.dirname(self.prives)
+        try:
+            os.makedirs(parent, exist_ok=True)
+            neuf = tempfile.mkdtemp(prefix=".prises-", dir=parent)
+        except OSError as e:
+            raise Injoignable("le registre des prises ne se crée pas, %s doit pouvoir s'écrire (%s)"
+                              % (os.path.realpath(parent), e.strerror))
         subprocess.run(["git", "init", "-q", "--bare", neuf], capture_output=True, timeout=DELAI)
         try:
             os.rename(neuf, self.prives)
@@ -136,16 +186,18 @@ class Registre:
         r = self.git("commit-tree", arbre, *parent, entree=message)
         neuf = r.stdout.strip()
         if r.returncode != 0 or not neuf:
-            raise Injoignable(_derniere(r.stderr))
+            raise Injoignable(self._refus_d_ecrire(_derniere(r.stderr)))
         if self.distant:
-            r = self.git("push", "-q", "origin", "%s:%s" % (neuf, self.ref(nom)))
+            # Par l'adresse et non par « origin » : git noterait dans le projet une référence vers un objet parti
+            # avec le dossier temporaire.
+            r = self.git("push", "-q", self.url, "%s:%s" % (neuf, self.ref(nom)))
         else:
             r = self.git("update-ref", self.ref(nom), neuf, avant["prise"] if avant else "0" * len(neuf))
-        return neuf, None if r.returncode == 0 else _derniere(r.stderr)
+        return neuf, None if r.returncode == 0 else self._refus_d_ecrire(_derniere(r.stderr))
 
     def effacer(self, nom, prise):
         if self.distant:
-            return self.git("push", "-q", "origin", ":%s" % self.ref(nom)).returncode == 0
+            return self.git("push", "-q", self.url, ":%s" % self.ref(nom)).returncode == 0
         return self.git("update-ref", "-d", self.ref(nom), prise).returncode == 0
 
 
@@ -165,28 +217,29 @@ def _cite(vu, prise):
 
 
 def a_poser(nom, e, moi, reprendre=None):
-    """Vrai s'il faut poser la prise `moi` par-dessus l'état lu `e`, faux si elle est déjà là ; Refus sinon."""
+    """Vrai s'il faut poser la prise `moi` par-dessus l'état lu `e`, faux si elle est prouvée sienne ; Refus sinon."""
     if e is None or e["etat"] != "tenue":
         return True
     if e.get("branche") != moi["branche"]:
         raise Refus(tenue_par(nom, e) + (". Une reprise garde sa branche" if reprendre else ""))
-    if reprendre:
-        if not _cite(reprendre, e["prise"]):
-            raise Refus("la prise a changé depuis ta lecture : " + tenue_par(nom, e))
+    if _cite(reprendre, e["prise"]):
         return True
-    lui, soi = e.get("session"), moi.get("session")
-    ailleurs = e.get("lieu") != moi["lieu"]
-    if moi["branche"] == MISSION or (lui and lui != soi and (soi or ailleurs)):
-        raise Refus("%s. Session arrêtée ? Reprends-la en citant la prise %s" % (tenue_par(nom, e), e["prise"][:12]))
-    return ailleurs or bool(soi and not lui)
+    # Une reprise cloud se pose deux fois, par le panneau et par Maestro (RM-443) : le second cite une prise déjà remplacée.
+    preuves = ("par",) if reprendre else ("session", "par")
+    if (moi["branche"] != MISSION and e.get("lieu") == moi["lieu"]
+            and any(moi.get(c) and e.get(c) == moi[c] for c in preuves)):
+        return False
+    if reprendre:
+        raise Refus("la prise a changé depuis ta lecture : " + tenue_par(nom, e))
+    raise Refus("%s. La tienne, ou sa session est arrêtée ? Reprends-la en citant la prise %s"
+                % (tenue_par(nom, e), e["prise"][:12]), e["prise"][:12])
 
 
-def prendre(reg, nom, branche, lieu, session=None, reprendre=None):
+def prendre(reg, nom, branche, lieu, session=None, reprendre=None, par=None):
     """L'état tenu par ce preneur (`neuve` s'il vient de se poser) ; Refus si un autre tient la task, Injoignable si rien n'a pu se poser."""
     moi = {"etat": "tenue", "tache": nom, "branche": branche, "lieu": lieu, "depuis": _maintenant(),
            "jeton": uuid.uuid4().hex}
-    if session:
-        moi["session"] = session
+    moi.update((c, v) for c, v in (("session", session), ("par", par)) if v)
     pose, raison = set(), None
     for essai in range(ESSAIS):
         if essai:
@@ -207,14 +260,53 @@ def travail(reg, branche):
     """(vrai, faux ou None si on n'a pas pu lire, pourquoi) : la branche tenue porte-t-elle du travail ?"""
     if branche == MISSION:
         return False, "une mission n'a pas de branche : relis sa fin avant de la libérer"
-    if not reg.en_git:
-        return False, "pas de git dans ce dossier : aucune branche à lire"
+    oui, pourquoi = _travail_ici(reg, branche) if reg.en_git else (None, "pas de git dans ce dossier : aucune branche à lire")
+    code = _depot_du_code(reg)
+    return _travail_ailleurs(code, branche) if code and not oui else (oui, pourquoi)
+
+
+def _depot_du_code(reg):
+    """« owner/nom » quand `depot` de roadmap.json nomme un autre dépôt que celui de la roadmap : les branches y vivent."""
+    try:
+        with open(os.path.join(reg.depot, ".claude", "roadmap.json"), encoding="utf-8") as f:
+            code = json.load(f).get("depot")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(code, str) or not re.fullmatch(r"[\w-][\w.-]*/[\w-][\w.-]*", code):
+        return None
+    return None if code.lower() == _depot_github(reg).lower() else code
+
+
+def _depot_github(reg):
+    url = reg.git("config", "--get", "remote.origin.url").stdout.strip() if reg.distant else ""
+    m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url)
+    return "%s/%s" % m.groups() if m else ""
+
+
+def _travail_ailleurs(code, branche):
+    """Vrai ou None, jamais faux : ce qui n'est pas poussé ne se voit pas d'ici."""
+    oui, pourquoi = _pr(code, branche)
+    if oui:
+        return True, "%s dans %s" % (pourquoi, code)
+    vu = _gh("repos/%s/compare/HEAD...%s" % (code, urllib.parse.quote(branche)))
+    n = len(vu.get("files") or []) if isinstance(vu, dict) else 0
+    if n:
+        return True, "%s porte du travail (%s dans %s)" % (branche, _fichiers(n), code)
+    return None, "rien de %s ne se voit dans %s, et un travail pas poussé ne se lit pas d'ici" % (branche, code)
+
+
+def _fichiers(n):
+    return "%d fichier%s changé%s" % (n, *("s" * (n > 1),) * 2)
+
+
+def _travail_ici(reg, branche):
     copie = ""
     for bloc in reg.git("worktree", "list", "--porcelain").stdout.split("\n\n"):
         lignes = bloc.split("\n")
         if "branch refs/heads/%s" % branche in lignes:
             copie = lignes[0][len("worktree "):]
-    if copie and subprocess.run(["git", "-C", copie, "status", "--porcelain"], capture_output=True, text=True).stdout.strip():
+    if copie and subprocess.run(["git", "--no-optional-locks", "-C", copie, "status", "--porcelain"],
+                                capture_output=True, text=True).stdout.strip():
         return True, "%s a du travail pas commité dans %s" % (branche, copie)
     tetes = [reg.git("rev-parse", "-q", "--verify", "refs/heads/%s" % branche).stdout.strip()]
     base = next((s for s in (reg.git("rev-parse", "-q", "--verify", b).stdout.strip()
@@ -228,27 +320,29 @@ def travail(reg, branche):
         tetes.append(lus.get("refs/heads/%s" % branche, ""))
         voulus = [s for s in (base, tetes[-1]) if s]
         if any(reg.git("cat-file", "-e", s).returncode for s in voulus):
-            reg.git("fetch", "-q", "--no-tags", "--no-write-fetch-head", "--refmap=", "origin", *voulus)
+            reg.chercher(*voulus)
     for tete in filter(None, tetes):
         r = reg.git("diff", "--name-only", "%s...%s" % (base, tete))
         if r.returncode != 0:
             return None, "%s ne se compare pas à la branche principale : %s" % (branche, _derniere(r.stderr))
         n = len(r.stdout.splitlines())
         if n:
-            return True, "%s porte du travail (%d fichier%s changé%s)" % (branche, n, *("s" * (n > 1),) * 2)
-    return _pr(reg, branche)
+            return True, "%s porte du travail (%s)" % (branche, _fichiers(n))
+    return _pr(_depot_github(reg), branche)
 
 
-def _pr(reg, branche):
-    url = reg.git("config", "--get", "remote.origin.url").stdout.strip() if reg.distant else ""
-    m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", url)
-    if m:
-        try:
-            r = subprocess.run(["gh", "api", "repos/%s/%s/pulls?head=%s:%s&state=all" % (m[1], m[2], m[1], branche)],
-                               capture_output=True, text=True, timeout=DELAI)
-            prs = json.loads(r.stdout) if r.returncode == 0 else None
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            prs = None
+def _gh(chemin):
+    """La réponse de GitHub, None si elle ne se lit pas."""
+    try:
+        r = subprocess.run(["gh", "api", chemin], capture_output=True, text=True, timeout=DELAI)
+        return json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _pr(github, branche):
+    if github:
+        prs = _gh("repos/%s/pulls?head=%s:%s&state=all" % (github, github.split("/")[0], urllib.parse.quote(branche)))
         if not isinstance(prs, list):
             return None, "les PR de %s ne se lisent pas" % branche
         for pr in prs:
@@ -266,21 +360,27 @@ def liberer(reg, nom, vu=None, session=None):
         if not _cite(vu, e["prise"]):
             raise Refus("%s. Pour la libérer, cite la prise lue : %s" % (tenue_par(nom, e), e["prise"][:12]))
         refuser_travail(reg, e["branche"])
-    relacher(reg, nom, e)
+    relacher(reg, nom, e, jugee=True)
     return e
 
 
-def refuser_travail(reg, branche):
+def refuser_travail(reg, branche, issue="Reprends la même branche (--reprendre cite la prise)"):
+    """`issue` : que faire quand le travail ne se voit pas."""
     oui, pourquoi = travail(reg, branche)
     if oui:
         raise Refus("%s : reprends cette branche au lieu de la libérer" % pourquoi)
-    if oui is None:
+    if oui is None and reg.en_git and not _depot_du_code(reg):
         raise Injoignable(pourquoi)
+    if oui is None:
+        # Relire plus tard n'y changerait rien : la reprise, elle, garde la branche.
+        raise Refus("%s : seule la session qui tient la task la libère. Est-elle arrêtée ? %s" % (pourquoi, issue))
 
 
-def relacher(reg, nom, e):
-    """Passe la prise lue `e` à `libre`, sauf si un autre l'a changée entre-temps."""
-    libre = {"etat": "libre", "tache": nom, "branche": e.get("branche"), "depuis": _maintenant(), "jeton": uuid.uuid4().hex}
+def relacher(reg, nom, e, jugee=False):
+    """Passe la prise lue `e` à `libre`, sauf si un autre l'a changée entre-temps. `jugee` : le tenant la rend, ou
+    le travail a été cherché."""
+    libre = {"etat": "libre", "tache": nom, "branche": e.get("branche"), "depuis": _maintenant(), "jeton": uuid.uuid4().hex,
+             "jugee": jugee}
     _, raison = reg.poser(nom, libre, e)
     if raison is None:
         return
@@ -335,7 +435,9 @@ def dire_etat(nom, e):
     if "travail" not in e:
         return tenue_par(nom, e)
     suite = {True: "Du travail existe : reprends la même branche.", False: "Rien à garder : elle peut se libérer.",
-             None: "On ne sait pas s'il y a du travail : ne libère rien, relis plus tard."}[e["travail"]]
+             None: "On ne sait pas s'il y a du travail : ne libère rien. Session arrêtée : reprends la même branche."}[e["travail"]]
+    if e["branche"] == MISSION:
+        return "%s.\nPrise %s. %s." % (tenue_par(nom, e), e["prise"][:12], e["pourquoi"][:1].upper() + e["pourquoi"][1:])
     return "%s.\nPrise %s. %s. %s" % (tenue_par(nom, e), e["prise"][:12], e["pourquoi"], suite)
 
 
@@ -353,6 +455,7 @@ def main(argv=None):
             s.add_argument("--session")
     sous.choices["prendre"].add_argument("--lieu", choices=sorted(LIEUX), required=True)
     sous.choices["prendre"].add_argument("--reprendre", metavar="PRISE")
+    sous.choices["prendre"].add_argument("--par", metavar="LANCEUR", help="la session d'où la carte cloud est partie")
     sous.choices["etat"].add_argument("--bref", action="store_true", help="qui tient, sans chercher le travail fait")
     sous.choices["liberer"].add_argument("--vu", metavar="PRISE")
     a = p.parse_args(argv)
@@ -361,7 +464,7 @@ def main(argv=None):
         noms = [nom_de(a.depot, i) for i in (a.id if isinstance(a.id, list) else [a.id])]
         nom, reg = noms[0], Registre(a.depot)
         if a.geste == "prendre":
-            e = prendre(reg, nom, a.branche, a.lieu, a.session, a.reprendre)
+            e = prendre(reg, nom, a.branche, a.lieu, a.session, a.reprendre, a.par)
             texte = "%s est à %s (prise %s)." % (nom, a.branche, e["prise"][:12])
         elif a.geste == "etat":
             e = etat(reg, nom, a.bref)

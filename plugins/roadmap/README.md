@@ -804,6 +804,12 @@ Dans cet ordre, pour le projet de la session (un worktree remonte à son dossier
 2. Les `sources` du fichier local de l'utilisateur, `~/.claude/roadmap-perso.json` : une roadmap
    que montrent plusieurs dossiers, reconnus au début de leur chemin (`match`, `dir`, `name`,
    `subjects`, `me`). Le plugin publié n'en porte aucune (#79).
+   `documents` (RM-897) ajoute d'autres dossiers, absolus ou `~/…`, pour une roadmap rangée à part de ses fichiers :
+   `{ "name": "…", "dir": "…/ma-roadmap", "match": ["…"], "documents": ["~/Projects/Mes documents"] }`. Un chemin
+   d'une ligne (`fiche:`, `src:`, `spec:`, `livrable:`, `pj:`) se cherche dans le projet, puis là, en lecture seule
+   (ouvrir, aperçu, lots, vignette) : rien ne s'y écrit, rien n'en part dans un brief ni au cloud, et ni dossier ni
+   fichier caché. La clé vaut aussi pour une session ouverte dans le dépôt de la roadmap (même `dir`) ; écrite dans
+   un `.claude/roadmap.json`, elle est ignorée.
 3. Un `ROADMAP.md` à la racine du projet.
 
 Rien de tout ça : pas de panneau, et `/roadmap` dit quoi ajouter (la skill `onboarding` la pose).
@@ -901,6 +907,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.413.0 (2026-12-31)** : tests : l'écran Ordinateur vu du cloud écrit par la porte (RM-897)
 - **0.412.0 (2026-12-31)** : maestro : une task ne se prend qu'une fois, le refusé voit qui la tient, et elle se libère ou se reprend après une panne (RM-896)
 - **0.411.0 (2026-12-28)** : maestro : la liste des tests lancés s'écrit de ce qui a tourné, et se contrôle avant « prête » (RM-895)
 - **0.410.1 (2026-12-27)** : panneau : Tes gestes ne montre que les gestes de son projet, et son titre ne s'écrit plus deux fois (RM-892)
