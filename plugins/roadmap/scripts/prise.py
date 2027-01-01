@@ -72,10 +72,12 @@ def _derniere(texte):
 
 
 class Registre:
-    """Où vivent les prises d'un projet : son origin, sinon son git, sinon un petit git à elles."""
+    """Où vivent les prises d'un projet : son origin, sinon son git, sinon un petit git à elles. `lire` et `pousser` :
+    les adresses d'un autre dépôt à la place de l'origin, qui seul dit si l'on écrit en ligne (RM-903)."""
 
-    def __init__(self, depot):
+    def __init__(self, depot, lire=None, pousser=None):
         self.depot = depot
+        self.source = lire or "origin"
         self.prives = os.path.join(depot, ".claude", "prises.git")
         self.base = ["-C", depot]
         self.objets = {}
@@ -85,6 +87,7 @@ class Registre:
         if not self.en_git:
             self.base = ["--git-dir", self.prives]
         if self.distant:
+            self.url = pousser or self.url
             self._objets_a_part()
 
     def _dossier_git(self, *args):
@@ -121,7 +124,7 @@ class Registre:
         """{nom: commit} des prises posées parmi `noms`."""
         refs = {self.ref(n): n for n in noms}
         if self.distant:
-            r = self.git("ls-remote", "origin", *refs)
+            r = self.git("ls-remote", self.source, *refs)
         elif not self.en_git and not os.path.isdir(self.prives):
             return {}
         else:
@@ -150,7 +153,7 @@ class Registre:
     def chercher(self, *voulus):
         """Rapatrie sans écrire de référence, ni laisser git ranger le dépôt."""
         self.git("-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", "--no-tags", "--no-write-fetch-head",
-                 "--refmap=", "origin", *voulus)
+                 "--refmap=", self.source, *voulus)
 
     def _refus_d_ecrire(self, raison):
         """La raison d'un échec d'écriture ; sur ce Mac, elle nomme les dossiers qu'un bac à sable doit ouvrir."""

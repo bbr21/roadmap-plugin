@@ -249,9 +249,10 @@ Written for the gardien; without one, Maestro does the same, `--par maestro`.
 ## Who may merge a PR (§ 7)
 
 **One holder per PR (#723).** A ready PR is held by one session: the gardien when it is open, else Maestro. The holds
-live on origin, in the branch `prise/pr` (RM-898: the first writer wins, `.git` closed or not); `.git/roadmap-prises-pr.json` of the main folder (else `.claude/`), which the panel reads, is its copy,
-and the only trace in a project without an origin. Never push nor delete it by hand. `python3 "<skill
-folder>/scripts/prise_pr.py"` writes both; origin silent: code 2, nothing changes. Four commands: `prendre <main folder> --pr N
+live in the PR's repository, branch `prise/pr` (RM-898: the first writer wins, `.git` closed or not), from
+the roadmap's folder or the code's (RM-903); the panel reads a copy, `.git/roadmap-prises-pr.json` of the main folder
+(else `.claude/`), the only trace without an origin. Never touch it by hand. `python3 "<skill
+folder>/scripts/prise_pr.py"` writes both; GitHub silent: code 2. Four commands: `prendre <main folder> --pr N
 --id ID --par gardien|maestro [--reprendre]` before merging (refused, code 3, when the other holds it, unless
 `--reprendre`: its holder is closed, or stopped for more than 15 minutes; refused to every role, `--reprendre` included,
 when the control keeps the PR for the person, RM-898: give them the command it prints; code 2 when GitHub or the rules

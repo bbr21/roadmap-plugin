@@ -122,7 +122,7 @@ import { keptMaestro, withKeptMaestro } from './maestro-garde'
 import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, quietCloudPrs, quietSaid, quietText, type QuietCloud, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { deliveredNews, DELIVERY_EVERY_MS, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, reportedPr, type Livraison, type LivraisonMessage } from './livraison'
-import { holdKeys, livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeTargets, resumeDue, unreadRepo, type HoldRole, type PrHold } from './prise-pr'
+import { commonGitDir, holdKeys, livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeTargets, resumeDue, unreadRepo, type HoldRole, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { withOutputs } from './livrables'
@@ -13957,21 +13957,19 @@ const missionsKept = new Map<string, { path?: string; stamp?: string; missions: 
 const prisesKept = new Map<string, { path?: string; stamp?: string; prises: Record<string, PrHold> }>()
 
 /**
- * Les prises de PR du dossier principal (#723) : `.git/roadmap-prises-pr.json`, sinon `.claude/`, écrit par
- * `prise_pr.py` de la skill maestro. Absent ou illisible : aucune prise, jamais d'exception.
+ * Les prises de PR du projet (#723), écrites par `prise_pr.py` de la skill maestro : `.git/roadmap-prises-pr.json`, dans
+ * le dossier git commun quand `.git` est un fichier (worktree, sous-module, RM-903), sinon `.claude/`.
+ * Absent ou illisible : aucune prise, jamais d'exception.
  */
 export async function loadPrises($: EngineInterface, root: string): Promise<Record<string, PrHold>> {
   let kept = prisesKept.get(root)
   if (kept?.path === undefined) {
-    const isDir = async (path: string): Promise<boolean> => {
-      try {
-        return (await $.fs.stat(path)).kind === 'dir'
-      } catch {
-        return false
-      }
-    }
-    const dir = (await isDir(`${root}/.git`)) ? '.git' : (await isDir(`${root}/.claude`)) ? '.claude' : undefined
-    kept = { ...(dir ? { path: `${root}/${dir}/${PRISES_PR_FILE}` } : {}), prises: {} }
+    const kindOf = async (path: string): Promise<string | undefined> => (await $.fs.stat(path).catch(() => undefined))?.kind
+    // Un `.git` absent ne se lit pas : un appel au moteur de trop par session au repos (RM-843, `budget-fond.test.tsx`).
+    const git = await kindOf(`${root}/.git`)
+    const gitDir = git === 'dir' ? `${root}/.git` : git === undefined ? undefined : commonGitDir(root, await readOr($, `${root}/.git`))
+    const dir = gitDir ?? ((await kindOf(`${root}/.claude`)) === 'dir' ? `${root}/.claude` : undefined)
+    kept = { ...(dir ? { path: `${dir}/${PRISES_PR_FILE}` } : {}), prises: {} }
     prisesKept.set(root, kept)
   }
   if (kept.path === undefined) return {}

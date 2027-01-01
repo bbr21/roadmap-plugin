@@ -170,7 +170,8 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 
 Another model (Codex…) may read a PR; it never merges, publishes or closes.
 `python3 "<skill folder>/scripts/relecteur.py" brief <main folder> --pr N --id ID --session NAME` writes all it needs, with
-plain commands and no Claude tool: give it that text alone. It takes the PR (`--par relecteur --session NAME`), runs the
+plain commands and no Claude tool: give it that text alone. The main folder may be the roadmap's, the PR in the code's repository
+(`--repo owner/repo`, RM-903). It takes the PR (`--par relecteur --session NAME`), runs the
 control, opens the head in a folder apart (`ouvrir`), and posts its opinion (`rendre --renvoyer|--rien`), which drops the
 hold. Sent back: the comment carries a « Retenue : » line, and the delivery script holds the PR until a newer « prête »; the
 control does not read that line, so by hand read the opinion first. While it reads, the panel's guard refuses the merge and

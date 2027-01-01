@@ -10,13 +10,17 @@ avant de fusionner (le livreur de `livrer_serie.py` aussi, `par: "script"`, RM-8
   python3 prise_pr.py lacher DOSSIER --pr PR [--session NOM]      (un relecteur ne lâche que la sienne)
   python3 prise_pr.py lire DOSSIER [--par gardien|maestro|script]
 
-RM-898 : avec un origin où pousser, les prises y vivent, dans la branche sans fichier `prise/pr`, par le registre de
-`scripts/prise.py` : chaque changement est un commit posé sur celui qu'on a lu, GitHub n'accepte que le premier, et rien ne
-s'écrit dans `.git` (un bac à sable peut le fermer). Le fichier du panneau en est alors la copie, remise à jour à chaque
+RM-898 : avec un origin où pousser, les prises vivent en ligne, dans la branche sans fichier `prise/pr`, par le registre
+de `scripts/prise.py` : chaque changement est un commit posé sur celui qu'on a lu, GitHub n'accepte que le premier, et rien
+ne s'écrit dans `.git` (un bac à sable peut le fermer). Le fichier du panneau en est alors la copie, remise à jour à chaque
 commande quand il peut s'écrire (`en_ligne` nomme les prises qu'il recopie ; une autre, d'avant RM-898, tient encore).
-Sans origin, il fait foi.
+Sans origin où pousser, il fait foi.
 
-Le fichier est `DOSSIER/.git/roadmap-prises-pr.json`, sinon `DOSSIER/.claude/roadmap-prises-pr.json` :
+RM-903 : une prise vit dans `prise/pr` du dépôt de sa PR (`adresse_de`), d'où qu'on la prenne. `prise/pr` de l'origin du
+DOSSIER, l'ancien registre, se lit encore : ce qu'il tient passe chez la PR au premier changement qui touche ce dépôt.
+
+Le fichier est `DOSSIER/.git/roadmap-prises-pr.json` (le git commun pour un worktree ou un sous-module), sinon
+`DOSSIER/.claude/roadmap-prises-pr.json` :
 `{"prises": {"<N ou owner/repo#N>": {"id", "par", "depuis", "etape", "maj"}}}` (dates en UTC). `--reprendre` prend la PR de l'autre
 (sa tenante est fermée, ou arrêtée depuis plus de 15 minutes, RM-857) et note `reprise: <ancienne tenante>`. Un fichier absent ou illisible vaut « aucune prise ».
 
@@ -161,11 +165,43 @@ def option_de_fusion(repo, run, cwd):
 
 
 def chemin_du(dossier):
-    """Le fichier des prises : sous .git/ sinon sous .claude/, sinon None."""
-    for sous in (".git", ".claude"):
-        if os.path.isdir(os.path.join(dossier, sous)):
-            return os.path.join(dossier, sous, FICHIER)
-    return None
+    """Le fichier des prises : sous .git/ (le git commun quand .git est un fichier) sinon sous .claude/, sinon None."""
+    git = os.path.join(dossier, ".git")
+    if os.path.isdir(git):
+        return os.path.join(git, FICHIER)
+    if os.path.isfile(git):
+        try:
+            commun = subprocess.run(["git", "-C", dossier, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                    capture_output=True, text=True, timeout=prise.DELAI, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            commun = ""
+        if os.path.isdir(commun):
+            return os.path.join(commun, FICHIER)
+    claude = os.path.join(dossier, ".claude")
+    return os.path.join(claude, FICHIER) if os.path.isdir(claude) else None
+
+
+def adresse_de(dossier, repo, pousser=False):
+    """L'adresse de `repo` avec les accès de l'origin de `dossier`, lue du config, avant `insteadOf` ; None quand l'origin
+    est ce dépôt, manque, ou est un chemin local, qui ne dit pas son dépôt. Un hôte ssh sans point est un alias, gardé."""
+    def config(cle):
+        try:
+            return subprocess.run(["git", "-C", dossier, "config", "--get", "remote.origin." + cle],
+                                  capture_output=True, text=True, timeout=prise.DELAI).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    url = (pousser and config("pushurl")) or config("url")
+    if url.startswith("file://") or not ("://" in url or re.match(r"[^/]+:", url)):
+        return None
+    m = re.match(r"(.*[/:])([^/:]+/[^/:]+?)(\.git)?/*\Z", url)
+    if not m or m.group(2).lower() == repo.lower():
+        return None
+    avant, suffixe = m.group(1), m.group(3) or ""
+    hote = avant.split("://", 1)[-1].split("/")[0].split("@")[-1].split(":")[0]
+    ssh = url.startswith("ssh://") or "://" not in url
+    if "github" in hote.lower() or (ssh and "." not in hote) or ("://" in url and avant.endswith("/git/")):
+        return avant + repo + suffixe
+    return "https://github.com/%s.git" % repo
 
 
 def lire_prises(chemin):
@@ -181,6 +217,16 @@ def lire_prises(chemin):
     return {}
 
 
+def en_ligne_de(chemin):
+    """Les clés que le fichier recopie de l'origin."""
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            cles = json.load(f).get("en_ligne")
+    except (OSError, ValueError, AttributeError):
+        return []
+    return cles if isinstance(cles, list) else []
+
+
 def ecrire_prises(chemin, prises, en_ligne=()):
     """Écriture atomique : fichier temporaire dans le même dossier, puis remplacement."""
     temporaire = "%s.%d.tmp" % (chemin, os.getpid())
@@ -194,80 +240,248 @@ def ecrire_prises(chemin, prises, en_ligne=()):
 
 
 class Livre:
-    """Les prises de PR d'un projet : celles de l'origin, recopiées dans le fichier du panneau, sinon le fichier (RM-898).
-    Lève `prise.Injoignable` quand l'origin ne répond pas : rien n'a changé."""
+    """Les prises de PR d'un projet : celles des dépôts de ses PR, recopiées dans le fichier du panneau, sinon le fichier
+    (RM-898, RM-903). Lève `prise.Injoignable` quand un dépôt à lire ne répond pas."""
 
     ESSAIS = 6
 
     def __init__(self, dossier):
+        import suite_cloud  # à l'appel : suite_cloud importe suivi_cloud, qui importe ce module
+        self.dossier = dossier
         self.chemin = chemin_du(dossier)
+        # Un worktree a pu garder son fichier dans .claude/ : repris, puis retiré.
+        vieux = os.path.join(dossier, ".claude", FICHIER)
+        self.vieux = vieux if os.path.isfile(os.path.join(dossier, ".git")) and vieux != self.chemin else None
         self.registre = prise.Registre(dossier) if os.path.exists(os.path.join(dossier, ".git")) else None
         self.distant = bool(self.registre and self.registre.distant)
+        self.principal = suite_cloud.depot_github(dossier)
+        self.registres = {}
+        self.muets = []
 
     def _fichier(self):
         """(les prises du fichier, celles qui n'y sont pas une copie de l'origin)."""
         prises = lire_prises(self.chemin)
-        try:
-            with open(self.chemin, encoding="utf-8") as f:
-                copiees = json.load(f).get("en_ligne")
-        except (OSError, ValueError, AttributeError):
-            copiees = None
-        copiees = copiees if isinstance(copiees, list) else []
-        return prises, {k: v for k, v in prises.items() if k not in copiees}
+        copiees = en_ligne_de(self.chemin)
+        siennes = {k: v for k, v in prises.items() if k not in copiees}
+        if self.vieux and os.path.isfile(self.vieux):
+            copiees = en_ligne_de(self.vieux)
+            connues = {k.lower() for k in prises}
+            repris = {k: v for k, v in lire_prises(self.vieux).items() if k not in copiees and k.lower() not in connues}
+            prises.update(repris)
+            siennes.update(repris)
+        return prises, siennes
 
-    def _lire(self):
-        """(prises, tête du registre) à l'instant."""
-        fichier, siennes = self._fichier()
-        if not self.distant:
-            return fichier, None
-        tete = self.registre.lire(REGISTRE)
-        lues = tete.get("prises") if tete else {}
-        lues = {k: v for k, v in lues.items() if CLE.match(k) and isinstance(v, dict)} if isinstance(lues, dict) else {}
-        connues = {k.lower() for k in lues}
-        return dict({k: v for k, v in siennes.items() if k.lower() not in connues}, **lues), tete
+    def _ecrire(self, prises, en_ligne=()):
+        ecrire_prises(self.chemin, prises, en_ligne)
+        if self.vieux:
+            try:
+                os.remove(self.vieux)
+            except OSError:
+                pass
+
+    def _depot_de(self, cle):
+        return cle.rpartition("#")[0] or self.principal
+
+    def _est_principal(self, depot):
+        return bool(self.principal) and depot.lower() == self.principal.lower()
+
+    def _registre_de(self, depot):
+        """Le registre des PR de `depot` : celui de l'origin du dossier, sauf quand un autre dépôt a son adresse."""
+        if not depot:
+            return self.registre
+        if depot.lower() not in self.registres:
+            lire = adresse_de(self.dossier, depot)
+            pousser = adresse_de(self.dossier, depot, True)
+            self.registres[depot.lower()] = (prise.Registre(self.dossier, lire, pousser) if lire or pousser
+                                             else self.registre)
+        return self.registres[depot.lower()]
+
+    def _brutes(self, reg):
+        """(les prises de `reg` telles quelles, sa tête)."""
+        tete = reg.lire(REGISTRE)
+        brutes = tete.get("prises") if tete else None
+        return brutes if isinstance(brutes, dict) else {}, tete
+
+    def _le_meme(self, tete, ancienne):
+        """Les deux registres n'en font-ils qu'un ? Un dépôt renommé répond à ses deux noms. `ancienne`, lue après `tete`,
+        en descend alors, même si un autre a écrit entre les deux."""
+        return bool(tete and ancienne) and self.registre.git(
+            "merge-base", "--is-ancestor", tete["prise"], ancienne["prise"]).returncode == 0
+
+    def _vues(self, brutes, depot=None):
+        """{clé pliée: (clé du projet, nom gardé, prise)}. `depot` : celui d'un registre à part, où `N` est sa PR ;
+        None pour l'ancien registre et le fichier, où `N` est celle du principal."""
+        vues = {}
+        for nom in sorted(brutes, key=lambda k: ("#" in k, k)):
+            if not (CLE.match(nom) and isinstance(brutes[nom], dict)):
+                continue
+            de, _, numero = nom.rpartition("#")
+            if depot is None:
+                cle = numero if de and self._est_principal(de) else nom
+            elif de and de.lower() != depot.lower():
+                continue
+            elif self._est_principal(depot):
+                cle = numero
+            else:
+                cle = nom if de else "%s#%s" % (depot, numero)
+            vues.setdefault(cle.lower(), (cle, nom, brutes[nom]))
+        return vues
 
     def _recopier(self, prises, en_ligne):
         """La copie du panneau ; un dossier fermé en écriture ne retient rien, l'origin fait foi."""
-        if self.distant and self._fichier() == (prises, {k: v for k, v in prises.items() if k not in en_ligne}):
+        if (self.distant and not (self.vieux and os.path.isfile(self.vieux))
+                and self._fichier() == (prises, {k: v for k, v in prises.items() if k not in en_ligne})):
             return
         try:
-            ecrire_prises(self.chemin, prises, en_ligne)
+            self._ecrire(prises, en_ligne)
         except OSError:
             if not self.distant:
                 raise
 
     def lire(self):
-        prises, tete = self._lire()
-        if self.distant:
-            self._recopier(prises, [k for k in prises if k in (tete or {}).get("prises", {})])
+        """Toutes les prises, vues du projet ; `muets` nomme les dépôts secondaires qui n'ont pas répondu."""
+        self.muets = []
+        fichier, siennes = self._fichier()
+        if not self.distant:
+            if self.vieux and os.path.isfile(self.vieux):
+                self._recopier(fichier, ())
+            return fichier
+        import suivi_cloud  # à l'appel : suivi_cloud importe ce module
+        ancien = self._vues(self._brutes(self.registre)[0])
+        copie = self._vues(fichier)
+        vues = dict(self._vues(siennes), **ancien)
+        en_ligne = set(ancien)
+        depots = [self.principal] + suivi_cloud.depots_suivis(self.dossier)
+        depots += [self._depot_de(cle) for cle, _, _ in list(copie.values()) + list(ancien.values())]
+        lus = set()
+        for depot in depots:
+            if not depot or depot.lower() in lus:
+                continue
+            lus.add(depot.lower())
+            reg = self._registre_de(depot)
+            if reg is self.registre:
+                continue
+            try:
+                chez = self._vues(self._brutes(reg)[0], depot)
+            except prise.Injoignable:
+                if self._est_principal(depot):
+                    raise
+                self.muets.append(depot)
+                for c, v in copie.items():
+                    if (self._depot_de(v[0]) or "").lower() == depot.lower() and v[0] not in siennes:
+                        vues[c] = v
+                        en_ligne.add(c)
+                continue
+            vues.update(chez)
+            en_ligne.update(chez)
+        prises = {cle: v for cle, _, v in vues.values()}
+        self._recopier(prises, [vues[c][0] for c in en_ligne])
         return prises
 
     def copie(self):
         """Le fichier seul, quand l'origin ne répond pas."""
-        return lire_prises(self.chemin)
+        return self._fichier()[0]
 
-    def changer(self, geste):
+    def changer(self, geste, pr=None):
         """`geste(prises)` rend (prises, code, message) ; un code l'arrête. Refait sur l'état neuf quand un autre a écrit
-        entre-temps. Rend (prises, code, message)."""
+        entre-temps. Rend (prises, code, message). `pr`, la clé du projet, dit le dépôt visé (défaut : le principal) ;
+        `geste` ne change que des clés de son registre, sinon ValueError."""
+        if not self.distant:
+            fichier = self._fichier()[0]
+            avant = json.dumps(fichier, sort_keys=True)
+            prises, code, message = geste(fichier)
+            if not code and (json.dumps(prises, sort_keys=True) != avant
+                             or (self.vieux and os.path.isfile(self.vieux))):
+                self._recopier(prises, ())
+            return prises, code, message
+        depot = self._depot_de(pr) if pr else self.principal
+        reg = self._registre_de(depot)
+        a_part = reg is not self.registre
+
+        def d_ici(cle):
+            return self._registre_de(self._depot_de(cle)) is reg
+
         raison = ""
         for essai in range(self.ESSAIS):
             if essai:  # sinon des preneurs partis ensemble se gênent à chaque essai
                 time.sleep(random.uniform(0, 0.2 * essai))
-            prises, tete = self._lire()
-            avant = json.dumps(prises, sort_keys=True)
-            prises, code, message = geste(prises)
+            fichier, siennes = self._fichier()
+            brutes, tete = self._brutes(reg)
+            chez = self._vues(brutes, depot if a_part else None)
+            ancien, seules = {}, self._vues(siennes)
+            if a_part:
+                anciennes, ancienne = self._brutes(self.registre)
+                if not self._le_meme(tete, ancienne):
+                    ancien = {c: v for c, v in self._vues(anciennes).items() if d_ici(v[0])}
+                seules = {c: v for c, v in seules.items() if d_ici(v[0])}
+            vues = dict(seules, **ancien)
+            vues.update(chez)
+            avant = {cle: dict(v) for cle, _, v in vues.values()}
+            prises, code, message = geste({cle: dict(v) for cle, _, v in vues.values()})
             if code:
                 return prises, code, message
-            change = json.dumps(prises, sort_keys=True) != avant
-            if not self.distant and not change:
-                return prises, 0, message
-            if self.distant and (change or self._fichier()[1]):
-                _, raison = self.registre.poser(REGISTRE, {"etat": "registre", "prises": prises}, tete)
+            touchees = [k for k in set(avant) | set(prises) if avant.get(k) != prises.get(k)]
+            if not all(d_ici(k) for k in touchees):
+                raise ValueError("un geste ne change que les prises d'un dépôt : %s" % ", ".join(sorted(touchees)))
+            noms = {k.lower(): k for k in prises}
+            a_ecrire = {k.lower() for k in touchees}
+            a_ecrire |= {c for c, v in vues.items() if c not in chez and d_ici(v[0])}  # venues de l'ancien ou du fichier
+            neuves = dict(brutes)
+            for c in a_ecrire:
+                if c in chez:
+                    neuves.pop(chez[c][1], None)
+                if c in noms:
+                    neuves[chez[c][1] if c in chez else noms[c]] = prises[noms[c]]
+            if neuves != brutes:
+                _, raison = reg.poser(REGISTRE, {"etat": "registre", "prises": neuves}, tete)
                 if raison is not None:
                     continue
-            self._recopier(prises, prises if self.distant else ())
+            # Une ancienne masquée par une autre prise reste : elle reparaît quand celle de la PR part.
+            retirer = {c: v for c, v in ancien.items() if c not in chez or chez[c][2] == v[2]}
+            if retirer:
+                raison = self._retirer(retirer.values())
+                if raison is not None and any(c in retirer and c not in noms for c in (k.lower() for k in touchees)):
+                    continue  # la prise lâchée reste dans l'ancien registre : rien n'est fait tant qu'elle y est
+            self._recopier(*self._copie_apres(fichier, siennes, neuves, depot if a_part else None,
+                                              {c: v for c, v in ancien.items() if c not in retirer}, d_ici))
             return prises, 0, message
         raise prise.Injoignable(raison)
+
+    def _retirer(self, venues):
+        """Ôte de l'ancien registre les prises passées chez leur PR, si elles n'y ont pas bougé ; sinon la raison."""
+        raison = ""
+        for _ in range(3):
+            try:
+                brutes, tete = self._brutes(self.registre)
+                bouge = any(brutes.get(nom, v) != v for _, nom, v in venues)
+                restent = dict(brutes)
+                for _, nom, v in venues:
+                    if restent.get(nom) == v:
+                        del restent[nom]
+                if restent != brutes:
+                    _, raison = self.registre.poser(REGISTRE, {"etat": "registre", "prises": restent}, tete)
+                    if raison is not None:
+                        continue
+                return "l'ancien registre a changé" if bouge else None
+            except prise.Injoignable as e:
+                raison = str(e)
+        return raison
+
+    def _copie_apres(self, fichier, siennes, neuves, depot, masquees, d_ici):
+        """(prises, clés en ligne) de la copie après un changement : les dépôts pas relus restent tels quels."""
+        relues = self._vues(neuves, depot)
+        copie = {c: v for c, v in self._vues(fichier).items() if not d_ici(v[0])}
+        en_ligne = {c for c, v in copie.items() if v[0] not in siennes}
+        if depot is None:  # l'ancien registre relu : ce qu'il tient d'un autre dépôt retient encore
+            for c, v in relues.items():
+                if not d_ici(v[0]) and c not in copie:
+                    copie[c] = v
+                    en_ligne.add(c)
+        for c, v in dict(masquees, **relues).items():
+            if d_ici(v[0]):
+                copie[c] = v
+                en_ligne.add(c)
+        return {cle: v for cle, _, v in copie.values()}, [copie[c][0] for c in en_ligne]
 
 
 def maintenant_de(valeur):
@@ -415,6 +629,9 @@ def faire(args, livre, run=None):
             print("prise_pr : l'origin ne répond pas (%s) ; voici la copie de ce Mac, peut-être en retard."
                   % str(e).rstrip("."), file=sys.stderr)
             prises = livre.copie()
+        if livre.muets:
+            print("prise_pr : %s ne répond pas ; ses prises viennent de la copie de ce Mac, peut-être en retard."
+                  % ", ".join(livre.muets), file=sys.stderr)
         if args.par:
             prises = {k: v for k, v in prises.items() if v.get("par") == args.par}
         print(json.dumps({"prises": prises}, ensure_ascii=False, indent=2, sort_keys=True))
@@ -434,7 +651,7 @@ def faire(args, livre, run=None):
                 if prises.get(cle, {}).get("par") == args.par and prises[cle].get("session") == args.session:
                     del prises[cle]
                 return prises, 0, ""
-            livre.changer(tombe)
+            livre.changer(tombe, cle_de(args.pr, args.dossier, {}))
         if code:
             print(erreur, file=sys.stderr)
             return code
@@ -456,7 +673,7 @@ def faire(args, livre, run=None):
         prises.pop(cle, None)
         return prises, 0, "PR %s lâchée" % cle
 
-    _, code, message = livre.changer(geste)
+    _, code, message = livre.changer(geste, cle_de(args.pr, args.dossier, {}))
     print(message, file=sys.stderr if code else sys.stdout)
     return code
 

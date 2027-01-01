@@ -128,16 +128,16 @@ def brief(depot, repo, pr, ident, session, vers):
 
 
 def ouvrir(depot, repo, pr, vers, run):
-    """Pose la tête de la PR dans `vers`, un dossier neuf ; rend (base du diff, tête)."""
+    """Pose la tête de la PR de `repo` dans `vers`, un dossier neuf ; rend (base du diff, tête)."""
     if os.path.lexists(vers) and (not os.path.isdir(vers) or os.listdir(vers)):
         raise controle_prete.Illisible("%s existe déjà et n'est pas vide : choisis un dossier neuf" % vers)
     lue = controle_prete.gh_json(depot, "repos/%s/pulls/%d" % (repo, pr), run)
     base, tete, sha = _bornes(lue, pr)
     controle_prete.preparer_atelier(depot, vers)
     try:
-        vues = controle_prete.rapatrier(depot, vers, "refs/heads/" + base, "refs/heads/" + tete)
+        vues = controle_prete.rapatrier(depot, vers, "refs/heads/" + base, "refs/heads/" + tete, repo=repo)
         if len(vues) < 2:
-            raise impact.GitError("%s ou %s n'est plus sur origin" % (base, tete))
+            raise impact.GitError("%s ou %s n'est plus %s" % (base, tete, controle_prete.ou_lu(depot, repo)))
         depuis = controle_prete.git(vers, "merge-base", vues["refs/heads/" + base], sha)
         controle_prete.git(vers, "checkout", "-q", "--detach", sha)
     except impact.GitError as e:
@@ -201,7 +201,7 @@ def rendre(depot, repo, pr, session, tete, fichier, renvoyer, run):
             del prises[nom]
         return prises, 0, ""
     try:
-        livre.changer(lacher)
+        livre.changer(lacher, cle)
     except prise_pr.prise.Injoignable as e:
         return 2, "l'avis est posté, mais la PR %s n'est pas lâchée (%s) : relance `prise_pr.py lacher`." % (cle, e)
     return 0, "Avis posté sur la PR %s, %s. Elle est lâchée." % (cle, "renvoyée à sa session" if renvoyer else "sans défaut bloquant")

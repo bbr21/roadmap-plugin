@@ -8,6 +8,22 @@ import { NO_RISK, taskLabel, type RiskRules } from './lecture'
 export const PRISES_PR_FILE = 'roadmap-prises-pr.json' // écrit par prise_pr.py (FICHIER)
 
 /**
+ * Le dossier git commun d'un worktree ou d'un sous-module, où prise_pr.py écrit alors sa copie (RM-903) : la ligne
+ * `gitdir:` du fichier `.git`, prise depuis `root` si relative, sans `/worktrees/<nom>`. Autre texte ou absent : undefined.
+ */
+export function commonGitDir(root: string, gitFile: string | undefined): string | undefined {
+  const dir = /^gitdir:[ \t]*(\S.*?)\s*$/m.exec(gitFile ?? '')?.[1]
+  if (dir === undefined) return undefined
+  const parts: string[] = []
+  for (const part of (dir.startsWith('/') ? dir : `${root}/${dir}`).split('/')) {
+    if (part === '..') parts.pop()
+    else if (part !== '' && part !== '.') parts.push(part)
+  }
+  if (parts.at(-2) === 'worktrees') parts.splice(-2)
+  return `/${parts.join('/')}`
+}
+
+/**
  * `script` : le livreur (`livrer_serie.py`, RM-881), qui fusionne, publie et clôt seul la PR qu'il tient. `relecteur` : un
  * autre modèle qui la lit (`relecteur.py`, RM-898), sous sa `session` ; il ne fusionne jamais.
  */

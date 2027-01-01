@@ -370,20 +370,28 @@ def _dossier_git(depot, nom):
     return os.path.realpath(os.path.join(depot, git(depot, "rev-parse", "--git-path", nom)))
 
 
-def rapatrier(depot, copie, *refs):
-    """Ramène dans `copie` ces références de l'origin de `depot`, et rend `{référence: commit}` de celles qui existent. Le
-    fetch part de `depot`, avec son adresse et ses accès, mais n'y laisse ni objet, ni référence, ni FETCH_HEAD."""
-    vues = {r: c for c, r in (l.split("\t", 1) for l in git(depot, "ls-remote", "origin", *refs).splitlines())}
+def ou_lu(depot, repo):
+    """D'où `rapatrier` lit, pour un message."""
+    return "dans %s" % repo if prise_pr.adresse_de(depot, repo) else "sur origin"
+
+
+def rapatrier(depot, copie, *refs, repo=None):
+    """Ramène dans `copie` ces références de `repo` (défaut, et dépôt de l'origin : l'origin de `depot`), et rend
+    `{référence: commit}` de celles qui existent. Le fetch part de `depot`, avec ses accès, mais n'y laisse ni objet, ni
+    référence, ni FETCH_HEAD."""
+    source = (prise_pr.adresse_de(depot, repo) if repo else None) or "origin"
+    vues = {r: c for c, r in (l.split("\t", 1) for l in git(depot, "ls-remote", source, *refs).splitlines())}
     vues = {r: vues[r] for r in refs if r in vues}
     if vues:
         env = dict(os.environ, GIT_OBJECT_DIRECTORY=os.path.join(copie, ".git", "objects"),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=_dossier_git(depot, "objects"))
         entier = []
         with contextlib.suppress(impact.GitError):  # un clone partiel : l'atelier ne saurait pas chercher ce qui lui manque
-            if git(depot, "config", "--get-regexp", r"^remote\.origin\.(promisor|partialclonefilter)$"):
+            if source == "origin" and git(depot, "config", "--get-regexp",
+                                          r"^remote\.origin\.(promisor|partialclonefilter)$"):
                 entier = ["--no-filter", "--refetch"]
         git(depot, "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "-q", "--no-tags", "--no-recurse-submodules",
-            "--no-write-fetch-head", "--refmap=", *entier, "origin", *vues, env=env)
+            "--no-write-fetch-head", "--refmap=", *entier, source, *vues, env=env)
     return vues
 
 
@@ -601,9 +609,9 @@ def controle_de_pr(depot, repo, numero, run):
     with atelier(depot) as copie:
         try:
             # Fusionnée, sa branche est partie. La tête arrive avec la base, sauf en squash ou en rebase.
-            vues = rapatrier(depot, copie, base, tete, *(["refs/pull/%d/head" % numero] if fusion else []))
+            vues = rapatrier(depot, copie, base, tete, *(["refs/pull/%d/head" % numero] if fusion else []), repo=repo)
             if base not in vues or not fusion and tete not in vues:
-                raise impact.GitError("%s n'est plus sur origin" % (base if base not in vues else tete))
+                raise impact.GitError("%s n'est plus %s" % (base if base not in vues else tete, ou_lu(depot, repo)))
             # Fusionnée, la base porte déjà la tête : on compare à la base d'avant la fusion.
             avant = fusion + "^1" if fusion else vues[base]
             contre = git(copie, "merge-base", avant, sha)
