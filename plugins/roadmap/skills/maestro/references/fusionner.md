@@ -96,9 +96,8 @@ The merge itself:
   « one publication per merge » of 2026-10-30): the tasks of a series share their version, the release message cites
   each one in its own parenthesis (« <skill> : … (#A) ; <skill> : … (#B) », so that each line gets its `livré:`,
   #686), each recap line still names its task, and a mistake is undone task by task by reverting its merge
-  (`git revert -m 1 <merge>`) in a patch. A series of one is the usual case and changes nothing. Measured on
-  2026-12-19: #794 and #795, one suite (≈ 9 min) and one publication (≈ 2 min 30) each, 23 min of the Mac's queue
-  for two tasks; a series makes it one of each.
+  (`git revert -m 1 <merge>`; a squash: without `-m 1`) in a patch. A series of one is the usual case and changes nothing. Measured on
+  2026-12-19: 23 min of the Mac's queue for two tasks apart.
 - **A red run of `main` after a series** (#431): stop the merges that remain, then find the faulty
   merge: `python3 "<skill folder>/scripts/serie_main.py" <main folder> <last green sha of main>
   origin/main --echec <failing test files>` (the files from the failing run: `--cloud` takes them from the cloud suite's
@@ -206,6 +205,7 @@ or the gardien merges, runs the suite, publishes or closes, this section wins.
   decision of the person (« ne publie pas #N avant #M »): `arreter`, or write it to the gardien.
 - **The bilan** is the session's, in its PR comment (`references/clause.md`): you write it only when the line stays
   open (`reste` filled, `references/clore.md`).
+- **A Codex PR, a merge that deploys**: `references/livrer-en-prod.md`.
 
 ## Deliver in series, whoever holds the pen (§ 7)
 

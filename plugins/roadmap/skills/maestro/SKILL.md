@@ -117,6 +117,7 @@ says where it is.
 | handle a finding, a session's proposal (« Les propositions des sous-sessions »), a new idea, another project's finding | `references/propositions.md` | § 3 « Findings » |
 | hand over the simulator, a device, a database, a deployment | `references/ressources.md` | § 4 |
 | review, order, merge, run the suite of `main`, publish, handle a red `main` | `references/fusionner.md` | § 5, § 7 « One holder per PR » |
+| deliver by script a PR of another model (Codex…), or in a project where merging puts online | `references/livrer-en-prod.md` | § 5 |
 | close a line, write its bilan, hand off, archive a session, conclude | `references/clore.md` | § 6 |
 | post, wake or replace the gardien; **be** the gardien (then `fusionner.md` and `clore.md` too) | `references/gardien.md` | § 7, « Le gardien » |
 | write or check the capture instruction of a published render | `references/consigne-capture.md` | § 5 |

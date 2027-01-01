@@ -2,7 +2,7 @@
 """Le livreur (RM-881) : une PR prête et verte va jusqu'à sa ligne close sans un appel d'IA.
 
   python3 livrer_serie.py deposer DOSSIER (--pr N | --branche B) [--id ID] [--session S] [--maestro M] [--relue SHA]
-  python3 livrer_serie.py relancer DOSSIER
+  python3 livrer_serie.py relancer DOSSIER [--en-ligne-bonne]
   python3 livrer_serie.py lire DOSSIER [--json]
   python3 livrer_serie.py remis DOSSIER --cle C
   python3 livrer_serie.py arreter DOSSIER
@@ -10,9 +10,15 @@
 `deposer` met la PR en file et lance le livreur détaché s'il ne tourne pas, sans aucun appel réseau. `--relue SHA` (les 40
 hexadécimaux) : le gardien a jugé, à cette tête, ce que la PR disait pas lancé ou pas prouvé, et le code du contrôle ou
 de la publication qu'elle change (`livraison.relire`) ; une tête poussée ensuite perd l'accord. `relancer` reprend un
-livreur mort, une série arrêtée (`arreter`) ou une main rouge. L'état est `DOSSIER/.git/roadmap-livraison.json`, que le panneau lit et relaie ; le
-journal des PR livrées `roadmap-livraison.tsv`, la sortie du livreur `roadmap-livraison.log`, son verrou
-`roadmap-livraison.lock`. Les réglages sont la clé `livraison` de `.claude/roadmap.json` (`livraison.py`).
+livreur mort, une série arrêtée (`arreter`) ou une main rouge ; `--en-ligne-bonne` : le gardien a vu lui-même que la mise
+en ligne est bonne, elle ne se vérifie pas une seconde fois. L'état est `DOSSIER/.git/roadmap-livraison.json`, que le
+panneau lit et relaie ; le journal des PR livrées `roadmap-livraison.tsv`, la sortie du livreur `roadmap-livraison.log`,
+son verrou `roadmap-livraison.lock`. Les réglages sont la clé `livraison` de `.claude/roadmap.json` (`livraison.py`).
+
+Deux formes de réglages. `suite` et `publier` (RM-881) : les PR prêtes se fusionnent ensemble, puis la suite, puis la
+publication. `avant` (RM-894), pour un projet où fusionner met en prod : une PR à la fois, le contrôle complet passe sur
+l'état qui sera fusionné, puis la fusion, puis la réponse de la mise en ligne (`en_ligne`) avant de clore. DOSSIER est
+toujours celui de la roadmap ; `code` nomme le clone du code quand il vit dans un autre dépôt.
 
 Jamais fusionnée : une PR d'un autre dépôt (fork), ni une PR qu'un mot de Maestro ou du gardien retient
 (`livraison.retenue`, `--relue` ne la lève pas), ni une PR dont la « prête » ne vaut plus pour sa tête
@@ -28,6 +34,7 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import fnmatch
 import json
 import os
 import re
@@ -45,6 +52,7 @@ sys.path[:0] = [ICI, os.path.join(ICI, "..", "..", "tasks", "scripts"), os.path.
 sys.path.append(os.path.join(ICI, "..", "..", "..", "scripts"))
 import audit  # noqa: E402
 import controle_prete  # noqa: E402
+import copie_gardien  # noqa: E402
 import findings  # noqa: E402
 import livraison  # noqa: E402
 import mesures  # noqa: E402
@@ -66,8 +74,13 @@ RECONTROLES = 3  # une tête qui change sans cesse sous le livreur
 ESSAIS_GITHUB, ESSAIS_PUBLICATION, MINUTE = 10, 3, 60
 OCCUPE = "une autre opération sur le dépôt est en cours"  # le refus de `release.py` qui se réessaie
 DELAI, DELAI_LONG = 120, 3600  # s : une commande ordinaire ; la publication, et la suite au moins
+DELAI_EN_LIGNE = 2 * 3600  # s : la commande attend elle-même que la mise en ligne ait assez tourné
 ATTENTE_MAX = 4 * 3600  # s : l'attente dans la file des tests du Mac, comptée à part du délai
 COUPEE = 124  # le code d'une commande arrêtée à son délai, comme `timeout`
+# La place dans la file des tests du Mac, comme la pose le hook Bash (`queuedCommand`) : en voie 0, celle de `main`.
+FILE_DU_MAC = os.path.normpath(os.path.join(ICI, "..", "..", "..", "scripts", "one-at-a-time.sh"))
+A_SA_PLACE = ('file="$1"; nom="$2"; shift 2; ROADMAP_QUEUE_LANE=0 ROADMAP_QUEUE_FOR="$nom" "$file" take $$ "$nom" >&2; '
+              '"$@"; code=$?; "$file" give $$ >&2; exit $code')
 PUBLIE = re.compile(r"Publié : \S+ (\d+\.\d+\.\d+)")
 
 
@@ -149,6 +162,11 @@ def executer(cmd, cwd, delai=None, veiller=None):
             return f.read().decode("utf-8", "replace")
 
         return code, lu(sortie), lu(erreurs)
+
+
+def en_file(nom, commande):
+    """`commande` à sa place dans la file des tests du Mac ; son code de sortie ne change pas."""
+    return ["bash", "-c", A_SA_PLACE, "bash", FILE_DU_MAC, nom] + commande
 
 
 def _en_file(groupe):
@@ -250,12 +268,15 @@ def _resume(etat):
 
 
 class Livreur:
-    """Vide la file d'un dossier principal. Toute commande passe par `run` (celui de `executer`)."""
+    """Vide la file d'un dossier principal. Toute commande passe par `run` (celui de `executer`). `depot` : le dossier de la
+    roadmap, qui porte l'état ; `code` : le clone du code, le même dossier sauf si les réglages en nomment un autre."""
 
     def __init__(self, depot, run=executer, maintenant=None, dormir=time.sleep):
         self.depot, self.run, self.dormir = depot, run, dormir
         self.maintenant = maintenant or (lambda: datetime.datetime.now(datetime.timezone.utc))
         self.reglages = livraison.reglages(depot)
+        self.avant = self.reglages.get("avant")
+        self.code = self.reglages.get("code") or depot
         self.repo = suite_cloud.depot_github(depot)
         self.prefixe = audit.fixer_prefixe(depot)
         self.suites_du_mac = serie_main.JOURNAL
@@ -298,19 +319,25 @@ class Livreur:
     def nom(self, ident):
         return numeros.etiquette(ident, self.prefixe)
 
-    def git(self, *args):
-        """(code, sortie, erreurs) d'un geste git du dossier principal, repris sur un `index.lock` d'une autre session."""
+    def git(self, *args, ou=None):
+        """(code, sortie, erreurs) d'un geste git du dossier principal (`ou` : d'un autre), repris sur un `index.lock` d'une
+        autre session."""
+        ou = ou or self.depot
         for essai in range(5):
-            code, sortie, erreurs = self.run(["git", "-C", self.depot] + list(args), self.depot)
+            code, sortie, erreurs = self.run(["git", "-C", ou] + list(args), ou)
             if not code or "index.lock" not in sortie + erreurs or essai == 4:
                 return code, sortie, erreurs
             self.dormir(1)
 
-    def git_dit(self, *args):
-        code, sortie, erreurs = self.git(*args)
+    def git_dit(self, *args, ou=None):
+        code, sortie, erreurs = self.git(*args, ou=ou)
         if code:
             raise Panne("git %s : %s" % (args[0], livraison.propre(erreurs or sortie)))
         return sortie.strip()
+
+    def code_dit(self, *args):
+        """`git_dit` dans le clone du code."""
+        return self.git_dit(*args, ou=self.code)
 
     def gh(self, cmd, cwd=None):
         """La forme `run(cmd, dossier) -> sortie` qu'attendent `controle_prete` et `suivi_cloud`."""
@@ -395,7 +422,11 @@ class Livreur:
                 return
             etape = serie["etape"]
             if etape == "controle":
-                for entree in etat["file"]:
+                # Fusionner met en prod : une seule PR par série (RM-894).
+                for entree in self._par_ordre(etat["file"]) if self.avant else etat["file"]:
+                    prs = self.etat()["serie"]["prs"]
+                    if self.avant and prs and (not serie.get("seules") or any(p["etape"] == "prete" for p in prs)):
+                        break
                     if not serie.get("seules") or entree["id"] in serie["seules"]:
                         self._controler(entree)
                 self._avancer("fusion")
@@ -408,6 +439,8 @@ class Livreur:
                 self._suite()
             elif etape == "publication":
                 self._publier()
+            elif etape == "en_ligne":
+                self._en_ligne()
             elif etape == "cloture":
                 self._clore()
                 return self.noter_serie(None)
@@ -514,9 +547,10 @@ class Livreur:
         base, tete = lue["base"]["ref"], lue["head"]["ref"]
         if base.startswith("-") or tete.startswith("-"):
             raise Panne("branche douteuse : %s, %s" % (base, tete))
-        self.git_dit("fetch", "-q", "origin", "refs/heads/" + base)  # en entier : une étiquette peut porter le même nom
-        if self.git("fetch", "-q", "origin", "refs/heads/" + tete)[0]:
-            ailleurs = self.git("fetch", "-q", "origin", "refs/pull/%d/head" % lue["number"])[0] if "number" in lue else 1
+        self.code_dit("fetch", "-q", "origin", "refs/heads/" + base)  # en entier : une étiquette peut porter le même nom
+        if self.git("fetch", "-q", "origin", "refs/heads/" + tete, ou=self.code)[0]:
+            ailleurs = self.git("fetch", "-q", "origin", "refs/pull/%d/head" % lue["number"],
+                                ou=self.code)[0] if "number" in lue else 1
             if ailleurs and not lue.get("merged"):
                 raise Panne("la branche %s n'est plus sur origin" % tete)
 
@@ -538,7 +572,7 @@ class Livreur:
                                                     != livraison.lire_bilan("")[1]), ""))
         ident = entree["id"].replace("?", "") or self._task_de(lue["head"]["ref"], lue["title"])
         avant = fusion + "^1" if fusion else "origin/" + lue["base"]["ref"]
-        fichiers = controle_prete.fichiers_de(self.depot, avant, sha)
+        fichiers = controle_prete.fichiers_de(self.code, avant, sha)
         chemins = [prise_pr.plie(c.rstrip("/")) for c in self.reglages["chemins"]]
         publie = any(f == c or f.startswith(c + "/") for f in map(prise_pr.plie, fichiers) for c in chemins)
         court = sha[:7]
@@ -577,12 +611,16 @@ class Livreur:
                   bilan=bilan, manques=manques, check=next(filter(None, map(livraison.a_verifier, corps)), None),
                   tests=controle["couverts"] + [d["test"] for d in controle["dits"]]
                   + controle_prete.noms_du_repli(rapport)[0], fichiers=len(fichiers),
-                  publie=publie,
+                  publie=publie, surveillee=bool(self.reglages.get("en_ligne")) and not self._sans_en_ligne(fichiers),
                   version=None, fusion=fusion, fusionnee="", recontroles=entree.get("recontroles", 0))
         with modifier(self.depot) as etat:
             etat["file"] = [e for e in etat["file"] if e["pr"] != n]
             etat["serie"]["prs"].append(pr)
         return True
+
+    def _sans_en_ligne(self, fichiers):
+        """Rien de ce que change la PR ne part en ligne (`sans_en_ligne`)."""
+        return all(any(fnmatch.fnmatch(f, m) for m in self.reglages["sans_en_ligne"]) for f in fichiers)
 
     def _version(self, fusion):
         """La première version publiée qui contient la fusion, ou None. Étiquetée mais pas envoyée : une panne."""
@@ -639,6 +677,9 @@ class Livreur:
         except controle_prete.Illisible:
             return self.au_gardien(cle, "PR #%d à renvoyer à sa session, commentaire pas posté : %s." % (n, raisons), entree["maestro"])
         self.dire(cle, "session", "PR #%d : renvoi posté sur la PR." % n, reveille=False, deja_remis=True)
+        if self.avant:  # RM-894 : rien ne réveille un auteur qui n'est pas Claude, la personne le relance
+            self.dire("dit:" + cle, "maestro", "PR #%d pas livrée, renvoi posté en commentaire : %s" % (n, raisons),
+                      entree["maestro"], reveille=False)
 
     def _task_de(self, branche, titre):
         """La task d'une PR sans `--id` : la ligne qui porte sa branche, sinon le numéro en tête de son titre, sinon le
@@ -667,14 +708,14 @@ class Livreur:
     def _part_encore(self, pr, sha):
         """Les règles et la preuve de relecture, relues à l'instant, laissent-elles partir `sha` (RM-890) ? Le contrôle
         peut dater : une série arrêtée, des réglages durcis, une version d'avant la règle."""
-        self.git_dit("fetch", "-q", "origin", "main")
-        qui, _ = controle_prete.juger(self.depot, "origin/main", sha, self.repo)
+        self.code_dit("fetch", "-q", "origin", "main")
+        qui, _ = controle_prete.juger(self.depot, "origin/main", sha, self.repo, self.code)
         return not qui or (qui["pourquoi"] == "relecture" and controle_prete.relecture_du_mac(
             self.depot, self._fil(pr), sha, self.gh) == "faite")
 
     def _perimee(self, sha, siens):
         """Pourquoi la « prête » ne vaut plus pour la tête, ou None (`livraison.perimee`)."""
-        return livraison.perimee(siens, sha, int(self.git_dit("log", "-1", "--format=%ct", sha)))
+        return livraison.perimee(siens, sha, int(self.code_dit("log", "-1", "--format=%ct", sha)))
 
     def _retenue(self, pr, ident, maestro, siens, retiennent):
         """La cause qui retient la PR, ou None ; retenue, le gardien l'apprend."""
@@ -689,13 +730,17 @@ class Livreur:
         return cause
 
     def _a_relire(self, avant):
-        """Les motifs `livraison.relire` de la base, jamais de la PR ; illisibles, tout se relit."""
+        """Les motifs `livraison.relire` de la base, jamais de la PR ; illisibles, tout se relit. La roadmap dans un autre
+        dépôt, ses réglages comptent toujours : une PR du code ne les change pas (RM-894)."""
+        d_ici = self.reglages["relire"] if self.code != self.depot else []
         try:
-            dit = json.loads(self.git_dit("show", "%s:%s" % (avant, prise_pr.REGLAGES)))
+            if self.code != self.depot and not self.code_dit("ls-tree", "--name-only", avant, "--", prise_pr.REGLAGES):
+                return d_ici
+            dit = json.loads(self.code_dit("show", "%s:%s" % (avant, prise_pr.REGLAGES)))
         except (Panne, ValueError):
             return ["*"]
         motifs = livraison.motifs_a_relire(dit)
-        return ["*"] if motifs is None else motifs
+        return ["*"] if motifs is None else d_ici + motifs
 
     def _prises(self, geste):
         """`geste(livre)` sur les prises de PR, qui vivent sur l'origin (RM-898) ; muet, quelques essais, puis une panne."""
@@ -755,7 +800,8 @@ class Livreur:
         if not serie.get("avant"):
             self._avancer("fusion", avant=self.git_dit("rev-parse", "HEAD"))
         while True:
-            if self.etat()["arret"]:
+            etat = self.etat()
+            if etat["arret"] or etat["serie"] and etat["serie"]["etape"] != "fusion":  # arrêtée, ou la file attend
                 return
             suivante = next((p for p in self._ordonner() if p["etape"] == "prete"), None)
             if suivante is None:
@@ -764,14 +810,16 @@ class Livreur:
         if not self.etat()["serie"]["prs"]:
             return self.noter_serie(None)
         self._tirer()
-        self._avancer("suite")
+        self._avancer("en_ligne" if self.avant else "suite")
+
+    def _par_ordre(self, entrees):
+        """Une PR qu'une autre attend (`après:`) d'abord ; sans numéro de task, à sa place dans la file, après elles."""
+        ordre = serie_main.plan_serie(self._lire_roadmap(), [e["id"] for e in entrees if e["id"]], self.prefixe)["ordre"]
+        return sorted(entrees, key=lambda e: ordre.index(e["id"]) if e["id"] in ordre else len(ordre))
 
     def _ordonner(self):
-        texte = self._lire_roadmap()
         with modifier(self.depot) as etat:
-            prs = etat["serie"]["prs"]
-            ordre = serie_main.plan_serie(texte, [p["id"] for p in prs], self.prefixe)["ordre"]
-            prs.sort(key=lambda p: ordre.index(p["id"]) if p["id"] in ordre else len(ordre))
+            etat["serie"]["prs"] = prs = self._par_ordre(etat["serie"]["prs"])
         return prs
 
     def _fusionner_une(self, p):
@@ -779,6 +827,8 @@ class Livreur:
         if p["fusion"]:
             return self._fusionnee(n, p["fusion"])
         for essai in range(ESSAIS_FUSION):
+            if self.avant and not self._etat_vert(p):
+                return
             siens, retiennent = self._commentaires(n)  # elle peut être retenue ou retirée pendant la série
             if self._retenue(n, p["id"], p["maestro"], siens, retiennent):
                 return self._ejecter(n)
@@ -792,17 +842,128 @@ class Livreur:
                                            "--match-head-commit", p["sha"]], self.depot)
             lue = self._lue(n)
             if lue["merged"]:
-                return self._fusionnee(n, lue["merge_commit_sha"])
+                self._fusionnee(n, lue["merge_commit_sha"])
+                return self._comparer(p, lue["merge_commit_sha"]) if self.avant else None
             if lue["head"]["sha"] != p["sha"]:
                 return self._recontroler(p)
             if lue["mergeable"] is False:
-                return self._ejecter(n, "conflit:%d:%s" % (n, p["sha"][:7]),
-                                     "PR #%d en conflit avec main, pas fusionnée. Fais résoudre par sa session, puis %s."
-                                     % (n, self.redeposer(n)))
+                return self._conflit(p)
             if essai < ESSAIS_FUSION - 1:
                 self.dormir(PAUSE_FUSION)
         self._ejecter(n, "fusion:%d:%s" % (n, p["sha"][:7]), "PR #%d : fusion refusée (%s). Lève le refus, puis %s."
                       % (n, livraison.propre(erreurs or sortie), self.redeposer(n)))
+
+    def _conflit(self, p):
+        n = p["pr"]
+        self._ejecter(n, "conflit:%d:%s" % (n, p["sha"][:7]), "PR #%d en conflit avec main, pas fusionnée. Fais résoudre par "
+                      "sa session, puis %s." % (n, self.redeposer(n)))
+
+    # -- le contrôle complet, avant la fusion (RM-894)
+
+    def _etat_vert(self, p):
+        """Vrai quand le contrôle complet est vert sur l'arbre que la fusion ferait maintenant ; `main` relu après lui, il
+        repasse si cet arbre a changé. Faux : la PR est sortie, recontrôlée, ou la file attend."""
+        n = p["pr"]
+        for _ in range(RECONTROLES + 1):
+            lue = self._lue(n)
+            if lue["merged"]:  # une reprise après coupure : la suite le lit
+                return True
+            if lue["head"]["sha"] != p["sha"]:
+                self._recontroler(p)
+                return False
+            etat = self._etat_fusionne(p)
+            if not etat:
+                self._conflit(p)
+                return False
+            arbre, commit = etat
+            if p.get("vert") == arbre:
+                return True
+            code, sortie = self._controle_complet(commit, n)
+            if code is None:
+                return False
+            if code == COUPEE:
+                self._couper("contrôle complet de la PR #%d" % n, DELAI_LONG)
+                return False
+            if code:
+                self._renvoyer_rouge(p, sortie)
+                return False
+            p["vert"] = arbre
+            self._noter_pr(n, vert=arbre)
+        self._ejecter(n, "main:%d:%s" % (n, p["sha"][:7]), "PR #%d pas fusionnée : main change à chaque contrôle, %d de "
+                      "suite. Quand plus personne n'y fusionne, %s." % (n, RECONTROLES + 1, self.redeposer(n)))
+        return False
+
+    def _etat_fusionne(self, p):
+        """(arbre, commit) de la PR fusionnée dans `main` relu à l'instant, ou None : un conflit. Le commit n'a que `main`
+        pour parent, comme un squash, et rien ne le pousse."""
+        self.code_dit("fetch", "-q", "origin", "main")
+        code, sortie, erreurs = self.git("merge-tree", "--write-tree", "origin/main", p["sha"], ou=self.code)
+        if code == 1:
+            return None
+        if code:
+            raise Panne("git merge-tree : %s" % livraison.propre(erreurs or sortie))
+        arbre = sortie.split()[0]
+        return arbre, self.code_dit("-c", "user.name=livreur", "-c", "user.email=livreur@localhost", "commit-tree", arbre,
+                                    "-p", "origin/main", "-m", "PR #%d, telle qu'elle sera fusionnée" % p["pr"])
+
+    def _controle_complet(self, commit, n):
+        """(code, sortie) de la commande `avant` sur `commit`, dans la copie de test du gardien ; code None : arrêté."""
+        try:
+            copie, sauvee = copie_gardien.poser(self.code, commit)
+        except (copie_gardien.Refus, RuntimeError) as e:
+            raise Panne("copie de test : %s" % livraison.propre(e))
+        if sauvee:
+            self.au_gardien("orphelin:%s" % sauvee, "Un commit que rien ne portait dans %s est gardé sous la branche %s."
+                            % (copie, sauvee), self._maestro())
+        debut = self.heure()
+        code, sortie, erreurs = self.run(en_file("PR #%d" % n, self.avant), copie, delai=DELAI_LONG,
+                                         veiller=lambda: self.etat()["arret"])
+        with modifier(self.depot) as etat:
+            etat["serie"].update(suite_debut=debut, suite_fin=self.heure())
+        return code, sortie + "\n" + erreurs
+
+    def _renvoyer_rouge(self, p, sortie):
+        """Rien n'est parti en prod : la PR retourne à sa session, et la file continue."""
+        n, tete = p["pr"], p["sha"][:7]
+        nommes = [livraison.propre(x) for x in suite_cloud.echecs_suite(sortie) + suite_cloud.echecs_check(sortie)]
+        dit = (" En échec : %s." % ", ".join(nommes) if nommes else "") + " Dernières lignes : %s." % self._dernieres(sortie)
+        texte = "Pas fusionnée : contrôle complet rouge sur la tête %s, une fois posée sur main.%s Corrige, pousse, relance " \
+                "tes tests, redis « prête »." % (tete, dit)
+        self._a_la_session(p, "controle:%d:%s:%x" % (n, tete, zlib.crc32(texte.encode("utf-8"))), texte,
+                           "contrôle complet rouge." + dit)
+        self._ejecter(n)
+
+    def _comparer(self, p, fusion):
+        """L'arbre fusionné est-il celui du contrôle ? Une autre fusion passée dans la même seconde : le contrôle repasse sur
+        ce qui est en ligne, et rouge, la file s'arrête."""
+        self.code_dit("fetch", "-q", "origin", "main")
+        if self.code_dit("rev-parse", fusion + "^{tree}") == p.get("vert"):
+            return
+        self._noter_pr(p["pr"], vert=None)
+        code, sortie = self._controle_complet(fusion, p["pr"])
+        if code == 0:
+            return self._noter_pr(p["pr"], controlee_apres=True)
+        if code is None or code == COUPEE:
+            dit = "le contrôle complet n'a pas donné de verdict"
+        else:
+            dit = "le contrôle complet est rouge : %s" % self._dernieres(sortie)
+        self._arreter_la_file("course:%d" % p["pr"], "PR #%d fusionnée (%s), mais une autre fusion est passée dans la même "
+                              "seconde et %s. %s" % (p["pr"], fusion[:7], dit, self._gestes(p, fusion)), p["maestro"])
+
+    def _gestes(self, p, fusion):
+        """Ce qui relance la file arrêtée sur `p`, déjà fusionnée."""
+        return "Rien d'autre ne part. Corrige par une PR de %s (elle passera seule), ou annule (`gh pr revert %d -R %s`, ou " \
+               "`git revert %s`, puis `%s`), ou, le défaut venu d'ailleurs et levé, la même commande." % (
+                   self.nom(p["id"]), p["pr"], self.repo, self._annule(fusion), self.commande("relancer"))
+
+    def _annule(self, fusion):
+        """Ce que prend `git revert` : un squash n'a qu'un parent, et `-m 1` y échoue."""
+        parents = self.code_dit("rev-list", "--parents", "-n1", fusion).split()[1:]
+        return ("-m 1 " if len(parents) > 1 else "") + fusion[:7]
+
+    def _arreter_la_file(self, cle, texte, maestro):
+        self.au_gardien(cle, texte, maestro, redire=True)
+        self._avancer("rouge", seules=None, correction=False, coupee=False)
 
     def _recontroler(self, p):
         """Une tête poussée après le contrôle : la PR se recontrôle."""
@@ -860,13 +1021,57 @@ class Livreur:
                             "côtés : « %s », gardé sous refs/roadmap/ecartees/%s. Relis la ligne."
                             % (livraison.propre(e["sujet"]), e["sha"]), self._maestro())
 
+    def _annulation(self, p):
+        """Le commit de `main` qui annule la PR, ou None : `git revert`, ou la PR que fait GitHub (« Reverts owner/repo#N »
+        dans son texte, que le squash garde)."""
+        if not p["fusion"]:
+            return None
+        dit = re.compile(r"This reverts commit %s|^Reverts %s#%d(?!\d)" % (p["fusion"], re.escape(self.repo), p["pr"]),
+                         re.I | re.M)
+        apres = self.code_dit("log", "-z", "--format=%H%n%B", "%s..%s" % (p["fusion"], "origin/main" if self.avant else "HEAD"))
+        return next((c.split("\n", 1)[0] for c in apres.split("\0") if dit.search(c)), None)
+
     def _ecarter_annulees(self):
-        """Une PR de la série annulée sur main (`git revert`) ne se publie ni ne se clôt comme livrée."""
-        for p in self.etat()["serie"]["prs"]:
-            if p["fusion"] and self.git_dit("log", "--format=%h", "--fixed-strings",
-                                            "--grep=This reverts commit %s" % p["fusion"], p["fusion"] + "..HEAD"):
-                self._ejecter(p["pr"], "annulee:%d" % p["pr"], "PR #%d annulée sur main : sa ligne %s reste ouverte. "
-                              "Rends-la à sa session." % (p["pr"], self.nom(p["id"])))
+        """Une PR de la série annulée sur main ne se publie ni ne se clôt comme livrée, ni celle qui l'annule."""
+        prs = self.etat()["serie"]["prs"]
+        for p in prs:
+            annulation = self._annulation(p)
+            if not annulation:
+                continue
+            par = next((q["pr"] for q in prs if q["fusion"] == annulation), None)
+            self._ejecter(p["pr"], "annulee:%d" % p["pr"], "PR #%d annulée sur main%s : sa ligne %s reste ouverte. Rends-la "
+                          "à sa session." % (p["pr"], " par la PR #%d" % par if par else "", self.nom(p["id"])))
+            if par:
+                self._ejecter(par)
+
+    # -- mise en ligne (RM-894)
+
+    def _en_ligne(self):
+        """Attend la réponse de la mise en ligne de la dernière fusion, annulation comprise. Mauvaise ou absente : la ligne
+        reste ouverte et la file attend. Aucun retour arrière d'office."""
+        self.code_dit("fetch", "-q", "origin", "main")
+        serie = self.etat()["serie"]
+        surveillees = [p for p in serie["prs"] if p.get("surveillee")]
+        if surveillees and not serie.get("vue"):
+            commits = {c for p in surveillees for c in (p["fusion"], self._annulation(p)) if c}
+            sha = next(c for c in self.code_dit("rev-list", "origin/main").split() if c in commits)
+            code, sortie, erreurs = self.run([m.replace("{sha}", sha) for m in self.reglages["en_ligne"]], self.code,
+                                             delai=DELAI_EN_LIGNE, veiller=lambda: self.etat()["arret"])
+            if code is None:
+                return None
+            if code not in self.reglages["en_ligne_bons"]:
+                return self._mal_en_ligne(surveillees[-1], sha, code, sortie + "\n" + erreurs)
+            for p in surveillees:
+                self._noter_pr(p["pr"], publiee=self.heure())
+        self._ecarter_annulees()
+        self._avancer("cloture")
+
+    def _mal_en_ligne(self, p, sha, code, sortie):
+        dit = "n'a pas répondu en %d min" % (DELAI_EN_LIGNE // MINUTE) if code == COUPEE else "a répondu le code %d : %s" % (
+            code, self._dernieres(sortie))
+        self._arreter_la_file("en_ligne:%d:%s" % (p["pr"], sha[:7]), "PR #%d fusionnée (%s), sa mise en ligne %s. %s Elle est "
+                              "bonne, vérifiée par toi : `%s`." % (p["pr"], sha[:7], dit, self._gestes(p, p["fusion"]), self.commande(
+                                  "relancer", "--en-ligne-bonne")), p["maestro"])
 
     def _lire_roadmap(self):
         return suivi_cloud.lire_roadmap(self.depot)
@@ -1069,6 +1274,8 @@ class Livreur:
                             % (self.nom(ident), " " + version if version else "", laissee), derniere["maestro"])
         dit = "livrée%s : %s" % (" " + version if version else "",
                                  livraison.propre(bilan["change"] or derniere["titre"]))
+        if self.avant and derniere["check"]:  # sans version, la ligne close ne porte pas ce qu'il reste à essayer
+            dit += ". À vérifier : %s" % livraison.propre(derniere["check"])
         self._finir(ident, prs, version, dit, close)
 
     def _lire_ouvertes(self):
@@ -1153,12 +1360,19 @@ class Livreur:
         bilan.update(corrections="0", manque="aucun")
         clos = {"op": "done", "id": ident, "date": datetime.date.today().isoformat(), "bilan": bilan,
                 "proof": "PR #%d fusionnée%s" % (p["pr"], ", suite de main verte, publiée %s" % version
-                                                 if version else "")}
+                                                 if version else self._preuve_avant(p))}
         if version:
             clos["version"] = version
         if version or re.search(r"\d+\.\d+\.\d+@", ligne["cles"].get("livré", "")):
             clos["check"] = re.sub(r"[|`\]]", " ", p["check"] or "panneau ou skill touchés → %s" % p["bilan"]["change"])
         return clos
+
+    def _preuve_avant(self, p):
+        """Ce que le livreur a vu lui-même d'une PR sans version (RM-894), et rien de plus."""
+        vue = self.etat()["serie"].get("vue")
+        quand = "avant" if p.get("vert") else "après" if p.get("controlee_apres") else None
+        return (", contrôle complet vert %s la fusion" % quand if quand else "") + (
+            ", mise en ligne vérifiée%s" % (" par le gardien" if vue else "") if p.get("surveillee") else "")
 
     def _ecrire_cloture(self, ident, operations):
         with tempfile.TemporaryDirectory(prefix="livrer-") as dossier:
@@ -1241,6 +1455,8 @@ def parseur():
             s.add_argument("--relue", type=_tete_jugee, metavar="SHA")
         elif nom == "lire":
             s.add_argument("--json", action="store_true")
+        elif nom == "relancer":
+            s.add_argument("--en-ligne-bonne", action="store_true")
         elif nom == "remis":
             s.add_argument("--cle", required=True)
     return p
@@ -1273,6 +1489,9 @@ def main(argv=None, lancer=lancer_livreur):
         return 0
     if not livraison.reglages(depot) or not suite_cloud.depot_github(depot):
         return refus(4, "projet pas inscrit : ni clé `livraison` valide ni dépôt GitHub")
+    code = livraison.reglages(depot).get("code")
+    if code and not os.path.isdir(os.path.join(code, ".git")):
+        return refus(4, "projet pas inscrit : pas de clone du code dans %s" % code)
     if a.commande == "tourner":
         Livreur(depot).tourner()
         return 0
@@ -1280,7 +1499,7 @@ def main(argv=None, lancer=lancer_livreur):
         with modifier(depot) as etat:
             etat["arret"] = False
             if etat["serie"] and etat["serie"]["etape"] == "rouge":
-                etat["serie"].update(etape="controle", seules=None, rejouee=False)
+                etat["serie"].update(etape="controle", seules=None, rejouee=False, vue=a.en_ligne_bonne)
         _lancer_si_absent(depot, lancer)
         print("Livreur relancé.")
         return 0

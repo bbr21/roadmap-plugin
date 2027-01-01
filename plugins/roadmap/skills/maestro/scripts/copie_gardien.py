@@ -22,6 +22,9 @@ import sys
 import time
 
 
+ETAT_POSE = "refs/gardien/livraison"
+
+
 def git(dossier, *args):
     return subprocess.run(["git", "-C", dossier, *args], capture_output=True, text=True)
 
@@ -62,9 +65,40 @@ def sauver_orphelins(copie):
     return nom
 
 
+class Refus(Exception):
+    """La copie n'a pas changé : son texte dit pourquoi."""
+
+
+def _detacher(principal, commit):
+    """Met la copie, créée au besoin, sur `commit` ; rend (copie, branche de ses commits orphelins sauvés ou None)."""
+    copie, sauvee = copie_du_gardien(principal), None
+    if os.path.isdir(copie):
+        reste = non_commite(copie)
+        if reste:
+            raise Refus("Refusé : la copie %s a du travail non commité ; rien n'a changé.\n%s" % (copie, reste))
+        sauvee = sauver_orphelins(copie)
+        r = git(copie, "checkout", "-q", "--detach", commit)
+    else:
+        git(principal, "worktree", "prune")
+        r = git(principal, "worktree", "add", "-q", "--detach", copie, commit)
+    if r.returncode:
+        raise Refus("Échec : %s" % r.stderr.strip())
+    return copie, sauvee
+
+
+def poser(principal, commit):
+    """`_detacher` pour un commit que rien ne porte, l'état fusionné que contrôle le livreur (RM-894) : `ETAT_POSE` le
+    porte ensuite, pour qu'il ne soit pas pris pour un commit orphelin à sauver."""
+    principal = os.path.realpath(principal)
+    rendu = _detacher(principal, commit)
+    r = git(principal, "update-ref", ETAT_POSE, commit)
+    if r.returncode:
+        raise Refus("Échec : %s" % r.stderr.strip())
+    return rendu
+
+
 def preparer(principal, pr, ref=None):
     principal = os.path.realpath(principal)
-    copie = copie_du_gardien(principal)
     ref = ref or "refs/pull/%d/head" % pr
     locale = "refs/gardien/pr-%d" % pr
     r = git(principal, "fetch", "-q", "origin", "+%s:%s" % (ref, locale))
@@ -72,20 +106,10 @@ def preparer(principal, pr, ref=None):
         print("La PR %d est introuvable sur origin (%s) : %s" % (pr, ref, r.stderr.strip()), file=sys.stderr)
         return 3
     tete = git(principal, "rev-parse", locale).stdout.strip()
-    sauvee = None
-    if os.path.isdir(copie):
-        reste = non_commite(copie)
-        if reste:
-            print("Refusé : la copie %s a du travail non commité ; rien n'a changé.\n%s" % (copie, reste),
-                  file=sys.stderr)
-            return 3
-        sauvee = sauver_orphelins(copie)
-        r = git(copie, "checkout", "-q", "--detach", tete)
-    else:
-        git(principal, "worktree", "prune")
-        r = git(principal, "worktree", "add", "-q", "--detach", copie, tete)
-    if r.returncode:
-        print("Échec : %s" % r.stderr.strip(), file=sys.stderr)
+    try:
+        copie, sauvee = _detacher(principal, tete)
+    except Refus as e:
+        print(e, file=sys.stderr)
         return 3
     print("Copie du gardien : %s, sur la tête de la PR %d (%s)." % (copie, pr, tete[:9]))
     if sauvee:

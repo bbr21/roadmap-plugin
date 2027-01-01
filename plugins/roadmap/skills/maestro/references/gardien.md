@@ -115,7 +115,8 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
   post its step list (`update_plan`), one step per task in progress in the merge order, then handle what is already ready. Nothing ready: end the turn
   in one line; the sessions will wake it.
 
-- **A project that declares `livraison`** (RM-881): the delivery script merges, tests, publishes and closes. Follow
+- **A project that declares `livraison`** (RM-881): the delivery script merges, tests, publishes and closes (or checks,
+  merges, waits for the deployment and closes, RM-894). Follow
   « Delivered by a script » of `references/fusionner.md`, which wins over the delivery rules below; at your start,
   `livrer_serie.py lire` in place of `prise_pr.py lire`.
 - **Deliver in series**, « One holder per PR » and « A PR that touches the sessions' permissions »: `references/fusionner.md`,
@@ -168,7 +169,12 @@ publication) and § 6 (closing, bilan, partial closure, « no closing before the
 
 ## A reviewer that is not Claude (RM-898)
 
-Another model (Codex…) may read a PR; it never merges, publishes or closes.
+Another model (Codex…) may read a PR, or write one; it never merges, publishes or closes **itself**. The delivery script
+does, for a PR of any author that is ready and green (RM-894, `references/livrer-en-prod.md`): neither
+you nor any model is called for it, and no one's rights change. A PR that touches the sessions' permissions or Claude's protections
+stays the person's, and a high-risk file keeps its security review.
+
+To have a PR read:
 `python3 "<skill folder>/scripts/relecteur.py" brief <main folder> --pr N --id ID --session NAME` writes all it needs, with
 plain commands and no Claude tool: give it that text alone. The main folder may be the roadmap's, the PR in the code's repository
 (`--repo owner/repo`, RM-903). It takes the PR (`--par relecteur --session NAME`), runs the

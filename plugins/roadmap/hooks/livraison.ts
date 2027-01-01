@@ -29,6 +29,17 @@ fiche : <seulement pour bug-outil ou environnement>
 
 </details>`
 
+/**
+ * RM-894 : le dossier que vise le livreur (état, prises, dépôt) : le dépôt du code quand la roadmap y vit, sinon le
+ * dossier de la roadmap, même quand elle est hors de `root` (adBricks).
+ */
+export function deliveryRoot(source: { root?: string; dir: string }): string {
+  const { root, dir } = source
+  if (root === undefined) return dir
+  const bare = (path: string): string => path.replace(/\/+$/, '')
+  return bare(dir) === bare(root) || dir.startsWith(`${bare(root)}/`) ? root : dir
+}
+
 export type LivraisonTarget = 'gardien' | 'maestro' | 'session' | 'panneau'
 export type LivraisonMessage = { cle: string; cible: LivraisonTarget; session: string; reveille: boolean; texte: string; clos: string[]; remis: boolean }
 /** Ce que le panneau lit de l'état : combien de PR en file et en série, l'étape de la série, le dernier battement. */

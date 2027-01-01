@@ -144,12 +144,36 @@ def motifs_a_relire(dit):
     return motifs if bien else None
 
 
+def _reglages_avant(dit, relire):
+    """La forme d'un projet où fusionner met en prod (RM-894) : le contrôle complet `avant` la fusion, puis `en_ligne`, la
+    commande qui attend la réponse de la mise en ligne. None mal formée, ou mêlée à l'autre forme."""
+    def textes(valeur):
+        return isinstance(valeur, list) and all(isinstance(v, str) and v for v in valeur)
+
+    code, en_ligne = dit.get("code", "/"), dit.get("en_ligne", "{sha}")
+    bons, sans = dit.get("en_ligne_bons", [0]), dit.get("sans_en_ligne", [])
+    if relire is None or any(k in dit for k in ("chemins", "suite", "publier")):
+        return None
+    if not all(isinstance(v, str) for v in (dit["avant"], code, en_ligne)) or not textes(sans):
+        return None
+    if not (isinstance(bons, list) and bons and all(type(b) is int and 0 <= b <= 255 for b in bons)):
+        return None
+    avant = shlex.split(dit["avant"])
+    if not avant or not os.path.isabs(code) or "{sha}" not in en_ligne:
+        return None
+    return {"avant": avant, "code": dit.get("code"), "en_ligne": shlex.split(en_ligne) if "en_ligne" in dit else None,
+            "en_ligne_bons": bons, "sans_en_ligne": sans, "relire": relire, "chemins": []}
+
+
 def reglages(depot):
-    """La clé `livraison` de `.claude/roadmap.json`, commandes découpées sans shell, ou None (absente, mal formée)."""
+    """La clé `livraison` de `.claude/roadmap.json`, commandes découpées sans shell, ou None (absente, mal formée). Deux
+    formes : `chemins`, `suite` et `publier` (RM-881), ou `avant` (`_reglages_avant`)."""
     try:
         with open(os.path.join(depot, prise_pr.REGLAGES), encoding="utf-8") as f:
             tout = json.load(f)
         dit, relire = tout["livraison"], motifs_a_relire(tout)
+        if "avant" in dit:
+            return _reglages_avant(dit, relire)
         chemins = dit["chemins"]
         if not (isinstance(chemins, list) and chemins and all(isinstance(c, str) and c for c in chemins)):
             return None

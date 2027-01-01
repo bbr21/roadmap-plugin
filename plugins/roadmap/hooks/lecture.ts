@@ -4724,12 +4724,29 @@ export function depotsOf(value: unknown): string[] | undefined {
 /**
  * RM-881 : la clé `livraison` de `.claude/roadmap.json` est-elle bien formée (`chemins`, `suite`, `publier` avec
  * `{niveau}` et `{message}`) ? Comme `reglages` de `livraison.py`, qui seul découpe les commandes.
+ * RM-894 : ou la forme `avant` d'un projet où fusionner met en prod (`_reglages_avant`), jamais mêlée à l'autre.
  */
 export function livraisonDeclared(said: unknown): boolean {
   if (!said || typeof said !== 'object' || Array.isArray(said)) return false
+  if ('avant' in said) return livraisonAvant(said as Record<string, unknown>)
   const { chemins, suite, publier } = said as { chemins?: unknown; suite?: unknown; publier?: unknown }
   if (!Array.isArray(chemins) || chemins.length === 0 || !chemins.every(c => typeof c === 'string' && c !== '')) return false
   return typeof suite === 'string' && suite.trim() !== '' && typeof publier === 'string' && publier.includes('{niveau}') && publier.includes('{message}')
+}
+
+/** RM-894 : la forme `avant` : le contrôle complet avant la fusion, le reste facultatif mais bien formé s'il est là. */
+function livraisonAvant(said: Record<string, unknown>): boolean {
+  const texts = (v: unknown): boolean => Array.isArray(v) && v.every(x => typeof x === 'string' && x !== '')
+  const ok = (key: string, well: (v: unknown) => boolean): boolean => !(key in said) || well(said[key])
+  if (['suite', 'publier', 'chemins'].some(key => key in said)) return false
+  return (
+    typeof said.avant === 'string' &&
+    said.avant.trim() !== '' &&
+    ok('code', v => typeof v === 'string' && v.startsWith('/')) &&
+    ok('en_ligne', v => typeof v === 'string' && v.includes('{sha}')) &&
+    ok('en_ligne_bons', v => Array.isArray(v) && v.length > 0 && v.every(n => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 255)) &&
+    ok('sans_en_ligne', texts)
+  )
 }
 
 /**

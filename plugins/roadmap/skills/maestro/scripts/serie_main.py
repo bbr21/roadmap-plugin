@@ -55,6 +55,8 @@ import numeros  # noqa: E402
 SEP = "\x1f"
 DEBUT = "\x1e"  # début d'un enregistrement du `git log` de collecter
 FUSION_PR = re.compile(r"^Merge pull request #(\d+) from [^/\s]+/(\S+)")
+SQUASH_PR = re.compile(r"\(#(\d+)\)$")
+GITHUB = "noreply@github.com"  # qui committe une fusion faite sur GitHub ; un commit d'ici cite souvent une task « (#N) »
 
 
 class ErreurDepot(Exception):
@@ -64,9 +66,11 @@ class ErreurDepot(Exception):
 # ---------------------------------------------------------------- analyse (pure)
 
 
-def lire_commit(sha, sujet, fichiers):
+def lire_commit(sha, sujet, fichiers, squash=False):
+    """`squash` : un commit d'un seul parent fait par GitHub, dont le sujet finit par le numéro de sa PR (RM-894)."""
     m = FUSION_PR.match(sujet)
-    return {"sha": sha, "court": sha[:7], "sujet": sujet, "pr": int(m.group(1)) if m else None,
+    s = SQUASH_PR.search(sujet) if squash and not m else None
+    return {"sha": sha, "court": sha[:7], "sujet": sujet, "pr": int((m or s).group(1)) if m or s else None,
             "branche": m.group(2) if m else None, "fichiers": sorted(fichiers)}
 
 
@@ -81,7 +85,8 @@ def analyser(commits, echecs=()):
                 "avis": "aucun commit entre les deux : la CI rouge ne vient pas d'une fusion de cette série"}
     if len(fusions) == 1:
         return {"commits": commits, "fautive": fusions[0]["sha"], "milieu": None, "a_essayer": [],
-                "avis": "une seule fusion dans la série : #PR %d (%s) est la fautive" % (fusions[0]["pr"], fusions[0]["branche"])}
+                "avis": "une seule fusion dans la série : #PR %d (%s) est la fautive" % (
+                    fusions[0]["pr"], fusions[0]["branche"] or fusions[0]["sujet"])}
     milieu = commits[(len(commits) - 1) // 2]
     a_essayer = [c["sha"] for c in fusions if c["touche_echec"]]
     return {"commits": commits, "fautive": None, "milieu": milieu["sha"], "a_essayer": a_essayer,
@@ -272,14 +277,15 @@ def collecter(depot, avant, apres):
     # Un seul `git log` donne les commits et leurs fichiers : `-m --first-parent` compare une fusion à son
     # premier parent (comme `git diff sha^1 sha`), et DEBUT ouvre chaque enregistrement.
     log = git(depot, "log", "--first-parent", "-m", "--reverse", "--name-only",
-              "--format=" + DEBUT + "%H" + SEP + "%s", "%s..%s" % (avant, apres))
+              "--format=" + DEBUT + SEP.join(("%H", "%P", "%ce", "%s")), "%s..%s" % (avant, apres))
     commits = []
     for bloc in log.split(DEBUT):
         lignes = bloc.splitlines()
         if not lignes or SEP not in lignes[0]:
             continue
-        sha, sujet = lignes[0].split(SEP, 1)
-        commits.append(lire_commit(sha, sujet, [n for n in lignes[1:] if n.strip()]))
+        sha, parents, committeur, sujet = lignes[0].split(SEP, 3)
+        commits.append(lire_commit(sha, sujet, [n for n in lignes[1:] if n.strip()],
+                                   squash=committeur == GITHUB and len(parents.split()) == 1))
     return commits
 
 

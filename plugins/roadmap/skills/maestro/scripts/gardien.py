@@ -114,6 +114,11 @@ def livre_par_script(depot, lignes):
         f"- tes gestes : juger la PR puis `{livreur} deposer {depot} --pr N --id ID --relue SHA` (la tête que tu juges, donnée par le message) ; la renvoyer à sa session, qui redit « prête » après son correctif et dont la PR repasse d'elle-même ; `{livreur} relancer {depot}` quand le rouge venait d'ailleurs ; `{livreur} lire {depot}` pour l'état ; `{livreur} arreter {depot}` pour retenir ;",
         "- tant que le livreur est en marche, tu ne lances toi-même ni fusion, ni suite de main, ni publication : une seule livraison à la fois ; les permissions, les protections de Claude, un fichier à haut risque et `.claude/roadmap.json` reviennent à la personne, puis, la PR fusionnée, `deposer --pr N` ; avant les premiers clients (RM-890), un fichier à haut risque attend ta relecture de sécurité : le message donne le geste, `--relue` ne la remplace pas ;",
     ]
+    if livraison.reglages(depot).get("avant"):  # RM-894 : fusionner met en prod
+        gestes[0] = "- ce projet se livre par script (RM-881, RM-894), et fusionner y met en prod : une « prête » verte ne te réveille pas, quel que soit le modèle qui l'a écrite ; le livreur passe le contrôle complet avant la fusion, fusionne une PR à la fois, attend la réponse de la mise en ligne, puis clôt avec le `Bilan` de la session ; lis « Delivered by a script » de `fusionner.md` et tout `livrer-en-prod.md`, qui l'emportent sur la livraison en série ;"
+        gestes[1] = "- tu es réveillé pour la mise en ligne qui répond mal, un contrôle coupé à son délai, un conflit, une PR qui dit « pas lancé » ou « pas prouvé », une clôture refusée ; un contrôle rouge repart de lui-même à sa session ;"
+        gestes[2] += f"\n- une mise en ligne mauvaise arrête la file : lis-la, puis une PR de correction de la même task, une annulation, ou `{livreur} relancer {depot}`, qui la vérifie encore ; bonne, vue par toi : `{livreur} relancer {depot} --en-ligne-bonne` ;"
+        gestes[3] = gestes[3].replace("ni fusion, ni suite de main, ni publication", "ni fusion, ni contrôle complet, et tu lui laisses la copie de test")
     neuves, mises = [], False
     for ligne in lignes:
         if ligne.startswith(retirees):
