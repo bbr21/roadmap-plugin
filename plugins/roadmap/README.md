@@ -292,11 +292,11 @@ changent pas.
 **Le récap au fil des fusions** (#136) : après chaque `git merge` réussi dans le dossier principal
 et chaque `release.py release`, le panneau rappelle dans le résultat de la commande de renvoyer la
 liste d'étapes entière avant la suivante ; chez Maestro, l'étape de la tâche dit `· livrée <version>`,
-et un tour lancé par Bertrand met aussi une ligne par tâche livrée dans son journal
+et un tour lancé par Bertrand met aussi une ligne par tâche livrée dans son message de fin
 (`- #N livrée <version> : ce qui change`, #275), un tour réveillé par une session rien de plus (#133). Liste toujours pas renvoyée à la fin du tour : le rappel
 revient une fois. Plusieurs branches prêtes se fusionnent à la suite, une à la fois, avec une
-publication par fusion. Maestro finit sur la fiche de fin de #123 suivie du tableau de ses tâches
-(`| Tâche | Livré | Version | État |`, maquette B), que le contrôle de fin de tour réclame.
+publication par fusion. Un lot fini, Maestro donne le tableau de ses tasks (`| Task | Ce qui change | Version |`) dans
+son message de fin ; rien ne le réclame après coup (RM-906).
 
 Une session lancée (par le panneau ou par Maestro) reçoit le **cap** dans son brief : finir la
 task dans la session ; décider seule ce que les fichiers, le code ou un défaut raisonnable
@@ -548,20 +548,24 @@ chaque projet qui a une roadmap :
   en usage : … » ou « - **axe** … »), clé inconnue, date qui n'est pas AAAA-MM-JJ, `[x]` sans `fait:`,
   task cochée restée dans `ROADMAP.md` ou non cochée dans `ROADMAP-fait.md`. Une ligne ancienne
   hors grammaire ne revient pas à chaque écriture ;
-- **en fin de tour**, si le tour a modifié des fichiers du projet (ou changé l'état git de son
-  dépôt) et que la roadmap n'a pas bougé depuis le début de la session, il bloque l'arrêt une fois
-  et rappelle la règle ; le modèle inscrit la task, ou termine s'il n'y a rien à inscrire ;
+- **rien après la conclusion** (RM-906) : aucun rappel ne relance Claude une fois son message écrit. Ce qui manque à un
+  compte rendu se dit quand il est posté (commentaire de PR, ou `cat <<'ROADMAP'` sans PR) ; l'état du travail, quand la
+  boîte de fin se pose ; le reste rejoint le message suivant, sans que la personne le voie, un même rappel jamais deux
+  tours de suite ;
+- **roadmap immobile** : si le tour a modifié des fichiers du projet (ou changé l'état git de son
+  dépôt) et que la roadmap n'a pas bougé depuis le début de la session, il rappelle la règle ; le
+  modèle inscrit la task, ou ignore s'il n'y a rien à inscrire ;
 - **idée sans ligne** (règle du 28/10/2026, #83) : une question n'ouvre pas de ligne, mais une
   question dont la réponse fait naître une chose à coder se termine par la proposition d'ouvrir sa
   ligne. En fin de tour, si la dernière réponse ou la boîte de fin propose de construire quelque
   chose (« je peux coder », « je cadre si tu veux », « on pourrait ajouter », « veux-tu que je… »,
   « une suite possible »), que la roadmap n'a pas bougé pendant le tour et qu'aucune carte de
-  session n'a été posée, le plugin bloque l'arrêt une fois : le modèle termine par la boîte de fin
-  avec « J'ouvre la ligne de … ? » et son bouton, ou dit en une ligne pourquoi non. Des motifs de
-  texte, pas un modèle : une idée tournée autrement passe, une fausse alerte coûte une phrase. Une
+  session n'a été posée, le plugin le rappelle au message suivant : le modèle propose la task, ou
+  ignore le rappel. Des motifs de
+  texte, pas un modèle : une idée tournée autrement passe. Une
   réponse qui parle déjà d'ouvrir la ligne, le code et les citations « … » ne comptent pas ;
 - **chantier fini** (règle du 23/10/2026) : quand la tâche que porte la session (« #N · … ») vient
-  d'être cochée, bilan écrit, la fin de tour bloque une fois et demande au modèle de terminer par la
+  d'être cochée, bilan écrit, le plugin demande au modèle de poser la
   boîte de fin avec « Archiver cette session ? » et le bouton de réponse « Oui, archiver » (l'app
   ne propose jamais le bouton d'app `archive`, #87), ou de dire ce qui reste. Sur ce clic, et sur
   lui seul, le modèle appelle `archive_session` (`self`). Le rappel du bilan passe d'abord ; une
@@ -573,13 +577,9 @@ chaque projet qui a une roadmap :
   clôt) ; en mode Auto ou sur un refus de l'app, le résultat de la commande demande au modèle
   d'appeler `archive_session` dans le même tour. Les sessions finies d'avant restent au clic de la
   bande « Finies ».
-- **conclusion de fin de session** (règle du 28/10/2026, #85, refaite par #243, dans tout projet,
-  roadmap ou non) : en mode ADHD, un tour de travail ordinaire n'est plus contrôlé. Une fin de
-  session (la boîte de fin propose « Archiver cette session ? », ou la réponse porte une conclusion
-  `### ✅ #N · … : c'est livré`) bloque l'arrêt une fois quand il manque la conclusion, le tableau
-  des tâches de Maestro, le bouton « Oui, archiver » dans la boîte, ou, ligne close, « close » dans
-  la conclusion ; une conclusion bloquée (`### ⛔ … : bloquée`) sans sa ligne `| Bloque |` aussi.
-  Le rappel nomme ce qui manque et redonne le format ;
+- **conclusion de fin de session** (RM-906, à la place de #85 et #243) : ni conclusion, ni bouton, ni mot ne se
+  réclament plus après coup. Reste une garde : une session qui propose son archivage ou écrit son récap ✅ alors que sa
+  ligne est encore ouverte ;
 - **méthode** (2026-10-23) : le brief d'une session lancée du panneau dit quelle skill superpowers
   appelle quelle situation (`writing-plans` pour un lot de plusieurs fichiers,
   `test-driven-development` pour un changement de comportement, `systematic-debugging` pour un
@@ -628,7 +628,7 @@ leurs hooks `classic.*` et `skill.prompt` (le transcript le dit en lignes grises
 skipped »). Le plugin passe alors par les événements qui restent aux plugins installés : le message
 (`prompt.submit`) porte les réglages de session, le rappel du mode ADHD et l'état de Maestro ; l'outil
 Skill et la commande tapée notent les skills et ouvrent les volets ; le rappel de fin de tour, si Stop
-n'a pas tourné, arrive en message du plugin, qui ouvre un tour de plus. Une compaction, que
+n'a pas tourné, se calcule à la fin du tour et rejoint le message suivant, comme ailleurs (RM-906). Une compaction, que
 sec-default cache aussi, se voit au contexte qui fond entre deux messages (moitié moins, ou plus
 mesuré du tout, `$.session.usage()`) : les réglages complets reviennent au message suivant (#119).
 Le doctor le dit (ligne « Hooks du plugin »), avec la voie
@@ -652,21 +652,17 @@ la skill de design :
   diff) s'ouvre par la session elle-même (`preview_start`, `mcp__ccd_view__show_pane`), depuis le
   28/10/2026 (#74). Éteint, Maestro pose aussi son menu « Je lance lesquelles ? » dans son message,
   sans formulaire (#119) ;
-- `adhd` (refait par #275, parti A choisi par Bertrand : le verdict, puis la preuve) : chaque
-  message d'une tâche s'ouvre sur son verdict, une phrase en gras qui dit l'état et ce qui en sort
-  (« **Tout concorde : …** », « **En cours, étape 4/6 : …** », « **J'ai besoin de toi : …** »,
-  « **Prête à fusionner : tests verts, branche poussée.** »), puis la preuve : un fait sûr en une
-  puce de mots, sans chiffre ni identifiant ; ce qui a été vérifié et chiffré en petit tableau
-  (l'objet, l'attendu, le vu) ; et à part, en fin de message, chacun sa citation : `> **À toi :**`,
-  `> **Une question :**`, `> **Hors de ma tâche :**`. Un lien par son nom, rien de répété d'un
-  message à l'autre. Les lignes de la roadmap changée (`- Roadmap : #N …`) vont sous le verdict,
-  dans le même message. La liste d'étapes native reste le seul repère d'avancement. À la fin de
-  la session (ligne close, ou bloquée), une conclusion à part : `---`, `### ✅ #N · <la tâche> :
-  c'est livré` (ou `### ⛔ … : bloquée`), une phrase, puis un tableau Livré, À essayer, En route
-  (bloquée : Fait, Bloque, À toi). Maestro garde son verdict
-  compté, écrit seulement quand il change, et finit sur sa conclusion et le tableau de ses tâches. Une ligne de rappel accompagne
-  chaque message de Bertrand (hook `prompt.submit` depuis #116). Éteint, rien ne bride la longueur
-  des réponses, celles de Maestro comprises (#128) ;
+- `adhd` (refait par RM-906, forme validée par Bertrand le 2027-01-02) : une seule règle de forme, la même pour
+  Maestro et toutes les sessions, au Mac comme en cloud. Presque rien ne s'écrit pendant le travail. Un seul message de
+  fin, rien après lui : le verdict en deux phrases, un tableau d'état en 🟢, 🟠 ou 🔴, « Ce que j'ai vérifié », « Ce qu'il
+  reste à faire » avec qui le fait, la recommandation puis le lien ; une partie vide saute, une réponse courte reste
+  courte. Une task prête tient en deux phrases : `**C'est prêt : <ce qui change>.**`, puis qui fait la suite. Le compte
+  rendu, les tests et les findings vont en commentaire de la PR, ou par Bash sans PR. À la fin de la session, le récap
+  `### ✅ #N · <la task> : c'est livré`, « Ce qu'on a fait. » en trois phrases, puis Livré, À essayer, En route, Reste à
+  faire. Aucun contrôle ne fait réécrire un message déjà conclu. Un réveil
+  (événement, fin d'une autre session) qui n'a rien pour la personne répond « Réveil sans suite. », que le panneau ne
+  dessine pas : l'app relance un tour sans texte. Une ligne de rappel accompagne chaque message (hook
+  `prompt.submit` depuis #116). Éteint, rien ne bride la longueur des réponses, celles de Maestro comprises (#128) ;
 - `francais` : réponses en français ;
 - le cadrage de départ (#303, dit à toute session, pas un réglage) : au début de chaque tâche, avant
   le premier geste qui code ou exécute, la session relit la ligne, sa fiche et son dossier ; rien
@@ -873,14 +869,14 @@ de session, fin de tour, skills, compaction) ; sur un compte Team ou Enterprise,
 `cc-plugin-sec-default` les saute et l'app affiche « hook was skipped » : le plugin le voit au deuxième
 tour fini sans Stop et passe seul le réglage sur `team`. `perso` : les hooks restent, rien ne change
 seul. `team` : aucun de ces hooks, dès la première session et sans ligne grise ; ses secours par
-message prennent le relais (le rappel de fin de tour arrive au message suivant). Un `classicHooks`
+message prennent le relais. Un `classicHooks`
 éteint par la 0.142 vaut `team` tant que `account` n'est pas posé. Deux plugins « roadmap » actifs (magasin
 du compte et catalogue local) ont chacun leur clé, `roadmap@<source>.account` : la bascule et le volet les
 écrivent toutes, et le sort de la bascule se lit au store, clé `account-switch` (#227).
 `capture` éteint coupe tous les contrôles et rappels de la roadmap : la grammaire, et en fin de tour
 le travail à inscrire, le bilan d'une tâche cochée, son rangement et l'archivage de la session,
 l'idée à coder sans ligne, et après un commit les tests, les skills de méthode et les maquettes ; la
-liste d'étapes et le bloc de fin de tour restent (#119). Les noms (`me`) : Claude emploie le premier
+liste d'étapes reste (#119). Les noms (`me`) : Claude emploie le premier
 de l'option, sinon du fichier local ; « À moi » compte, dans cet ordre, les noms du
 `.claude/roadmap.json` du projet, de sa source dans le fichier local, de l'option, puis du fichier
 local (#119).
@@ -908,6 +904,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.419.0 (2027-01-02)** : messages : une seule règle de forme, un seul message de fin, plus aucun contrôle ne fait réécrire après la conclusion (RM-906)
 - **0.418.2 (2027-01-01)** : livreur : le renvoi d'une PR rouge nomme ce qui a échoué, et deux blocages sont levés (RM-907)
 - **0.418.1 (2027-01-01)** : protections : secrets, gestes irréparables et fusions réservées mieux gardés (RM-880)
 - **0.418.0 (2027-01-01)** : entretien : nouvelle skill roadmap:entretien, l'entretien hebdomadaire du code, activé projet par projet (RM-880)

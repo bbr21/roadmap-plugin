@@ -25,8 +25,8 @@ French, as the roadmap does. Only this skill is in English.
   after a backup, or hands the lines to the project's tool.
 - **A task is marked done on proof**, at the date of the proof, with its bilan row.
 - **The same report after every write** (#232): the script prints it as plain lines (#275),
-  one `- Roadmap :` bullet per task, each question in its own quote; they go as is under the
-  verdict of the answer, then one form
+  one `- Roadmap :` bullet per task, each question in its own quote; they go as is in the
+  end message, then one form
   settles what waits. With the roadmap plugin (#244), the plugin computes those lines itself from
   what the turn wrote, whatever wrote it, and hands them with the write's result: put the plugin's
   lines then, not the script's as well, and never in a second message.
@@ -643,9 +643,9 @@ Then:
    3: committed here, not pushed yet, the reason is printed; 1: refused, nothing sent, a commit it
    printed stays here, do what the message says. Never `git pull --rebase` there by hand.
    Two sessions that touched two tasks of one theme both pass: only the latest `état:` sentence stays (RM-901).
-3. **The report, under the verdict** (#232, #275). The last block `write` prints, after the
+3. **The report, in the one end message** (#232, RM-906). The last block `write` prints, after the
    changed lines, is the report: one bullet per task, `- Roadmap :` first, no glyph, and it goes
-   into the answer (ADHD mode, after the verdict) **without rewriting, reordering or summing it
+   into the end message, after its state table, **without rewriting, reordering or summing it
    up**, with no title and no table:
 
    - `- Roadmap : #N ajoutée — <short label> (sous #P, due JJ/MM)`;

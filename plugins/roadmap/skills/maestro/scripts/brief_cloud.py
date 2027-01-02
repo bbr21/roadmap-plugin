@@ -343,12 +343,11 @@ def ligne_options(mots):
     return "Options de la carte (#490) : " + mots + OPTIONS_SUITE
 
 
-# #496, #559 : le bloc de fin que la personne colle dans Maestro, même texte que `cloudEndBlockRule` du panneau. Sa
+# #496, #559, RM-906 : le bloc de fin que lit Maestro, sur la PR seulement, même texte que `cloudEndBlockRule` du panneau. Sa
 # première ligne reste celle de #496, la seule que lit le panneau ; les findings n'y sont qu'en compte et en commande.
 REGLE_BLOC_DE_FIN = (
-    "Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR et message "
-    "de fin) finit par un bloc de trois lignes à coller dans Maestro, rien après lui, sinon, dans ton message de "
-    "fin, le récap simple (#778) : `#%s prête à fusionner, PR "
+    "Ton compte rendu « prête », « bloquée » ou « attend une réponse » (dernier commentaire de ta PR, jamais ton "
+    "message de fin) finit par un bloc de trois lignes que lit Maestro, rien après lui : `#%s prête à fusionner, PR "
     "<numéro>` (ou « bloquée », « attend une réponse »), que le panneau du Mac lit aussi ; puis `Findings : <n> à "
     "relever (findings.py relever --pr <numéro>)` ou `Findings : aucun` ; puis `Pour Maestro : <ce qui lui revient>` "
     "ou `Pour Maestro : rien`. Tes findings n'y sont qu'en compte et en commande, jamais recopiés : ta PR reste leur "
@@ -390,7 +389,7 @@ REGLE_CLOTURE = (
     "fusionnée), puis pose un rappel `send_later` de 15 min nommé « #%s · clôture ». À chaque rappel, relis les "
     "commentaires de ta PR (`gh api repos/<dépôt>/issues/<PR>/comments`) : le commentaire de clôture trouvé, fais "
     "la fin en deux tours (#779) : dans ce tour, ton dernier commentaire de PR, puis un rappel `send_later` d'une "
-    "minute nommé « #%s · archivage », dont le message commence par ce nom, puis ta conclusion, la dernière chose du tour, après ton dernier outil (un "
+    "minute nommé « #%s · archivage », dont le message commence par ce nom, puis ton récap ✅, la dernière chose du tour, après ton dernier outil (un "
     "texte écrit avant un outil est gardé comme réflexion, et l'archivage coupe le tour) ; au rappel, au tour "
     "suivant, `archive_session` sur toi-même, rien d'autre (docs/session-cloud.md, « La fin d'une tâche ») ; sinon, repose le rappel, d'une heure, 24 h au plus après la fusion, puis dis-le dans un "
     "dernier commentaire et arrête-toi."

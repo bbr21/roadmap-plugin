@@ -32,7 +32,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   asking them again. A cloud session that posted its own card anyway (the adBricks #696 case, on
   2026-12-09): say it once to the person, do not click Start on it, open the line and post yours.
 - **Findings** (#531): what a session finds outside its task (a possible gain, a tool or environment
-  failure, a trap, a debt, an idea) is written in its report, one line per finding, the same on the
+  failure, a trap, a debt, an idea) is written in its posted report (the PR comment), never in its message to the person, one line per finding, the same on the
   Mac and in the cloud:
   `> **Hors de ma tâche :** finding · <sorte> · <fichier ou outil> · <ce qui a été vu, sa preuve>`,
   `<sorte>` among `gain`, `panne`, `piège`, `dette`, `idée`; the place is bare, between backticks or a
@@ -72,7 +72,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
     and says so; commit it afterwards all the same.
   - **Say it once**: one line per finding, on the next turn the person starts (« F2 de #523 :
     rattaché à #494 »), never on a woken turn; a finding marked « geste de … » adds what the person
-    has to do, in `> **À toi :** …`. A finding already said does not come back.
+    has to do, in `**Toi** : …`. A finding already said does not come back.
   - **Visible until its fate**: the panel gives the full list (the ledger's findings without a fate,
     « Sans sort au registre ») on the first message, after a compaction and every 15 messages the person
     types; in between, only the new findings and a count of those already given (#654); `findings.py liste <main folder>` lists them (`--tout` with

@@ -19,15 +19,14 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
 - **A project that declares `livraison`** (RM-881, `references/fusionner.md`, « Delivered by a script »): the script
   writes the bilan from the session's `Bilan` fold and closes the line. You write it only for a line it left open
   (`reste` filled, closed by `handoff`) or a task it did not deliver (project not enrolled, closed by hand).
-- **The closing's simple conclusion** (#779, the person's decision of 2026-12-17): the task's session archives on
-  its own (#669, #769) and is often silent after the closing (2026-12-17: 64 of 171 closed tasks had their
-  conclusion in their session; seven cloud sessions archived without one), so its conclusion lives here. For each
-  closed line, the `tasks.py write --apply` output prints « Conclusion à dire (#779) »: a bold answer, three
-  bullets, one sentence of what is left, the format of the simple recap (#778). Say it in the same turn, the last
-  thing of your message (one per closed line, in the order of the closings): keep the bold answer, the third
-  bullet and the last sentence as printed, and replace the first two bullets by what the task changes and what it
-  changes for the person, in everyday words, taken from the session's last report. No table, no ids beyond the
-  « #N » of the answer. Nothing else repeats it: the session, if it still speaks, writes its own.
+- **The closing's ✅ recap** (#779, the person's decision of 2026-12-17; its shape: RM-906): the task's session archives
+  on its own (#669, #769) and is often silent after the closing (2026-12-17: 64 of 171 closed tasks had their
+  conclusion in their session; seven cloud sessions archived without one), so its recap lives here. For each
+  closed line, the `tasks.py write --apply` output prints « Récap à dire (#779) »: the title, `**Ce qu'on a fait.**`,
+  the rows Livré, À essayer, En route, Reste à faire. Say it in the same turn, the last thing of your message (one per
+  closed line, in the order of the closings): three plain sentences in place of the printed one (the problem, what was
+  built, what it changes for the person), taken from the session's last report, and « Livré » in everyday words; who
+  does what is left is always named. Nothing else repeats it: the session, if it still speaks, writes its own.
 - **What is left after the merge has its own line** (#772, the person's decision of 2026-12-15, « que ce blocage
   n'arrive plus »): a line never stays open for a leftover of its merged PR. In the turn that merges, close it: `done`
   when nothing is left, else `handoff` with `missing`, which closes it and opens the leftover's line in the same write,
@@ -146,8 +145,8 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   says « #N cochée » or « #N close, la suite chez … », on this project's roadmap, and once its two files reread show
   each #N closed, it archives the stopped local session « #N · … » of those lines, with no model turn (not a
   « close en partie » line, nor a render task whose chantier holds `maquettes.html`: it still gives the capture
-  instruction after the publication, #455, nor one whose last message still awaits the person, #674: an
-  « À toi » or « Une question » quote, a `Cross-projet : <target>` line followed by its prompt in a code block, or an
+  instruction after the publication, #455, nor one whose last message still awaits the person, #674: a
+  « **Toi** : … » item or an open question, a `Cross-projet : <target>` line followed by its prompt in a code block, or an
   end-box question other than archiving, nor one with a question still unanswered, even asked before its last message, RM-902; the result says « … reste ouverte : … » with its
   id, and it stays in the « Finies » band for the person's click once the prompt is copied; never archived on its own
   later). In Auto mode, or when the app refuses its call, the command's result
@@ -190,7 +189,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   `main` before unarchiving. Option off: the closing step of the project's rules deletes it.
 - **Archiving closes nothing, and loses nothing** (#124): a task's line is ticked only by Maestro,
   after the merge. A sub-session whose line is still open does not offer its archiving (the panel
-  refuses its end box), and its conclusion says « #N close par Maestro le AAAA-MM-JJ » once the
+  refuses its end box), and its ✅ recap comes once the
   line is closed. Archived anyway (sidebar, click too early), it appears in Maestro's news for 7
   days: « archivée avant la clôture de sa ligne », with its branch merged or not. Merged, Maestro
   ticks the line with its bilan (the last report stays readable through
@@ -199,16 +198,13 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   stays open by design (#602): its ticked occurrence goes to ROADMAP-fait under a new number that
   cites the line only by `src:#N`. Its session is not flagged once an occurrence citing `#N` has a
   `fait:` after the session's launch; archived before ticking the day's occurrence, it still is.
-- **Maestro's conclusion** (#136, then #243 mockup A): on the turn where its last line is ticked,
-  in ADHD mode, its answer ends on its conclusion: `---`, then the title
-  `### ✅ Maestro · <le lot> : tout est livré`, one sentence (how many tasks, from the first
-  version to the last), then the table of its
-  tasks, one row per task it launched: `| Tâche | Ce qui change | Version |`
-  (`| #130 Sans priorités | plus de pastille P1/P2/P3 | 0.78.0 |`), then `**À essayer :** …`. The
-  panel asks again for a conclusion written without that table. The conclusion is
-  posted only once all its lines are ticked.
+- **Maestro's recap** (#136, RM-906): on the turn where its last line is ticked, its end message is its recap: `---`,
+  the title `### ✅ Maestro · <le lot> : tout est livré`, one sentence (how many tasks, from the first version to the
+  last), then one row per task it launched: `| Task | Ce qui change | Version |`
+  (`| #130 Sans priorités | plus de pastille P1/P2/P3 | 0.78.0 |`), then `**À essayer :** …`. It is written only once
+  all its lines are ticked; nothing asks for it again afterwards.
 - **Maestro stays open** (#617, the person's choice of 2026-12-07): all its lines ticked, it ends on its
-  conclusion and its end box asks nothing about archiving, ever. Its panel pins it, and its gardien, so that the
+  recap and its end box asks nothing about archiving, ever. Its panel pins it, and its gardien, so that the
   app's own archiving (its PR closed, two days idle) leaves them. The panel refuses the end box « Archiver cette
   session ? » in a Maestro, a gardien or any pinned session. Only when the person says it themself (« archive-toi »,
   « archive le gardien ») does it call `archive_session`, with `session_id: "self"` or the gardien's id: the panel

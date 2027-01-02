@@ -48,7 +48,7 @@ back into Maestro's context). Decision in `docs/decisions.md` of the Roadmap rep
   and note said the same thing twice).
   The gardien itself notifies the sessions whose line carries `après:N`. On that note, tick the step of #N in
   your list (`· livrée X.Y.Z`), and say nothing to the person
-  (#133); at their next message, put `- #N livrée X.Y.Z : ce qui change` under your verdict. By `SendMessage`, at once,
+  (#133); at their next message, put `- #N livrée X.Y.Z : ce qui change` in your end message. By `SendMessage`, at once,
   it writes you what only you can do: a red suite or a refused publication that needs you, lots now ready to
   launch, a cloud session « bloquée » or « attend une réponse », a branch sent back twice.
 - **A message to a paused session (#675)**: under memory pressure the app pauses idle sessions, the gardien

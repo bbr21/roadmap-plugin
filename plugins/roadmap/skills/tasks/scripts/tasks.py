@@ -2797,7 +2797,7 @@ class _Tenue(audit._Preparation):
         self.signaux.append(signal)
 
     def noter_conclusion(self, t, op, date):
-        """#779 : la conclusion très simple de cette clôture, au format du récap simple (#778). La session de la tâche
+        """#779 : le récap ✅ de cette clôture (RM-906). La session de la tâche
         s'archive seule (#669, #769) et se tait souvent après la clôture : sa conclusion vit chez Maestro, qui la dit."""
         signal = self.signaux[-1] if self.signaux and self.signaux[-1].get("id") == t.id else {}
         version = (signal.get("texte") or "").partition("version ")[2] or audit._propre(op.get("version"))
@@ -3474,23 +3474,27 @@ def _ligne_mot_du_lot(s, n, de, quoi, commande):
 
 
 def _lignes_conclusions(conclusions, ecrit):
-    """#779 : la conclusion très simple de chaque ligne close, au format du récap simple (#778) : une réponse en gras,
-    trois puces de mots, une phrase de ce qui reste. Maestro la dit, la dernière chose de son message, en remplaçant
-    les deux premières puces par ce que la tâche change, en mots de tous les jours (le compte rendu de sa session)."""
+    """#779, RM-906 : le récap ✅ de chaque ligne close, la forme que la personne lit aussi dans la session. Maestro le
+    dit, la dernière chose de son message, en écrivant les trois phrases de « Ce qu'on a fait » d'après le compte rendu."""
     lignes = []
     for c in conclusions:
-        etat = "c'est livré en %s" % c["version"] if c.get("version") else "c'est fait"
-        pr = ", sa PR %s fusionnée" % c["pr"] if c.get("pr") else ""
-        reste = "Il reste à essayer : %s." % _plat(c["essai"]).rstrip(".") if c.get("essai") else "Rien ne reste à faire."
-        lignes += ["", "Conclusion à dire%s (#779), en récap simple, la dernière chose de ton message (la session de %s "
-                       "s'archive seule) ; remplace les deux premières puces par ce que la tâche change, en mots de tous "
-                       "les jours :" % ("" if ecrit else " à l'écriture", _nom(c["id"])),
-                   "**%s · %s : %s.**" % (_nom(c["id"]), _plat(c["nom"]), etat),
-                   "- <ce que la tâche change, en mots de tous les jours>",
-                   "- <ce que ça change pour la personne>",
-                   "- La ligne est close le %s%s." % (_jj_mm(c["date"]), pr),
-                   reste]
+        livre = "le %s%s" % (_jj_mm(c["date"]), ", version %s" % c["version"] if c.get("version") else "")
+        essai = _plat(c["essai"]).rstrip(".") if c.get("essai") else ""
+        lignes += ["", "Récap à dire%s (#779), la dernière chose de ton message (la session de %s s'archive seule) ; "
+                       "écris les trois phrases en mots de tous les jours :" % ("" if ecrit else " à l'écriture", _nom(c["id"])),
+                   "### ✅ %s · %s : c'est livré" % (_nom(c["id"]), _plat(c["nom"])),
+                   "**Ce qu'on a fait.** <le problème> <ce qu'on a construit> <ce que ça change pour la personne>",
+                   "",
+                   "| Livré | %s |" % _case(livre),
+                   "|---|---|"]
+        if essai:
+            lignes.append("| À essayer | %s |" % _case(essai))
+        lignes.append("| Reste à faire | %s |" % ("**Toi** : l'essayer" if essai else "rien"))
     return lignes
+
+
+def _case(texte):
+    return texte.replace("|", "\\|")
 
 
 def _plat(texte):

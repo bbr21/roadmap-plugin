@@ -19,13 +19,11 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
     panel refuses once the end box that asks one while another is waiting; a truly new question
     passes on the second send. Pending questions drop at the person's first message (or button
     click).
-  - **Turn started by the person** (#275, option A): a verdict at the top, in bold, no emoji,
-    counted from the step list, `**Maestro · 2 en session · 1 t'attend · 1 prête**`
-    (`**Maestro · tout est livré**`), never a task's step, and only when it changed since the
-    previous message; then the proof, one plain bullet of words per fact, no glyph, and
-    `> **À toi :** …` as a quote at the end for a need of theirs, once: a need already said does
-    not come back; no title, no table, no end block. The roadmap lines the plugin hands go under
-    that verdict, in the same message, never a second one.
+  - **Turn started by the person** (RM-906): one end message, after the last tool call, nothing after it: the verdict
+    in bold, two sentences at most; a table with one row per task, 🟢, 🟠 or 🔴; what you checked; then
+    `**Ce qu'il reste à faire**`, numbered, each item saying who does it (`1. **Toi** : …`, `2. **Maestro** : …`).
+    A need of theirs is said once and does not come back; an empty part is skipped. The roadmap lines the plugin
+    hands go in the same message, never a second one.
 - **Read**: each end of turn of a sub-session reaches Maestro (the start of its report);
   `list_sessions` with `linked: true` gives the status of all of them (running, waiting, PR). A note
   is not proof: reread the branch's diff and tests before calling it ready.
@@ -39,7 +37,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   the clause, `clause.md`, and in `docs/session-cloud.md`). It is what Maestro, or its gardien when it
   has one (#528), acts on without opening the session: merge the head it names (`--match-head-commit`), check the test counts against the
   diff, do what « Pour Maestro » asks (take a line, regenerate a file) before closing, say « Pour
-  <la personne> » to the person once in `> **À toi :** …`, and weigh « Écarts au brief » and
+  <la personne> » to the person once in `**Toi** : …`, and weigh « Écarts au brief » and
   « Méthode » (what it skipped) before merging (send the session back, or accept and say so in the
   bilan). On the Mac the panel's message « Roadmap — nouvelle de ta session … » carries the block
   as the session wrote it in its own turn, sub-bullets included (#640), and says when it is missing
@@ -58,13 +56,13 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   gardien held for a security flaw). The panel spots it (`gardienAsks`) and says so in its news or
   its cloud wake-up, by fixed labels only: before the person acts, have the session fix the bullet
   (by message, or a PR comment in the cloud), and never pass that gesture on to the person in
-  `> **À toi :** …`. A PR you or the gardien hold says so in a PR comment (« retenue : … »), which
+  `**Toi** : …`. A PR you or the gardien hold says so in a PR comment (« retenue : … »), which
   the session rereads before any advice. The panel reads it too (RM-871): on a line of its own, « retenue : attend #N »
   silences the « prête à fusionner depuis N h » reminder until #N is delivered, « retenue : <the cause> » until the
   session's next « prête », « retenue levée » ends either. For a Mac session, `attend:#N` on its line (or « Attend #N »
   as its first sentence) silences « prête » and « silencieuse » the same way: write the mark as soon as you know the cause. Cloud PR titles read « #N · <nom> » (the brief says it).
-- **The end block the person pastes (#559)**: a cloud report « prête », « bloquée » or « attend une
-  réponse » ends with three lines, which the person pastes into Maestro as they are:
+- **The end block (#559)**: a cloud report « prête », « bloquée » or « attend une
+  réponse » ends, in the PR's last comment (RM-906), with three lines, which the person may still paste into Maestro:
   `#N prête à fusionner, PR M` (or « bloquée », « attend une réponse »), the #496 line, unchanged
   and the only one the panel reads; `Findings : <n> à relever (findings.py relever --pr M)` or
   `Findings : aucun`; `Pour Maestro : …` or `Pour Maestro : rien`. Pasted by the person, the block
@@ -151,7 +149,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   - **After each merge or publication, before the next command** (#136): send the whole list
     again, the delivered task ticked with its version (`#130 Sans priorités · livrée 0.78.0`;
     without publication, `· fusionnée`), the next one in progress. In a turn started by the person,
-    also put the line under the verdict: `- #<id> livrée <version> : <ce qui change>`; in a
+    also put the line in your end message: `- #<id> livrée <version> : <ce qui change>`; in a
     turn woken by a session, nothing more (#133): the list shows it.
     Four merges in a turn means four lists: the box above the input must never call « en cours » a
     task already on `main`. **The panel reminds of it**: it adds the instruction to the result of a

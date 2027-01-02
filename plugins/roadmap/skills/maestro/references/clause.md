@@ -125,7 +125,7 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
 - a blocking defect delivers its plan (#811): a defect you mark blocking, or a turn that ends on
   « ne marche pas », is read in the code or the source, then its plan is written in the same turn
   in the project folder (a table maillon / aujourd'hui / à faire, what is reused, what « fini »
-  means), linked in your message, which ends with the line
+  means), linked in your message, and your posted report carries the line
   « Pour Maestro : lance #N, plan ici, ordre avec les autres tasks »;
   « ne rien corriger » forbids coding the fix, not writing this plan; the panel
   reminds a turn that breaks this (adBricks #804, 2026-12-21: a blocking defect of the Meta launch
@@ -133,12 +133,10 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
   person);
 - do not tick your line: your last report says what was done and the problem met;
 - your line closed (read in `ROADMAP-fait.md`, never assumed) and nothing left pending, your last
-  turn ends on « fini, rien en attente », then your conclusion (#243): its title, then
-  `**Ce qu'on a fait.**` and two or three plain sentences (the starting problem, what was built,
-  what it changes, #307), then its table, whose Livré row says « fini : #N close par Maestro le
-  AAAA-MM-JJ »; then « Archiver cette session ? » and the reply button « Oui, archiver », the
-  box's recap without repeating « fini : … » (the app
-  does not offer the `archive` app button); on that click, `archive_session` (`self`); if the
+  turn first asks « Archiver cette session ? » with the reply button « Oui, archiver » (the app does not offer the
+  `archive` app button), then ends on your ✅ recap, your only end message (RM-906): its title,
+  `**Ce qu'on a fait.**` and three plain sentences (the problem, what was built, what it changes), then the rows Livré
+  (when and where, in everyday words), À essayer, En route, Reste à faire (who: what); on that click, `archive_session` (`self`); if the
   app refuses, say so; your line still open, do not offer archiving: Maestro ticks it at the
   merge; usually you never see this turn: the session that closes your line archives you at the
   closing (#669);

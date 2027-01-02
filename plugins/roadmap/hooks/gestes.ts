@@ -2,7 +2,7 @@
 // fusion, une page à ouvrir, lues sous « À toi » dans la fin de tour de chaque session et réunies en tête du panneau. Une
 // question n'en est pas un : elle reste là où elle est posée. Que des calculs : le disque et l'horloge sont dans
 // `socle.tsx`, le dessin dans `panneau.tsx`. Rien ici ne lance une commande.
-import { clip } from './lecture'
+import { clip, withAsks } from './lecture'
 
 export type GestureKind = 'commande' | 'fusion' | 'page'
 /** Un geste lu dans un message. `key` le reconnaît d'une session à l'autre ; `copy` ou `open`, jamais aucun des deux. */
@@ -156,7 +156,7 @@ function itemsOf(answer: string): Item[] {
   let mark = ''
   let gap = false
   let quoted = false
-  for (const raw of answer.split('\n')) {
+  for (const raw of withAsks(answer, true).split('\n')) {
     const line = unquoted(raw)
     const fenced = /^\s*(`{3,}|~{3,})/.exec(line)
     if (fence) {

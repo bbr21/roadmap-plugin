@@ -3,7 +3,7 @@
 // d'adBricks et la session d'AB-959 lui ont posé les mêmes choix à quatre minutes d'écart, avec des conseils contraires.
 // La règle #151 le disait en texte depuis deux mois ; ici, ce qui la tient. Fonctions pures : `question.tsx` lit et refuse.
 import { isGardienSession } from './gardien'
-import { person, taskLabel, type Task } from './lecture'
+import { person, taskLabel, withAsks, type Task } from './lecture'
 import { isMaestroSession, nothingAwaited, sessionTitleId } from './parse'
 
 /** Une question posée à la personne : celle d'un formulaire, ou de la boîte de fin. */
@@ -306,7 +306,7 @@ export type AwaitMark = { why: string; at: number; questions?: string[] }
 /** Les questions d'une fin de tour : « Une question : … », « À toi : … ? », la boîte de fin hors archivage. */
 export function questionsAsked(answer: string | undefined, box?: string): string[] {
   const out: string[] = []
-  for (const raw of (answer ?? '').split('\n')) {
+  for (const raw of withAsks(answer ?? '').split('\n')) {
     const m = /^(à toi|une question)\s*:\s*(.+)$/i.exec(raw.replace(/^[\s>*-]+/, '').replace(/\*\*/g, ''))
     if (m && (/^une/i.test(m[1]!) || /\?/.test(m[2]!)) && !nothingAwaited(m[2]!)) out.push(m[2]!.trim())
   }

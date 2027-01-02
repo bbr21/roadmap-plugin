@@ -3,6 +3,7 @@
 
 import type { Register, RenderElement, ToolCallResult } from 'claude-code'
 import type { LiveEntry } from '../types'
+import { withReports } from './compte-rendu'
 import { isCatchUp } from './envoi'
 import { readWhen } from './frise'
 import { SPACE } from './tokens'
@@ -21,7 +22,7 @@ import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
 import { secretInTree, secretShown, secretText, type Shown } from './secrets'
 import { MAC_BASES, forgetOldTests, oldTestAfterWrite } from './vieux-tests'
-import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStart, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
+import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudMessage, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStart, cloudStop, hiddenRow, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { afterForm, archiveHeld, beforeBox, beforeForm, heldAsk, openQuestionTurn, personSpoke, relayAnswer, relayedNews, waitingForMaestro } from './question'
 import { cardTargetOf, cloudOffRefusal, DISMISS_TASK_TOOL } from './depart'
 import { endOfTurnWithOutputs, trackWrites } from './rattache'
@@ -50,6 +51,7 @@ import {
   LEGACY_COMMANDS,
   ROADMAP_COMMAND_DESCRIPTION,
   openingBrand,
+  isQuietLine,
   proposeTaskText,
   type FormTrail,
   formCheck,
@@ -151,6 +153,7 @@ import {
   person,
   runsCode,
   taskLabel,
+  localOffNewsGaps,
 } from './parse'
 import { isMother, releaseAwaited, tasksAwaited } from './parse'
 import type { Task, ChildWake } from './parse'
@@ -565,6 +568,13 @@ import {
   written,
   yesNote,
   zones,
+  boxNotes,
+  mergedByMe,
+  setMergedByMe,
+  reportPosted,
+  noteTurnRead,
+  openReports,
+  turnReports,
 } from './socle'
 import type { StoreValue } from './socle'
 import { withoutCode } from './socle'
@@ -929,7 +939,7 @@ export const register: Register = (on, options) => {
     } catch {
       // fiche ou liste illisible : le message passe sans la consigne
     }
-    // Le rappel de fin de tour laissé par le tour précédent sous sec-default (#140).
+    // Le rappel de fin de tour laissé par le tour précédent (#140, RM-906).
     if (pendingReminder !== undefined) {
       texts.push(deferredReminder(pendingReminder))
       setPendingReminder(undefined)
@@ -969,7 +979,7 @@ export const register: Register = (on, options) => {
           texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(current.boite), optimizationTableReminder(), blockingPlanReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
         } else if (plan.after !== undefined) {
-          // RM-879 : juste après un démarrage, ce que son bloc ne porte pas ; chez Maestro, la forme de son verdict revient entière.
+          // RM-879 : juste après un démarrage, ce que son bloc ne porte pas : la règle de forme entière, avec sa phrase chez Maestro (RM-906).
           const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : plan.after === 'bloc' ? sessionPrefsReminder(current.prefs, current.travail) : sessionPrefsShortReminder(current.prefs, current.travail)
           if (reminder !== undefined) texts.push(reminder)
           if (current.roadmap) texts.push(...(plan.after === 'bloc' ? [proposeTaskText(kind), reviewLinkText(kind)] : [variantRulesText(kind)]))
@@ -1497,11 +1507,14 @@ export const register: Register = (on, options) => {
       await noteChild($, (s, now) => ({ ...s, steps: boxSteps(s.steps, now) }))
     }
     // Le message de fin suit la boîte : le compte rendu à recopier vient avec elle (#244).
+    const told: string[] = []
     if (report !== undefined && report.markdown !== reportTurn.given && ran.deny === undefined) {
       reportTurn.given = report.markdown
-      return { ...ran, context: [...(ran.context ?? []), reportReminder(report.markdown)] }
+      told.push(reportReminder(report.markdown))
     }
-    return ran
+    // RM-906 : l'état du travail se dit à la boîte, avant le message, plus jamais après lui.
+    if (!fromAgent(e) && ran.deny === undefined && ran.isError !== true) told.push(...(await boxNotes($).catch(() => [])))
+    return told.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...told] }
   })
   // RM-740 : un fichier de secrets ne s'affiche ni par Read ni par les lignes d'un Grep, sous-agents compris.
   on('tool.call', { tool: 'Read' }, async ($, e, next) => {
@@ -1537,6 +1550,9 @@ export const register: Register = (on, options) => {
       // Une source lue dans le tour (#680) : celle d'un sous-agent compte, un appel refusé ou en échec non.
       if (byEngine && typeof tool === 'string' && result.deny === undefined && result.isError !== true) {
         if (readsSource(tool, !(capture && taskWork(capture.source) === 'projet'))) setSourceTurn({ reads: sourceTurn.reads + 1 })
+        // RM-906 : un compte rendu posté se lit ici ; ce qui lui manque se dit avant le message de fin.
+        const gaps = fromAgent(e) ? [] : await reportPosted($, tool, e).catch(() => [])
+        if (gaps.length > 0) return { ...result, context: [...(result.context ?? []), ...gaps] }
       }
       return result
     } finally {
@@ -1596,6 +1612,7 @@ export const register: Register = (on, options) => {
       const gardien = await isGardienHere($)
       const gardienFor = gardien ? await gardienHere($) : undefined
       const maestro = gardien || (await maestroHere($))
+      if (kinds.includes('fusion') && !maestro) setMergedByMe(true)
       setDelivered({ kinds: [...new Set([...delivered.kinds, ...kinds])], maestro: maestro || delivered.maestro })
       // #634 : chez Maestro, la tâche publiée se clôt à sa publication ; le rappel porte la consigne de clôture.
       const said = (ran.result as { stdout?: unknown } | undefined)?.stdout
@@ -1649,6 +1666,7 @@ export const register: Register = (on, options) => {
       formTrail = freshFormTrail(formTrail.turns + 1)
       openQuestionTurn()
       setSourceTurn({ reads: 0 })
+      openReports(reminderCarried)
     }
     if (e.agentId === undefined) {
       // La fenêtre de tour (#523) : ouverte par le message, ou ici quand aucun message ne l'a précédée ; git se relit.
@@ -1726,7 +1744,7 @@ export const register: Register = (on, options) => {
   })
 
   // Fin d'un tour de cette session (pas d'un agent) : sa tâche « attend ta réponse » tout de suite.
-  // Sous sec-default, Stop est sauté (#116) : le rappel de fin de tour attend le message suivant, en contexte (#140).
+  // Sous sec-default, Stop est sauté (#116) : le rappel de fin de tour se calcule ici (#140).
   on('turn.complete', async ($, e, next) => {
     if (await inCloud($)) return cloudTurnComplete($, e, next)
     const result = await next(e)
@@ -1736,9 +1754,12 @@ export const register: Register = (on, options) => {
     await markOwnRunning($, false)
     lookForAgents()
     noteLaunchTurnEnd(e.isAborted === true)
+    noteTurnRead(e.isAborted === true)
     // #383 : la relève finie sans lancement : l'entrée est retenue, au lieu de revenir à chaque pas.
     if (releaseTurn && !releaseTurn.tried) await holdUnlaunched($, releaseTurn.id).catch(() => undefined)
     setReleaseTurn(undefined)
+    // RM-906 : ce que lisent Maestro et les scripts vient des comptes rendus postés dans le tour, puis du message.
+    const said = withReports(turnReports, e.answer)
     // La fiche de fin de la session se garde pour la fiche de sa tâche (#144).
     if (!e.isAborted) await saveEndFiche($, e.answer)
     // #674 : son dernier message attend-il la personne ? Le repère garde la session ouverte à une clôture (le Stop relancé, #307, compris).
@@ -1746,14 +1767,14 @@ export const register: Register = (on, options) => {
     // #678 : et, pour une session de tâche, le point de reprise de ce message, que Maestro lira si la réponse tarde plus d'une heure.
     if (!e.isAborted) {
       const why = awaitsPerson(e.answer, wakeBox.ask) ?? (stopTurn.id === e.turnId ? stopTurn.awaits : undefined)
-      await noteResumePoint($, e.answer, why !== undefined, awaitedQuestion(e.answer, wakeBox.ask) ?? why)
+      await noteResumePoint($, said, why !== undefined, awaitedQuestion(e.answer, wakeBox.ask) ?? why)
     }
     // Et ce qu'elle va lancer, pour la fiche d'une tâche à lancer (#341).
-    if (!e.isAborted) await savePitches($, e.answer)
+    if (!e.isAborted) await savePitches($, said)
     // Et la fiche de « why N », pour la carte « Pourquoi » de la fiche de sa tâche (#535).
     if (!e.isAborted) await saveWhys($, e.answer)
     // Et ce que la session a changé, zone par zone (#269).
-    if (!e.isAborted) await saveChanges($, e.answer)
+    if (!e.isAborted) await saveChanges($, said)
     // RM-398 : ce que la session d'une task a créé, clos ou enrichi, même dans un tour interrompu.
     await noteThread($)
     // Et le temps du tour (#314), même interrompu.
@@ -1761,31 +1782,31 @@ export const register: Register = (on, options) => {
     // Une session de Maestro prévient Maestro de l'état où elle s'arrête (#131) ; interrompue, la personne est là.
     // #384 : le même réveil dit à Maestro et noté (verdict, attente de fond) ; calculé une fois, pour une session qui a un parent.
     let wakeOnce: Promise<ChildWake> | undefined
-    const wakeNow = () => (wakeOnce ??= (async () => childWake({ ...wakeBox, answer: e.answer, background: await inFlight($, e.turnId) }))())
+    const wakeNow = () => (wakeOnce ??= (async () => childWake({ ...wakeBox, answer: said, message: e.answer, facts: localOffNewsGaps({ last: e.answer, reports: turnReports, merged: mergedByMe }), background: await inFlight($, e.turnId) }))())
     // Ses findings sont gardés pour Maestro avant qu'il soit réveillé (#531).
-    if (!e.isAborted) await keepFindings($, e.answer)
-    if (!e.isAborted) await keepPersonNote($, e.answer)
+    if (!e.isAborted) await keepFindings($, said)
+    if (!e.isAborted) await keepPersonNote($, said)
     // RM-890 : les gestes laissés à la personne vont à « Tes gestes » ; le message d'avant un rappel de fin de tour compte.
     if (!e.isAborted) await keepGestures($, [stopTurn.id === e.turnId ? stopTurn.said : undefined, e.answer].filter((t): t is string => typeof t === 'string').join('\n\n'))
     // #683 : un « Cross-projet : X » et son bloc arrivent seuls chez X ; sans envoi dans la réponse, aucun appel.
-    if (!e.isAborted) await sendCrossProject($, e.answer)
+    if (!e.isAborted) await sendCrossProject($, said)
     // RM-551 : une session que Maestro n'a pas lancée dépose findings et compte rendu chez son propre projet.
-    if (!e.isAborted) await tellOwnProject($, e.answer)
+    if (!e.isAborted) await tellOwnProject($, said)
     await settlePersonNotes($, e.answer, !!e.isAborted)
     if (!e.isAborted) await tellMaestro($, wakeNow)
     try {
       const wake = e.isAborted ? undefined : (await ownParent($)) ? await wakeNow() : undefined
       // F340 : les autres tasks que ce tour dit attendre ; Maestro ne se fait pas réveiller tant qu'elles sont ouvertes.
       // F363 : et la publication qu'il attend ; le message d'avant un rappel de fin de tour compte aussi.
-      const said = [wakeBox.recap, stopTurn.id === e.turnId ? stopTurn.said : undefined, e.answer].filter((t): t is string => typeof t === 'string').join('\n')
-      const after = wake ? tasksAwaited(said, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
-      await noteChild($, (s, now) => ({ ...withWake(s, wake, after, wake !== undefined && releaseAwaited(said)), ended: now }), { keepAt: true })
+      const all = [wakeBox.recap, stopTurn.id === e.turnId ? stopTurn.said : undefined, said].filter((t): t is string => typeof t === 'string').join('\n')
+      const after = wake ? tasksAwaited(all, capture?.source.prefix, sessionTitleId(ownSession?.title ?? '')) : []
+      await noteChild($, (s, now) => ({ ...withWake(s, wake, after, wake !== undefined && releaseAwaited(all)), ended: now }), { keepAt: true })
     } catch {
       // réveil illisible : la note garde son dernier verdict
     }
     // Un réveil de Maestro ne laisse pas de rappel, qui ferait écrire son fil (#133).
     if (e.turnId === stopTurn.id && !stopTurn.stopRan && e.reason === 'answer' && !closingTurn.wake) {
-      const block = await endOfTurnWithOutputs($, e.answer, stopTurn.fromReminder, false)
+      const block = await endOfTurnWithOutputs($, e.answer, false, false)
       if (block !== undefined) setPendingReminder(block)
     }
     // Ce que la voix a dit ne vaut que pour le tour qui l'a reçu (RM-871).
@@ -1849,7 +1870,7 @@ export const register: Register = (on, options) => {
       if (await inCloud($)) return cloudStop($, e, next)
       stopTurn.stopRan = true
       stopTurn.background = (e as { background_tasks?: unknown }).background_tasks
-      // La conclusion se garde ici (#307) : si ce Stop relance Claude, la fin de tour ne lira que la réponse relancée.
+      // La conclusion se garde ici (#307) : si un autre plugin relance Claude, la fin de tour ne lira que la réponse relancée.
       await saveEndFiche($, e.last_assistant_message)
       stopTurn.awaits = awaitsPerson(e.last_assistant_message, wakeBox.ask)
       stopTurn.said = [stopTurn.said, e.last_assistant_message].filter(t => typeof t === 'string').join('\n')
@@ -1858,8 +1879,10 @@ export const register: Register = (on, options) => {
       const result = await next(e)
       // La fin du tour relit git une fois (#523), comme turn.complete.
       forgetGit()
+      // RM-906 : rien ne relance le modèle après son message ; le rappel attend le suivant, comme sous sec-default (#140).
       const block = await endOfTurnWithOutputs($, e.last_assistant_message, e.stop_hook_active === true, result.block !== undefined)
-      return block === undefined ? result : { ...result, block }
+      if (block !== undefined) setPendingReminder(block)
+      return result
     })
   }
 
@@ -2064,8 +2087,10 @@ export const register: Register = (on, options) => {
   // Les lignes « - Roadmap : #N … » du compte rendu (#244), dessinées en une carte par tâche (#371, maquette A2 v3) :
   // l'échéance relative, qui tient la tâche, sa place dans la chaîne et un clic (une mise à jour ne se dessine plus, #753)
   // qui ouvre sa fiche. Sans ligne, résumé de bloc ou lecture en panne, le message garde son dessin : le texte reste lisible.
+  // RM-906 : la ligne fixe d'un réveil sans rien pour la personne ne se dessine pas, au Mac comme en cloud ; un mot de plus la rend.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
-    if (await inCloud($)) return next(e)
+    if (await inCloud($)) return cloudMessage($, e, next)
+    if (isQuietLine(e.props.text)) return hiddenRow($.ui.resolve(e))
     if (e.props.isSummary) return next(e)
     const whole = splitWritten(e.props.text)
     if (!whole.some(part => part.kind === 'cards')) return next(e)

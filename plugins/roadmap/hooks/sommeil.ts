@@ -5,7 +5,7 @@
 // reprise (lu dans le message qui pose la question), sa clé de store, l'alerte de Maestro et le bloc de brief ; le
 // store et les crochets sont dans `socle.tsx` et `register.tsx`. Il n'importe que `lecture.ts`, qui n'importe rien.
 
-import { clip, durationLabel, person } from './lecture'
+import { clip, durationLabel, person, withAsks } from './lecture'
 
 /** Une session qui attend la personne depuis cette durée, sans réponse, passe en sommeil (#678). */
 export const SLEEP_AFTER_MS = 60 * 60_000
@@ -85,7 +85,7 @@ export function resumePointOf(text: string | undefined, fallbackQuestion?: strin
  * forme, sinon la question de la boîte de fin : la question de secours d'un message sans bloc de reprise.
  */
 export function awaitedQuestion(answer: string | undefined, box?: string): string | undefined {
-  for (const raw of (answer ?? '').split('\n')) {
+  for (const raw of withAsks(answer ?? '').split('\n')) {
     const line = raw.replace(/^[\s>*-]+/, '').replace(/\*\*/g, '')
     const m = /^(?:à toi|une question)\s*:\s*(.+)$/i.exec(line)
     if (m && !/^(rien|aucune?)\s*\.?\s*$/i.test(m[1] ?? '')) return bulletValue(m[1] ?? '')

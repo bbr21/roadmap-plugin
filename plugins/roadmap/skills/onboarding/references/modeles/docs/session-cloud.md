@@ -4,7 +4,7 @@
 
 Les règles communes viennent du plugin roadmap, les mêmes dans chaque projet de code : elles ne se changent pas ici, `onboarding.py cloud` les remet à jour. Ce qui est propre au projet s'écrit plus bas, sous « Propre à ce projet », et l'emporte en cas d'écart.
 
-<!-- roadmap:regles-cloud v5 -->
+<!-- roadmap:regles-cloud v6 -->
 
 ## La branche et la ligne
 
@@ -107,7 +107,7 @@ Un texte à relire s'écrit en entier dans ton message, juste au-dessus du formu
 
 - Ta PR est la seule voie qui arrive toujours. Une demande qui te bloque : un commentaire qui commence par « attend une réponse : … ». Sinon : « Pour Maestro » de ton compte rendu. Le message direct (`send_message`) n'est qu'un doublon.
 - Ne demande jamais à la personne de transmettre un message, une PR ou une demande.
-- **Ce que tu trouves hors de ta tâche** ne se corrige pas en passant ; une ligne par trouvaille dans ton compte rendu : `> **Hors de ma tâche :** finding · <gain, panne, piège, dette ou idée> · <fichier ou outil> · <ce qui a été vu, sa preuve>`.
+- **Ce que tu trouves hors de ta tâche** ne se corrige pas en passant ; une ligne par trouvaille dans ton compte rendu, en commentaire de ta PR, jamais dans ton message à la personne : `> **Hors de ma tâche :** finding · <gain, panne, piège, dette ou idée> · <fichier ou outil> · <ce qui a été vu, sa preuve>`.
 - **Un travail à faire dans un autre projet** : `Cross-projet : <projet cible>`, puis le prompt pour son Maestro dans un bloc de code, en commentaire de ta PR. Jamais d'écriture dans une autre roadmap.
 - **Jamais de carte de lancement** : tu ne lances ni ne proposes aucune session ; Maestro le fait depuis tes findings.
 
@@ -118,7 +118,7 @@ Ton brief dit « Un lot d'une task à lots parallèles » : mène ton seul lot, 
 ## La fin d'une tâche
 
 1. La fusion de ta PR n'est pas la fin : l'app te désabonne, réabonne-toi (`subscribe_pr_activity`) et pose un rappel `send_later` de 15 min nommé « #N · clôture ». À chaque rappel, relis les commentaires de ta PR ; sans clôture, repose-le d'une heure, 24 h au plus après la fusion.
-2. Le signal est le commentaire « ligne close par Maestro … ». Poste alors ton dernier commentaire (« fini, rien en attente : #N close par Maestro le … »), pose un rappel d'une minute nommé « #N · archivage », dont le message commence par ce nom, puis écris ta conclusion, sans aucun outil après elle.
+2. Le signal est le commentaire « ligne close par Maestro … ». Poste alors ton dernier commentaire (« fini, rien en attente : #N close par Maestro le … »), pose un rappel d'une minute nommé « #N · archivage », dont le message commence par ce nom, puis écris ton récap ✅, sans aucun outil après lui.
 3. Au rappel, `archive_session` sur toi-même, rien d'autre. Un message à toi attend encore la personne : pas d'archivage, dis-le dans ta PR.
 4. Ne supprime aucun rappel ni tâche planifiée, pas même le tien : la suppression demande un clic et retient ta session.
 

@@ -11,6 +11,7 @@ import type { Pasted } from './capture-jointe'
 import { THUMB } from './fichiers'
 import { citedDocs, isSendable, unseenDocs, unseenDocsNote, type UnseenDoc } from './documents-cloud'
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
+import { freshNotes, postsReport, reportText, resetGivenNotes, withReports } from './compte-rendu'
 import { lessonGap, lessonReminder } from './lecon'
 import { MAC_BASES, oldTestsGap } from './vieux-tests'
 import { wakeWordOf } from './reveil-cloud'
@@ -177,6 +178,7 @@ import { computerReading, parseMachine, readingStale, type ComputerReading, type
 import { cloudAllowed, cloudAllowedNow, openSettings, prefsFile, readCloudAllowed, readCompactHere, sessionProject } from './reglages'
 import type { SettingsProject } from './reglages'
 import {
+  archiveIntent,
   CLASSIC_SKIPS_OFF,
   childNoteStale,
   retryOnLock,
@@ -594,7 +596,7 @@ import {
   contextAfterCompact,
   contextUseOf,
   contextView,
-  closingBlockGaps,
+  closedTooSoon,
   archivedChildrenOf,
   archivedOpenText,
   ownLineState,
@@ -604,9 +606,6 @@ import {
   stepListReminder,
   deliveries,
   deliveryReminder,
-  localOffNewsGaps,
-  localOffNewsReminder,
-  closingBlockReminder,
   dropBilanCsv,
   reopenInTexts,
   checkMoveAt,
@@ -1980,7 +1979,7 @@ async function roadmapBlock($: EngineInterface, c: Capture): Promise<string | un
     // #617 : une session épinglée reste ouverte, l'archivage ne lui est pas rappelé.
     if ((await stayRole($)) !== undefined) return undefined
     c.archiveAsked.add(id)
-    return archiveReminder(id, ownLineState(id, now.open, now.done).fait, await parentIsMaestro($), c.source.prefix, sessionWork(c.source))
+    return archiveReminder(id, c.source.prefix, sessionWork(c.source))
   }
   const git = c.gitAtTurn === undefined ? undefined : await gitState($)
   const changed = c.wroteThisTurn || (git !== undefined && git !== c.gitAtTurn)
@@ -2290,24 +2289,12 @@ export async function pendingAsk($: EngineInterface, ask: unknown): Promise<stri
   return pendingAskRefusal(pending)
 }
 
-/**
- * Le rappel de la fin de session (#85, #243) : mode ADHD, tour de travail, la conclusion ou le bouton
- * d'archivage manquant. Rangement en attente (#101) : ni l'un ni l'autre ne se réclament.
- */
-async function closingNote($: EngineInterface, last: string | undefined, rangementPending = false): Promise<string | undefined> {
-  if (!closingTurn.work) return undefined
-  // Un réveil de Maestro n'écrit rien à la personne, sauf un besoin : pas de bloc (#133).
-  if (closingTurn.wake) return undefined
-  const { prefs, travail } = await readSessionPrefs($)
-  if (!prefs.adhd) return undefined
-  // La ligne #N de la session (#124) : ouverte, l'archivage vient trop tôt ; close, l'État le dit.
+/** La session se dit finie et sa ligne est encore ouverte (#124) : le seul rappel de fin de session qui reste (RM-906). */
+async function closingNote($: EngineInterface, last: string | undefined): Promise<string | undefined> {
+  // Un réveil de Maestro n'écrit rien à la personne, sauf un besoin (#133).
+  if (!closingTurn.work || closingTurn.wake) return undefined
   const line = await ownLine($).catch(() => undefined)
-  // Maestro finit sur le tableau de ses tâches (#136).
-  const maestro = await maestroHere($)
-  let gaps = closingBlockGaps(last, closingTurn.asked, line, maestro).filter(g => !(rangementPending && (g === 'archiver' || g === 'conclusion' || g === 'etat-close' || g === 'taches')))
-  // #617 : une session qui reste ouverte (Maestro, gardien, épinglée) ne propose pas son archivage : pas de bouton à réclamer.
-  if (gaps.includes('archiver') && (await stayRole($)) !== undefined) gaps = gaps.filter(g => g !== 'archiver')
-  return gaps.length === 0 ? undefined : closingBlockReminder(gaps, line, maestro, travail)
+  return line && closedTooSoon(last, closingTurn.asked, line) ? lineOpenRefusal(line.id, line.file, line.maestro, line.prefix, sessionWork(capture?.source)) : undefined
 }
 
 /**
@@ -2360,7 +2347,7 @@ async function ownLine($: EngineInterface): Promise<OwnLineContext | undefined> 
 
 /**
  * La fiche de fin d'une session (#123) gardée pour la fiche de sa tâche (#144) : dans le store, sous
- * le projet et le numéro du titre de la session (sinon celui de la ligne Fin), sans purge, pour
+ * le projet et le numéro que dit le récap (sinon celui du titre de la session), sans purge, pour
  * survivre à l'archivage. Une session de vérification ne remplace pas le récap de celle de travail.
  */
 export async function saveEndFiche($: EngineInterface, answer: string | undefined): Promise<void> {
@@ -2371,7 +2358,8 @@ export async function saveEndFiche($: EngineInterface, answer: string | undefine
   try {
     const title = (await readOwnSession($)).title
     if (sessionTitleKind(title) === 'check') return
-    const id = sessionTitleId(title) ?? fiche.id
+    // Le numéro du récap d'abord : une session qui clôt une autre task dit aussi son récap (RM-906).
+    const id = fiche.id ?? sessionTitleId(title)
     if (id === undefined) return
     await storeSet($, recapKey(c.source.name, id), { ...fiche, at: await $.clock.now() })
   } catch {
@@ -2686,7 +2674,7 @@ function rangementNote(c: Capture | undefined, last: string | undefined, active:
   c.rangeSeen = true
   if (!active || waiting === undefined) return undefined
   c.archiveAsked.add(waiting)
-  return archiveReminder(waiting, undefined, false, c.source.prefix, sessionWork(c.source))
+  return archiveReminder(waiting, c.source.prefix, sessionWork(c.source))
 }
 
 /**
@@ -2799,6 +2787,11 @@ async function stepListNote($: EngineInterface): Promise<string | undefined> {
  * publication les note, un `update_plan` avec sa liste entière les efface, la fin de tour les redit une fois.
  */
 export let delivered: { kinds: Delivery['kind'][]; maestro: boolean } = { kinds: [], maestro: false }
+/** #761 : la session a fusionné elle-même dans ce tour ; gardé après `deliveryNote`, pour la nouvelle à Maestro. */
+export let mergedByMe = false
+export function setMergedByMe(v: boolean): boolean {
+  return (mergedByMe = v)
+}
 /** Écrit `delivered` depuis un autre module : un import ne s'écrit pas (#646). */
 export function setDelivered(v: typeof delivered): typeof delivered {
   return (delivered = v)
@@ -2960,146 +2953,119 @@ async function noteAccountSwitch($: EngineInterface, part: Record<string, unknow
   }
 }
 
+/** Un rappel calculé, ou rien quand git, le store, la roadmap ou la session sont illisibles. */
+const orNothing = (note: () => Promise<string | undefined>): Promise<string | undefined> =>
+  Promise.resolve()
+    .then(note)
+    .catch(() => undefined)
+
+/** Les comptes rendus postés dans ce tour par cette session (RM-906) : lus avant son message par ceux qui le lisaient. */
+export let turnReports: string[] = []
+/** Le tour d'avant a été interrompu : personne n'a lu ses comptes rendus ni sa fusion, le suivant les garde. */
+let unreadTurn = false
+export function noteTurnRead(aborted: boolean): void {
+  unreadTurn = aborted
+}
+/** Un tour s'ouvre ; `carried` : son message a porté le rappel du précédent. */
+export function openReports(carried: boolean): void {
+  if (!unreadTurn) {
+    turnReports = []
+    mergedByMe = false
+  }
+  unreadTurn = false
+  resetGivenNotes(carried)
+}
+
+/** L'état du travail, sans lire le message : dit à la boîte de fin, avant le message (RM-906), sinon en fin de tour. */
+async function workNotes($: EngineInterface): Promise<(string | undefined)[]> {
+  const c = capture
+  if (!settings.capture || !c) return [deliveryNote()]
+  return [await orNothing(() => roadmapBlock($, c)), await orNothing(() => methodNote($, c)), designNote(c), datedReminder(), deliveryNote()]
+}
+
+/** Ce qui manque à un compte rendu « prête », et ses findings illisibles : dit quand il est posté, sinon en fin de tour. */
+async function readyNotes($: EngineInterface, text: string): Promise<(string | undefined)[]> {
+  return [
+    // Le bloc « Ce qui a changé » (#269) : prête sans lui, les zones de sa branche sans phrase.
+    settings.capture && capture ? await orNothing(() => changesNote($, text)) : undefined,
+    // La fidélité à la maquette (#357) : prête, un rendu tiré d'une maquette sans sa preuve.
+    await orNothing(() => fidelityNote($, text)),
+    // Les vieux tests (RM-740) : prête, un test déjà livré et changé que le compte rendu ne nomme pas.
+    await orNothing(() => oldTestsNote($, text)),
+    // La leçon d'un outil en défaut (RM-732) : prête, sa leçon rangée nulle part.
+    await orNothing(() => lessonNote($, text)),
+    // Une ligne « finding · » illisible (#641) : la session la réécrit ; pur, dans tout projet.
+    findingReminder(unreadableFindings(text)),
+  ]
+}
+
 /**
- * Le rappel de fin de tour, ou rien : roadmap, méthode, idée, liste d'étapes, bloc de fin, rangement.
- * `active` : le modèle a déjà eu le rappel de ce tour ; `blocked` : un autre rappel bloque déjà l'arrêt.
- * Le hook Stop le rend en `block` ; sous sec-default, `turn.complete` le garde pour le message suivant (#140).
+ * Un compte rendu vient d'être posté (RM-906) : il est gardé pour les lecteurs de la fin du tour, et ce qui lui manque est
+ * rendu, à temps pour le compléter avant le message. Ceux de Maestro et du gardien parlent de la PR d'un autre : rien.
+ */
+export async function reportPosted($: EngineInterface, tool: string, input: { command?: unknown; body?: unknown }): Promise<string[]> {
+  if (!postsReport(tool, input) || closingTurn.maestro || isGardienSession(ownSession?.title ?? '')) return []
+  const text = await reportText($, tool, input)
+  if (text === undefined) return []
+  turnReports.push(text)
+  return freshNotes(await readyNotes($, text))
+}
+
+/** La boîte de fin acceptée (RM-906) : l'état du travail se dit ici, le message vient après. */
+export async function boxNotes($: EngineInterface): Promise<string[]> {
+  const notes = await workNotes($)
+  const c = capture
+  // La boîte propose déjà l'archivage : son rappel n'a plus rien à demander.
+  const id = sessionTitleId(ownSession?.title ?? '')
+  const asked = c && id !== undefined && archiveIntent(undefined, closingTurn.asked) ? archiveReminder(id, c.source.prefix, sessionWork(c.source)) : undefined
+  return freshNotes(notes.filter(n => n === undefined || n !== asked))
+}
+
+/**
+ * Le rappel de fin de tour, ou rien. Il ne relance jamais le modèle (RM-906) : il attend le message suivant. Ce qu'un
+ * outil du tour a déjà dit (`reportPosted`, `boxNotes`) n'y revient pas.
+ * `active` : l'arrêt est le deuxième du tour, un autre plugin a relancé Claude ; `blocked` : un autre plugin retient déjà l'arrêt.
  */
 export async function endOfTurnBlock($: EngineInterface, last: string | undefined, active: boolean, blocked: boolean): Promise<string | undefined> {
   // Le tour d'un lancement depuis le panneau n'a fait que poser une carte : aucun rappel (#140).
   if (launchTurn.fromPanel) return undefined
   const c = capture
-  // Un autre rappel bloque déjà l'arrêt : la ligne se note, l'archivage attend l'arrêt suivant.
-  const ranged = settings.capture ? rangementNote(c, last, active && !blocked) : undefined
+  const ranged = settings.capture ? rangementNote(c, last, (active || stopTurn.fromReminder) && !blocked) : undefined
   if (ranged !== undefined) return ranged
-  // Deuxième arrêt du même tour : le modèle a déjà eu le rappel, il a tranché.
+  // Un tour ouvert par un rappel se contrôle aussi : seuls les rappels qu'il a portés ne se redisent pas (`openReports`).
   if (active || blocked) return undefined
-  const notes: (string | undefined)[] = []
-  // Les rappels de la roadmap : seulement dans un projet qui en a une, capture allumée. Le compte rendu
-  // n'en est plus (#261) : remis avec l'écriture, il ne relance plus le modèle pour un second message.
+  const said = withReports(turnReports, last)
+  const notes: (string | undefined)[] = [...(await workNotes($)), ...(await readyNotes($, said))]
   if (settings.capture && c) {
-    try {
-      notes.push(await roadmapBlock($, c))
-    } catch {
-      // roadmap illisible : pas de rappel de roadmap
-    }
-    try {
-      notes.push(await methodNote($, c))
-    } catch {
-      // git illisible : pas de rappel de méthode
-    }
-    try {
-      // #327 : mode Code seulement ; git illisible, pas de note.
-      if (taskWork(c.source) !== 'projet') notes.push(await delegationReminder($))
-    } catch {
-      // git illisible : pas de rappel de délégation
-    }
-    notes.push(designNote(c))
-    try {
-      // #671 : une page de maquettes écrite et un choix demandé dans le même tour, sans lien ou sans versions numérotées.
-      notes.push(await plancheNote($, c, last))
-    } catch {
-      // page illisible : pas de rappel de planche
-    }
-    try {
-      // Des étapes recommandées (#293) : leur rappel prend la place de celui d'une idée.
-      notes.push((await studyNote($, c, last)) ?? (await ideaNote($, c, last)))
-    } catch {
-      // pas de rappel d'idée
-    }
+    // #327 : mode Code seulement.
+    if (taskWork(c.source) !== 'projet') notes.push(await orNothing(() => delegationReminder($)))
+    // #671 : une page de maquettes écrite et un choix demandé dans le même tour, sans lien ou sans versions numérotées.
+    notes.push(await orNothing(() => plancheNote($, c, last)))
+    // Des étapes recommandées (#293) : leur rappel prend la place de celui d'une idée.
+    notes.push(await orNothing(async () => (await studyNote($, c, said)) ?? (await ideaNote($, c, said))))
+    // La consigne de capture (#406) : relue au gabarit, hors mode Projet (pas de preuve de fidélité).
+    if (taskWork(c.source) !== 'projet') notes.push(captureConsigneNoteText(captureConsigneGaps(last), captureTemplatePath(`${$.plugin.root}/skills/maestro/scripts/fidelite.py`)))
+    // Le document à valider (#587) : une demande de lecture sans lien que la personne ouvre d'un clic.
+    notes.push(await orNothing(() => reviewNote($, last)))
+    // Le finding cross-projet (#670) : signalé sans son prompt à coller pour le Maestro du projet cible.
+    notes.push(await orNothing(() => crossProjectNote($, said)))
+    // La clôture partielle (#245) : finie, sa ligne attend encore un tiers.
+    notes.push(await orNothing(async () => (await partialNote($, said)) ?? (await proposalEndNote($, said))))
   }
-  // Le bloc « Ce qui a changé » (#269) : prête sans lui, les zones de sa branche sans phrase.
-  if (settings.capture && c) {
-    try {
-      notes.push(await changesNote($, last))
-    } catch {
-      // git ou store illisibles : pas de rappel
-    }
-  }
-  // La fidélité à la maquette (#357) : prête, un rendu tiré d'une maquette sans sa preuve.
-  try {
-    notes.push(await fidelityNote($, last))
-  } catch {
-    // git illisible : pas de rappel de fidélité
-  }
-  // Les vieux tests (RM-740) : prête, un test déjà livré et changé que le compte rendu ne nomme pas.
-  try {
-    notes.push(await oldTestsNote($, last))
-  } catch {
-    // git illisible : pas de rappel de vieux tests
-  }
-  // La leçon d'un outil en défaut (RM-732) : prête, sa leçon rangée nulle part.
-  try {
-    notes.push(await lessonNote($, last))
-  } catch {
-    // git illisible : pas de rappel de leçon
-  }
-  // La consigne de capture (#406) : relue au gabarit, hors mode Projet (pas de preuve de fidélité).
-  if (settings.capture && c && taskWork(c.source) !== 'projet') {
-    notes.push(captureConsigneNoteText(captureConsigneGaps(last), captureTemplatePath(`${$.plugin.root}/skills/maestro/scripts/fidelite.py`)))
-  }
-  // Le document à valider (#587) : une demande de lecture sans lien que la personne ouvre d'un clic.
-  if (settings.capture && c) {
-    try {
-      notes.push(await reviewNote($, last))
-    } catch {
-      // session illisible : pas de rappel
-    }
-  }
-  // Le finding cross-projet (#670) : signalé sans son prompt à coller pour le Maestro du projet cible.
-  if (settings.capture && c) {
-    try {
-      notes.push(await crossProjectNote($, last))
-    } catch {
-      // réglages illisibles : pas de rappel
-    }
-  }
-  // Une ligne « finding · » illisible (#641) : la session la réécrit ; pur, dans tout projet.
-  notes.push(findingReminder(unreadableFindings(last)))
   // Un envoi ou un état affirmé sans qu'une source ait été lue dans le tour (#680) ; pur, dans tout projet.
   notes.push(sourceClaimReminder(sourceClaims(last), sourceTurn.reads > 0))
   // Un email ou une réponse annoncés par l'appel vocal et repris sans lecture (RM-871) ; pur, dans tout projet.
   notes.push(voiceRepeatReminder(voiceSaid, last, sourceTurn.reads > 0))
   // Un défaut bloquant sans son plan ni sa ligne pour Maestro (#811) ; pas chez Maestro, qui relaie celui d'une fille.
-  const blockingGaps = blockingPlanGaps(last)
-  if (blockingGaps.length > 0) {
-    try {
-      if (!(await maestroHere($))) notes.push(blockingPlanNote(blockingGaps))
-    } catch {
-      // session illisible : pas de rappel
-    }
-  }
-  // La clôture partielle (#245) : finie, sa ligne attend encore un tiers.
-  if (settings.capture && c) {
-    try {
-      notes.push((await partialNote($, last)) ?? (await proposalEndNote($, last)))
-    } catch {
-      // roadmap illisible : pas de rappel de clôture partielle
-    }
-  }
-  // Le contrôle à date (RM-873) : demandé à l'écriture, sa tâche planifiée pas posée.
-  if (settings.capture && c) notes.push(datedReminder())
+  const blockingGaps = blockingPlanGaps(said)
+  if (blockingGaps.length > 0) notes.push(await orNothing(async () => ((await maestroHere($)) ? undefined : blockingPlanNote(blockingGaps))))
   // La liste d'étapes (#98, #104) : dans tout projet ; après une fusion ou une publication (#136).
   notes.push(await stepListNote($))
-  // #761 : chez une fille de Maestro (pas le gardien), un fait pour Maestro que la nouvelle du panneau ne lui porte pas,
-  // ou une fusion faite par elle dans le tour ; avant `deliveryNote`, qui oublie les livraisons du tour.
-  try {
-    if (!isGardienSession(ownSession?.title ?? '') && (await parentIsMaestro($))) {
-      notes.push(localOffNewsReminder(localOffNewsGaps({ last, merged: delivered.kinds.includes('fusion') && !delivered.maestro }), sessionWork(c?.source)))
-    }
-  } catch {
-    // fiche illisible : pas de rappel
-  }
-  notes.push(deliveryNote())
   // Maestro qui a exécuté lui-même (#250) : la session fille à la place.
   notes.push(maestroExecNote())
-  // Le bloc de fin de tour (#85) : dans tout projet.
-  try {
-    notes.push(await closingNote($, last, settings.capture && c !== undefined && rangementWaiting(c) !== undefined))
-  } catch {
-    // réglages illisibles : pas de rappel du bloc
-  }
-  const block = notes.filter((b): b is string => b !== undefined).join('\n\n')
+  // Une session qui se dit finie avant sa clôture (#124) : dans tout projet.
+  notes.push(await orNothing(() => closingNote($, last)))
+  const block = freshNotes(notes, true).join('\n\n')
   return block === '' ? undefined : block
 }
 

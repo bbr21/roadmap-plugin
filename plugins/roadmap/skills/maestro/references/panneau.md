@@ -64,8 +64,7 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
   « Maestro · N en cours · N t'attend ».
 - It refuses any end box that asks to archive other sessions (« Archiver #A ? »): the panel archives them (§ 6, #267).
 - It does not restart a sub-session with the reminder « la roadmap n'a pas bougé »: Maestro keeps
-  its line (#124). It refuses its end box « Archiver cette session ? » while its line is open, and
-  gives it the « close » sentence for its conclusion once closed; it flags to Maestro a sub-session archived before its
+  its line (#124). It refuses its end box « Archiver cette session ? » while its line is open; it flags to Maestro a sub-session archived before its
   line was closed (§ 6).
 - It refuses once the end box that asks again to launch a card posted in the turn or a linked
   session already running (§ 2, #122).

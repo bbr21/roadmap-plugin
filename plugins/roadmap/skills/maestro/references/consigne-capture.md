@@ -40,7 +40,7 @@ This page is the template they validated on 2026-11-10.
 
 At the end of the turn, the plugin reads a message whose first line asks for the « captures de
 fidélité » in one of the two forms of rule 1 (or that asks to paste a capture of a render through a
-numbered list, a quoted « À toi » block included, or under a first line that names them) and reminds the session of what makes it unclear (`captureConsigneGaps`,
+numbered list, a « Ce qu'il reste à faire » list included, or under a first line that names them) and reminds the session of what makes it unclear (`captureConsigneGaps`,
 `hooks/lecture.ts`): no version or build, no numbered list, nothing said of what to see, nowhere
 to paste, or the how-to of a capture. Both examples below pass it as they are.
 
@@ -92,15 +92,15 @@ Pas pareil, ou rien à cet endroit ? Colle quand même et dis « pas pareil » :
 Zelle and Cash App in the Splitmybill iOS app. The person showed it as the model:
 « Par exemple ça c'était super clair! ».
 The build first, then one step per capture that chains its path up to the capture, what to see in
-the same sentence. Its message opened on the build just sent, as an « À toi » block: in a
+the same sentence. Its message opened on the build just sent, before the three captures: in a
 fidelity task, the first line also names « captures de fidélité » (rule 1), and the closing line
 (rule 7) still follows the list.
 
 ```
-> **À toi :** sur l'iPhone, une fois le build `202611100021` installé depuis TestFlight, prends trois captures et colle-les ici :
-> 1. ouvre une dépense partagée avec des amis, touche « Request » sur une part, et capture la feuille avec ses lignes Venmo, Cash App, Zelle et Message ;
-> 2. ouvre « Settle up » et capture la ligne « Paid with » une fois Cash App choisi ;
-> 3. va dans Settings › Payments et capture la section avec le champ « Your Cash App ».
+Sur l'iPhone, une fois le build `202611100021` installé depuis TestFlight, prends trois captures et colle-les ici :
+1. ouvre une dépense partagée avec des amis, touche « Request » sur une part, et capture la feuille avec ses lignes Venmo, Cash App, Zelle et Message ;
+2. ouvre « Settle up » et capture la ligne « Paid with » une fois Cash App choisi ;
+3. va dans Settings › Payments et capture la section avec le champ « Your Cash App ».
 ```
 
 What the first draft of #385 lacked: « colle l'image ici » came while the person was in the new
