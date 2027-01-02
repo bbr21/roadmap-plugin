@@ -907,6 +907,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.417.1 (2027-01-01)** : panneau : « Tes gestes » ne garde que les vrais gestes, et chaque ligne dit quoi faire (RM-905)
 - **0.417.0 (2027-01-01)** : maestro : le livreur sert un projet où fusionner met en prod, quel que soit le modèle qui a écrit la PR (RM-894)
 - **0.416.1 (2027-01-01)** : maestro : une PR n'a plus qu'une prise quand la roadmap et le code vivent dans deux dépôts (RM-903)
 - **0.416.0 (2026-12-31)** : findings et mesures : ils partent sur GitHub avec leur task, sans emporter ceux d'une autre session (RM-898)
