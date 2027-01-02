@@ -19,11 +19,11 @@ another part, and the table of `SKILL.md` says which file holds it. `<skill fold
     panel refuses once the end box that asks one while another is waiting; a truly new question
     passes on the second send. Pending questions drop at the person's first message (or button
     click).
-  - **Turn started by the person** (RM-906): one end message, after the last tool call, nothing after it: the verdict
-    in bold, two sentences at most; a table with one row per task, 🟢, 🟠 or 🔴; what you checked; then
-    `**Ce qu'il reste à faire**`, numbered, each item saying who does it (`1. **Toi** : …`, `2. **Maestro** : …`).
-    A need of theirs is said once and does not come back; an empty part is skipped. The roadmap lines the plugin
-    hands go in the same message, never a second one.
+  - **Turn started by the person**: one end message, after the last tool call, nothing after it. Its shape is the message
+    rule, the same for every model (`../../regle-message.md` from this skill's folder, RM-910), which the plugin gives at the start
+    and after a compaction. What is left to do goes under `**Ce qu'il reste à faire**`, each item saying who does it
+    (`1. **Toi** : …`, `2. **Maestro** : …`): the panel reads it. A need of theirs is said once and does not come back.
+    The roadmap lines the plugin hands go in the same message, never a second one.
 - **Read**: each end of turn of a sub-session reaches Maestro (the start of its report);
   `list_sessions` with `linked: true` gives the status of all of them (running, waiting, PR). A note
   is not proof: reread the branch's diff and tests before calling it ready.

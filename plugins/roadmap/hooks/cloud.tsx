@@ -83,6 +83,7 @@ import {
 import { cloudOutputsReminder, unnamedOutputs } from './livrables'
 import { freshNotes, postsReport, reportText, resetGivenNotes, withReports } from './compte-rendu'
 import { lessonGap, lessonReminder } from './lecon'
+import { loadMessageRule } from './regle-message'
 import { CLOUD_BASES, forgetOldTests, oldTestAfterWrite, oldTestsGap } from './vieux-tests'
 import { secretInTree, secretShown, secretText, type Shown } from './secrets'
 import { askedOf, awaitedAfterTurn, awaitedQuestions, questionLifted, questionsAsked, type AwaitMark } from './question-seule'
@@ -219,6 +220,7 @@ function knownOf(value: unknown): CloudKnown | undefined {
 
 /** Les réglages du brief : ceux du message s'il les porte (gardés en mémoire et au store), sinon ceux déjà lus, sinon ceux du store. */
 async function learn($: EngineInterface, text: string | undefined): Promise<CloudKnown | undefined> {
+  await loadMessageRule($)
   const line = cloudPrefsOf(text)
   const project = cloudProjectOf(text)
   if (line || project !== undefined) {
@@ -321,7 +323,7 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
     const plan = rulesPlan(rulesMemo, `${kind}|${k.prefs.adhd}|${roadmap}`)
     rulesMemo = plan.next
     if (plan.full) {
-      // Le bloc donné à l'instant porte déjà la règle de forme (RM-906).
+      // Le bloc donné à l'instant porte déjà la ligne des outils (RM-906, RM-910).
       const reminder = texts.includes(block) ? undefined : sessionPrefsReminder(k.prefs, travail)
       if (reminder !== undefined) texts.push(reminder)
       texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(boite), optimizationTableReminder(), blockingPlanReminder())
@@ -360,7 +362,8 @@ export async function cloudSessionStart<E extends Start, R extends Started>($: E
   const result = await next(e)
   if (e.source !== 'compact') return result
   try {
-    const k = await learn($, undefined)
+    // Sans ligne de réglages au brief, le premier message a donné les défauts : la compaction les redonne (RM-910).
+    const k = (await learn($, undefined)) ?? (given === '' ? undefined : { prefs: { ...DEFAULT_SESSION_PREFS } as SessionPrefs, error: undefined, project: undefined })
     if (k === undefined) return result
     const { design, roadmap, code } = await readRepo($, k.project)
     const travail = code === false ? 'projet' : 'code'

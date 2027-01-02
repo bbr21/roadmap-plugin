@@ -643,7 +643,7 @@ les réglages allumés (sur un compte Team ou Enterprise : au premier message, e
 une compaction, voir plus haut). Un réglage changé en cours de session (le volet, la skill, une autre
 session du projet) revient au message suivant de chaque session ouverte du projet, le nouveau bloc
 remplaçant le précédent (#119). Depuis RM-879, chaque règle ne se dit qu'une fois : le bloc du
-démarrage garde entières les questions, le cadrage et l'après-cadrage, dit les autres en bref, et le
+démarrage garde entières les questions, la règle de message, le cadrage et l'après-cadrage, dit les autres en bref, et le
 premier message n'ajoute que ce que le bloc ne porte pas ; la règle entière des maquettes vient avec
 la skill de design :
 
@@ -652,17 +652,12 @@ la skill de design :
   diff) s'ouvre par la session elle-même (`preview_start`, `mcp__ccd_view__show_pane`), depuis le
   28/10/2026 (#74). Éteint, Maestro pose aussi son menu « Je lance lesquelles ? » dans son message,
   sans formulaire (#119) ;
-- `adhd` (refait par RM-906, forme validée par Bertrand le 2027-01-02) : une seule règle de forme, la même pour
-  Maestro et toutes les sessions, au Mac comme en cloud. Presque rien ne s'écrit pendant le travail. Un seul message de
-  fin, rien après lui : le verdict en deux phrases, un tableau d'état en 🟢, 🟠 ou 🔴, « Ce que j'ai vérifié », « Ce qu'il
-  reste à faire » avec qui le fait, la recommandation puis le lien ; une partie vide saute, une réponse courte reste
-  courte. Une task prête tient en deux phrases : `**C'est prêt : <ce qui change>.**`, puis qui fait la suite. Le compte
-  rendu, les tests et les findings vont en commentaire de la PR, ou par Bash sans PR. À la fin de la session, le récap
-  `### ✅ #N · <la task> : c'est livré`, « Ce qu'on a fait. » en trois phrases, puis Livré, À essayer, En route, Reste à
-  faire. Aucun contrôle ne fait réécrire un message déjà conclu. Un réveil
-  (événement, fin d'une autre session) qui n'a rien pour la personne répond « Réveil sans suite. », que le panneau ne
-  dessine pas : l'app relance un tour sans texte. Une ligne de rappel accompagne chaque message (hook
-  `prompt.submit` depuis #116). Éteint, rien ne bride la longueur des réponses, celles de Maestro comprises (#128) ;
+- `adhd` : la règle de message, la même pour Claude et Codex, pour Maestro et toutes les sessions, avec ou sans code, au
+  Mac comme en cloud (RM-910). Son seul texte est [regle-message.md](regle-message.md). Claude la reçoit une fois au
+  démarrage et une fois après une compaction ; entre-temps, une ligne y renvoie à chaque message. Avec elle, pour Claude
+  seulement, une ligne « Pour les outils de Roadmap » : les formes que le panneau relit (« Ce qu'il reste à faire »,
+  « C'est prêt », le récap ✅, « Réveil sans suite. », le compte rendu posté sur la PR). Aucun contrôle ne fait réécrire un
+  message déjà conclu (RM-906). Éteint, ni l'une ni l'autre (#128) ;
 - `francais` : réponses en français ;
 - le cadrage de départ (#303, dit à toute session, pas un réglage) : au début de chaque tâche, avant
   le premier geste qui code ou exécute, la session relit la ligne, sa fiche et son dossier ; rien
@@ -904,6 +899,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.420.0 (2027-01-02)** : messages : Claude et Codex reçoivent la même règle de message, depuis un seul fichier (RM-910)
 - **0.419.0 (2027-01-02)** : messages : une seule règle de forme, un seul message de fin, plus aucun contrôle ne fait réécrire après la conclusion (RM-906)
 - **0.418.2 (2027-01-01)** : livreur : le renvoi d'une PR rouge nomme ce qui a échoué, et deux blocages sont levés (RM-907)
 - **0.418.1 (2027-01-01)** : protections : secrets, gestes irréparables et fusions réservées mieux gardés (RM-880)

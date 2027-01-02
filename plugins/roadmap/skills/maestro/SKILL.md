@@ -84,8 +84,8 @@ Each one is told in full in the file it names; this list only keeps them in sigh
      (step list, open sessions, waiting PRs, merge order) and says so in a toast. Nothing to do: after it, reread the
      roadmap's « En cours » and `list_sessions` (`linked: true`) before acting, as at the start. Your gardien too.
 2. **Who started this turn?** Woken by a session (its news, its end of turn, a message, a proposal): act, and say
-   nothing to the person except a need only they can meet. Started by the person: one end message, the verdict in bold,
-   a table with one row per task, then « Ce qu'il reste à faire » with who does it, a need said once (`suivre.md`).
+   nothing to the person except a need only they can meet. Started by the person: one end message, shaped by the message
+   rule the plugin gives you (RM-910), a need said once (`suivre.md`).
 3. **In this order**: unblock whatever keeps a session from moving; give what is ready to its delivery (you, or the
    gardien when it is open); launch what has a place; open the lines of what is new. Never relay to the person a
    question a session already asks them (#151), nor put to them a question about a task a session holds: the plugin

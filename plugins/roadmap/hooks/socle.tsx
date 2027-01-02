@@ -13,6 +13,7 @@ import { citedDocs, isSendable, unseenDocs, unseenDocsNote, type UnseenDoc } fro
 import { closeProposal, proposalNote, proposalRefusal } from './cloture'
 import { freshNotes, postsReport, reportText, resetGivenNotes, withReports } from './compte-rendu'
 import { lessonGap, lessonReminder } from './lecon'
+import { loadMessageRule } from './regle-message'
 import { MAC_BASES, oldTestsGap } from './vieux-tests'
 import { wakeWordOf } from './reveil-cloud'
 import { asleepIn, namedIds, touchedIds, withTouches } from './endormies'
@@ -16548,6 +16549,7 @@ async function readPerso($: EngineInterface): Promise<{ me: string[]; sources: S
  */
 export async function readSessionPrefs($: EngineInterface): Promise<{ prefs: SessionPrefs; error?: string; project?: string; design?: Design; roadmap: boolean; boite?: string; travail: Travail }> {
   await readPerso($)
+  await loadMessageRule($)
   const file = await prefsFile($)
   const text = file && (await $.fs.exists(file.path)) ? await $.fs.read(file.path) : undefined
   const project = await sessionProject($)

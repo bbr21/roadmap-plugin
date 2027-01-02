@@ -1,6 +1,6 @@
 # Est-il sûr de l'installer ?
 
-Version décrite : roadmap 0.419.0
+Version décrite : roadmap 0.420.0
 Un plugin de Claude Code fait tourner du code sur ta machine, donc la question se pose. Certains plugins
 malveillants ont l'air inoffensifs quand on les installe, puis téléchargent et lancent autre chose plus
 tard. Cette page dit tout ce que fait roadmap. Un test vérifie à chaque version qu'elle dit vrai, et tu
@@ -142,6 +142,7 @@ cloud, sur ton compte, et le lancement nomme ces documents.
 | les vignettes des pièces jointes, dans un dossier privé de `$TMPDIR` | `hooks/socle.tsx` | quand une fiche montre une image |
 | `~/.claude/roadmap-annuaire/<projet>/` : l'annuaire des projets de ce Mac (`projet.json`, `maestro.json`, `boite/`, `lus/`, #683), hors de tout projet et de git | `hooks/socle.tsx` | au démarrage d'une session dans un projet à roadmap (son `projet.json`, s'il manque ou diffère ; ni une copie de travail ni un dossier temporaire) ; à la fin d'un tour où la session écrit `Cross-projet : <projet>` suivi d'un bloc de code (le finding, déposé dans la boîte du projet visé, seul, sans ton oui) ; à la fin d'un tour où une session que Maestro n'a pas lancée écrit un finding ou son compte rendu (déposés dans la boîte de son propre projet, seuls, sans ton oui, RM-551) ; quand Claude pose une carte de session vers un autre projet qui n'a pas cette task (la carte est refusée, son titre, son contexte et sa consigne vont dans la boîte de ce projet, RM-551) ; chez un Maestro, la session qu'il a ouverte (`maestro.json`) |
 | `~/.claude/roadmap-annuaire/<projet>/` (la même) | `skills/maestro/scripts/annuaire.py` | `inscrire` : à l'onboarding, et au `doctor.py --reparer` (les projets branchés qui n'y sont pas) ; `sort` : quand Maestro range un finding reçu (il passe de `boite/` à `lus/`, et la réponse part dans la boîte du projet d'origine) |
+| `~/.codex/hooks.json` : un seul hook `SessionStart`, qui affiche `regle-message.md` et ne lance aucun code du plugin ; tes autres hooks sont gardés, un fichier illisible n'est jamais réécrit | `skills/doctor/scripts/codex_hook.py` | `poser` : seulement avec ton accord, pour donner à Codex la même règle de message qu'à Claude ; rien ne part tant que tu ne l'as pas approuvé dans l'app de Codex (RM-910) |
 | `~/.claude/reglages-session.json` | `hooks/reglages.tsx` | quand tu changes un réglage de session, ou « Autoriser le cloud », dans le volet Réglages |
 | `.claude/roadmap.json` du projet, sa clé `mission` seule | `hooks/reglages.tsx` | quand tu changes « Mission de la fiche » dans la section « Ce projet » du volet Réglages |
 | l'état du serveur de maquettes, dans `$TMPDIR/roadmap-maquettes/` (dossier privé en 0700, qui t'appartient ; dossier, port, PID, jeton, écrit en 0600) | `skills/mockups/scripts/serve.py` | quand une maquette est montrée en http, effacé à l'arrêt du serveur |

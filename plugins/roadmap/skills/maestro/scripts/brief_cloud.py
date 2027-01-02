@@ -5,7 +5,11 @@ plan de la spec cite des chemins) et Fini quand, `---`, la ligne recopiée, la b
 `docs/session-cloud.md` par leur chemin (skill maestro, « Mode cloud », #408), et les réglages de session de la
 personne pour ce projet (#449), que la VM ne reçoit pas du plugin.
 
-  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER] [--lot LETTRE] [--reprise]
+  python3 brief_cloud.py DEPOT ID [--branche BRANCHE] [--reglages FICHIER] [--lot LETTRE] [--reprise] [--codex]
+
+RM-910 : `--codex`, pour un départ en Codex cloud et sur demande explicite seulement, ajoute la règle de message, lue dans
+`regle-message.md` à la racine du plugin. Jamais par défaut : Claude la reçoit du plugin, Codex au Mac de son hook.
+Fichier absent ou vide : refus (code 2).
 
 #793 : `--lot X` brief la session d'un lot d'une task en lots parallèles (`lots_paralleles.py`) : sa branche est celle
 du lot (`<branche de la task>-lot-x`, que le panneau ne prend jamais pour la ligne), sa mission et sa PR disent le lot,
@@ -72,10 +76,15 @@ import suivi_cloud
 
 FICHIER_REGLAGES = "~/.claude/reglages-session.json"
 FICHIER_PERSO = "~/.claude/roadmap-perso.json"
+# RM-910 : la règle de message, la même pour tout modèle ; `messageRule` du panneau lit ce même fichier.
+FICHIER_REGLE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                             "regle-message.md")
 DEFAUTS = {"questions": True, "adhd": True, "francais": True}
 ENTETE_REGLAGES = "Tes réglages de session (lus au Mac au lancement"
 FIN_ENTETE_REGLAGES = ") : "
 CONSIGNE_REGLAGES = ". Leur consigne en cloud : `docs/session-cloud.md`, « La méthode et les réglages »."
+
+TITRE_REGLE = "Ta règle de message, pour tout ce que lit la personne (RM-910) :"
 
 PREUVE = re.compile(r"^Prouver la fidélité de (?:#|[A-Z]{2,4}-)(\d+)\b")
 REGLE_RENDU = (
@@ -624,14 +633,27 @@ def ligne_reglages(prefs, illisible=False, qui=None):
             + CONSIGNE_REGLAGES)
 
 
+def regle_de_message(fichier=None):
+    """Le texte de la règle de message (RM-910), jumelle de `messageRule` ; ErreurLigne si le fichier manque ou est vide."""
+    chemin = fichier or FICHIER_REGLE
+    try:
+        with open(chemin, encoding="utf-8") as f:
+            texte = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        texte = ""
+    if not texte:
+        raise ErreurLigne("règle de message introuvable : %s" % chemin)
+    return texte
+
+
 def construire(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
-               lot=None, reprise=False):
+               lot=None, reprise=False, codex=False):
     return texte_brief(entree_brief(depot, ident, fichier_reglages, maison, branche, aujourdhui, fichier_perso, lot,
-                                    reprise))
+                                    reprise, codex))
 
 
 def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None, aujourdhui=None, fichier_perso=None,
-                 lot=None, reprise=False):
+                 lot=None, reprise=False, codex=False):
     """Ce que le brief dit de la ligne #ident de DEPOT, lu une fois : l'entrée de `texte_brief`, la même que celle de
     `cloudBriefText` du panneau (#510, jumelles : `tests/jumelles-cas.ts`). `lot` (#793) : la lettre d'un lot d'une task
     en lots parallèles ; `branch` est alors celle du lot, et `lot` porte ce que le brief en dit."""
@@ -656,6 +678,8 @@ def entree_brief(depot, ident, fichier_reglages=None, maison=None, branche=None,
     }
     if tenue:
         entree["resume"] = True
+    if codex:
+        entree["codex"] = True
     if infos_lot:
         entree["branch"] = infos_lot["branche"]
         entree["lot"] = infos_lot
@@ -799,6 +823,8 @@ def texte_brief(e):
         *([lot["consigne"], ""] if lot else [REGLE_LOTS, ""] if est_lots(e["line"]) else []),
         ligne_reglages(e["prefs"], e["prefsError"], e.get("who")),
         "",
+        # RM-910 : la règle de message, pour un départ en Codex cloud seulement.
+        *([TITRE_REGLE, "", regle_de_message(), ""] if e.get("codex") else []),
         # #745 : la langue et le relais.
         *([REGLE_LANGUE, ""] if e["prefs"]["francais"] else []),
         REGLE_RELAIS,
@@ -864,6 +890,8 @@ def main(argv=None):
     p.add_argument("--reprise", action="store_true",
                    help="reprendre une task arrêtée sur la branche qu'elle tient, même sans lieu:cloud (RM-443)")
     p.add_argument("--lot", help="la lettre du lot à briefer, pour une task en lots parallèles (#793)")
+    p.add_argument("--codex", action="store_true",
+                   help="départ en Codex cloud, demandé par la personne : le brief porte la règle de message (RM-910)")
     a = p.parse_args(argv)
     if not cloud_permis.permis(a.reglages):
         return cloud_permis.refuser("brief_cloud", "poser la carte sans `target`, en local")
@@ -876,7 +904,7 @@ def main(argv=None):
         print("brief_cloud : id « %s » non numérique" % a.id, file=sys.stderr)
         return 2
     try:
-        entree = entree_brief(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot, reprise=a.reprise)
+        entree = entree_brief(a.depot, ident, a.reglages, branche=a.branche, lot=a.lot, reprise=a.reprise, codex=a.codex)
         brief = texte_brief(entree)
     except (ErreurLigne, suivi_cloud.ErreurDepot) as e:
         print("brief_cloud : %s" % e, file=sys.stderr)

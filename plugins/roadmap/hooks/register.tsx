@@ -954,6 +954,8 @@ export const register: Register = (on, options) => {
       const current = await readSessionPrefs($)
       const block = sessionPrefsText(current.prefs, current.error, current.project, current.design, current.roadmap, false, current.travail)
       const given = await readPrefsGivenAtom($)
+      // RM-910 : le bloc donné entier dans ce message porte déjà la ligne des outils.
+      const whole = given === ''
       if (block !== given) {
         texts.push(given === '' ? block : prefsChangeText(given, block))
         await updatePrefsGivenAtom($, () => block)
@@ -974,13 +976,13 @@ export const register: Register = (on, options) => {
         rulesFull = plan.full
         // #654 : règles en entier ou ligne courte (rulesPlan)
         if (plan.full) {
-          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : sessionPrefsReminder(current.prefs, current.travail)
+          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : whole ? undefined : sessionPrefsReminder(current.prefs, current.travail)
           if (reminder !== undefined) texts.push(reminder)
           texts.push(simpleModelReminder(), sourceFirstReminder(), voiceCallReminder(current.boite), optimizationTableReminder(), blockingPlanReminder())
           if (current.roadmap) texts.push(proposeTaskText(kind), reviewLinkText(kind), crossProjectText())
         } else if (plan.after !== undefined) {
-          // RM-879 : juste après un démarrage, ce que son bloc ne porte pas : la règle de forme entière, avec sa phrase chez Maestro (RM-906).
-          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : plan.after === 'bloc' ? sessionPrefsReminder(current.prefs, current.travail) : sessionPrefsShortReminder(current.prefs, current.travail)
+          // RM-879 : juste après un démarrage, ce que son bloc ne porte pas. La règle de message y est (RM-910) ; chez Maestro, sa phrase non.
+          const reminder = maestro ? maestroPrefsReminder(current.prefs, current.travail) : sessionPrefsShortReminder(current.prefs)
           if (reminder !== undefined) texts.push(reminder)
           if (current.roadmap) texts.push(...(plan.after === 'bloc' ? [proposeTaskText(kind), reviewLinkText(kind)] : [variantRulesText(kind)]))
           texts.push(fixedRulesLine(current.roadmap))

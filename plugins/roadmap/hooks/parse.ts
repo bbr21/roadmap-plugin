@@ -7792,31 +7792,50 @@ export function isQuietLine(text: string): boolean {
   return text.trim().replace(/^\*\*(.*)\*\*$/, '$1').replace(/\.$/, '') === QUIET_LINE.slice(0, -1)
 }
 
+/** La règle de message (RM-910), à la racine du plugin : le seul endroit où elle s'écrit, la même pour Claude et pour Codex. */
+export const MESSAGE_RULE_FILE = 'regle-message.md'
+
+const MESSAGE_RULE_MISSING = `règle de message de Roadmap introuvable : \`${MESSAGE_RULE_FILE}\`, à la racine du plugin roadmap. Dis-le à la personne.`
+
+let messageRuleText: string | undefined
+
+/** Le texte lu du fichier, posé par `loadMessageRule` (`hooks/regle-message.ts`) : ce fichier-ci n'en lit aucun. */
+export function setMessageRule(text: string | undefined): void {
+  messageRuleText = text
+}
+
+/** La règle à la lettre, paragraphes compris ; fichier absent ou vide, la ligne qui le dit. */
+export function messageRule(): string {
+  return messageRuleText?.trim() || MESSAGE_RULE_MISSING
+}
+
 /**
- * La seule règle de forme des messages (RM-906), validée par BBR le 2027-01-02 sur trois vrais messages. Elle remplace les
- * six textes de #275, #778 et leurs rappels : le démarrage, le rappel entier et Maestro redonnent ce texte même.
+ * La ligne technique de Claude (RM-910), à part de la règle : les formes que le panneau et Maestro relisent. Elle ne part pas
+ * chez Codex.
  */
-export function messageRule(travail: Travail = 'code'): string {
+export function toolsRule(travail: Travail = 'code'): string {
   const code = travail === 'code'
-  const bash = "par Bash, `cat <<'ROADMAP'`, le texte, `ROADMAP`, que le plugin lit"
+  const bash = "par Bash, `cat <<'ROADMAP'`, le texte, `ROADMAP`"
   return [
-    `**Mode ADHD** (RM-906, la seule règle de forme) : presque rien pendant le travail, un seul message à la fin, rien après lui. En route, n'écris à ${person()} que ta ligne « Cadrage : … » et une question qui te bloque ; ta liste d'étapes dit où tu en es. Un tour que ${person()} n'a pas ouvert (événement, rappel, agent fini) et qui ne lui apporte rien a pour seule réponse « ${QUIET_LINE} », que le panneau ne montre pas.`,
-    "Ton message de fin vient après ton dernier outil, boîte de fin comprise, dans cet ordre : 1. le verdict, deux phrases au plus, la première en gras ; 2. un tableau, une ligne par sujet, son état en 🟢, 🟠 ou 🔴 ; 3. `**Ce que j'ai vérifié**`, des puces avec leurs chiffres ; 4. `**Ce qu'il reste à faire**`, une liste numérotée qui dit qui le fait (`1. **Toi** : …`, `2. **Maestro** : …`) ; 5. ta recommandation en une phrase, puis le lien du détail. Une partie vide saute.",
-    `La forme suit la question : une réponse courte tient en quelques phrases, sans titre ni tableau ; un tableau ou une explication que ${person()} demande, ou ta consigne de capture (#406), se donne en entier. Des mots de tous les jours, un lien par son nom, rien de redit d'un message à l'autre.`,
-    `Prête : deux phrases, \`**C'est prêt : <ce qui change>.**\`, puis qui fait la suite${code ? '' : ' ; un envoi lui reste : `**Livrable prêt : il reste ton envoi.**`, et la ligne reste ouverte jusqu\'à l\'envoi (#242)'}.`,
-    `Ce que lisent Maestro et les scripts (ton état, ${code ? '`**Compte rendu**`, tests, ' : ''}\`Pour Maestro : …\`, findings) n'y est jamais : ${code ? `un commentaire de ta PR, posté avant ton message ; sans PR, ${bash}` : `avant ton message, ${bash}`}.`,
-    `Ta ligne close, lue dans ROADMAP-fait, le récap ✅ est ton seul message de fin (avant lui, sans Maestro, la boîte « Archiver cette session ? », « Oui, archiver ») : \`---\`, \`### ✅ #<id> · <la task> : c'est livré\`, \`**Ce qu'on a fait.**\` et trois phrases simples (le problème, ce qu'on a construit, ce que ça change), une ligne vide, puis \`| Livré | quand et où, en mots de tous les jours |\`, \`|---|---|\`, \`| À essayer | où, et quoi voir |\`, \`| En route | le souci rencontré |\`, \`| Reste à faire | **Toi** ou **Maestro** : quoi |\`. Bloquée : \`### ⛔ #<id> · <la task> : bloquée\`, une phrase, puis \`| Fait | … |\`, \`|---|---|\`, \`| Bloque | quoi, et qui débloque |\`, \`| Reste à faire | qui : quoi |\`.`,
+    `**Pour les outils de Roadmap** : ta ligne « Cadrage : … » se dit avant le premier geste.`,
+    `Un tour que ${person()} n'a pas ouvert et qui ne lui apporte rien a pour seule réponse « ${QUIET_LINE} ».`,
+    "Un geste qui reste s'écrit sous `**Ce qu'il reste à faire**` : `1. **Toi** : …`, `2. **Maestro** : …`.",
+    `Prête : \`**C'est prêt : <ce qui change>.**\`, puis qui fait la suite${code ? '' : ' ; un envoi lui reste : `**Livrable prêt : il reste ton envoi.**`, et la ligne reste ouverte jusqu\'à l\'envoi (#242)'}.`,
+    `Ton état, ${code ? '`**Compte rendu**`, tests, ' : ''}\`Pour Maestro : …\` et findings vont avant, ${code ? `en commentaire de ta PR ; sans PR, ${bash}` : bash}.`,
+    "Le récap, une fois ta ligne close : `---`, `### ✅ #<id> · <la task> : c'est livré`, `**Ce qu'on a fait.**` et trois phrases simples, une ligne vide, puis le tableau `Livré`, `À essayer`, `En route`, `Reste à faire` ; bloquée : `### ⛔ #<id> · <la task> : bloquée`, une phrase, puis `Fait`, `Bloque`, `Reste à faire`.",
   ].join(' ')
 }
 
-/** La même règle, entre deux rappels entiers et après une compaction : une ligne, pour tous ; sans code, l'envoi qui reste (#242). */
-export const messageShort = (travail: Travail = 'code'): string =>
-  `**Mode ADHD** : rien en route, hors « Cadrage : … » et une question bloquante ; un seul message de fin, après ton dernier outil (verdict, tableau d'état, vérifié, reste à faire avec qui, recommandation), rien après lui ; une réponse courte reste courte ; ${travail === 'code' ? 'ce que lit Maestro va sur ta PR' : 'un envoi reste à faire : « Livrable prêt : il reste ton envoi »'} ; un réveil sans rien pour la personne : « ${QUIET_LINE} », rien d'autre.`
-
-/** La règle chez Maestro : la même, plus ce que son tableau compte et son récap de lot. */
-export function maestroMessageRule(travail: Travail = 'code'): string {
-  return `${messageRule(travail)} Chez Maestro : ton tableau a une ligne par task ; un besoin de ${person()} (${NEEDS}) se dit une seule fois ; tout ton lot livré, \`### ✅ Maestro · <le lot> : tout est livré\`, une phrase, \`| Task | Ce qui change | ${travail === 'code' ? 'Version' : 'Livrable'} |\`, puis \`**À essayer :** …\`, sans proposer ton archivage (#617) ; pas de boîte de fin sans question tant qu'une étape de ta liste reste ouverte : elle la cocherait toute.`
+/** La ligne technique chez Maestro : la même, plus son besoin dit une fois, son récap de lot et sa boîte de fin. */
+export function maestroToolsRule(travail: Travail = 'code'): string {
+  return `${toolsRule(travail)} Chez Maestro : un besoin de ${person()} (${NEEDS}) se dit une seule fois ; tout ton lot livré, \`### ✅ Maestro · <le lot> : tout est livré\`, une phrase, \`| Task | Ce qui change | ${travail === 'code' ? 'Version' : 'Livrable'} |\`, puis \`**À essayer :** …\`, sans proposer ton archivage (#617) ; pas de boîte de fin sans question tant qu'une étape de ta liste reste ouverte : elle la cocherait toute.`
 }
+
+/** La ligne des messages après celui qui a porté la règle (RM-910) : un renvoi, jamais la règle. */
+export const MESSAGE_RULE_REF = '**Mode ADHD** : la règle de message donnée plus haut vaut toujours.'
+
+/** Les lignes d'un bloc pour le mode ADHD : la règle à la lettre, puis la ligne des outils. */
+const messageLines = (travail: Travail): string[] => [`- **Mode ADHD** : ${messageRule()}`, `- ${toolsRule(travail)}`]
 
 /** La dernière ligne du bloc en VM, sans code (RM-873). */
 const PROJECT_CLOUD_NOTE =
@@ -7831,9 +7850,7 @@ export function sessionPrefsText(prefs: SessionPrefs, error?: string, project?: 
       "- **Questions** : toute question à " + person() + " passe par l'outil AskUserQuestion (formulaire à choix, ta recommandation en premier), jamais en texte libre. La question elle-même tient en une dizaine de mots et finit par « ? » : la fiche la montre telle quelle (RM-411). Pose-la ainsi : deux à quatre options qui s'excluent vraiment, chacune avec son compromis dans sa description, ta recommandation en premier marquée « (recommandé) », quatre questions au plus par envoi, jamais de simple « tu valides ? » ni d'option « Autre » (l'outil laisse toujours répondre librement, et une réponse écrite fait foi telle qu'elle est écrite). Un formulaire qui fait choisir entre des versions ou valider un texte suit, dans ton message juste au-dessus, le texte à relire ou son lien cliquable ; l'aperçu (`preview`) d'une option ne porte jamais un texte à relire, et le plugin refuse le formulaire sinon (#756). Exception, qui l'emporte : quand " + person() + " te pose une question, dit ne pas comprendre ou demande une explication (dans le chat ou dans la réponse libre d'un formulaire), réponds-lui en texte, dans le message, jamais dans ta seule réflexion ni dans les options d'un formulaire, puis arrête ton tour sans formulaire ; la question en suspens ne revient qu'après sa réponse. Sans l'outil (session sans personne), décide seul et dis-le. Et jamais de question pour un geste qu'un outil fait à ta place : un volet de l'app fermé ou même masqué s'ouvre par toi, le navigateur par `preview_start` avec l'url (ou `mcp__ccd_view__show_pane`), un fichier, le diff ou le terminal par `mcp__ccd_view__show_pane` ; ne demande pas à " + person() + " de l'afficher, fais-le et enchaîne. Sur une anomalie, la règle « Le modèle simple d'abord » (plus bas) l'emporte : oui ou non, sans recommandation.",
     )
   }
-  if (prefs.adhd) {
-    lines.push(`- ${messageRule(travail)}`)
-  }
+  if (prefs.adhd) lines.push(...messageLines(travail))
   if (prefs.francais) lines.push('- **Langue** : réponds en français, comptes rendus, récaps et boîte de fin compris.')
   if (prefs.francais) lines.push('- **Mots** : dans ce que la personne lit, écris « task », jamais « tâche » ; « thème » pour une task qui en range d’autres, « lot » pour un morceau d’une task (#774).')
   lines.push(cadrageText(prefs.questions))
@@ -7869,11 +7886,12 @@ function reminderRow(title: string, text: string): string {
 }
 
 /** Les règles que le bloc du démarrage garde entières : elles se jouent dès le premier geste, avant tout autre rappel. */
-const START_FULL = ['Questions', 'Cadrage de départ', 'Après le cadrage']
+const START_FULL = ['Questions', 'Mode ADHD', 'Pour les outils de Roadmap', 'Cadrage de départ', 'Après le cadrage']
 
 /**
  * Le bloc du démarrage (RM-879), sous les mêmes titres et dans le même ordre que `sessionPrefsText`. Le premier message
- * redisait les mêmes règles : chacune ne se donne plus qu'une fois. Entières : `START_FULL` ; les cinq règles fixes par
+ * redisait les mêmes règles : chacune ne se donne plus qu'une fois. Entières : `START_FULL`, la règle de message et ses
+ * paragraphes (RM-910 : une ligne sans titre passe telle quelle) ; les cinq règles fixes par
  * leur rappel d'une ligne, que le premier message ne redonne plus ; les autres en bref, leur forme entière venant avec
  * leur geste (« Proposer une task » et le document à valider au premier message, les maquettes avec la skill).
  */
@@ -7907,14 +7925,15 @@ const CLOUD_NOTE =
  * Le bloc court des réglages, donné après une compaction (#665) : une ligne par réglage, sous le même titre et dans
  * le même ordre que `sessionPrefsText`, que le résumé ne garde pas fidèlement (l'après-cadrage et les maquettes une fois sur
  * dix, essai de #665). La règle, pas son mode d'emploi : le texte entier revient au vrai démarrage, ou par la skill
- * reglages-session. Les règles redites à chaque message (ADHD, modèle simple, task) y gardent aussi leur ligne.
+ * reglages-session. Les règles redites à chaque message (modèle simple, task) y gardent aussi leur ligne ; la règle de
+ * message, elle, y est entière (RM-910) : aucun message ne la redit.
  */
 export function sessionPrefsShortText(prefs: SessionPrefs, error?: string, project?: string, design?: Design, roadmap = false, cloud = false, travail: Travail = 'code'): string {
   const p = person()
   const code = travail === 'code'
   const lines: string[] = []
   if (prefs.questions) lines.push(`- **Questions** : toute question à ${p} par AskUserQuestion, jamais en texte libre, en une dizaine de mots finis par « ? », 2 à 4 options, ta recommandation en premier « (recommandé) » ; le texte à relire et son lien dans ton message au-dessus, jamais dans l'aperçu (#756) ; quand ${p} demande une explication, réponds en texte, sans formulaire ; ce qu'un outil fait (ouvrir un volet, un fichier), fais-le sans demander.`)
-  if (prefs.adhd) lines.push(`- ${messageShort(travail)}`)
+  if (prefs.adhd) lines.push(...messageLines(travail))
   if (prefs.francais) lines.push('- **Langue** : en français, comptes rendus, récaps et boîte de fin compris.')
   if (prefs.francais) lines.push('- **Mots** : dans ce que la personne lit, écris « task », jamais « tâche » ; « thème » pour une task qui en range d’autres, « lot » pour un morceau d’une task (#774).')
   lines.push(`- **Cadrage de départ** : avant le premier geste d'une tâche, relis la ligne et sa fiche ; rien d'ambigu : « Cadrage : … » en une ligne ; un vrai choix structurel (il change le travail, jamais discuté, rien n'y répond) : un seul formulaire d'une à quatre questions, obligatoire si un point reste ouvert (« à trancher ») ; une évidence ne se demande pas.`)
@@ -8251,27 +8270,38 @@ export function prefsChangedLead(): string {
   return "Plugin roadmap : les réglages de session ont changé depuis le dernier bloc donné à cette conversation (volet Réglages, skill reglages-session ou une autre session du projet). Seules les lignes qui changent suivent : elles remplacent les mêmes lignes du bloc précédent, les autres valent toujours. Le bloc entier : la skill reglages-session."
 }
 
+/** Un bloc en entrées : une ligne « - … » et ce qui la suit sans tiret, tels les paragraphes de la règle de message. */
+function blockEntries(block: string): string[] {
+  const entries: string[] = []
+  for (const line of block.split('\n')) {
+    if (entries.length > 0 && !line.startsWith('- ') && entries.at(-1)!.startsWith('- ')) entries[entries.length - 1] += `\n${line}`
+    else entries.push(line)
+  }
+  return entries
+}
+
 /**
- * Ce qui change entre le dernier bloc de réglages donné et celui du moment (#654) : la tête, puis chaque ligne
- * nouvelle ou changée, puis le nom des réglages (lignes `- **X**`) qui ont disparu. Une ligne se clef par son
- * titre en gras, à défaut par son texte entier.
+ * Ce qui change entre le dernier bloc de réglages donné et celui du moment (#654) : la tête, puis chaque entrée
+ * nouvelle ou changée (la règle de message entière, RM-910), puis le nom des réglages (lignes `- **X**`) qui ont
+ * disparu. Une entrée se clef par son titre en gras, à défaut par son texte entier.
  */
 export function prefsChangeText(before: string, after: string): string {
-  const keyOf = (line: string) => /^- \*\*([^*]+)\*\*/.exec(line)?.[1] ?? line
-  const old = before.split('\n')
+  const keyOf = (entry: string) => /^- \*\*([^*]+)\*\*/.exec(entry)?.[1] ?? entry
+  const old = blockEntries(before)
   const oldSet = new Set(old)
-  const kept = after.split('\n').filter(l => l.trim() !== '' && !oldSet.has(l))
-  const now = new Set(after.split('\n').map(keyOf))
+  const next = blockEntries(after)
+  const kept = next.filter(l => l.trim() !== '' && !oldSet.has(l))
+  const now = new Set(next.map(keyOf))
   const gone = [...new Set(old.filter(l => /^- \*\*([^*]+)\*\*/.test(l)).map(keyOf))].filter(k => !now.has(k))
   const out = [prefsChangedLead(), '', ...kept]
   if (gone.length > 0) out.push(`Éteint, n'en suis plus la consigne : ${gone.map(k => `**${k}**`).join(', ')}.`)
   return out.join('\n')
 }
 
-// Le rappel d'un message (2026-10-24) : donnée seulement au démarrage, la consigne du mode ADHD
-// s'effaçait au fil d'une longue session (fil absent 3 messages sur 4). Une ligne la redit à chaque message.
+// Le rappel d'un message (2026-10-24) : donnée seulement au démarrage, la consigne du mode ADHD s'effaçait au fil d'une
+// longue session. Depuis RM-910, la règle ne se redit jamais : la ligne des outils tous les RULES_EVERY messages, un renvoi entre.
 export function sessionPrefsReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
-  return prefs.adhd ? messageRule(travail) : undefined
+  return prefs.adhd ? toolsRule(travail) : undefined
 }
 
 // Le rappel allégé (#654, levier 4 du plan #656) : les quatre règles fixes se donnent en entier au premier
@@ -8317,18 +8347,18 @@ export function rulesPlan(raw: string, kind: string): { full: boolean; next: str
 
 /** Les lignes courtes d'un message sans règles en entier : le mode ADHD (s'il est allumé), puis les règles fixes. */
 export function shortRules(maestro: boolean, prefs: SessionPrefs, roadmap: boolean, cloud = false, travail: Travail = 'code'): string[] {
-  const adhd = maestro ? maestroPrefsShortReminder(prefs, travail) : sessionPrefsShortReminder(prefs, travail)
+  const adhd = maestro ? maestroPrefsShortReminder(prefs) : sessionPrefsShortReminder(prefs)
   return adhd === undefined ? [fixedRulesLine(roadmap, cloud)] : [adhd, fixedRulesLine(roadmap, cloud)]
 }
 
 /** La ligne du mode ADHD des messages où les règles ne se redonnent pas en entier. */
-export function sessionPrefsShortReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
-  return prefs.adhd ? messageShort(travail) : undefined
+export function sessionPrefsShortReminder(prefs: SessionPrefs): string | undefined {
+  return prefs.adhd ? MESSAGE_RULE_REF : undefined
 }
 
 /** La ligne du mode ADHD de Maestro, aux tours de la personne où les règles ne se redonnent pas en entier. */
-export function maestroPrefsShortReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
-  return prefs.adhd ? messageShort(travail) : undefined
+export function maestroPrefsShortReminder(prefs: SessionPrefs): string | undefined {
+  return prefs.adhd ? MESSAGE_RULE_REF : undefined
 }
 
 /**
@@ -8369,9 +8399,9 @@ export function maestroWakeReminder(pending: readonly string[], travail: Travail
   return `Maestro, tour réveillé par une de tes sessions, pas par ${person()} (#133). Fais avancer : lis, débloque, relance, ${travail === 'code' ? 'fusionne' : 'clos ce qui est prouvé'}, tiens ta liste d'étapes. Rien à faire de cette nouvelle : finis ce tour tout de suite, sans aucun outil, liste d'étapes comprise (RM-879). N'écris rien à ${person()}, même quand une note de l'app te dit de le lui dire en une ligne, sauf un besoin de lui : ${NEEDS}. Alors une ligne par besoin, sans en-tête ni bloc de fin. Rien pour lui : ${quietOnly()} ; pas de boîte de fin (pas de wrap_up : il cocherait toute ta liste d'étapes, qui suit des sessions encore en cours).${ask}`
 }
 
-/** Le rappel du mode ADHD chez Maestro, aux tours que lance la personne : un en-tête stable. */
+/** La ligne des outils chez Maestro, aux tours que lance la personne. */
 export function maestroPrefsReminder(prefs: SessionPrefs, travail: Travail = 'code'): string | undefined {
-  return prefs.adhd ? maestroMessageRule(travail) : undefined
+  return prefs.adhd ? maestroToolsRule(travail) : undefined
 }
 
 /**
@@ -8417,7 +8447,7 @@ export const SESSION_PREF_INFO: readonly { key: PrefKey; name: string; detail: s
     key: 'adhd',
     name: 'Mode ADHD',
     detail:
-      "Presque rien ne s'écrit pendant le travail, puis un seul message de fin, rien après lui : le verdict en gras, un petit tableau d'état (🟢, 🟠, 🔴), ce qui a été vérifié, ce qu'il reste à faire avec le nom de qui le fait, et la recommandation. Une réponse courte reste courte. Une task prête se dit en deux phrases. À la livraison, le récap ✅ dit ce qui a été fait en trois phrases, où l'essayer et ce qu'il reste à faire. Le compte rendu technique va à Maestro, pas à toi.",
+      "Claude reste discret pendant le travail et finit par un seul message de fin, l'essentiel d'abord. La présentation s'adapte à ta demande, de quelques phrases à une réponse aérée et structurée : des repères, jamais un gabarit à remplir. Claude et Codex suivent la même règle, et une task livrée se dit par le récap ✅, avec ce qui change pour toi.",
     off: "Des messages libres, sans forme fixe ni récap.",
   },
   {
@@ -9878,12 +9908,15 @@ export function cloudPrTitleRule(id: string, nom: string, prefix?: string): stri
   return `Titre ta PR « #${id} · ${nom} » (#639) : « # », le numéro de ta tâche, puis son nom ; jamais « N · … » ni « … (id:N) ».`
 }
 
+/** Le titre de la règle de message dans le brief d'un départ en Codex cloud (RM-910), `TITRE_REGLE` de `brief_cloud.py`. */
+const CODEX_RULE_TITLE = 'Ta règle de message, pour tout ce que lit la personne (RM-910) :'
+
 /**
  * Le brief d'une session cloud, jumelle de `texte_brief` de `brief_cloud.py` (#510 : `tests/jumelles-cas.ts`).
  * `rel` : le chemin de la roadmap dans le projet ; `taken` : la ligne est déjà prise (sinon elle le sera au départ de
  * la session, #474) ; `files` : les fichiers que cite le plan de la spec (#194).
  */
-export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string }; unseen?: readonly UnseenDoc[]; resume?: boolean }): string {
+export function cloudBriefText(o: { project: string; id: string; prefix?: string; label: string; line: string; branch: string; rel?: string; taken?: boolean; files?: readonly string[]; spec?: string; depot?: string; prefs?: SessionPrefs; prefsError?: string; who?: string; proofSpec?: string; launch?: { charge: TaskCharge; model?: 'opus' | 'sonnet'; effort?: string }; unseen?: readonly UnseenDoc[]; resume?: boolean; codex?: boolean }): string {
   // #490, #575 : la carte porte le modèle et l'effort de la tâche ; le brief les redit, et comment s'y tenir.
   const modelLines = o.launch ? cloudModelLines(o.launch) : undefined
   // #444 : la roadmap vit hors du dépôt (`depot`) : les tests sont ceux que nomme `docs/session-cloud.md` du dépôt,
@@ -9928,6 +9961,8 @@ export function cloudBriefText(o: { project: string; id: string; prefix?: string
     ...(isOptimLine(o.line) ? ['', OPTIM_FRAME_RULE] : []),
     ...(isLotsLine(o.line) ? ['', LOTS_RULE] : []),
     ...(o.prefs ? ['', cloudPrefsLine(o.prefs, o.prefsError, o.who)] : []),
+    // RM-910 : la règle de message, pour un départ en Codex cloud demandé par la personne ; jamais par défaut (Claude l'a du plugin).
+    ...(o.codex ? ['', CODEX_RULE_TITLE, '', messageRule()] : []),
     // #745 : la langue (français oui) et le relais jamais demandé, mot pour mot comme brief_cloud.py.
     ...((o.prefs?.francais ?? true) ? ['', CLOUD_LANGUAGE_RULE] : []),
     '',
