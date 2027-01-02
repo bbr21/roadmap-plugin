@@ -184,8 +184,8 @@ or the gardien merges, runs the suite, publishes or closes, this section wins.
   A report or `Bilan` incomplete goes back to its session, not to the gardien; so does a « prête » that no longer holds
   (a « bloquée » or « en cours » said after it, another head named, or a commit newer than it).
 - **Its gestures**, `python3 "<skill folder>/scripts/livrer_serie.py" …`:
-  - judge the PR, then `deposer <main folder> --pr N --id ID --relue SHA`, the head you judged (the message gives the
-    command): a head pushed afterwards loses the agreement;
+  - judge the PR, then `deposer <main folder> --pr N --id ID --relue SHA`, the head you judged (a later push
+    voids it). An open task leading the PR title beats `--id`;
   - send it back to its session; after the fix the session says « prête » again and its PR goes by itself;
   - `relancer <main folder>` when the red came from elsewhere, or after a stop or a breakdown of the script;
   - « Délai dépassé » (RM-888) is not a red: the command gave no verdict and no PR is suspected, so rerun no test and

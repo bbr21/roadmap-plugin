@@ -14,7 +14,7 @@
   skills       celles que la session a lancées
   essai        ce que son compte rendu dit avoir essayé : vérifié, en partie, pas essayé, sans code
 
-    python3 mesures.py session                     en cloud : la puce « Méthode » du compte rendu et ses lignes
+    python3 mesures.py session                     en cloud seulement : la puce « Méthode » du compte rendu et ses lignes
     python3 mesures.py relever <dossier> [--depuis AAAA-MM-JJ]   au Mac : verse les sessions du projet
     python3 mesures.py lire <dossier> [--jours 28] [--json]      ce que dit le journal (l'audit le lit aussi)
 
@@ -369,10 +369,14 @@ def situer(projet, lecture=False):
         raise Erreur("roadmap introuvable : %s" % e)
 
 
+def en_cloud():
+    return os.environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true"
+
+
 def relever(projet, depuis=None, racine=None):
     """Verse au journal les sessions de cette machine, depuis le dernier jour versé (repris : il n'était pas fini)."""
     dossier = situer(projet)
-    lieu = "cloud" if os.environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true" else "mac"
+    lieu = "cloud" if en_cloud() else "mac"
     if depuis is None:
         faits = [r["date"] for r in charger(dossier)[1] if r.get("lieu") == lieu]
         depuis = max(faits) if faits else (
@@ -435,6 +439,10 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         if a.action == "session":
+            # F388 (RM-880) : hors cloud, ce dossier mêle toutes les sessions de la machine.
+            if a.racine is None and not en_cloud():
+                raise Erreur("« session » ne sert qu'en cloud : au Mac, écris la puce « Méthode » à la main, tes "
+                             "comptes sont relevés à part (« relever <dossier> »)")
             rangs = mesurer(racine=a.racine)
             if not rangs:
                 raise Erreur("aucun journal de session ici : dis « mesures : aucune » dans la puce « Méthode »")

@@ -297,6 +297,15 @@ const optionNotes = new Map<string, string>()
 /** Une option du plugin : son champ, sa ligne de /config, et les clés de chaque plugin du même nom (#227). */
 type PluginOption = { field: string; row: ConfigRow; keys: string[] }
 
+/** Le refus d'une clé que /config ne liste pas (F379). */
+const NO_CONFIG_ROW = /no \/config row with key/
+/**
+ * Le moteur n'écrit qu'une ligne de /config qu'il liste : un plugin qu'il n'y liste pas (#356, le volet dessiné d'après
+ * le `plugin.json`) ne peut écrire aucune de ses options. Le plugin n'y peut rien : le volet dit où la régler.
+ */
+const UNWRITABLE_NOTE =
+  'Réglage non enregistré, rien n’a changé : dans cette session, Claude Code ne liste pas les réglages du plugin et refuse de les écrire. Écris-le dans ~/.claude/settings.json (pluginConfigs, l’entrée roadmap, options), puis ouvre une nouvelle session.'
+
 /**
  * Un clic sur une option du panneau : changée comme dans le menu de configuration de Claude Code, sous chacune de
  * ses clés (deux plugins « roadmap » actifs ont chacun la leur, #227). Le changement recharge le plugin (ses options
@@ -313,7 +322,7 @@ function setOption($: EngineInterface, o: PluginOption, value: ConfigValue): Pro
         refusals.push(err instanceof Error ? err.message : String(err))
       }
     }
-    if (refusals.length > 0) optionNotes.set(o.field, `Refusé : ${refusals.join(' · ')}`)
+    if (refusals.length > 0) optionNotes.set(o.field, refusals.some(r => NO_CONFIG_ROW.test(r)) ? UNWRITABLE_NOTE : `Refusé : ${refusals.join(' · ')}`)
     else optionNotes.delete(o.field)
     await update($, prefsStampAtom, v => v + 1)
   })()

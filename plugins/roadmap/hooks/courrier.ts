@@ -138,6 +138,15 @@ function who(mail: LostMail): string {
   return mail.title !== '' ? `« ${mail.title} » (${mail.to})` : mail.to
 }
 
+/** Le message cité dans « perdu » (F372) : assez pour savoir quoi renvoyer, sans noyer le réveil. */
+export const LOST_MAIL_QUOTE_MAX = 1_500
+
+function quoted(body: string): string {
+  const chars = Array.from(body)
+  if (chars.length <= LOST_MAIL_QUOTE_MAX) return `\n\nSon texte :\n${body}`
+  return `\n\nSon texte, coupé aux ${LOST_MAIL_QUOTE_MAX} premiers caractères sur ${chars.length} :\n${chars.slice(0, LOST_MAIL_QUOTE_MAX).join('')}…`
+}
+
 /**
  * Les textes : `track`, la note jointe à l'envoi refusé ; `resend` et `lost`, le réveil de l'envoyeur ; `body`,
  * le message renvoyé au destinataire. `someone` : la personne, par `person()` (aucun nom en dur, test_neutre).
@@ -149,7 +158,7 @@ export function lostMailText(kind: 'track' | 'resend' | 'lost' | 'unread' | 'bod
     case 'resend':
       return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}) n'avait laissé aucune trace dans son transcript ; la session est de nouveau vivante, il lui est renvoyé une fois. Rien à faire de ton côté : sa réponse suivra, et le plugin te dira s'il se perd encore.`
     case 'lost':
-      return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}) est perdu : aucune trace dans son transcript${lostCause(mail)}. Relis l'état de la session (get_session), puis renvoie-le toi-même ou dis-le à ${someone} ; ne fusionne pas à la place du gardien.`
+      return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}) est perdu : aucune trace dans son transcript${lostCause(mail)}. Relis l'état de la session (get_session), puis renvoie-le toi-même ou dis-le à ${someone} ; ne fusionne pas à la place du gardien.${quoted(mail.body)}`
     case 'unread':
       return `Plugin roadmap (#675) : ton message à ${who(mail)} (${mail.messageId}), pas vérifié : son journal ne se lit pas, le suivi s'arrête. Il est peut-être arrivé : relis l'état de la session (get_session) avant de le renvoyer ou de le dire à ${someone} ; ne fusionne pas à la place du gardien.`
     case 'body':

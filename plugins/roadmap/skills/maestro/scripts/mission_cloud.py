@@ -15,7 +15,7 @@ ne parle à aucun réseau, il prépare et il lit.
   python3 mission_cloud.py fin [--ecrire ID --racine DOSSIER] < journal
       Lit la sortie de `RemoteTrigger get_run_log` : `en cours`, `fait`, `echec` ou `sans phrase`, et la phrase.
       Avec `--ecrire ID --racine DOSSIER`, garde aussi cet état pour le panneau (#469) dans `roadmap-missions.json`,
-      sous `DOSSIER/.git/` s'il existe, sinon `DOSSIER/.claude/` (sans l'un ni l'autre : message et sortie 2). Le
+      sous `DOSSIER/.git/` s'il existe (le `.git` commun depuis un worktree), sinon `DOSSIER/.claude/` (sans l'un ni l'autre : message et sortie 2). Le
       fichier fusionne avec l'existant, garde les 50 missions les plus récentes et s'écrit par un fichier temporaire
       renommé ; illisible, il est remplacé. Contrat : {"version": 1, "missions": {"<id>": {"etat": …, "phrase"?: …,
       "at": "<ISO UTC>"}}}. Maestro l'appelle ainsi à chaque relecture d'une mission.
@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeles  # noqa: E402
 import cloud_permis  # noqa: E402
 import documents_cloud  # noqa: E402
+import etat_local  # noqa: E402
 import findings  # noqa: E402
 import numeros  # noqa: E402
 
@@ -196,21 +197,23 @@ def fin(journal):
 
 
 def ecrire_etat(racine, id_tache, etat, maintenant=None, session=None):
-    """Garde l'état d'une mission pour le panneau (#469) : `racine`/.git/ sinon `racine`/.claude/. Rend le chemin écrit.
+    """Garde l'état d'une mission pour le panneau (#469) : `racine`/.git/ (le commun depuis un worktree, F414) sinon
+    `racine`/.claude/. Rend le chemin écrit.
     `session` : la session cloud lue au retour (`retour`), par laquelle le panneau archive la mission (#510, C8) ; une
     session déjà gardée reste quand elle n'est pas redite."""
-    dossier = next((os.path.join(racine, d) for d in (".git", ".claude") if os.path.isdir(os.path.join(racine, d))), None)
-    if dossier is None:
+    candidats = etat_local.chemins(racine, MISSIONS_FICHIER)
+    chemin = candidats[0]
+    if not os.path.isdir(os.path.dirname(chemin)):
         raise ValueError("ni .git ni .claude dans %s" % racine)
-    chemin = os.path.join(dossier, MISSIONS_FICHIER)
     missions = {}
-    try:
-        with open(chemin, encoding="utf-8") as f:
-            lu = json.load(f)
-        if isinstance(lu, dict) and lu.get("version") == 1 and isinstance(lu.get("missions"), dict):
-            missions = {k: v for k, v in lu["missions"].items() if isinstance(v, dict)}
-    except (OSError, ValueError):
-        pass
+    for ancien in reversed(candidats):  # le repli d'abord : ce qu'il sait ne se perd pas, le fichier courant l'emporte
+        try:
+            with open(ancien, encoding="utf-8") as f:
+                lu = json.load(f)
+            if isinstance(lu, dict) and lu.get("version") == 1 and isinstance(lu.get("missions"), dict):
+                missions.update({k: v for k, v in lu["missions"].items() if isinstance(v, dict)})
+        except (OSError, ValueError):
+            pass
     entree = {"etat": etat["etat"]}
     if etat.get("phrase"):
         entree["phrase"] = etat["phrase"]

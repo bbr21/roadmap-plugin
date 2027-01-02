@@ -722,18 +722,6 @@ export function unsentNote(unsent: readonly string[]): string {
   return `Pas encore parti : ${unsent.join(', ')}. Une fois envoyé, écris « Statut : envoyé le AAAA-MM-JJ » en tête du fichier, puis coche.`
 }
 
-/** Un destinataire en pastille (#236) : son nom, son rôle entre parenthèses, ses initiales. */
-export function recipientOf(to: string): { name: string; role?: string; initials: string } {
-  const m = /^(.*?)\s*\(([^)]*)\)\s*$/.exec(to.trim())
-  const name = (m ? m[1]! : to).trim()
-  const initials = name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map(w => (/\p{L}/u.exec(w)?.[0] ?? '').toUpperCase())
-    .join('')
-  return { name, ...(m && m[2]!.trim() !== '' ? { role: m[2]!.trim() } : {}), initials }
-}
-
 /**
  * L'aperçu d'une image (#204), la vignette JPEG réduite par `sips` posée dans un SVG : le panneau de
  * bureau n'a pas d'élément image, il dessine un `Svg` comme une image. Coupée au cadre, coins arrondis.
@@ -1186,28 +1174,6 @@ export function newProblems(before: string | undefined, after: string, done: boo
   return problems.sort((a, b) => a.line - b.line)
 }
 
-/**
- * Le libellé coupé à chaque « ; » hors parenthèses (une parenthèse est un seul aparté), espaces réduits,
- * morceaux vides retirés ; une parenthèse jamais refermée : coupé à chaque « ; ». Le découpage de
- * `fragments` de audit.py (#289), qui compte les actions d'une ligne.
- */
-export function actionFragments(label: string): string[] {
-  const parts: string[] = []
-  let start = 0
-  let depth = 0
-  for (let i = 0; i < label.length; i++) {
-    const c = label[i]
-    if (c === '(') depth++
-    else if (c === ')' && depth > 0) depth--
-    else if (c === ';' && depth === 0) {
-      parts.push(label.slice(start, i))
-      start = i + 1
-    }
-  }
-  parts.push(label.slice(start))
-  return (depth > 0 ? label.split(';') : parts).map(p => p.replace(/\s+/g, ' ').trim()).filter(p => p !== '')
-}
-
 /** Le plus grand numéro `id:` des deux fichiers, plus un. */
 export function nextFreeId(...texts: (string | undefined)[]): number {
   let max = 0
@@ -1423,10 +1389,6 @@ export function designReminder(what: string, declared: readonly string[] = [], s
 
 /** La skill du panneau, avec ou sans le préfixe de son plugin (`roadmap:roadmap-panel`) ; le filtre de ses hooks. */
 export const PANEL_SKILL = /(^|:)roadmap-panel$/
-
-export function isPanelSkill(name: string): boolean {
-  return PANEL_SKILL.test(name)
-}
 
 // La skill du panneau lancée par le modèle (outil Skill), ou tapée sous un nom que le hook de sa
 // commande n'a pas pris (2026-10-28) : le panneau s'ouvre quand même, et cette ligne passe en tête
@@ -2321,17 +2283,6 @@ export function recapOf(value: unknown): StoredRecap | undefined {
   const out: StoredRecap = { mission: v.mission, at: v.at }
   for (const k of ['id', 'livre', 'etat', 'atoi'] as const) if (typeof v[k] === 'string' && v[k] !== '') out[k] = v[k]
   return out
-}
-
-/**
- * Le cadre de la mission sans récap (#146, maquette B) : une ligne de 280 signes au plus, entière ;
- * plus longue, ses 160 premiers signes coupés au dernier mot, sans ponctuation pendante, et « … ».
- */
-export function missionCut(label: string): { text: string; cut: boolean } {
-  if (label.length <= 280) return { text: label, cut: false }
-  const head = label.slice(0, 160)
-  const word = label.charAt(160) === ' ' ? head : head.replace(/\s+\S*$/, '')
-  return { text: `${(word || head).replace(/[\s,;:—-]+$/, '')}…`, cut: true }
 }
 
 /** Cinq lignes du volet (RM-411, lot I) : ce que la tête d'une fiche montre au plus, en signes. */
@@ -3323,8 +3274,6 @@ export function parseSources(text: string): Source[] {
  * sert dans les textes) et ses roadmaps déclarées hors des projets (`sources`, l'ancien `sources.json`
  * du plugin). Absent ou illisible : rien, et les textes disent « l'utilisateur ».
  */
-export const PERSO_FILE = '~/.claude/roadmap-perso.json'
-
 export function parsePerso(text: string | undefined): { me: string[]; sources: Source[] } {
   if (text === undefined) return { me: [], sources: [] }
   try {
@@ -3501,11 +3450,6 @@ export function releaseAwaited(text: string): boolean {
       return !/\bn['’]\s*$/.test(before) && !SUBJECT.test(before) && !/r[ée]ponse|choix|accord|\boui\b/i.test(m[1] ?? '')
     }),
   )
-}
-
-/** Cette semaine (#99) : ouverte, pas en retard, l'échéance dans les 7 jours. */
-export function isDueSoon(task: Task, today: string): boolean {
-  return !task.done && task.due !== undefined && !isOverdue(task, today) && daysBetween(today, task.due) <= 7
 }
 
 /** Les quatre raisons d'entrer dans « Ma journée » (#99), la première qui vaut ; `undefined` sinon. Le libellé est celui de la section. */
@@ -3965,24 +3909,6 @@ export function sortTasks(tasks: readonly Task[], options: SortOptions = {}): Ta
   // Ce qui reste n'a été atteint par aucune racine : un cycle de prérequises.
   for (const t of sorted) place(t)
   return out
-}
-
-/**
- * Les tâches par jour, le plus récent d'abord : « Aujourd'hui », « Hier », « 16/10 », puis « Sans date ».
- * Le jour vient de `dateOf` : `fait:` pour une faite, `ouvert:` pour une ouverte. Dans un jour, l'ordre reçu.
- */
-export function byDay(tasks: readonly Task[], today: string, dateOf: (t: Task) => string | undefined): { label: string; tasks: Task[] }[] {
-  const dayOf = (t: Task) => (dateOf(t) ?? '').slice(0, 10)
-  const days = [...new Set(tasks.map(dayOf))].sort((a, b) => b.localeCompare(a))
-  return days.map(day => ({
-    label: day === '' ? 'Sans date' : day === today ? "Aujourd'hui" : daysBetween(day, today) === 1 ? 'Hier' : shortDate(day),
-    tasks: tasks.filter(t => dayOf(t) === day),
-  }))
-}
-
-/** Les tâches faites par jour de clôture ; sans heure, l'ordre du fichier (la plus récente en tête). */
-export function doneByDay(done: readonly Task[], today: string): { label: string; tasks: Task[] }[] {
-  return byDay(done, today, t => t.fait)
 }
 
 /**

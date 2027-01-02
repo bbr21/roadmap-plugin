@@ -109,7 +109,8 @@ of the brief; « you » is the launched session. The panel's ▶ adds it by itse
 
   </details>
   ```
-  The causes are those of the `tasks` skill;
+  The causes are those of the `tasks` skill. A permanent task, whose line must stay open, starts `reste` with
+  « garder la ligne ouverte » : the delivery script then leaves it open and asks nobody for a gesture;
 - the « Pour <la personne> » bullet never asks the person for a gardien or Maestro gesture (#639):
   no merge, « Ready for review », deployment check, release, branch deletion or build; those go in
   « Pour Maestro ». Before any advice on your PR, reread its comments: a PR the gardien or Maestro

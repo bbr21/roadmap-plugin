@@ -16,8 +16,6 @@ import audit  # noqa: E402
 
 ref_tache, numero_local, etiquette, valeur_id = audit.ref_tache, audit.numero_local, audit.etiquette, audit.valeur_id
 prefixe_du_projet = audit.prefixe_du_projet
-# Le morceau de regex qui précède un numéro : un préfixe de projet facultatif.
-PRE = r"(?:[A-Z]{2,4}-)?"
 
 
 def numero(texte):

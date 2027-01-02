@@ -343,12 +343,6 @@ def ligne_options(mots):
     return "Options de la carte (#490) : " + mots + OPTIONS_SUITE
 
 
-def paragraphe_modele(charge):
-    m, e = reco_cloud.modele(charge)
-    return "Ton modèle (#490) : cette tâche est %s, prévue en %s, effort %s. %s" % (
-        NOMS_CHARGES[charge], reco_cloud.NOMS_MODELES[m], e, CONSIGNE_327)
-
-
 # #496, #559 : le bloc de fin que la personne colle dans Maestro, même texte que `cloudEndBlockRule` du panneau. Sa
 # première ligne reste celle de #496, la seule que lit le panneau ; les findings n'y sont qu'en compte et en commande.
 REGLE_BLOC_DE_FIN = (

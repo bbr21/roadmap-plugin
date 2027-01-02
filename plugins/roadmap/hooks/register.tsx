@@ -495,6 +495,7 @@ import {
   sourceTitle,
   startCapture,
   stepList,
+  notePrintRun,
   stopTurn,
   storeGet,
   storeSet,
@@ -673,6 +674,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     if (await inCloud($)) return cloudStart($, e, next)
+    await notePrintRun($, e)
     // Les relevés de mesure ne partent au store qu'au banc (`perf-banc` au store, #518, #805), une demi-seconde
     // après chaque dessin : l'écriture relit d'abord le store, pour garder les relevés des autres sessions. Une seule
     // minuterie à la fois, d'une demi-seconde (une par dessin s'armait, PR 112). Hors banc, ils restent en mémoire :

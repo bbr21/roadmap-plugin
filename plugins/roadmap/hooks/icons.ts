@@ -5,7 +5,7 @@
 
 import { activityCount, type ActivityMode } from './parse'
 import type { Verdict } from './ordinateur'
-import type { BandGlyph, DurationKind, GaugeKind, SisterState, StepSegment, ViewIcon } from './parse'
+import type { BandGlyph, DurationKind, GaugeKind, StepSegment, ViewIcon } from './parse'
 import { FONT, MIX, PALETTES, veiled, RADIUS, SIZE, STROKE, TEXT, type Palette, type ThemeName } from './tokens'
 
 // Les palettes et les traits sont des tokens du design system (#108) ; on les sert aussi d'ici.
@@ -288,20 +288,6 @@ export function envelopeTile(bg: string, fg: string, size = 24): string {
   )
 }
 
-/** La pastille d'initiales d'un destinataire (#236, maquette A1) : un rond plein, les initiales au centre. */
-export function initialsIcon(initials: string, bg: string, fg: string, size = 32): string {
-  return svg(
-    size,
-    32,
-    `<circle cx="16" cy="16" r="16" fill="${bg}"/><text x="16" y="16" dy="0.36em" text-anchor="middle" font-family="-apple-system, system-ui, sans-serif" font-size="12" font-weight="700" fill="${fg}">${escapeXml(initials)}</text>`,
-  )
-}
-
-/** Le filet qui tient le corps d'un brouillon (#236) : 3 px de large, coupé à la hauteur du texte. */
-export function stripIcon(hex: string, height: number): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="3" height="${height}" viewBox="0 0 3 ${height}"><rect width="3" height="${height}" rx="1.5" fill="${hex}"/></svg>`
-}
-
 /** Image : une pièce jointe sans aperçu (#204). */
 export function imageIcon(hex: string, size = 16, width: number = STROKE.base): string {
   return line(hex, size, width, '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M20.5 16l-5-5-8 8.5"/>')
@@ -483,26 +469,6 @@ export function liveDotIcon(hex: string, size = 14, title?: string): string {
 }
 
 // --- L’écran « Ordinateur » (#367, maquette jouable docs/plans/feat-centre-controle/interactive.html) ---
-
-/** Pause : deux barres, le bouton « Pause ». */
-export function pauseIcon(hex: string, size = 14, width = 2): string {
-  return line(hex, size, width, '<path d="M9 6v12M15 6v12"/>')
-}
-
-/** En pause : deux barres dans un cercle, la session attend sa place dans la file. */
-export function pausedIcon(hex: string, size = 14, width: number = STROKE.pill): string {
-  return line(hex, size, width, '<circle cx="12" cy="12" r="8.5"/><path d="M10 9v6M14 9v6"/>')
-}
-
-/** Se met en pause (fin de tour) : la roue, à la couleur de l'attente. */
-export function pausingIcon(hex: string, size = 14, title?: string, still = false): string {
-  return spinnerIcon(hex, size, title, still)
-}
-
-/** Poignée : six points, pour « prendre » une carte de la file. */
-export function gripIcon(hex: string, size = 14): string {
-  return svg(size, 24, `<g fill="${hex}"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></g>`)
-}
 
 /** L’écran « Ordinateur » : trois curseurs, l'icône de la ligne des compteurs et du volet. */
 export function controlIcon(hex: string, size = 16, width: number = STROKE.base): string {
@@ -893,17 +859,6 @@ export function chainRowIcon(mark: string, pos: 'first' | 'mid' | 'last', step: 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24" viewBox="0 0 32 24"><path d="M4 ${top}V${bottom}M4 12H7" fill="none" stroke="${lineHex}" stroke-width="1.6"/><text x="12.5" y="15.5" text-anchor="middle" font-family="${FONT}" font-size="${TEXT.chainStep}" font-weight="${TEXT.weight.soft}" fill="${textHex}">${step}</text>${inner}</svg>`
 }
 
-/**
- * La tête d'un bloc de l'arbre (#125) : le chevron (déplié ou replié) sur 0-16, puis la marque de
- * la ligne (carré d'axe) sur 16-32, en un seul dessin de 32 × 24. Le carré tombe au-dessus de ceux
- * de ses enfants (`chainRowIcon`), et leur trait descend sous le chevron.
- */
-export function treeHeadRowIcon(mark: string, open: boolean, chevronHex: string): string {
-  const chevron = chevronIcon(chevronHex, open).replace(/^<svg /, '<svg x="0" y="4" ')
-  const inner = mark.replace(/^<svg /, '<svg x="16" y="0" ')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="24" viewBox="0 0 32 24">${chevron}${inner}</svg>`
-}
-
 // L'arbre par axe (#168, maquettes choisies par Bertrand le 2026-11-01) : la flèche dans le carré,
 // pour la section comme pour la mère ; les filles reliées par un coude qui part du carré de la mère.
 
@@ -1022,51 +977,15 @@ export function bandGlyphIcon(glyph: BandGlyph, hex: string): string {
   return rowMark(icon)
 }
 
-/** Le carré d'une section d'axe (#168), 16 × 24 : un peu plus grand que celui des lignes, sa flèche dedans. */
-export function axisBandIcon(hex: string, open: boolean, inkHex: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="24" viewBox="0 0 16 24"><rect x="1" y="5" width="14" height="14" rx="3" fill="${hex}"/>${innerChevron(8, 12, 3.5, open, inkHex)}</svg>`
-}
-
 // L'arbre « Le fil » (#163, maquette A choisie par Bertrand le 2026-10-31) : lignes de 30 px. La
 // case à cocher est un bouton du kit à côté (un bouton ne porte pas de dessin) ; la marque garde le
 // fil et le rang, un seul dessin par étape.
-
-/** La marque d'une étape de l'arbre (#163), 22 × 30 : le fil de sa mère (arrêté à mi-hauteur sur la dernière) et son rang. */
-export function treeStepIcon(o: { rank: number; last: boolean; lineHex: string; textHex: string }): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="30" viewBox="0 0 22 30"><path d="M4 0V${o.last ? 15 : 30}" fill="none" stroke="${o.lineHex}" stroke-width="1"/><text x="15" y="18.5" text-anchor="middle" font-family="${FONT}" font-size="${TEXT.chainStep}" font-weight="${TEXT.weight.soft}" fill="${o.textHex}">${o.rank}</text></svg>`
-}
-
-/** La marque d'une mère de l'arbre (#163), 16 × 30 : son chevron, déplié ou replié. */
-export function treeHeadIcon(o: { open: boolean; chevronHex: string }): string {
-  const chevron = chevronIcon(o.chevronHex, o.open, 14).replace(/^<svg /, '<svg x="1" y="8" ')
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="30" viewBox="0 0 16 30">${chevron}</svg>`
-}
 
 /** La barre d'avancement d'une mère (#163), 34 px de large : la jauge de 6 px du panneau (#256), le fond `trackHex`, la part faite en `okHex`. */
 export function progressIcon(done: number, total: number, okHex: string, trackHex: string): string {
   const w = total === 0 ? 0 : Math.round((34 * done * 10) / total) / 10
   const h = SIZE.bar
   return `<svg xmlns="http://www.w3.org/2000/svg" width="34" height="${h}" viewBox="0 0 34 ${h}"><rect width="34" height="${h}" rx="${RADIUS.bar}" fill="${trackHex}"/>${w > 0 ? `<rect width="${w}" height="${h}" rx="${RADIUS.bar}" fill="${okHex}"/>` : ''}</svg>`
-}
-
-/**
- * La jauge des sœurs de la carte Chaîne (#246, maquette B) : une case de 8 px de haut par sœur, dans l'ordre
- * reçu, de la couleur de son état ; la case `index` cerclée. Écart de 3 px, de 1 px quand les cases passent
- * sous 4 px ; une case garde au moins 1 px. Hauteur 12, la place du cercle.
- */
-export function sisterGaugeIcon(states: readonly SisterState[], index: number, colors: Record<SisterState | 'ring', string>, width: number): string {
-  const n = Math.max(1, states.length)
-  const pad = 2
-  const room = (gap: number) => (width - 2 * pad - gap * (n - 1)) / n
-  const gap = room(3) >= 4 ? 3 : 1
-  const cell = Math.max(1, Math.floor(room(gap) * 10) / 10)
-  const x = (i: number) => Math.round((pad + i * (cell + gap)) * 10) / 10
-  const cells = states.map((s, i) => `<rect x="${x(i)}" y="2" width="${cell}" height="8" rx="1.5" fill="${colors[s]}"/>`).join('')
-  const ring =
-    index >= 0 && index < states.length
-      ? `<rect x="${x(index) - 1.25}" y="0.75" width="${cell + 2.5}" height="10.5" rx="2.5" fill="none" stroke="${colors.ring}" stroke-width="1.5"/>`
-      : ''
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="12" viewBox="0 0 ${width} 12">${cells}${ring}</svg>`
 }
 
 /**
@@ -1135,11 +1054,6 @@ export function familyRowIcon(mark: string, link: 'mid' | 'last' | 'none', lineH
 /** Les tâches nées d'un retour de l'app (`feedback:`) : une bulle de parole, pleine, sur 16 px. */
 export function bubbleIcon(hex: string, size = 16): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 16 16"><path d="M3.5 3h9a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H8l-3 2.5V11H3.5A1.5 1.5 0 0 1 2 9.5v-5A1.5 1.5 0 0 1 3.5 3z" fill="${hex}"/></svg>`
-}
-
-/** La coche d'une tâche faite, centrée sur 24 px de haut. */
-export function checkRowIcon(hex: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="24" viewBox="0 -6 24 36"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="${hex}" stroke-width="${STROKE.check}" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 }
 
 /**
@@ -1358,11 +1272,6 @@ export function donutIcon(palette: Palette, parts: readonly { kind: DurationKind
     return arc
   })
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${arcs.join('')}</svg>`
-}
-
-/** La pastille d'une part dans la légende du donut (#314). */
-export function donutDotIcon(palette: Palette, kind: DurationKind, size = 8): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><rect width="${size}" height="${size}" rx="${RADIUS.square}" fill="${palette[DONUT_TONE[kind]]}"/></svg>`
 }
 
 /** L'écart entre deux cases de la grille d'activité, et leur pas, en px (#335). */

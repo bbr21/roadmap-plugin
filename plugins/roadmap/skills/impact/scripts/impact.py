@@ -14,6 +14,9 @@ For each changed file: the tracked files that contain its name (`tokens.ts`) or 
 For a modified code file with changed symbols, a test that imports it without naming one of them (and
 without citing it by name or being declared) is left out and counted in `imports_only`: the suite
 replays it on main (#448). A new file, or a file with no symbol, keeps every importer (#668).
+Two exceptions, read in the changed lines of a JS/TS file (F417): a line that calls the engine (`$.x.y(`) or hands `$`
+on keeps every importer, when at most 25 tests import the file (they may count those calls); a removed `$.fs.write(`
+names every test that fakes `fs.write` (`writes`), importer or not.
 
 For each changed symbol (#668: declared at module level only): a hunk line at column 0 gives its
 own declarations (functions, types, constants, object keys, every name of a Swift `case` line);
@@ -64,7 +67,7 @@ to date by the project (here `tools/tests_lourds.py`, from the CI log). Each one
 through the test queue (#448: the whole suite runs once, on main, by Maestro).
 
 Exit 0 (map written, or nothing changed), 2 (not a git repository, or git failed).
-JSON: {"base", "cut", "controls": [{"command", "why", "files", "tests" if declared}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only", "left_out"}], "symbols": [{"name", "tests", "code", "docs", "unreached", "left_out"}], "hooks": [{"key", "via", "tests"}], "texts": [{"test", "path", "text"}]}.
+JSON: {"base", "cut", "controls": [{"command", "why", "files", "tests" if declared}], "control_problems": [text], "heavy": {path: seconds}, "ranked": [{"path", "hits"}], "files": [{"path", "tests", "code", "docs", "declared", "read_by", "imports_only", "left_out"}], "symbols": [{"name", "tests", "code", "docs", "unreached", "left_out"}], "hooks": [{"key", "via", "tests"}], "writes" (only if any): [{"via", "tests"}], "texts": [{"test", "path", "text"}]}.
 The report is in French, like the sessions that read it.
 """
 import argparse
@@ -793,7 +796,7 @@ def read_by(path, readers):
                   if t != path and any(fnmatch.fnmatchcase(path, p) for p in pats))
 
 
-def file_entry(path, texts, rules, symbols=(), readers=None, index=None):
+def file_entry(path, texts, rules, symbols=(), readers=None, index=None, engine=False):
     """The tests, code and docs that cite `path`. For a modified file with changed `symbols`, an importer that
     neither cites the file by name, nor is declared, nor names one of the symbols is left out of `tests` and
     counted in `imports_only` (#668): the whole suite replays it on main (#448). A test that reads the file by a
@@ -802,6 +805,8 @@ def file_entry(path, texts, rules, symbols=(), readers=None, index=None):
     declared = declared_tests(path, rules)
     read = read_by(path, readers or {})
     left_out = []
+    if engine and sum(1 for p, _ in hits if is_test(p) and not is_doc(p)) <= MANY_IMPORTERS:
+        symbols = ()
     if symbols:
         word = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(n) for n in sorted(symbols, key=len, reverse=True)))
         kept = []
@@ -857,6 +862,33 @@ def removed_lines(repo, base, path):
         if row.startswith("-") and not row.startswith("---"):
             out.append(row[1:])
     return "\n".join(out)
+
+
+# F417: two links a name does not give, both read in the changed lines of a JS/TS file.
+# A line that calls the engine, or hands it on (`$`), changes what the file costs: a test that imports it may count those
+# calls without naming any function (`budget-fond.test.tsx`, main red after PR 554). Its importers are then all kept,
+# unless so many tests import it (parse.ts) that the map would name the whole suite.
+ENGINE_LINE = re.compile(r"\$\.\w+\.\w+\(|\(\s*\$\s*[,)]")
+MANY_IMPORTERS = 25
+# A removed engine write: a test that fakes it and reads what was written no longer sees anything
+# (`centre-controle-volet-cloud.test.tsx`, main red after PR 546).
+REMOVED_WRITE = "$.fs.write("
+FAKED_WRITE = re.compile(r"""\bon\(\s*['"]fs\.write['"]""")
+
+
+def engine_changes(repo, base, files):
+    """({changed JS/TS files whose changed lines touch the engine}, {those whose removed lines write})."""
+    touched, writes = set(), set()
+    for f in files:
+        if not f.endswith(JS_EXT) or is_test(f):
+            continue
+        rows = [r for r in run_git(repo, "diff", "-U0", "--no-ext-diff", base, "--", f).splitlines()
+                if r[:1] in ("+", "-") and not r.startswith(("+++", "---"))]
+        if any(ENGINE_LINE.search(r[1:]) for r in rows):
+            touched.add(f)
+        if any(r.startswith("-") and REMOVED_WRITE in r for r in rows):
+            writes.add(f)
+    return touched, writes
 
 
 def cited_texts(repo, base, files, texts):
@@ -1033,14 +1065,18 @@ def impact(repo, base="HEAD", files=None, symbols=None):
     rules = project_rules(repo, texts)
     readers = path_readers(texts)
     reach, index = {}, NameIndex(texts) if files else None
+    engine, writing = (set(), set()) if planned else engine_changes(repo, base, files)
+    fakes = [t for t in sorted(texts) if writing and is_test(t) and not is_doc(t) and FAKED_WRITE.search(texts[t])]
     result = {
         "base": None if planned else base,
         "cut": len(found) - len(names),
-        "files": [file_entry(f, texts, rules, per_file.get(f, ()), readers, index) for f in files],
+        "files": [file_entry(f, texts, rules, per_file.get(f, ()), readers, index, f in engine) for f in files],
         "symbols": [symbol_entry(n, by_name.get(n, []), origins, texts, reach, index) for n in names],
         "texts": [] if planned else cited_texts(repo, base, files, texts),
         "hooks": reached_hooks(names, texts, () if planned else changed_hooks(repo, base, files)),
     }
+    if fakes:
+        result["writes"] = [{"via": sorted(writing), "tests": fakes}]
     drop_caseless(result, texts)
     controls, result["control_problems"] = project_controls(repo)
     result["controls"] = matching_controls(files, controls)
@@ -1059,7 +1095,7 @@ def drop_caseless(result, texts):
     def runs(t):
         return t in declared or has_case(t, texts.get(t, ""))
 
-    for e in result["files"] + result["symbols"] + result["hooks"]:
+    for e in result["files"] + result["symbols"] + result["hooks"] + result.get("writes", []):
         moved = [t for t in e["tests"] if not runs(t)]
         e["tests"] = [t for t in e["tests"] if t not in moved]
         if "code" in e:
@@ -1069,7 +1105,7 @@ def drop_caseless(result, texts):
 
 def reached(result):
     """Every entry that names tests: files, symbols, tool hooks, and each cited text as its own entry (#762)."""
-    return (result["files"] + result["symbols"] + result.get("hooks", [])
+    return (result["files"] + result["symbols"] + result.get("hooks", []) + result.get("writes", [])
             + [{"tests": [t["test"]]} for t in result.get("texts", [])])
 
 
@@ -1155,6 +1191,12 @@ def render(result):
         for h in result["hooks"]:
             via = ", ".join("`%s`" % v for v in h["via"])
             out += block("- outil `%s` (par %s)" % (h["key"], via), dict(h, code=[], docs=0), heavy)
+    if result.get("writes"):
+        out += ["", "Écritures retirées (`$.fs.write`), et les tests qui les simulent : chacun attend peut-être encore "
+                "ce qui n'est plus écrit."]
+        for w in result["writes"]:
+            via = ", ".join("`%s`" % v for v in w["via"])
+            out += block("- retirées de %s" % via, dict(w, code=[], docs=0), heavy)
     if result.get("texts"):
         out += ["", "Textes retirés que des tests citent encore (#762) : chacun attend l'ancien texte, à mettre à jour."]
         for t in result["texts"]:

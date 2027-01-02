@@ -305,6 +305,7 @@ import {
   delegationNote,
   isCodeEdit,
   isPlanLine,
+  isPrintRun,
   launchModelOf,
   codeModelOf,
   chargeLaunch,
@@ -1464,10 +1465,6 @@ export function updateBandContextAtom($: EngineInterface, change: (value: Awaite
 }
 /** Les entrées de la file commune bloquées au-delà du seuil (#400), que la relève de Maestro calcule et que sa bande dit. */
 const queueAlertAtom = atom({ plugin: 'roadmap', key: 'queueAlert' } as const, [] as readonly StuckEntry[])
-/** Lit `queueAlertAtom` pour un autre module : le moteur ne suit un atome que dans le fichier qui le déclare (#646). */
-export function readQueueAlertAtom($: EngineInterface) {
-  return read($, queueAlertAtom)
-}
 /**
  * L'axe que « Maestro <axe> » a posé pour cette session (#239), vide pour tous : le filtre du panneau à
  * chaque ouverture et la portée des briefs de Maestro, jusqu'au prochain « Maestro <axe> » ou « Maestro »
@@ -2776,9 +2773,17 @@ export function setReminderCarried(v: typeof reminderCarried): typeof reminderCa
   return (reminderCarried = v)
 }
 
+/** Cette session est un `claude -p` (F411, `isPrintRun`) : un rappel de fin de tour remplacerait sa sortie. */
+export let printRun = false
+/** Le note au départ de la session, au Mac comme en VM ; l'environnement ne se lit que sans terminal. */
+export async function notePrintRun($: EngineInterface, e: unknown): Promise<void> {
+  const interactive = (e as { isInteractive?: unknown }).isInteractive
+  printRun = interactive === false && isPrintRun(interactive, await $.env.get('CLAUDE_CODE_ENTRYPOINT'), await $.env.get('CLAUDE_CODE_CHILD_SESSION'))
+}
+
 /** Le rappel de la liste d'étapes : tour de travail, aucune liste posée dans la session, dans tout projet (#104). */
 async function stepListNote($: EngineInterface): Promise<string | undefined> {
-  if (stepList.planned || stepList.tools < STEP_LIST_MIN_TOOLS) return undefined
+  if (printRun || stepList.planned || stepList.tools < STEP_LIST_MIN_TOOLS) return undefined
   // F339 : rechargé, le module ne sait plus qu'une liste est posée ; la conversation, elle, la garde.
   try {
     const rows = await $.session.messages({ last: 400 })
@@ -4855,10 +4860,6 @@ export async function switchToBypass($: EngineInterface, key: string): Promise<v
     // outil absent : la note dit le geste à faire à la main
   }
   await setView($, v => ({ launchNote: autoBypassNote(granted), launched: granted ? v.launched.filter(k => k !== key) : v.launched }))
-}
-
-async function ownAppSession($: EngineInterface): Promise<string | undefined> {
-  return (await readOwnSession($)).id
 }
 
 /**
@@ -9796,6 +9797,24 @@ let judging = false
 let judgeAgain = false
 
 /**
+ * Les fichiers d'un état partagé avec Maestro (`etat_local.py`) : sous `.git/`, le commun depuis un worktree, où
+ * l'ancien `.claude/` se lit encore en repli (F414) ; sans git, sous `.claude/`. Le premier s'écrit. Aucun : vide.
+ */
+async function sharedFiles($: EngineInterface, root: string, name: string): Promise<string[]> {
+  const isDir = async (path: string): Promise<boolean> => {
+    try {
+      return (await $.fs.stat(path)).kind === 'dir'
+    } catch {
+      return false
+    }
+  }
+  if (await isDir(`${root}/.git`)) return [`${root}/.git/${name}`]
+  const common = commonGitDir(root, await readOr($, `${root}/.git`))
+  const shared = common !== undefined && (await isDir(common)) ? [`${common}/${name}`] : []
+  return (await isDir(`${root}/.claude`)) ? [...shared, `${root}/.claude/${name}`] : shared
+}
+
+/**
  * Le cache du projet, relu au premier besoin ou au changement de projet : dans `.git`, hors du dépôt suivi ; un
  * projet sans code qui n'a pas de `.git` le garde dans son `.claude` (#492), sinon chaque session rejugerait tout.
  */
@@ -9805,18 +9824,14 @@ async function loadRecoCache($: EngineInterface, source: Source): Promise<void> 
   recoCache.dir = root
   recoCache.cache = {}
   recoCache.path = undefined
-  const isDir = async (path: string): Promise<boolean> => {
-    try {
-      return (await $.fs.stat(path)).kind === 'dir'
-    } catch {
-      return false
-    }
+  const paths = await sharedFiles($, root, RECO_CACHE_FILE)
+  recoCache.path = paths[0]
+  for (const path of paths) {
+    const text = await readOr($, path)
+    if (text === undefined) continue
+    recoCache.cache = parseRecoCache(text)
+    return
   }
-  const dir = (await isDir(`${root}/.git`)) ? '.git' : (await isDir(`${root}/.claude`)) ? '.claude' : undefined
-  if (!dir) return
-  recoCache.path = `${root}/${dir}/${RECO_CACHE_FILE}`
-  const text = await readOr($, recoCache.path)
-  if (text !== undefined) recoCache.cache = parseRecoCache(text)
 }
 
 /** Les documents d'une tâche pour son jugement : ceux déjà lus, sinon lus maintenant et gardés. */
@@ -13983,7 +13998,7 @@ export const cloudQuietWord = (t: { cloud?: CloudPr; mission?: BrandTask['missio
 }
 
 /** Le fichier des missions d'un projet, relu seulement quand sa date ou sa taille change (#337), comme `loadParsed`. */
-const missionsKept = new Map<string, { path?: string; stamp?: string; missions: Record<string, MissionEntry> }>()
+const missionsKept = new Map<string, { paths: string[]; stamp?: string; missions: Record<string, MissionEntry> }>()
 
 /** Le fichier des prises de PR d'un projet (#723), relu seulement quand sa date ou sa taille change, comme `loadMissions`. */
 const prisesKept = new Map<string, { path?: string; stamp?: string; prises: Record<string, PrHold> }>()
@@ -14088,38 +14103,33 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
 }
 
 /**
- * Les missions du fichier de Maestro (#469) : `.git/roadmap-missions.json`, sinon `.claude/` (le dossier de cache de la
- * reco). Un projet qui n'a ni l'un ni l'autre, un fichier absent ou illisible : aucune mission connue, jamais d'exception.
+ * Les missions du fichier de Maestro (#469) : `roadmap-missions.json`, là où vit le cache de la reco (`sharedFiles`). Un projet qui n'a ni l'un ni l'autre, un fichier absent ou illisible : aucune mission connue, jamais d'exception.
  */
 async function loadMissions($: EngineInterface, source: Source): Promise<Record<string, MissionEntry>> {
   const root = source.root ?? source.dir
   let kept = missionsKept.get(root)
-  if (kept?.path === undefined) {
-    const isDir = async (path: string): Promise<boolean> => {
-      try {
-        return (await $.fs.stat(path)).kind === 'dir'
-      } catch {
-        return false
-      }
-    }
-    const dir = (await isDir(`${root}/.git`)) ? '.git' : (await isDir(`${root}/.claude`)) ? '.claude' : undefined
-    kept = { ...(dir ? { path: `${root}/${dir}/${MISSIONS_FILE}` } : {}), missions: {} }
+  if (!kept?.paths.length) {
+    kept = { paths: await sharedFiles($, root, MISSIONS_FILE), missions: {} }
     missionsKept.set(root, kept)
   }
-  if (kept.path === undefined) return {}
+  let found: string | undefined
   let stamp: string | undefined
-  try {
-    const st = await statOnce($, kept.path)
-    stamp = `${st.mtimeMs}:${st.size}`
-  } catch {
-    stamp = undefined
+  for (const path of kept.paths) {
+    try {
+      const st = await statOnce($, path)
+      found = path
+      stamp = `${path}:${st.mtimeMs}:${st.size}`
+      break
+    } catch {
+      // absent : le repli
+    }
   }
-  if (stamp === undefined) {
+  if (found === undefined) {
     kept.stamp = undefined
     kept.missions = {}
   } else if (kept.stamp !== stamp) {
     kept.stamp = stamp
-    kept.missions = parseMissions((await readOr($, kept.path)) ?? '')
+    kept.missions = parseMissions((await readOr($, found)) ?? '')
   }
   return kept.missions
 }

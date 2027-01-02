@@ -147,12 +147,6 @@ export function archiveReminder(text: string | undefined, id?: string, origin?: 
   })
 }
 
-/** Ce qui ouvre le droit de s'archiver au message qui ouvre un tour, ou rien. */
-export function archiveTurn(text: string | undefined, id?: string, origin?: string): 'reminder' | 'order' | undefined {
-  if (archiveReminder(text, id, origin)) return 'reminder'
-  return archiveOrder(cloudPersonWords(text, origin)) ? 'order' : undefined
-}
-
 /**
  * La sortie de `ReadNotifications` porte-t-elle le rappel ? Seulement un déclencheur planifié dont le corps commence par
  * le nom. Le compte annoncé fait foi : un corps qui imite un en-tête le fausse, et rien ne s'ouvre.

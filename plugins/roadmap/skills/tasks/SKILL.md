@@ -507,7 +507,10 @@ Every operation, and a question (the keys of each are below):
   holds for a line without `branche:` that a PR claims by its title (« #N · … », « N · … », « (id:N) »; not a fork's,
   nor the branch of another line; open, or created within 7 days), searched with `gh` in the main repository
   (`depot`, else `origin`), the one `findings.py relever` reads; if `gh` fails, the closure goes through and the output says the findings were not
-  checked. A **routine**
+  checked. Once one PR of a task is
+  collected, every other PR known to be its own must be too (RM-880): those the `proof` names (« PR 147 et 152 »,
+  « owner/repo#3 »), those in `livré:`, and those collected before their merge; the refusal names each missing PR and
+  its command, with no network call. A PR already collected under another task counts. A **routine**
   (#280) is a recurring task that carries its instructions: `skill:<name>` (or `plugin:name`), the
   skill its session loads first, and/or `fiche:<path>`, the detail; the panel's blue ▶ ticks the
   occurrence, moves the line to its next date and launches the session. Never write « tick the

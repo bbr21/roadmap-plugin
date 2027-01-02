@@ -159,7 +159,8 @@ all_places() { for p in "$dir"/lock "$dir"/lock-*; do [[ -d "$p" ]] && echo "$p"
 # Un champ de l'historique tient sur une ligne et sans tabulation.
 clean() { local v="$1"; v="${v//$'\t'/ }"; v="${v//$'\r'/ }"; v="${v//$'\n'/ }"; printf '%s' "$v"; }
 
-# Une ligne par suite dans history.tsv (#521) : fin attente calme duree voie place branche projet commande.
+# Une ligne par suite dans history.tsv (#521) : fin attente calme duree voie place branche projet commande derriere
+# (F394 : les titulaires nommés pendant son attente). Une colonne s'ajoute à la fin, jamais au milieu.
 history_add() {
   local p="$1" hist="$dir/history.tsv" n t run since wait calm lane_h dur
   t="$(now)"
@@ -170,9 +171,16 @@ history_add() {
   [[ "$run" =~ ^[0-9]+$ ]] || run="$since"
   [[ "$run" =~ ^[0-9]+$ ]] || run="$t"
   dur=$(( t - run )); (( dur < 0 )) && dur=0
-  [[ -f "$hist" ]] || printf 'fin\tattente\tcalme\tduree\tvoie\tplace\tbranche\tprojet\tcommande\n' > "$hist" 2>/dev/null || return 0
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$wait" "$calm" "$dur" "$(clean "$lane_h")" "$(basename "$p")" \
-    "$(clean "$(field "$p/owner" branch)")" "$(clean "$(field "$p/owner" project)")" "$(clean "$(field "$p/owner" label)")" >> "$hist" 2>/dev/null
+  local head=$'fin\tattente\tcalme\tduree\tvoie\tplace\tbranche\tprojet\tcommande' first=""
+  [[ -f "$hist" ]] || printf '%s\tderriere\n' "$head" > "$hist" 2>/dev/null || return 0
+  # Un journal d'avant F394 reçoit le nom de la colonne.
+  { IFS= read -r first < "$hist"; } 2>/dev/null
+  if [[ "$first" == "$head" ]]; then
+    awk 'NR == 1 { $0 = $0 "\tderriere" } { print }' "$hist" > "$hist.tmp" 2>/dev/null && mv -f "$hist.tmp" "$hist" 2>/dev/null
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$wait" "$calm" "$dur" "$(clean "$lane_h")" "$(basename "$p")" \
+    "$(clean "$(field "$p/owner" branch)")" "$(clean "$(field "$p/owner" project)")" "$(clean "$(field "$p/owner" label)")" \
+    "$(clean "$(field "$p/owner" behind)")" >> "$hist" 2>/dev/null
   n="$(wc -l < "$hist" 2>/dev/null | tr -d ' ')"
   if [[ "$n" =~ ^[0-9]+$ ]] && (( n > 5001 )); then
     awk -v keep=4000 'NR == 1 { h = $0; next } { buf[NR] = $0 } END { print h; s = NR - keep + 1; if (s < 2) s = 2; for (i = s; i <= NR; i++) print buf[i] }' "$hist" > "$hist.tmp" 2>/dev/null \
@@ -471,7 +479,7 @@ mark_run() {
   rm -f "$lock/load"
   local owner
   owner="$(< "$lock/owner")" 2>/dev/null || return 0
-  printf '%s\nrun=%s\nwait=%s\ncalm=%s\n' "$owner" "$(now)" "$(( taken_at - start ))" "$calm_secs" > "$lock/owner.tmp" 2>/dev/null && mv -f "$lock/owner.tmp" "$lock/owner" 2>/dev/null
+  printf '%s\nrun=%s\nwait=%s\ncalm=%s\nbehind=%s\n' "$owner" "$(now)" "$(( taken_at - start ))" "$calm_secs" "$(clean "$behind_hist")" > "$lock/owner.tmp" 2>/dev/null && mv -f "$lock/owner.tmp" "$lock/owner" 2>/dev/null
   return 0
 }
 
@@ -671,6 +679,8 @@ read -r poll_ms idle_ms say_ms <<< "$(awk -v p="$poll" -v i="$idle_poll" -v s="$
 slept_ms=0
 next_say_ms=0
 said=0
+# Les titulaires nommés pendant l'attente, pour la ligne d'historique (F394).
+behind_hist=""
 
 # Passer devant (RM-878). `queue_names` : les tickets du tour de boucle, triés. `overtaken` : les PID à marquer.
 queue_names=""
@@ -884,17 +894,20 @@ while :; do
   if (( slept_ms >= next_say_ms )); then
     ahead="$(ls "$queue" 2>/dev/null | sort | awk -v me="$ticket_name" '$0 < me' | wc -l | tr -d ' ')"
     # Le titulaire à nommer : la première place occupée, la place rapide d'abord pour un test ciblé (#521).
-    obranch="" olabel="" osince="" oproject=""
+    obranch="" olabel="" osince="" oproject="" opid=""
     for op in $( (( want_fast )) && echo "$fast_place"; (( release )) && echo "$release_place"; for i in $(seq 1 "$slots"); do place_path "$i"; done; echo "$types_place"; echo "$release_place" ); do
       op="$op/owner"
       [[ -f "$op" ]] || continue
       obranch="$(field "$op" branch)"; olabel="$(field "$op" label)"
-      osince="$(field "$op" since)"; oproject="$(field "$op" project)"
+      osince="$(field "$op" since)"; oproject="$(field "$op" project)"; opid="$(field "$op" pid)"
       break
     done
     if [[ -n "$obranch" ]]; then
       [[ -n "$oproject" && "$oproject" != "$project" ]] && obranch="$oproject · $obranch"
-      behind="derrière $obranch${olabel:+ ($olabel)} depuis $(span $(( $(now) - ${osince:-$(now)} )))"
+      holder="$obranch${olabel:+ ($olabel)}, PID $opid, depuis"
+      behind="derrière $holder $(span $(( $(now) - ${osince:-$(now)} )))"
+      holder="$holder $osince"
+      [[ "$behind_hist" == *"$holder"* ]] || behind_hist="${behind_hist:+$behind_hist ; }$holder"
     else
       behind="derrière une autre session"
     fi

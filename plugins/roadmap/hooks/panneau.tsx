@@ -887,7 +887,7 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
     )
   }
   // Les lots en cours de chaque ligne à lots, tels que sa fiche les dit.
-  const rowLots = new Map<string, { letters: string[]; next?: string }>()
+  const rowLots = new Map<string, { letters: string[]; next?: string; merging?: string }>()
   await Promise.all(
     openTasks.map(async t => {
       if (!t.lots) return
@@ -895,10 +895,16 @@ export async function drawPane($: EngineInterface, e: RenderInput<'Pane'>): Prom
       const lots = read?.lots
       if (!lots) return void (runs.length > 0 && rowLots.set(taskKey(t), { letters: runs.map(r => r.run.letter).sort() }))
       const sid = liveOf(t)?.entry.sessionId
-      const running = liveOf(t) !== undefined && lotsStopped(t) === undefined && !runs.some(r => r.run.session === sid)
-      const seen = avancementOf({ lots, steps: running ? (rowSteps.get(taskKey(t))?.steps ?? []) : [], times: [], runs: runs.map(r => r.run), running, closed: false, now })
-      const next = lots.find(l => !l.done)?.letter
-      rowLots.set(taskKey(t), { letters: seen?.current.flatMap(l => l.group?.filter(g => !g.done).map(g => g.letter) ?? [l.letter]) ?? [], ...(next !== undefined ? { next } : {}) })
+      // La session d'un seul lot garde ses étapes pour lui, comme dans la fiche.
+      const ownLot = runs.some(r => r.run.session === sid)
+      const running = liveOf(t) !== undefined && lotsStopped(t) === undefined && !ownLot
+      // F393 : les étapes se lisent même à l'arrêt, comme dans la fiche : elles seules disent qu'un lot est codé.
+      const seen = avancementOf({ lots, steps: ownLot ? [] : (rowSteps.get(taskKey(t))?.steps ?? []), times: [], runs: runs.map(r => r.run), running, closed: false, now })
+      // Codé, pas encore coché : il attend sa fusion, le suivant est après lui.
+      const coded = seen?.coded.flatMap(l => l.group?.map(g => g.letter) ?? [l.letter]) ?? []
+      const next = lots.find(l => !l.done && !coded.includes(l.letter))?.letter
+      const merging = next === undefined ? lots.find(l => !l.done && coded.includes(l.letter))?.letter : undefined
+      rowLots.set(taskKey(t), { letters: seen?.current.flatMap(l => l.group?.filter(g => !g.done).map(g => g.letter) ?? [l.letter]) ?? [], ...(next !== undefined ? { next } : {}), ...(merging !== undefined ? { merging } : {}) })
     }),
   )
   // Tâches enchaînées : `après:` désigne la prérequise ; une tâche est bloquée tant qu'elle n'est pas faite.

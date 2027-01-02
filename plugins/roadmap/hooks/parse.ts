@@ -138,7 +138,6 @@ import type {
   RecentWork,
   Recurrence,
   Sessions,
-  SisterState,
   Source,
   Task,
   Travail,
@@ -159,12 +158,6 @@ export function groupingOf(groupBy: string | undefined, showDone: boolean, data:
   if (groupBy === 'subject' || groupBy === 'tree') return 'subject'
   if ((groupBy === 'day' || groupBy === 'deadline' || groupBy === 'owner') && hasData(groupBy, data)) return groupBy
   return 'number'
-}
-
-/** Une ouverte au moins a sa mère ouverte (`parent:N`) : la roadmap a un arbre (#163). */
-export function hasOpenParent(tasks: readonly Task[]): boolean {
-  const open = new Set(tasks.filter(t => !t.done && t.id !== undefined).map(t => t.id))
-  return tasks.some(t => !t.done && t.parent !== undefined && t.parent !== t.id && open.has(t.parent))
 }
 
 /**
@@ -250,28 +243,6 @@ export const OPENING_VIEW = { axis: 'all', attend: 'all', when: undefined, theme
 export function groupingLabel(by: Grouping, showDone = false, rangerPar?: string): string {
   if (by !== 'subject') return GROUPING_LABELS[by]
   return showDone ? 'Par sujet' : rangerPar ? `Par ${rangerPar}` : GROUPING_LABELS.subject
-}
-
-/**
- * Les ouvertes par échéance (#76) : en retard, cette semaine (dans les 7 jours), plus tard, sans
- * échéance ; une section vide n'apparaît pas. Dans une section, l'ordre reçu.
- */
-export function byDeadline(tasks: readonly Task[], today: string): { label: string; tasks: Task[] }[] {
-  const bucket = (t: Task) =>
-    t.due === undefined ? 'Sans échéance' : isOverdue(t, today) ? 'En retard' : daysBetween(today, t.due) <= 7 ? 'Cette semaine' : 'Plus tard'
-  return ['En retard', 'Cette semaine', 'Plus tard', 'Sans échéance']
-    .map(label => ({ label, tasks: tasks.filter(t => bucket(t) === label) }))
-    .filter(g => g.tasks.length > 0)
-}
-
-/** Les ouvertes par responsable (#76) : mes noms d'abord, puis les autres par ordre alphabétique, puis « Sans responsable ». */
-export function byOwner(tasks: readonly Task[], me: readonly string[]): { label: string; tasks: Task[] }[] {
-  const nobody = 'Sans responsable'
-  const ownerOf = (t: Task) => (t.resp === undefined ? nobody : attendWho(t.resp))
-  const names = [...new Set(tasks.map(ownerOf))]
-  const mine = me.filter(n => names.includes(n))
-  const others = names.filter(n => n !== nobody && !mine.includes(n)).sort((a, b) => a.localeCompare(b, 'fr'))
-  return [...mine, ...others, ...(names.includes(nobody) ? [nobody] : [])].map(label => ({ label, tasks: tasks.filter(t => ownerOf(t) === label) }))
 }
 
 /**
@@ -445,9 +416,6 @@ export function rowStepsCells(counts: readonly string[]): { count: number; colum
   return { count, columns: ROW_STEPS.icon + 1 + pxCells(ROW_STEPS.bar) + 1 + ROW_STEPS.clock + count }
 }
 
-/** La colonne du numéro d'une ligne (#198) : « #198 » calé à droite, un numéro cliquable (bouton) compris. */
-export const NUMBER_CELLS = 6
-
 /**
  * La colonne du # dans l'arbre (#258, retouche de Bertrand) : à la largeur du plus long numéro de la
  * liste, pour que le # vienne contre la flèche ; un chiffre et le « # » comptent ~7,3 px en légende.
@@ -562,16 +530,6 @@ export function treeSteps(block: TreeBlock, isLive: (t: Task) => boolean = () =>
 /** La ligne qui compte les tasks faites avant aujourd'hui d'un thème déplié (RM-867, choix de BBR du 2026-12-24) ; son clic les déplie. */
 export function doneBeforeLabel(n: number, open: boolean): string {
   return `${open ? '⌄' : '›'} ${n} déjà faite${n > 1 ? 's' : ''}`
-}
-
-/** La légende sous la jauge (#246) : « à faire » à gauche si elle commence à faire ou bloquée, « ici · 3e sur 6 », « faites » à droite si elle finit close. */
-export function gaugeCaption(states: readonly SisterState[], index: number): { left: string; mid: string; right: string } {
-  const closed = (s: SisterState | undefined) => s === 'done' || s === 'cancelled'
-  return {
-    left: states[0] === 'todo' || states[0] === 'blocked' ? 'à faire' : '',
-    mid: `ici · ${index + 1}${index === 0 ? 're' : 'e'} sur ${states.length}`,
-    right: closed(states[states.length - 1]) ? 'faites' : '',
-  }
 }
 
 /**
@@ -1235,22 +1193,6 @@ export function sessionParentIn(text: string): string | null | undefined {
 }
 
 /**
- * L'état d'une session lancée, d'après la fiche que rend l'outil de l'app (`isArchived`) :
- * ouverte tant qu'elle n'est pas archivée ; illisible, on ne sait pas.
- */
-export function sessionState(text: string): 'open' | 'closed' | 'unknown' {
-  try {
-    const data: unknown = JSON.parse(text)
-    const archived = (data as { isArchived?: unknown } | null)?.isArchived
-    if (archived === true) return 'closed'
-    if (archived === false) return 'open'
-  } catch {
-    // réponse qui n'est pas la fiche attendue
-  }
-  return 'unknown'
-}
-
-/**
  * Depuis combien de temps une session tourne (#385) : la durée depuis son lancement, au format de
  * `durationLabel` ; rien sans date lisible, plutôt qu'une durée fausse.
  */
@@ -1373,21 +1315,6 @@ export function unlockedBy(task: Task, tasks: readonly Task[], prereqOf: PrereqF
     }
   }
   return out
-}
-
-/**
- * Les tâches ouvertes qu'une écriture de ROADMAP.md vient d'ajouter ou de réécrire : la session qui
- * écrit travaille dessus. Au-delà de `max` lignes touchées d'un coup (rangement, migration), aucune :
- * ce n'est plus le travail d'une tâche.
- */
-export function touchedOpenTasks(before: string | undefined, after: string, max = 3): Task[] {
-  const old = new Set((before ?? '').split('\n').map(l => l.replace(/\r$/, '')))
-  const lines = after.split('\n').map(l => l.replace(/\r$/, ''))
-  const touched = parseRoadmap(after, 'ROADMAP.md').filter(t => {
-    const line = lines[Number(t.key.split(':').pop()) - 1]
-    return !t.done && line !== undefined && !old.has(line)
-  })
-  return touched.length > max ? [] : touched
 }
 
 /**
@@ -2255,11 +2182,6 @@ export function testTitle(title: string): { id: string; version: string } | unde
   return m?.[1] !== undefined && m[2] !== undefined ? { id: m[1], version: m[2] } : undefined
 }
 
-/** Le titre de la carte d'une session de test : point médian (U+00B7) et espaces autour. */
-export function testCardTitle(id: string, version: string): string {
-  return `Tester #${id} · ${version}`
-}
-
 /** Ce que dit la sortie de `release.py release` : le plugin, la version publiée et les `#N` du message (sans doublon). */
 export function publishedRelease(output: string): { plugin: string; version: string; ids: string[] } | undefined {
   const m = /^\s*Publié\s*:\s*(\S+)\s+(\d+\.\d+\.\d+)\s*\(était[^)]*\)\s*:\s*(.*)$/mu.exec(output)
@@ -2276,9 +2198,6 @@ export function verifyChild(): string {
   const p = person()
   return `À vérifier (#634) : ta tâche se clôt à sa publication, sans session de test. Ton compte rendu « prête » porte une ligne « À vérifier : <où regarder> → <quoi voir> », en mots simples, que Maestro recopie en essai: sur ta ligne close (vérifié:non jusqu'au « c'est bon » de ${p}). Un retour de ${p} après la clôture ouvre une tâche de correctif.`
 }
-
-/** `verifyChild()` pour la personne connue au chargement ; `maestroClause` lit `verifyChild()` à chaque appel. */
-export const VERIFY_CHILD: string = verifyChild()
 
 /** Les règles de relais de la session de test, dites dans son brief et redites à chaque message (`testSessionNote`). */
 function testRelayRules(o: { id: string; version: string; origin?: string; maestro?: string }): string[] {
@@ -3462,16 +3381,6 @@ export function finishedCheck(f: FinishedFacts): { ok: boolean; why?: string } {
   return { ok: true }
 }
 
-/**
- * La question que pose la boîte de fin d'un enfant (#121) : sa question (`ask`), sauf l'archivage,
- * qui n'attend rien d'autre que le clic ; sinon son récap quand il commence par « attend une
- * réponse », la forme que donne la clause de Maestro. Rien sinon : au repos n'est pas en attente.
- */
-export function boxQuestion(ask: unknown, recap: unknown): string | undefined {
-  const asked = boxAsked(ask, recap)
-  return asked === undefined ? undefined : clip(asked, 160)
-}
-
 /** La même, entière : sa version courte se lit avant la coupe (RM-411, lot H). */
 export function boxAsked(ask: unknown, recap: unknown): string | undefined {
   if (typeof ask === 'string' && ask.trim() !== '' && !/archiver cette session/i.test(ask)) return ask.trim()
@@ -4073,14 +3982,15 @@ export function lotSessions(id: string | undefined, rows: readonly unknown[], pr
  * Les pastilles des lots d'une ligne (#774, maquette validée) : les lots en cours par leur lettre (`now.letters`, RM-411 lot F),
  * « Lot C » ou « Lots C et D » ; sinon « Lot C · 3/6 » tant qu'un lot reste, sa lettre lue dans la fiche (`now.next`) ou
  * tirée du compte de `lots:`. Puis « À toi » quand le geste attendu est celui de la personne. Rien pour une tâche faite ou
- * sans `lots:`.
+ * sans `lots:`. Tous les lots restants codés (F393) : « Lot C à fusionner » (`now.merging`).
  */
-export function lotPills(task: Task, me: readonly string[], now?: { letters: readonly string[]; next?: string }): Pill[] {
+export function lotPills(task: Task, me: readonly string[], now?: { letters: readonly string[]; next?: string; merging?: string }): Pill[] {
   if (task.done || !task.lots) return []
   const pills: Pill[] = []
   const { done, total } = task.lots
   const running = now?.letters ?? []
   if (running.length > 0) pills.push({ kind: 'lot', text: running.length === 1 ? `Lot ${running[0]}` : `Lots ${running.slice(0, -1).join(', ')} et ${running.at(-1)}` })
+  else if (now?.merging !== undefined) pills.push({ kind: 'lot', text: `Lot ${now.merging} à fusionner` })
   else if (done < total) pills.push({ kind: 'lot', text: `Lot ${now?.next ?? String.fromCharCode(65 + done)} · ${done + 1}/${total}` })
   if (task.attend !== undefined && me.includes(attendWho(task.attend))) pills.push({ kind: 'toi', text: 'À toi' })
   return pills
@@ -5221,18 +5131,6 @@ export type CloseKind = 'done' | 'abandon'
 /** Ce que dit, au bout de sa note, une tâche marquée faite depuis le panneau. */
 const DONE_NOTE = 'marquée faite depuis le panneau Roadmap'
 
-/** Annule une tâche ouverte : `closeInTexts` en mode annulée. */
-export function abandonInTexts(
-  open: string,
-  done: string,
-  task: Task,
-  moment: string,
-  reason: string,
-  cles: LintRules['cles'] = {},
-): { open: string; done: string; line: string; id: string; ref: string } | { error: string } {
-  return closeInTexts(open, done, task, moment, 'abandon', reason, cles)
-}
-
 /**
  * Clôt une tâche ouverte sur le texte des deux fichiers : sa ligne cochée, `fait:` après `ouvert:`,
  * sans `attend:`, numérotée si elle ne l'était pas, en tête de `## Fait`. Annulée : « (abandonné) » au bout du libellé et la raison au
@@ -6217,16 +6115,6 @@ export function editPlace(field: EditField): EditPlace {
 /** L'écriture d'un seul champ validé par Entrée (#342) : vide quand la valeur ne change pas. */
 export function fieldEdit(spec: EditSpec, draft: string): TaskEdit {
   return draft.trim() === spec.value.trim() ? {} : { [spec.field]: draft }
-}
-
-/** Les champs tapés qui changent la ligne (#161), et leur nombre : « N changements ». */
-export function editDiff(specs: readonly EditSpec[], drafts: Readonly<Record<string, string>>): { edit: TaskEdit; count: number } {
-  const edit: TaskEdit = {}
-  for (const s of specs) {
-    const d = drafts[s.field]
-    if (d !== undefined && d.trim() !== s.value.trim()) edit[s.field] = d
-  }
-  return { edit, count: Object.keys(edit).length }
 }
 
 /** Le bilan d'une annulation : rien n'a été fait, la raison dit pourquoi. */
@@ -7489,12 +7377,6 @@ export function cadrageText(form = true): string {
   )
 }
 
-/**
- * Les gestes qui écrivent, que le garde du cadrage de départ retient (#710) ; lire, chercher et le git du départ passent.
- * Bash (#712) seulement quand sa commande écrit dans le projet (`bashWrite`, `hooks/bash-ecrit.ts`).
- */
-export const CADRAGE_GATE_TOOLS = ['Edit', 'Write', 'NotebookEdit', 'Agent', 'Bash'] as const
-
 /** Le garde refuse au plus deux fois par session, puis le geste passe (#710). */
 export const CADRAGE_MAX_REFUSALS = 2
 
@@ -8214,11 +8096,6 @@ export function localOffNewsReminder(gaps: readonly MaestroFact[], travail: Trav
   ].join('\n')
 }
 
-/** Un message donne-t-il un lien d'Artifact (`https://claude.ai/artifact/…`) ? */
-export function hasArtifactLink(text: string): boolean {
-  return /https:\/\/claude\.ai\/(?:code\/)?artifact\//i.test(text)
-}
-
 /**
  * Un appel d'outil qui poste un commentaire de PR (#484) : l'outil `add_issue_comment` du serveur GitHub, ou une
  * commande `gh` (`gh pr comment`, ou `gh api …/issues/<n>/comments` avec un champ `body`).
@@ -8263,6 +8140,15 @@ export function secDefaultHook(event: string): boolean {
  */
 export function isCloudSession(remote: string | undefined): boolean {
   return (remote ?? '').trim().toLowerCase() === 'true'
+}
+
+/**
+ * Une session `claude -p` (F411), sans personne devant : pas de terminal (`isInteractive` du `session.start`), et un
+ * point d'entrée du SDK (`sdk-cli`, posé quand rien n'en disait un) ou lancée par le Bash d'une autre session
+ * (`CLAUDE_CODE_CHILD_SESSION`, dont elle hérite le point d'entrée). L'app et la VM cloud n'ont ni l'un ni l'autre.
+ */
+export function isPrintRun(isInteractive: unknown, entrypoint: string | undefined, childSession: string | undefined): boolean {
+  return isInteractive === false && ((entrypoint ?? '').startsWith('sdk-') || childSession === '1')
 }
 
 /** Tours finis sans Stop, dans un chargement qui ne l'a jamais vu tourner, qui passent le Compte Auto à Team (#219, #223). */
@@ -13467,27 +13353,6 @@ export function queueMarks(q: HeavyQueue, now: number, project?: string): Map<st
   return marks
 }
 
-/**
- * Qui tient une suite de la file (#321) : la tâche dont `branche:` est sa branche, Maestro quand c'est sa
- * branche à lui (`own`, son worktree) ou `main` (une fusion, une publication), sinon la branche telle quelle.
- */
-export function queueWho(branch: string, own: string | undefined, task?: { id: string; title: string }): string {
-  if (task) return `#${task.id} ${task.title}`
-  if (branch === 'main') return 'main (Maestro)'
-  return own !== undefined && branch === own ? 'Maestro' : branch
-}
-
-/** La branche d'un fichier HEAD de git (`ref: refs/heads/<branche>`) ; rien pour un HEAD détaché. */
-export function branchOfHead(head: string): string | undefined {
-  return /^ref: refs\/heads\/(.+?)\s*$/m.exec(head)?.[1]
-}
-
-/** La phrase de la charge qui retient le départ (#321), sous les lignes du bloc ; `who` : la tâche, ou la branche. */
-export function queueLoadText(load: HeavyLoad, now: number, who: string): string {
-  if (load.why === 'memory') return `La mémoire du Mac est tendue (${memWords(load)}) : ${who} attend qu'elle se détende depuis ${durationLabel((now - load.since) * 1000)}.`
-  return `Le Mac est chargé (charge ${load.load} pour ${load.cores} cœurs, seuil ${load.max}) : ${who} attend qu'elle retombe depuis ${durationLabel((now - load.since) * 1000)}.`
-}
-
 // ---------------------------------------------------------------- compte rendu des écritures (#244)
 
 /**
@@ -13563,7 +13428,9 @@ export function roadmapChanges(before: RoadmapState, after: RoadmapState): TaskC
   const b = tasksByRef(before)
   const a = tasksByRef(after)
   const refs = [...a.keys(), ...[...b.keys()].filter(r => !a.has(r))]
-  return refs.filter(r => taskSig(b.get(r)) !== taskSig(a.get(r))).map(ref => ({ ref, ...(b.has(ref) ? { before: b.get(ref) } : {}), ...(a.has(ref) ? { after: a.get(ref) } : {}) }))
+  // F406 : un fichier qui n'est plus à son chemin (déménagé) n'ôte aucune ligne ; un retrait se lit dans un fichier resté là.
+  const moved = (t: Task) => (t.key.startsWith('ROADMAP-fait.md') ? after.done : after.open) === undefined
+  return refs.filter(r => taskSig(b.get(r)) !== taskSig(a.get(r)) && (a.has(r) || !moved(b.get(r)!))).map(ref => ({ ref, ...(b.has(ref) ? { before: b.get(ref) } : {}), ...(a.has(ref) ? { after: a.get(ref) } : {}) }))
 }
 
 /** Le cumul des écritures d'un tour : une tâche garde son premier avant et son dernier après ; revenue à l'identique, elle sort. */
@@ -14925,34 +14792,9 @@ export function queuedRefusal(o: QueueTextArgs): string {
   return `${heldBy(o)}. #${o.id} attend son tour, ${queueRank(o.rank)} sur le Mac ; elle démarrera seule à son tour : le panneau t'écrira « La file est débloquée » pour la lancer. Ne la repose pas, et ne fais pas la tâche toi-même.`
 }
 
-/** La phrase de charge sous le bloc « En cours » (#345) ; le plafond du projet ou du Mac n'en a plus, la pastille le dit. */
-export function placesSentence(o: { why: DoseWhy; load?: MacLoad; head?: string; macMax?: number }): string | undefined {
-  const who = o.head ?? 'la file'
-  if (o.why === 'load' && o.load) return `Le Mac est chargé (${loadWords(o.load)}) : ${who} part seule quand elle retombe.`
-  if (o.why === 'memory' && o.load) return `La mémoire du Mac est tendue (${memWords(o.load)}) : ${who} part seule quand elle se détend.`
-  if (o.why === 'live' && o.load?.live !== undefined) return `Le Mac porte ${o.load.live} sessions vivantes (plafond ${o.macMax ?? 16}) : ${who} part seule quand l'une se ferme ou que l'app la met en pause.`
-  return undefined
-}
-
-/** La pastille de l'en-tête du bloc « En cours » quand des tâches attendent (#345) : bleue si le projet retient, orange si le Mac. */
-export function placesPill(o: { projectTaken: number; projectMax: number; macTaken: number; macMax: number; queued: number; why: DoseWhy; live?: number }): { text: string; tone: 'live' | 'block' } {
-  if (o.why === 'load') return { text: `Mac chargé · ${o.macTaken}/${o.macMax} · ${o.queued} en file`, tone: 'block' }
-  if (o.why === 'memory') return { text: `Mémoire tendue · ${o.macTaken}/${o.macMax} · ${o.queued} en file`, tone: 'block' }
-  if (o.why === 'live') return { text: `${o.live ?? o.macMax} vivantes / ${o.macMax} · ${o.queued} en file`, tone: 'block' }
-  return { text: `${o.projectTaken}/${o.projectMax} · Mac ${o.macTaken}/${o.macMax} · ${o.queued} en file`, tone: o.why === 'project' ? 'live' : 'block' }
-}
-
 /** La pastille du pied de la fiche (#380, maquette A) : « N en file », le texte du bloc « En cours », seulement quand une tâche attend. */
 export function ficheQueuePill(queued: number): string | undefined {
   return queued > 0 ? `${queued} en file` : undefined
-}
-
-/** La pastille d'une tâche en file (#324) : « Mac chargé » pour la tête quand la charge la retient, sinon son rang. */
-const HELD_MARK: Partial<Record<DoseWhy, string>> = { load: 'Mac chargé', memory: 'Mémoire tendue', live: 'Mac plein' }
-
-export function queuedMark(rank: number, why: DoseWhy): QueueMark {
-  const held = HELD_MARK[why]
-  return rank === 1 && held ? { text: held, tone: 'block', command: '' } : { text: `en file, ${queueRank(rank)}`, tone: 'neutral', command: '' }
 }
 
 /**

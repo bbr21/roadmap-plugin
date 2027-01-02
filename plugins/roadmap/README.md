@@ -24,7 +24,7 @@ machine), vérifié à chaque version : [SECURITE.md](SECURITE.md).
 L'argument se lit sans casse, et le mot français passe aussi (`/roadmap reglages`) ; un mot inconnu répond
 par la liste. Les anciens noms restent dans le menu « / », leur description dit « Ancien nom de /roadmap … ».
 
-**9 skills**
+**10 skills**
 
 | Skill | Rôle |
 |---|---|
@@ -37,6 +37,7 @@ par la liste. Les anciens noms restent dans le menu « / », leur description di
 | `mockups` | Dessine les maquettes d'un choix visuel à partir du design system que déclare le projet (`design` de `.claude/roadmap.json`) : inventaire de ses tokens, composants et motifs, deux ou trois partis qui réutilisent un motif avant d'en créer un, les ajouts nommés comme des propositions au design system, puis la critique (hiérarchie, cohérence, accessibilité) et la relecture par `web-design-guidelines`. Le réglage des maquettes la fait lancer quand le projet a un design system, `frontend-design` quand il n'en a pas (#294). |
 | `maestro` | Tient une session Maestro (`/maestro`), la session mère qui lance et suit des tâches menées en parallèle, même une seule : lignes et découpage, une session par tâche, lecture de leurs comptes rendus, main donnée sur le simulateur iOS et les autres ressources uniques, ordre des fusions calculé depuis git (`scripts/etat_maestro.py`), chaque tâche suivie dans la liste d'étapes de Maestro (une étape par tâche, son état en mots), une fusion à la fois. |
 | `impact` | La carte de ce que touche une modification (#305), avant de coder et sur le diff avant de dire fini : pour chaque fichier changé, ce qui le cite par son nom ou l'importe ; pour chaque symbole changé (fonction, type, constante, clé, cas d'enum Swift), ce qui le nomme ; les tests d'abord, rangés par le nombre de changements qui les touchent. `scripts/impact.py`, lecture seule, sans dépendance ni réseau. Le brief d'une session de code la demande. |
+| `entretien` | L'entretien hebdomadaire du code d'un projet (RM-880) : `scripts/entretien.py` relève les tests instables, le code mort, la doc périmée et les erreurs répétées, puis une session vérifie, corrige et rend une seule PR. Activé projet par projet, par `docs/entretien.json` (la commande de tests du projet) et une routine claude.ai à lui ; sans les deux, rien ne tourne. |
 
 Le panneau lit `ROADMAP.md` et `ROADMAP-fait.md` (grammaire des dossiers Cowork : une ligne par
 tâche, `[axe | attend:… | ouvert:… | due:… | src:… | fiche:… | après:… | prio:… | feedback:… | tous:… | relance:…]`), relit les fichiers et
@@ -907,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.418.0 (2027-01-01)** : entretien : nouvelle skill roadmap:entretien, l'entretien hebdomadaire du code, activé projet par projet (RM-880)
 - **0.417.1 (2027-01-01)** : panneau : « Tes gestes » ne garde que les vrais gestes, et chaque ligne dit quoi faire (RM-905)
 - **0.417.0 (2027-01-01)** : maestro : le livreur sert un projet où fusionner met en prod, quel que soit le modèle qui a écrit la PR (RM-894)
 - **0.416.1 (2027-01-01)** : maestro : une PR n'a plus qu'une prise quand la roadmap et le code vivent dans deux dépôts (RM-903)

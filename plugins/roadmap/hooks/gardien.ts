@@ -15,12 +15,6 @@ export function isGardienSession(title: string): boolean {
   return GARDIEN_TITLE.test(title)
 }
 
-/** Le titre de la carte du gardien : « Gardien · <dossier du projet> » ; sans dossier, « Gardien ». */
-export function gardienTitle(folder: string): string {
-  const name = folder.replace(/\/+$/, '').split('/').pop()?.trim() ?? ''
-  return name === '' ? 'Gardien' : `Gardien · ${name}`
-}
-
 /** La rangée du gardien ouvert d'un Maestro (la recherche que `gardienOf` et `gardienBandRow` partagent, #561). */
 function gardienRow(rows: readonly unknown[], maestroId: string): { sessionId: string; title: string; isRunning?: boolean } | undefined {
   for (const raw of rows) {

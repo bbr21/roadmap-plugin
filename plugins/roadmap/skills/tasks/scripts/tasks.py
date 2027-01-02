@@ -116,6 +116,8 @@ CAUSES = ["aucune", "spec-floue", "attente-tiers", "bug-outil", "refait", "péri
 # Un journal qui n'a pas ces colonnes les reçoit au premier bilan donné, et devient comptable (`a_compter`,
 # RM-732) ; un journal absent reste absent.
 BILAN_COMPTE = ("lieu", "type")
+# Ce qui peut suivre le chemin d'une leçon : « #ancre », « , « Titre » », « (section Y) », « § Y », « , section Y ».
+SUITE_DU_CHEMIN = re.compile(r"#|,?\s*(?=[«§])|,?\s+\(|,\s*section\b")
 LIEUX = ["cloud", "mac"]
 TYPES = ["code", "doc", "rendu", "sans-code"]
 CONCLUSION_MAX = 140
@@ -152,7 +154,6 @@ EXTENSIONS = r"py|tsx?|jsx?|mjs|cjs|md|json|sh|swift|csv|css|ya?ml|toml|html"
 FICHIER_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+(?:\.[\w-]+)*\.(?:%s))(?![\w-])" % EXTENSIONS)
 SYMBOLE_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9]*[A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*_[a-z0-9_]+)(?!\w)")
 CODE_RE = re.compile(r"`([^`\n]+)`")
-CITE_RE = re.compile(r"#(?:[A-Z]{2,4}-)?(\d+)")
 
 
 def _cites(texte):
@@ -1942,6 +1943,10 @@ def _depot_nomme(dossier, preuve):
 # #776 : « owner/repo#147 » (avec ou sans « PR » devant) ; « PR 147 », « PR #147 », « PR n° 147 ».
 _PR_DEPOT = re.compile(r"(?<![\w./-])([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)#(\d+)")
 _PR_SEULE = re.compile(r"\bPR\s*(?:n°\s*)?#?(\d+)")
+# RM-880 (F390) : « PR 147 et 152 », « PR #147, #152 » ; un nombre nu ne continue la liste que s'il la ferme
+# (« PR 147, 12 tests » et « PR 147, 2026-10-30 » ne nomment qu'une PR).
+_PR_LISTE = re.compile(r"\bPRs?\s*(?:n°\s*)?#?\d+(?:\s*(?:,|\+|et\b|puis\b)\s*(?:(?:PR\s*)?#\d+|PR\s*\d+|"
+                       r"\d+(?=\s*(?:$|[,;.()+]|et\b|puis\b|fusionn)))(?![\w-]|\.\d))*")
 
 
 def _pr_de_preuve(preuve):
@@ -2566,14 +2571,14 @@ class _Tenue(audit._Preparation):
         return r
 
     def lecon_de(self, fiche, quoi):
-        """`fiche` du bilan (RM-732) : « rien à ranger », ou un fichier du dossier du projet (chemin relatif, une
-        ancre « #… » finale tolérée)."""
+        """`fiche` du bilan (RM-732) : « rien à ranger », ou un fichier du dossier du projet (chemin relatif, suivi
+        au plus d'une ancre « #… » ou d'un titre de section, F410)."""
         if "\n" in fiche or "\r" in fiche:
             raise Erreur("%s : bilan, fiche tient en une ligne" % quoi)
         if audit._sans_accents(fiche).lower().strip(" .«»") == audit._sans_accents(RIEN_A_RANGER):
             return RIEN_A_RANGER
         racine = os.path.realpath(self.dossier_projet)
-        nom = fiche if os.path.isfile(os.path.join(racine, fiche)) else fiche.split("#", 1)[0]
+        nom = fiche if os.path.isfile(os.path.join(racine, fiche)) else SUITE_DU_CHEMIN.split(fiche, 1)[0]
         chemin = os.path.realpath(os.path.join(racine, nom))
         if os.path.isabs(nom) or not chemin.startswith(racine + os.sep):
             raise Erreur("%s : bilan, fiche « %s » hors du dossier du projet : un chemin relatif, ou « %s »"
@@ -2613,27 +2618,31 @@ class _Tenue(audit._Preparation):
             return []
 
     def cout_de(self, t):
-        """Les colonnes tokens et sonnet d'une tâche à `branche:` (#327) ; aucune erreur ne bloque la clôture. En cloud,
-        elles viennent du journal des mesures (RM-732) : ce Mac n'a au mieux qu'un bout de ses transcriptions."""
+        """Les colonnes tokens et sonnet d'une tâche à `branche:` (#327) ; aucune erreur ne bloque la clôture.
+        RM-880 : de la mesure du journal (RM-732, toutes les sessions de la task) et de celle de la branche écrite
+        dans la ligne (les transcriptions d'ici), la plus grande gagne : la branche seule manque les autres branches
+        de la task, le journal peut être en retard ou ne pas rattacher une session."""
         branche = dict(t.champs).get("branche")
         if not branche:
             return {}
-        try:
-            if t.get("lieu") == "cloud":
-                mesure = mesures.cout_task(self.dossier_roadmap, t.id)
-                if mesure:
-                    return mesure
-            depuis = None
+        mesurees = []
+        for mesure in (lambda: mesures.cout_task(self.dossier_roadmap, t.id), lambda: self.cout_de_branche(t, branche)):
             try:
-                depuis = datetime.datetime.strptime(dict(t.champs).get("ouvert", ""), "%Y-%m-%d").timestamp()
-            except ValueError:
+                mesurees.append(mesure())
+            except Exception:
                 pass
-            c = cout.cout_branche(branche, depuis=depuis, projet=self.dossier_projet)
-            if not c:
-                return {}
-            return {"tokens": "%.1f" % ((c["relus"] + c["ecrits"]) / 1e6), "sonnet": str(round(c["sonnet"]))}
-        except Exception:
+        return max(filter(None, mesurees), key=lambda c: float(c["tokens"]), default={})
+
+    def cout_de_branche(self, t, branche):
+        depuis = None
+        try:
+            depuis = datetime.datetime.strptime(dict(t.champs).get("ouvert", ""), "%Y-%m-%d").timestamp()
+        except ValueError:
+            pass
+        c = cout.cout_branche(branche, depuis=depuis, projet=self.dossier_projet)
+        if not c:
             return {}
+        return {"tokens": "%.1f" % ((c["relus"] + c["ecrits"]) / 1e6), "sonnet": str(round(c["sonnet"]))}
 
     def rendre_bilans(self, chemin):
         """Les bilans au bout du journal, rangés par ses colonnes (#262) ; un journal absent ne se crée pas."""
@@ -2654,14 +2663,14 @@ class _Tenue(audit._Preparation):
         return texte + ("" if texte.endswith("\n") or not texte else "\n") + sortie.getvalue()
 
     def refuser_sans_releve(self, t, quoi, preuve):
-        """#558 : une ligne à PR cloud (`lieu:cloud` et `branche:`) ne se clôt qu'une fois sa PR relevée au registre
+        """RM-880 : une task dont une PR est relevée ne se clôt pas tant qu'une autre, que la preuve, `livré:` ou une
+        trace ouverte dit la sienne, ne l'est pas, où qu'elle ait tourné ; sans réseau.
+        #558 : une ligne à PR cloud (`lieu:cloud` et `branche:`) ne se clôt qu'une fois sa PR relevée au registre
         des findings, fusionnée ou fermée : la trace `{"pr", "de", "etat"}` qu'y laisse `findings.py relever --pr`
         (skill maestro), zéro finding compris. Sans elle, les findings de la session se perdent (#549, PR 147).
         RM-551 : de même pour une ligne sans `branche:` qu'une PR rattache par son titre (`CHERCHER_PR`) ; GitHub en
         panne, la clôture passe et la sortie le dit."""
         cloud = t.get("lieu") == "cloud" and bool(t.get("branche"))
-        if not cloud and t.get("branche"):
-            return
         chemin = os.path.join(self.dossier_roadmap, REGISTRE_FINDINGS)
         illisible = False
         try:
@@ -2671,6 +2680,9 @@ class _Tenue(audit._Preparation):
         except (ValueError, TypeError):
             traces, illisible = [], True
         if any(e.get("etat") in PR_FINIE for e in traces):
+            self.refuser_pr_en_trop(t, quoi, preuve, registre, traces)
+            return
+        if not cloud and t.get("branche"):
             return
         du_titre = None
         if not cloud:
@@ -2692,9 +2704,7 @@ class _Tenue(audit._Preparation):
         derniere = "%s#%s" % (traces[-1]["depot"], traces[-1]["pr"]) if traces and traces[-1].get("depot") \
             else traces[-1]["pr"] if traces else None
         numero = str(du_titre or derniere or (dite.group(1) if dite else "<n>"))
-        commande = "python3 %s relever %s --pr %s" % (
-            os.path.normpath(os.path.join(ICI, "..", "..", "maestro", "scripts", "findings.py")),
-            self.dossier_projet, numero)
+        commande = self.commande_releve(numero)
         ou = "" if numero != "<n>" else " (son numéro : gh pr list --head %s --state all)" % t.get("branche")
         if traces:
             raise Erreur("%s : la PR %s de cette ligne cloud a été relevée avant sa fusion, un compte rendu a pu "
@@ -2703,6 +2713,50 @@ class _Tenue(audit._Preparation):
         raise Erreur("%s : la PR de cette ligne cloud n'a pas été relevée, ses findings se perdraient (#558) : lance "
                      "`%s`%s, committe le registre, puis refais la clôture ; zéro finding trouvé vaut relevé"
                      % (quoi, commande, ou))
+
+    def commande_releve(self, numero):
+        return "python3 %s relever %s --pr %s" % (
+            os.path.normpath(os.path.join(ICI, "..", "..", "maestro", "scripts", "findings.py")),
+            self.dossier_projet, numero)
+
+    def prs_dites(self, t, preuve):
+        """{numéro: « owner/repo » d'un dépôt suivi, ou None} des PR que `livré:` et la preuve disent de la task."""
+        prs = {int(n): None for n in re.findall(r"#(\d+)", t.get("livré") or "")}
+        projet = self.dossier_projet
+        for m in _PR_LISTE.finditer(preuve or ""):
+            numeros = re.findall(r"\d+", m.group(0))
+            depot = _depot_nomme(projet, "PR %s%s" % (numeros[-1], preuve[m.end():])) if projet else None
+            for n in numeros:
+                prs.setdefault(int(n), depot)
+        cites = _PR_DEPOT.findall(preuve or "")
+        if projet and cites:
+            # #775 : « owner/repo#N » d'un dépôt étranger au projet ne compte pas.
+            admis = {x.lower(): x for x in _depots_suivis(projet)}
+            admis[(_depot_principal(projet) or _depot_origin(projet) or "").lower()] = None
+            for depot, n in cites:
+                if depot.lower() in admis:
+                    prs.setdefault(int(n), admis[depot.lower()])
+        return prs
+
+    def refuser_pr_en_trop(self, t, quoi, preuve, registre, traces):
+        """RM-880 (F390) : chaque PR connue de la task est relevée finie. Relevée sous une autre task, elle compte : la
+        relever de nouveau la lui prendrait."""
+        finies = {e["pr"] for e in registre if isinstance(e, dict) and "n" not in e and e.get("etat") in PR_FINIE
+                  and isinstance(e.get("pr"), int)}
+        attendues = self.prs_dites(t, preuve)
+        ouvertes = {e["pr"]: e.get("depot") for e in traces if e.get("etat") not in PR_FINIE}
+        attendues.update(ouvertes)
+        manques = []
+        for n, depot in sorted(attendues.items()):
+            if n in finies:
+                continue
+            etat = "a été relevée avant sa fusion" if n in ouvertes else "n'a pas été relevée"
+            manques.append("la PR %d %s : lance `%s`" % (
+                n, etat, self.commande_releve("%s#%d" % (depot, n) if depot else n)))
+        if manques:
+            raise Erreur("%s : cette task a une PR relevée mais pas toutes, des findings se perdraient (#558) : %s ; "
+                         "committe le registre, puis refais la clôture (une PR qui n'est pas de cette task se retire "
+                         "de la preuve)" % (quoi, " ; ".join(manques)))
 
     def noter_signal(self, t, op, date, preuve):
         """#588 : la clôture de cette ligne (elle seule, pas sa mère close avec son dernier enfant) laisse un signal à

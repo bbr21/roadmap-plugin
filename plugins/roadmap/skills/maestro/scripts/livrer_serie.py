@@ -82,6 +82,7 @@ FILE_DU_MAC = os.path.normpath(os.path.join(ICI, "..", "..", "..", "scripts", "o
 A_SA_PLACE = ('file="$1"; nom="$2"; shift 2; ROADMAP_QUEUE_LANE=0 ROADMAP_QUEUE_FOR="$nom" "$file" take $$ "$nom" >&2; '
               '"$@"; code=$?; "$file" give $$ >&2; exit $code')
 PUBLIE = re.compile(r"Publié : \S+ (\d+\.\d+\.\d+)")
+GARDER_OUVERTE = re.compile(r"^\W*garder la ligne ouverte\b\W*", re.I)  # le `reste` d'une task permanente
 
 
 def chemin(depot, nom):
@@ -250,6 +251,7 @@ def deposer(depot, pr, branche, id_, session, maestro, relue, maintenant):
             etat["file"].append(neuve)
         else:
             connue.update({k: v for k, v in neuve.items() if v and k != "depose"})
+            connue.pop("task", None)  # redéposée : sa task se relit
 
 
 def _coupee(serie):
@@ -365,7 +367,7 @@ class Livreur:
         if serie["etape"] != "rouge":
             return True
         ids = {p["id"] for p in serie["prs"]}
-        return any(not e["id"] or e["id"] in ids for e in etat["file"])
+        return any(not e.get("task") or e["task"] in ids for e in etat["file"])
 
     def tourner(self):
         verrou = verrou_du_livreur(self.depot)
@@ -427,7 +429,7 @@ class Livreur:
                     prs = self.etat()["serie"]["prs"]
                     if self.avant and prs and (not serie.get("seules") or any(p["etape"] == "prete" for p in prs)):
                         break
-                    if not serie.get("seules") or entree["id"] in serie["seules"]:
+                    if not serie.get("seules") or (entree.get("task") or entree["id"]) in serie["seules"]:
                         self._controler(entree)
                 self._avancer("fusion")
             elif etape == "rouge":
@@ -466,15 +468,26 @@ class Livreur:
         ids = [p["id"] for p in serie["prs"]]
         trouvee = False
         for entree in file:
-            ident = entree["id"]
+            ident = entree.get("task")
             if not ident:
-                lue = self._lue(entree["pr"])
-                ident = self._task_de(lue["head"]["ref"], lue["title"]) or "?"
-                self._noter_entree(entree, id=ident)
+                ident = self._task_de_l_entree(entree)
+                self._noter_entree(entree, task=ident)
             trouvee = trouvee or ident in ids
         if trouvee:
             self._avancer("controle", seules=ids)
         return trouvee
+
+    def _task_de_l_entree(self, entree):
+        """La task d'une entrée de la file, « ? » sans réponse. Avec un `--id`, une PR illisible le laisse valoir."""
+        if entree["id"] and not entree["pr"]:
+            return entree["id"]
+        try:
+            lue = self._lue(entree["pr"])
+        except controle_prete.Illisible:
+            if entree["id"]:
+                return entree["id"]
+            raise
+        return self._task_du_titre(lue["title"]) or entree["id"] or self._task_de(lue["head"]["ref"], lue["title"]) or "?"
 
     def _noter_entree(self, entree, **champs):
         with modifier(self.depot) as etat:
@@ -570,7 +583,7 @@ class Livreur:
         corps = [c["body"] for c in reversed(comptes)]
         bilan, manques = livraison.lire_bilan(next((c for c in corps if livraison.lire_bilan(c)[1]
                                                     != livraison.lire_bilan("")[1]), ""))
-        ident = entree["id"].replace("?", "") or self._task_de(lue["head"]["ref"], lue["title"])
+        ident = self._task_du_titre(lue["title"]) or entree["id"] or self._task_de(lue["head"]["ref"], lue["title"])
         avant = fusion + "^1" if fusion else "origin/" + lue["base"]["ref"]
         fichiers = controle_prete.fichiers_de(self.code, avant, sha)
         chemins = [prise_pr.plie(c.rstrip("/")) for c in self.reglages["chemins"]]
@@ -681,8 +694,16 @@ class Livreur:
             self.dire("dit:" + cle, "maestro", "PR #%d pas livrée, renvoi posté en commentaire : %s" % (n, raisons),
                       entree["maestro"], reveille=False)
 
+    def _task_du_titre(self, titre):
+        """La task ouverte que nomme le numéro en tête du titre, sinon "". Elle l'emporte sur le `--id` du dépôt, qui est
+        celui de la session et pas forcément de sa PR (F399) ; pour compter ailleurs, la PR se renomme."""
+        tete = suivi_cloud.TITRE_TETE.match(titre or "") or suivi_cloud.TITRE_NU.match(titre or "")
+        ident = str(suivi_cloud.titre_id(tete.group(0), self.prefixe) or "") if tete else ""
+        ligne = serie_main.lignes_roadmap(self._lire_roadmap(), self.prefixe).get(ident)
+        return ident if ligne and not ligne["close"] else ""
+
     def _task_de(self, branche, titre):
-        """La task d'une PR sans `--id` : la ligne qui porte sa branche, sinon le numéro en tête de son titre, sinon le
+        """La task d'une PR sans `--id` ni numéro en tête de son titre : la ligne qui porte sa branche, sinon le numéro en tête de son titre, sinon le
         premier numéro qu'il cite ; "" si rien."""
         lignes = serie_main.lignes_roadmap(self._lire_roadmap(), self.prefixe)
         porte = next((i for i, l in lignes.items() if l["cles"].get("branche") == branche), None) or next(
@@ -1264,7 +1285,9 @@ class Livreur:
             close = not self._ligne(ident)
             mere = ligne and ligne["cles"].get("parent")
             ids = [ident] + ([mere] if mere and mere != "-" and not self._ligne(mere) else [])
-            self._committer_lignes(ids, fiche)
+            lettres = sorted({l for p in prs for l in tasks._lots_du_titre(p["titre"])}) \
+                if not close and ligne and ligne["cles"].get("lots") else []
+            self._committer_lignes(ids, fiche, close, lettres)
             if self._pousser(ident):
                 break
         else:
@@ -1276,6 +1299,10 @@ class Livreur:
                                  livraison.propre(bilan["change"] or derniere["titre"]))
         if self.avant and derniere["check"]:  # sans version, la ligne close ne porte pas ce qu'il reste à essayer
             dit += ". À vérifier : %s" % livraison.propre(derniere["check"])
+        voulue = GARDER_OUVERTE.match(bilan["reste"])
+        if voulue and not close:
+            dit += ". Sa ligne reste ouverte, c'est voulu : %s" % livraison.propre(
+                bilan["reste"][voulue.end():] or "task permanente")
         self._finir(ident, prs, version, dit, close)
 
     def _lire_ouvertes(self):
@@ -1322,8 +1349,11 @@ class Livreur:
         if p["manques"]:
             return [], "le bilan de la PR #%d est incomplet, clos-la" % p["pr"], None
         reste = p["bilan"]["reste"]
+        voulue = GARDER_OUVERTE.match(reste)  # une task permanente : ni clôture ni geste, `_clore_une` le dit
         a_clore = "reste : %s ; ouvre la suite et clos-la" % livraison.propre(reste) if reste else None
         if not ligne["cles"].get("lots"):
+            if voulue:
+                return [], None, None
             a_clore = a_clore or self._autre_ouverte(ident, ligne, prs)
             return ([] if a_clore else [self._clore_op(ident, ligne, p, version)]), a_clore, None
         fiche = ligne["cles"].get("fiche", "")
@@ -1337,6 +1367,8 @@ class Livreur:
                            **({"version": version} if version else {}))
                       for l, x in sorted(lettres.items()) if not lots.get(l)]
         if not lots or any(not fait and l not in lettres for l, fait in lots.items()):
+            return operations, None, fiche
+        if voulue:
             return operations, None, fiche
         a_clore = a_clore or self._autre_ouverte(ident, ligne, prs)
         if not a_clore:
@@ -1395,8 +1427,18 @@ class Livreur:
         if code and "rien à committer" not in erreurs:  # déjà committé avant une coupure
             raise Panne("commit refusé : %s" % livraison.propre(erreurs or sortie))
 
-    def _committer_lignes(self, ids, fiche):
-        self._committer(ids, "roadmap: close %s, livrée par le script (RM-881)" % self.nom(ids[0]))
+    def _committer_lignes(self, ids, fiche, close, lettres):
+        """« close » seulement quand la ligne se ferme (F396) ; un lot coché d'une ligne ouverte se dit comme tel."""
+        nom = self.nom(ids[0])
+        if close:
+            message = "close %s, livrée" % nom
+        elif len(lettres) > 1:
+            message = "lots %s et %s de %s, livrés" % (", ".join(lettres[:-1]), lettres[-1], nom)
+        elif lettres:
+            message = "lot %s de %s, livré" % (lettres[0], nom)
+        else:
+            message = "%s livrée, ligne ouverte," % nom
+        self._committer(ids, "roadmap: %s par le script (RM-881)" % message)
         if fiche and self.git_dit("status", "--porcelain", "--", fiche):  # une fiche hors de `fiches/<id>.md`
             self.git_dit("commit", "-q", "-m", "roadmap: lots de %s (RM-881)" % self.nom(ids[0]), "--", fiche)
 

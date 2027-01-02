@@ -70,6 +70,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import onboarding  # noqa: E402
 
 import cloud_permis
+import etat_local
 import modeles
 import numeros
 import prendre_cloud
@@ -235,20 +236,17 @@ def documents(depot, cles):
     return textes
 
 
-def chemin_cache(depot):
-    """Le cache des verdicts : dans .git ; sans .git, dans .claude (#492, comme `loadRecoCache` du panneau)."""
-    dossier = ".git" if os.path.isdir(os.path.join(depot, ".git")) else ".claude"
-    return os.path.join(depot, dossier, CACHE)
-
-
 def verdict(depot, id_, libelle):
     """Le verdict du modèle gardé par le panneau pour la ligne #id_ (#430), s'il porte sur ce libellé ; sinon None.
     Avec `charge` (#492) quand le verdict en porte une connue."""
-    try:
-        with open(chemin_cache(depot), encoding="utf-8") as f:
-            v = json.load(f).get("recos", {}).get(id_)
-    except (OSError, ValueError, AttributeError):
-        return None
+    v = None
+    for chemin in etat_local.chemins(depot, CACHE):  # le premier lisible, l'ancien d'un worktree en repli
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                v = json.load(f).get("recos", {}).get(id_)
+            break
+        except (OSError, ValueError, AttributeError):
+            pass
     if not isinstance(v, dict) or v.get("label") != libelle.strip():
         return None
     if not isinstance(v.get("why"), str) or not v["why"].strip():

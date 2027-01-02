@@ -5,7 +5,7 @@
 // passe jamais ici. Son état est du module (des `let`), pas des atomes : un atome ne s'écrit que dans le fichier qui le déclare.
 import type { EngineInterface } from 'claude-code'
 import { addRepoOrder, archiveOrder, archiveReminder, cloudPersonWords, notifiedArchive } from './epingle'
-import { clearMarks, compactPastThreshold, fromAgent, keepMarks, readMarks, storeGet, storeSet } from './socle'
+import { clearMarks, compactPastThreshold, fromAgent, keepMarks, notePrintRun, printRun, readMarks, storeGet, storeSet } from './socle'
 import { noMarks, type MethodMarks } from './marques'
 import { wakeWordOf } from './reveil-cloud'
 import {
@@ -335,6 +335,7 @@ export async function cloudSubmit<E extends Submit, R>($: EngineInterface, e: E,
  */
 export async function cloudStart<E, R>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   void setOriginHead($).catch(() => undefined)
+  await notePrintRun($, e)
   return next(e)
 }
 
@@ -706,7 +707,7 @@ export async function cloudEndOfTurn($: EngineInterface, last: string | undefine
   const worked = turn.tools >= STEP_LIST_MIN_TOOLS
   // La liste d'étapes, avec les outils de la VM.
   if (worked && !planned) planned = (await storeGet($, CLOUD_LIST_KEY).catch(() => undefined)) === true
-  if (worked && !planned) notes.push(cloudStepListReminder())
+  if (worked && !planned && !printRun) notes.push(cloudStepListReminder())
   // Chaque fin de tour d'un tour de travail se dit en un commentaire de la PR : seulement dans une session de tâche,
   // dont le brief nomme le projet ; une session cloud ouverte à la main n'a pas de PR à tenir.
   if (withCode && (worked || commits) && !turn.prComment) {

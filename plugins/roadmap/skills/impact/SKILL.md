@@ -55,6 +55,11 @@ found none of them; a systematic text scan found all three. Comparison:
   import a modified file but name none of its changed symbols are not listed; the whole suite
   replays them on `main` (#448). A new file keeps all its importers. Up to 8, they are named (JSON: `left_out`): open
   them, one may measure the change without naming it (`lignes-fixes.test.tsx`, PR 473).
+  Exception (F417): when a changed line of a JS/TS file calls the engine (`$.fs.stat(`) or hands `$` on, and at
+  most 25 tests import it, they are all listed: one may count those calls (`budget-fond.test.tsx`, PR 554).
+- **« Écritures retirées »** (JSON: `writes`, `[{via, tests}]`, absent when empty, F417): when the diff removes a `$.fs.write(` line,
+  every test that fakes `fs.write` is listed, importer or not: it may still wait for what is no longer written
+  (`centre-controle-volet-cloud.test.tsx`, PR 546). Only with `--base`.
 - **« Le nomment sans charger son fichier : N »** (JSON: `unreached`): for a symbol of a Python or
   JS/TS file, a test that names it but neither imports nor names that file cannot reach it, and is
   left out (named up to 8 too). A test that imports it from a file that re-exports it (`export * from`,

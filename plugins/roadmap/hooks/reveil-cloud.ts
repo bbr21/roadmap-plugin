@@ -405,9 +405,6 @@ function lastOwnComment(t: WakeTask, list: readonly RawPr[]): { pr: RawPr & { nu
   return pr ? ownCommentOf(pr) : undefined
 }
 
-/** Une PR fusionnée n'est « à clore » que 2 h après sa fusion (#759) : le temps que le gardien ferme la ligne lui-même. */
-export const CLOUD_MERGED_STALE_MS = 2 * 3_600_000
-
 /**
  * La clé de `seen` qu'un événement marque (#759) : celle de sa PR (`7`, `owner/repo#7`), suffixée « :fusion » pour le
  * réveil d'une PR fusionnée (`word: 'merged'`), qui se marque à part du dernier commentaire.

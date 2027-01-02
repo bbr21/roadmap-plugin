@@ -1073,17 +1073,6 @@ CODE_FILE = re.compile(r"\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|rb|php|
 MODES_FORCES = ("code", "projet")
 
 
-def mode_force(dossier):
-    """Le travail que force `mode` de `.claude/roadmap.json` (#176) : « code », « projet », sinon None
-    (`auto`, absent, ou une valeur inconnue : le dossier décide)."""
-    try:
-        with open(os.path.join(dossier, ".claude", "roadmap.json"), encoding="utf-8") as f:
-            mode = (json.load(f) or {}).get("mode")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return mode if mode in MODES_FORCES else None
-
-
 def detecter_travail(dossier):
     """(travail, raison) déduits du dossier (#176) : « code » si c'est un dépôt git qui voit au moins un
     fichier de code, suivi ou pas encore ajouté (pas ignoré) ; « projet » sinon. Depuis #482 la nature se
