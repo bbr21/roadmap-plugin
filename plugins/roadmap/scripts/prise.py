@@ -4,6 +4,7 @@ la tient. Elle fait foi ; la ligne de la roadmap s'écrit ensuite. Chaque change
 lu : deux preneurs partis du même état, GitHub n'accepte que le premier, sans jamais forcer.
 
   python3 prise.py prendre DEPOT ID --branche B --lieu mac|cloud [--session S] [--par LANCEUR] [--reprendre PRISE]
+                                [--sans-ligne]
   python3 prise.py etat    DEPOT ID [--bref]                  (--bref : qui tient, sans chercher le travail fait)
   python3 prise.py liberer DEPOT ID --vu PRISE | --session S
   python3 prise.py enlever DEPOT ID [ID…] [--branche B]       (à la clôture)
@@ -11,6 +12,11 @@ lu : deux preneurs partis du même état, GitHub n'accepte que le premier, sans 
 DEPOT est le dossier de la roadmap ; ID, le numéro (« 896 », « RM-896 ») ; PRISE, le début du commit que montre `etat`.
 `--json` rend l'état en JSON. Code de retour : 0 c'est fait, 2 tenue par un autre (ou demande refusée), 3 GitHub n'a pas
 répondu et rien n'est pris.
+
+`prendre` inscrit aussi la ligne de la task dans la roadmap, comme `prendre_cloud.py`, et donne la commande qui la committe
+(RM-911) : une task prise à la main, par Codex comme par Claude, se voit aussitôt. Depuis une copie de travail, c'est la
+roadmap du dossier principal. Une ligne close, absente ou tenue ailleurs refuse la prise ; une ligne qui ne s'écrit pas la
+rend. `--sans-ligne` est au panneau, qui écrit la ligne lui-même. Un dossier sans ROADMAP.md n'a que la prise.
 
 La branche ne prouve rien : deux Maestro qui lancent la même task ont la même. Une prise tenue ne repasse, sans rien
 poser, que si le preneur montre qu'elle est la sienne : même lieu, et même `session` (au Mac) ou même `par`, la session
@@ -444,6 +450,34 @@ def dire_etat(nom, e):
     return "%s.\nPrise %s. %s. %s" % (tenue_par(nom, e), e["prise"][:12], e["pourquoi"], suite)
 
 
+def _inscripteur(reg):
+    """(`prendre_cloud`, le dossier où vit la ligne), ou None sans ROADMAP.md. Chargé ici : il importe ce module."""
+    sys.modules.setdefault("prise", sys.modules[__name__])
+    import prendre_cloud
+    principal = re.match(r"worktree (.+)", reg.git("worktree", "list", "--porcelain").stdout) if reg.en_git else None
+    for depot in ([principal.group(1)] if principal else []) + [reg.depot]:
+        try:
+            prendre_cloud.chemin_roadmap(depot)
+            return prendre_cloud, depot
+        except prendre_cloud.ErreurPrise:
+            continue
+    return None
+
+
+def _prendre_avec_sa_ligne(a, ident, nom, reg):
+    """(l'état tenu, ce qu'on en dit) ; les refus de la ligne deviennent ceux de la prise."""
+    ou = None if a.sans_ligne else _inscripteur(reg)
+    if ou is None:
+        e = prendre(reg, nom, a.branche, a.lieu, a.session, a.reprendre, a.par)
+        return e, "%s est à %s (prise %s)." % (nom, a.branche, e["prise"][:12])
+    pc, depot = ou
+    try:
+        e, ligne, ecrite = pc.prendre_et_inscrire(depot, ident, a.branche, a.lieu, a.session, a.par, a.reprendre)
+    except (pc.ErreurPrise, pc.porte.Refus) as r:
+        raise Refus(str(r))
+    return e, pc.dire_prise(depot, ident, a.branche, a.lieu, ligne, ecrite)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description="La prise unique d'une task (RM-896).")
     sous = p.add_subparsers(dest="geste", required=True)
@@ -459,6 +493,7 @@ def main(argv=None):
     sous.choices["prendre"].add_argument("--lieu", choices=sorted(LIEUX), required=True)
     sous.choices["prendre"].add_argument("--reprendre", metavar="PRISE")
     sous.choices["prendre"].add_argument("--par", metavar="LANCEUR", help="la session d'où la carte cloud est partie")
+    sous.choices["prendre"].add_argument("--sans-ligne", action="store_true", help="la prise seule : l'appelant écrit la ligne")
     sous.choices["etat"].add_argument("--bref", action="store_true", help="qui tient, sans chercher le travail fait")
     sous.choices["liberer"].add_argument("--vu", metavar="PRISE")
     a = p.parse_args(argv)
@@ -467,8 +502,7 @@ def main(argv=None):
         noms = [nom_de(a.depot, i) for i in (a.id if isinstance(a.id, list) else [a.id])]
         nom, reg = noms[0], Registre(a.depot)
         if a.geste == "prendre":
-            e = prendre(reg, nom, a.branche, a.lieu, a.session, a.reprendre, a.par)
-            texte = "%s est à %s (prise %s)." % (nom, a.branche, e["prise"][:12])
+            e, texte = _prendre_avec_sa_ligne(a, nom.rsplit("-", 1)[-1], nom, reg)
         elif a.geste == "etat":
             e = etat(reg, nom, a.bref)
             texte = dire_etat(nom, e)

@@ -4498,7 +4498,7 @@ async function takeMissionNow($: EngineInterface, source: Source, id: string): P
   // Maestro l'a déjà prise : rien à refaire.
   if ('error' in claim) return /déjà partie en mission/.test(claim.error) ? undefined : claim.error
   // RM-896 : la prise d'abord ; sans elle, la ligne ne s'écrit pas.
-  const prise = await askPrise($, source, ['prendre', id, '--branche', MISSION_QUI, '--lieu', 'cloud'])
+  const prise = await askPrise($, source, ['prendre', id, '--branche', MISSION_QUI, '--lieu', 'cloud', '--sans-ligne'])
   if (prise.got !== 'mine') return prise.said || 'la prise ne se pose pas.'
   const done = await writeRoadmapFiles($, source, ['ROADMAP.md'], `roadmap: take mission (${taskLabel(id, source.prefix)}, cloud)`, async (text): Promise<Written> => {
     const again = takeMissionLine(text, id, todayOf(await $.clock.now()), source.prefix)
@@ -10431,7 +10431,7 @@ async function takeWatchedLines($: EngineInterface, source: Source, watches: rea
   await Promise.all(
     free.map(async w => {
       // RM-897 : le lancement est la session qui a posé la carte, pas celle du panneau qui se trouve prendre.
-      const prise = await askPrise($, source, ['prendre', w.id, '--branche', w.branch, '--lieu', 'cloud', ...(w.session ? ['--par', w.session] : []), ...(w.prise ? ['--reprendre', w.prise] : [])])
+      const prise = await askPrise($, source, ['prendre', w.id, '--branche', w.branch, '--lieu', 'cloud', '--sans-ligne', ...(w.session ? ['--par', w.session] : []), ...(w.prise ? ['--reprendre', w.prise] : [])])
       if (prise.got === 'mine') wanted.push(w)
       if (prise.got === 'mine' && prise.fresh) fresh.add(w.key)
       if (prise.got === 'other') await refuse(w, prise.said)

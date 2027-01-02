@@ -1816,21 +1816,27 @@ def sec_default(home, gere=None):
                  "(catalogue bbr21/roadmap-plugin), sec-default restant en place")
 
 
-def regle_chez_codex(home):
-    """Codex reçoit-il la règle de message de Roadmap (RM-910) ? Pas de ligne sans Codex ; jamais KO : Claude la reçoit
-    du plugin. L'approbation du hook ne se lit pas ici : elle se voit dans l'app de Codex."""
+def chez_codex(home):
+    """Codex reçoit-il la méthode de Roadmap, et voit-il ses skills (RM-910, RM-911) ? Aucune ligne sans Codex ; jamais
+    KO : Claude reçoit tout du plugin. L'approbation du hook ne se lit pas ici : elle se voit dans l'app de Codex."""
     etat, detail = codex_hook.etat(home)
     if etat == "sans-codex":
-        return None
+        return []
     if etat == "posé":
-        return ligne(OK, "Règle chez Codex", detail)
-    if etat == "illisible":
-        return ligne(VOIR, "Règle chez Codex", detail, "réparer ce fichier à la main : rien ne l'écrase")
-    if etat == "sans-fichier":
-        return ligne(VOIR, "Règle chez Codex", detail, "claude plugin marketplace update roadmap")
-    return ligne(VOIR, "Règle chez Codex", detail,
-                 "avec l'accord de la personne : python3 %s poser, puis elle approuve le hook dans l'app de Codex"
-                 % shlex.quote(os.path.abspath(codex_hook.__file__)))
+        lignes = [ligne(OK, "Méthode chez Codex", detail)]
+    else:
+        lignes = [ligne(VOIR, "Méthode chez Codex", detail, {
+            "illisible": "réparer ce fichier à la main : rien ne l'écrase",
+            "sans-script": "claude plugin marketplace update roadmap",
+        }.get(etat, "avec l'accord de la personne : python3 %s poser, puis elle approuve le hook dans l'app de Codex"
+              % shlex.quote(os.path.abspath(codex_hook.__file__))))]
+    etat, detail, geste = codex_hook.liens(home)
+    if etat == "posé":
+        lignes.append(ligne(OK, "Skills chez Codex", detail))
+    elif etat != "sans-skills":
+        lignes.append(ligne(VOIR, "Skills chez Codex", detail,
+                            "la personne lance : %s" % geste if geste else "regarder ce lien avant d'y toucher"))
+    return lignes
 
 
 def design_system(main):
@@ -2381,7 +2387,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
         lignes += copies
         lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
         lignes.append(sec_default(home, gere))
-        lignes += [l for l in [regle_chez_codex(home)] if l]
+        lignes += chez_codex(home)
         lignes += hooks_en_echec(principal, home, jours, seuil)
         if est_git:
             lignes += copies_hors_app(principal, home)
@@ -2413,7 +2419,7 @@ def _diagnostic(dossier, plugins, home, avec_outils, gere, empreintes_de, jours,
     lignes += copies
     lignes += [l for l in [python_intercepte(plugins, shutil.which if avec_outils else None)] if l]
     lignes.append(sec_default(home, gere))
-    lignes += [l for l in [regle_chez_codex(home)] if l]
+    lignes += chez_codex(home)
     lignes += hooks_en_echec(main, home, jours, seuil)
     lignes += copies_hors_app(main, home)
     lignes.append(nom_utilisateur(home))

@@ -229,17 +229,20 @@ def _commandes(depot, ident, message):
     return "Committe sa seule ligne et pousse-la :\n%s" % " ".join(shlex.quote(m) for m in mots)
 
 
-def _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel):
-    """La prise d'abord, la ligne ensuite : relue après la prise, elle a pu changer pendant l'échange avec GitHub."""
-    qui, jour = MISSION if a.mission else a.branche, datetime.date.today().isoformat()
+def prendre_et_inscrire(depot, ident, qui, lieu, session=None, par=None, reprendre=None):
+    """(la prise tenue, sa ligne, vrai si elle vient de s'écrire). La prise d'abord, la ligne ensuite, relue après la
+    prise : elle a pu changer pendant l'échange avec GitHub. Une ligne qui ne s'écrit pas rend la prise. `qui` : la
+    branche, ou « mission ». `prise.py prendre` passe par ici aussi (RM-911)."""
+    jour, prefixe = datetime.date.today().isoformat(), numeros.prefixe_du_projet(depot)
+    chemin = os.path.join(depot, chemin_roadmap(depot))
 
     def reecrire():
         texte = _lire(chemin)
-        nouveau, ligne = (prendre_mission(texte, ident, jour, prefixe) if a.mission
-                          else prendre(texte, ident, a.branche, jour, prefixe, a.mac))
+        nouveau, ligne = (prendre_mission(texte, ident, jour, prefixe) if qui == MISSION
+                          else prendre(texte, ident, qui, jour, prefixe, lieu == "mac"))
         return nouveau if nouveau != texte else None, ligne
 
-    reg, tache = prise.Registre(a.depot), prise.nom_de(a.depot, ident)
+    reg, tache = prise.Registre(depot), prise.nom_de(depot, ident)
     try:
         reecrire()
     except ErreurPrise as e:
@@ -250,30 +253,41 @@ def _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel):
         if tenue and tenue["etat"] == "tenue":
             raise ErreurPrise("%s\n%s" % (e, prise.tenue_par(tache, tenue)))
         raise
-    ici = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    # En cloud, la session d'ici n'est pas celle qui travaille : elle n'est que le lancement.
-    session, par = (a.session or ici, None) if a.mac else (None, ici)
-    try:
-        tenue = prise.prendre(reg, tache, qui, "mac" if a.mac else "cloud", session, a.reprendre, par)
-    except prise.Refus as r:
-        if not r.prise:
-            raise
-        raise prise.Refus("%s.\n%s" % (r, _reprise(a, ident, r.prise)))
+    tenue = prise.prendre(reg, tache, qui, lieu, session, reprendre, par)
     try:
         with porte.verrou(os.path.dirname(chemin)):
             nouveau, ligne = reecrire()
             if nouveau is not None:
                 _ecrire(chemin, nouveau)
-    except (ErreurPrise, OSError, porte.Refus):
-        if tenue.get("neuve") and not a.reprendre:
+    except (ErreurPrise, OSError, porte.Refus) as e:
+        if tenue.get("neuve") and not reprendre:
             prise.relacher(reg, tache, tenue)
+        if isinstance(e, OSError):
+            raise prise.Injoignable("la ligne ne s'écrit pas dans %s (%s)" % (chemin, e.strerror))
         raise
-    ou = "au Mac" if a.mac else "en cloud"
-    if nouveau is None:
-        return "%s déjà prise %s par %s : rien à écrire.\n%s" % (nom, ou, qui, ligne)
-    take = "take %s (%s%s)" % (re.sub(r"^feat/", "", qui), nom, "" if a.mac else ", cloud")
-    return "%s prise pour %s (%s) dans %s :\n%s\n\n%s" % (nom, qui, "lieu:mac" if a.mac else "lieu:cloud", rel, ligne,
-                                                      _commandes(a.depot, ident, take))
+    return tenue, ligne, nouveau is not None
+
+
+def dire_prise(depot, ident, qui, lieu, ligne, ecrite):
+    nom, mac = numeros.etiquette(ident, numeros.prefixe_du_projet(depot)), lieu == "mac"
+    if not ecrite:
+        return "%s déjà prise %s par %s : rien à écrire.\n%s" % (nom, "au Mac" if mac else "en cloud", qui, ligne)
+    take = "take %s (%s%s)" % (re.sub(r"^feat/", "", qui), nom, "" if mac else ", cloud")
+    return "%s prise pour %s (lieu:%s) dans %s :\n%s\n\n%s" % (nom, qui, lieu, chemin_roadmap(depot), ligne,
+                                                         _commandes(depot, ident, take))
+
+
+def _prendre_en_vrai(a, ident):
+    qui, lieu, ici = MISSION if a.mission else a.branche, "mac" if a.mac else "cloud", os.environ.get("CLAUDE_CODE_SESSION_ID")
+    # En cloud, la session d'ici n'est pas celle qui travaille : elle n'est que le lancement.
+    session, par = (a.session or ici, None) if a.mac else (None, ici)
+    try:
+        _, ligne, ecrite = prendre_et_inscrire(a.depot, ident, qui, lieu, session, par, a.reprendre)
+    except prise.Refus as r:
+        if not r.prise:
+            raise
+        raise prise.Refus("%s.\n%s" % (r, _reprise(a, ident, r.prise)))
+    return dire_prise(a.depot, ident, qui, lieu, ligne, ecrite)
 
 
 def _reprise(a, ident, vu):
@@ -351,7 +365,7 @@ def main(argv=None):
         elif lire:
             dit = _liberer(a, ident, nom, prefixe, chemin, rel)
         else:
-            dit = _prendre_en_vrai(a, ident, nom, prefixe, chemin, rel)
+            dit = _prendre_en_vrai(a, ident)
     except (ErreurPrise, numeros.NumeroEtranger, prise.Refus, porte.Refus) as e:
         print("prendre_cloud : %s" % e, file=sys.stderr)
         return 2

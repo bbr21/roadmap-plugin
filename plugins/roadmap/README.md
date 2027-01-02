@@ -656,7 +656,8 @@ la skill de design :
   démarrage et une fois après une compaction ; entre-temps, une ligne y renvoie à chaque message. Avec elle, pour Claude
   seulement, une ligne « Pour les outils de Roadmap » : les formes que le panneau relit (« Ce qu'il reste à faire »,
   « C'est prêt », le récap ✅, « Réveil sans suite. », le compte rendu posté sur la PR). Aucun contrôle ne fait réécrire un
-  message déjà conclu (RM-906). Éteint, ni l'une ni l'autre (#128) ;
+  message déjà conclu (RM-906). Éteint, ni l'une ni l'autre (#128). Codex au Mac reçoit tous ces réglages, les mêmes, par
+  `scripts/methode.sh` et son hook (RM-911) ;
 - `francais` : réponses en français ;
 - le cadrage de départ (#303, dit à toute session, pas un réglage) : au début de chaque tâche, avant
   le premier geste qui code ou exécute, la session relit la ligne, sa fiche et son dossier ; rien
@@ -898,6 +899,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.422.0 (2027-01-02)** : codex : la même méthode de travail et les mêmes skills que Claude, et une task prise se voit aussitôt dans la roadmap (RM-911)
 - **0.421.0 (2027-01-02)** : audit : une décision ou une règle qui en contredit une autre sans le dire est arrêtée, et les notes périmées remontent chaque semaine (RM-913)
 - **0.420.0 (2027-01-02)** : messages : Claude et Codex reçoivent la même règle de message, depuis un seul fichier (RM-910)
 - **0.419.0 (2027-01-02)** : messages : une seule règle de forme, un seul message de fin, plus aucun contrôle ne fait réécrire après la conclusion (RM-906)
