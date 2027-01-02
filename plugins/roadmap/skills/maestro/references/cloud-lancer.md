@@ -29,7 +29,7 @@ Since #482 (#508) the cloud is open to every project; the nature declared by `tr
 decides what a cloud card is (a code session with a branch and a PR, or a mission). The old keys `"sessions": "cloud"`
 and `"cloud": "missions"` are only older forms that are still read. A task
 session may run in a claude.ai cloud VM instead of the Mac (step 3 of `docs/plans/spike-decharger-mac/plan-cloud.md`
-in the Roadmap repository). The plugin does not load there: the session gets its rules from the repository
+in the Roadmap repository). The plugin loads there only through the environment's setup script, and only for settings and reminders: the session gets its rules from the repository
 (`docs/session-cloud.md`, which the repository's `SessionStart` hook points to) and from a brief that stands on its
 own.
 

@@ -94,7 +94,8 @@ Each one is told in full in the file it names; this list only keeps them in sigh
    or closed.
 5. **At each status change, and after each merge or publication before the next command**: send the whole step list
    again (`update_plan`), one step per launched task, in the merge order (`suivre.md`).
-6. **On the first turn of the day**: the measures, then the weekly readings, frictions and what the person repeats
+6. **On the first turn of the day**: the measures, then the weekly readings, frictions, what the person repeats and the
+   memories
    (`clore.md`). **All lines ticked**: your
    ✅ recap, and you stay open (#617, `clore.md`).
 

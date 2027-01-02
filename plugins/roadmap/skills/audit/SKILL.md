@@ -372,6 +372,11 @@ folder> ecarter <key>`. A journal not yet sorted (no `lieu` nor `type` columns) 
 `message` says so, and causes are counted alone (`tous`); `hors_liste` shows the causes outside the list,
 never proposed. Say the `message` in the report.
 
+**One version of each rule** (RM-913): `scripts/memoire.py`, for a project that has `docs/memoire.json`. Before writing a
+decision, `voisines <project folder> <file>` lists the decisions and rules on the same subject; `controle` refuses one that
+does not say what it replaces, who took it and from where, and the project's `check.mjs` runs it. The weekly rereading of the
+memories belongs to Maestro (`clore.md`). Not part of the survey.
+
 **Measures** (RM-732): the survey's `mesures` reads `ROADMAP-mesures.csv` (one row per session and per day, Mac and
 cloud, written by the `mesures.py` script of the `tasks` skill) over the last 28 days: `roles` (sessions, calls, tokens
 read and their share, compactions, refusals, reminders and tool errors, by role and place), `sans_methode` (tasks led

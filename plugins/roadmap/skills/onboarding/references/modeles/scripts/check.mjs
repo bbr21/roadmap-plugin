@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md et ses fichiers de zone, journal des décisions figé, taille des modules de hooks et leurs doublons, descriptions de skill, marques de conflit git, fichiers secrets suivis.
+// Contrôle avant commit : liens relatifs des docs, grammaire de ROADMAP, résumé de chaque task ouverte, grain des règles, taille de CLAUDE.md et ses fichiers de zone, journal des décisions figé, une seule version de chaque règle, taille des modules de hooks et leurs doublons, descriptions de skill, marques de conflit git, fichiers secrets suivis.
 // Sans réseau, sans dépendance. Code de retour 1 s'il trouve une erreur.
 //   node scripts/check.mjs
 import { execFileSync } from 'node:child_process';
@@ -497,6 +497,28 @@ check('docs/decisions.md ne reçoit plus d\'entrée', (err) => {
     if (date && date > oldest) err(`docs/decisions.md:${n}`, `entrée neuve : écrire docs/decisions/${date}-<numéro>.md, un fichier par décision`);
   }
 });
+
+// RM-913 : `docs/memoire.json` allume le contrôle des décisions et des règles, `memoire.py controle` de la skill audit du
+// plugin roadmap : une neuve dit ce qu'elle remplace et qui l'a prise, et nomme celles du même sujet. `script` : son
+// chemin dans ce dépôt ; sans lui, l'alerte dit de le lancer depuis le plugin.
+if (existsSync(join(root, 'docs/memoire.json'))) {
+  check('Une seule version de chaque règle', (err, warn) => {
+    let script;
+    try { script = JSON.parse(read('docs/memoire.json')).script; } catch { err('docs/memoire.json', 'JSON illisible'); return; }
+    if (!script) { warn('docs/memoire.json', 'pas contrôlé ici : lancer memoire.py controle, skill audit du plugin roadmap'); return; }
+    let out;
+    try {
+      out = execFileSync('python3', [join(root, script), 'controle', root, '--json'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+    } catch (e) {
+      out = e.stdout; // code 1 : des refus, écrits sur la sortie
+      if (!out) { err(script, `contrôle pas lancé : ${String(e.stderr || e.message).trim().split('\n').pop()}`); return; }
+    }
+    let lu;
+    try { lu = JSON.parse(out); } catch { err(script, `contrôle pas lancé : ${out.trim().split('\n')[0]}`); return; }
+    for (const e of lu.erreurs) err(e.ou, e.quoi);
+    for (const a of lu.alertes) warn(a.ou, a.quoi);
+  });
+}
 
 // #646 : le moteur refuse un module de hooks de plus de 1 048 576 octets ; on s'arrête 50 Ko avant.
 const MODULE_LIMIT = 1048576;
