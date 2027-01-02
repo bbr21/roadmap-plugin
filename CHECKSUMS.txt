@@ -1,8 +1,8 @@
-# roadmap 0.418.1 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
-# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.418.1) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
-29d9fe0fa6da10aa22bf39ec02042b2e5f0239c965af929ef65e761cb1b1be69  .claude-plugin/plugin.json
-d81d422c792b950bc7b5c12b200292fb0bf360735fc03dc5c23d60f563e2b45d  README.md
-2ae619b214335bd47b15fbee3ded19f3390568b12959398e981e41b8bfc18182  SECURITE.md
+# roadmap 0.418.2 : SHA-256 de chaque fichier installé du plugin, chemins relatifs à son dossier.
+# Vérifier une copie installée (~/.claude/plugins/cache/roadmap/roadmap/0.418.2) : plugins/roadmap/SECURITE.md, « Vérifier que ta copie est une vraie version ».
+f593e64b46a7815dce3dcc4904c0cac31c4cce74180059422f4521ad442ea1c1  .claude-plugin/plugin.json
+1e717374134189673a7ab24cdf98adffb9bb76288dfd1689cbdf69a9719e1b9f  README.md
+753dd561c3e14426489d0b831a7a5f3fae97338267a710d2adea031b3738517f  SECURITE.md
 cb774fd72757f1e91f7472e03ac67ea1f744c0f2fc6747057d244a789e0726da  hooks/accueil.ts
 4fe3d8de3cf90d4b40542d5af26014faa937c5c6297db7b402c63c46c21d8d0a  hooks/annuaire.ts
 1bbd03a3d0f3fbad4125b470a34d5886ec4e0f30e18b88c82a7ffdd58c9dcc86  hooks/arret.ts
@@ -93,7 +93,7 @@ f2316c320feaa6473e511e6112cee9c3a068acaec364eaafc10b1c2768fb63d3  skills/maestro
 1f2b375b6037cfcd6f4161c96e546e441746745a417925cb25e8a535e230b7fa  skills/maestro/references/fusionner.md
 051ebe5721c83ef61ca3d893fb766c289dda76c0a0fafbfc4956878ecb03aa96  skills/maestro/references/gardien.md
 519869eeeef522cd506d174b8304e4b840c65c7b77c6cf93ae6088ab86e00477  skills/maestro/references/lancer.md
-940be44efa3edad0a1e9350088fbdad64e2c71abab9ce2e885d4b2040b7a98ab  skills/maestro/references/livrer-en-prod.md
+bc30d229d14d235ed45b89aaf96b5d481c6fb3935195d881f936cd03356f2a78  skills/maestro/references/livrer-en-prod.md
 dd574c05224bdfe99a9baf4c74ff60c6f2dd57ea15fff0151dc725e23596e26e  skills/maestro/references/missions.md
 eee3dc72aaa290ad8dfa2627cfbe612a09f15d4a92465f3a8d2cc52d3b9aa402  skills/maestro/references/ouvrir.md
 2a720cdc57fe59ea43ac1bf563464e59a5792b14da4c3747b7ad958625a724cf  skills/maestro/references/panneau.md
@@ -113,7 +113,7 @@ b7e5cff8511d76fcc8f6592913d6fa45fe2e5546dea75d7617a057caa922d7a5  skills/maestro
 65490ab9cfd6822b2e116cabf948309a87896676829a08556f2053aa814efa60  skills/maestro/scripts/findings.py
 98026123ffd1b82d2cddd9e5127935128682d20ff4ca029ca43e5a8bf2583a05  skills/maestro/scripts/gardien.py
 dcbf1fcc0a2dbe8c7acce397c1083190aa802b9d42fc482abae5ba1f29a54b89  skills/maestro/scripts/livraison.py
-72333621b775083f2ea5099daa66008dbf770015f401bf10f648ef21563fd711  skills/maestro/scripts/livrer_serie.py
+43b41f9dabce74a00e252cc1aa13d22788295a8e4a5182c37e79f523bf1060e5  skills/maestro/scripts/livrer_serie.py
 bf72d117e68a21c8956e70c0ae891b9cdf20634ff2db4418bc790fd9f465ecb8  skills/maestro/scripts/lots_paralleles.py
 bfbccee02f3be7951523015ded1d78bb38de710cc6cb0596dac21abeadd5c3fa  skills/maestro/scripts/mission_cloud.py
 fe2110b52e734e8531e33a0cf9bd7151dacbf88cbd99dd55d31a2ecd07afd890  skills/maestro/scripts/modeles.py
@@ -126,7 +126,7 @@ ac3ca1f9e2ca7ab95436d1216570c270ad8c1d0dac8b31b612d55bdb3bdecc63  skills/maestro
 b77cc6e173afacc5ca5dc22338fa0fdc79c8b92e3a90c7905fae5da45214726e  skills/maestro/scripts/relecteur.py
 a3256e098db48105e4d97405d5c16136c930bd207db51da3f22e0c6559177583  skills/maestro/scripts/repli_mac.py
 e30d73b006984c664a0ba230db2dab8dba3b3e94f262f83a8c16fb37efc73026  skills/maestro/scripts/serie_main.py
-99774216af47f93356bdabb68706b539df3f6a9be554a6d4b1ab29c90bc7f900  skills/maestro/scripts/suite_cloud.py
+14bef14ff30dcde8393f416c4027f608887779ffbcf8e87489d72114738238a4  skills/maestro/scripts/suite_cloud.py
 3116c8246dc726b9ea92a16e93da4e7bf1bf078d714a886e9d48f98bbdfc5bd4  skills/maestro/scripts/suivi_cloud.py
 20508f26e724e41c6671a62478e4a2b79913750eaa53bd2f64e463a7de42da46  skills/maestro/scripts/tests_lances.py
 782ee3ca08c37ee97dcc407360c91f1357d3ac262cf7d439ccde641708df6666  skills/mockups/SKILL.md

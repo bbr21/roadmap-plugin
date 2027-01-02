@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.418.2 (2027-01-01)** : livreur : le renvoi d'une PR rouge nomme ce qui a échoué, et deux blocages sont levés (RM-907)
 - **0.418.1 (2027-01-01)** : protections : secrets, gestes irréparables et fusions réservées mieux gardés (RM-880)
 - **0.418.0 (2027-01-01)** : entretien : nouvelle skill roadmap:entretien, l'entretien hebdomadaire du code, activé projet par projet (RM-880)
 - **0.417.1 (2027-01-01)** : panneau : « Tes gestes » ne garde que les vrais gestes, et chaque ligne dit quoi faire (RM-905)

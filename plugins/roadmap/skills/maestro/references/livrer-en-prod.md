@@ -29,6 +29,8 @@ For a project where a merge is a deployment: nothing red may reach `main`. The r
   gardien's test copy (`Gardien-<code>`), runs `avant` there, reads `main` and the PR again, and merges only if that tree is
   still the one it tested. Leave it that copy while it is at work; uncommitted work in it stops the script, nothing is lost.
 - **A red check** merges nothing and goes back to its session; the next PR goes on. Cut at its time limit, it wakes you.
+  The message names each step the check prints as `FAIL <duration> <step>` (`FAIL 2 s check:lint`), never the waiting
+  messages of the Mac's test queue; failures printed another way are only quoted by the last three lines (RM-907).
 - **A bad or missing answer of the deployment** wakes you, the line stays open and nothing else goes out: a fix PR of the same
   task (it goes alone), a revert (the gesture is in the message; the reverted PR's line stays open and the PR that reverts
   closes nothing), or `relancer`, which checks again. You saw yourself that it is good: `relancer <main folder>

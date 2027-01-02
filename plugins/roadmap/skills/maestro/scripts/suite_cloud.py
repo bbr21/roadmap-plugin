@@ -23,8 +23,8 @@ introuvables, 3 aucun résultat lisible, 4 bloquée.
 `brief`, « Autoriser le cloud » sur Off (RM-625, `cloud_permis.py`) : rien sur la sortie standard, la raison et la voie
 du Mac sur l'erreur standard, code 4. `lancer` et `lire` ne changent pas : une suite déjà partie se relit.
 
-L'analyse (`corps`, `echecs_suite`, `echecs_check`, `lire_marqueur`, `dernier_resultat`) est pure : elle se teste
-sur des sorties gardées, les commandes sont injectées (`run=`).
+L'analyse (`corps`, `echecs_suite`, `echecs_check`, `echecs_etapes`, `sans_attente`, `lire_marqueur`,
+`dernier_resultat`) est pure : elle se teste sur des sorties gardées, les commandes sont injectées (`run=`).
 
 Python 3.9 et plus, bibliothèque standard seulement.
 """
@@ -55,6 +55,10 @@ FICHIER_SUITE = "roadmap-suite-verte"
 VRAI_ECHEC = re.compile(r"^\s+(tests/\S+\.test\.tsx?) :: ")
 ENCORE_ROUGE = re.compile(r"^rejouer_delais : encore rouge au rejeu : (.*)$")
 TEST_PY = re.compile(r"^\s+- (\S+/test_\w+\.py) : ")
+# Une étape d'un contrôle extérieur au plugin, comme le rejeu d'adBricks : « FAIL <durée> s  <nom de l'étape> » (RM-907).
+ETAPE_ROUGE = re.compile(r"^\s*FAIL\s+(?:\d+(?:[.,]\d+)?\s*(?:ms|s|min|h)\s+)+(\S.*?)\s*$")
+COULEUR = re.compile(r"\x1b\[[0-9;]*m")
+DE_LA_FILE = "roadmap : "  # ce que dit la file des tests du Mac (`one-at-a-time.sh`), jamais la cause d'un rouge
 QUEUE = 40
 
 
@@ -88,6 +92,17 @@ def echecs_check(sortie):
         if m and m.group(1) not in vus:
             vus.append(m.group(1))
     return vus
+
+
+def echecs_etapes(sortie):
+    """Les étapes en échec d'un contrôle extérieur au plugin (`ETAPE_ROUGE`), sans doublon."""
+    trouvees = (ETAPE_ROUGE.match(COULEUR.sub("", ligne)) for ligne in sortie.splitlines())
+    return list(dict.fromkeys(m.group(1) for m in trouvees if m))
+
+
+def sans_attente(sortie):
+    """Les lignes de la sortie, sans les vides ni les messages d'attente de la file du Mac."""
+    return [l for l in sortie.splitlines() if l.strip() and not l.startswith(DE_LA_FILE)]
 
 
 def _queue(sortie):

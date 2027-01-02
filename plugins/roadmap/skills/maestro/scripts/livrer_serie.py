@@ -470,12 +470,32 @@ class Livreur:
         for entree in file:
             ident = entree.get("task")
             if not ident:
+                if not entree["id"] and not self._pr_de(entree):
+                    continue
                 ident = self._task_de_l_entree(entree)
                 self._noter_entree(entree, task=ident)
             trouvee = trouvee or ident in ids
         if trouvee:
             self._avancer("controle", seules=ids)
         return trouvee
+
+    def _pr_de(self, entree):
+        """Le numéro de la PR de l'entrée, cherché par sa branche s'il manque. Sans PR ouverte : None, l'entrée sort de la
+        file et le gardien le sait."""
+        if not entree["pr"]:
+            ouvertes = [p for p in json.loads(self.gh(
+                ["gh", "pr", "list", "--head", entree["branche"], "-R", self.repo, "--state", "open", "--json",
+                 "number,isCrossRepository"])) if p.get("isCrossRepository") is False]
+            if not ouvertes:
+                self._sortir(entree)
+                return self.au_gardien("branche:%s" % entree["branche"], "Branche %s sans PR ouverte : rien à "
+                                       "livrer. Ouvre la PR, puis `%s`." % (
+                                           livraison.propre(entree["branche"]),
+                                           self.commande("deposer", "--branche", entree["branche"])),
+                                       entree["maestro"])
+            self._noter_entree(entree, pr=ouvertes[0]["number"])
+            entree["pr"] = ouvertes[0]["number"]
+        return entree["pr"]
 
     def _task_de_l_entree(self, entree):
         """La task d'une entrée de la file, « ? » sans réponse. Avec un `--id`, une PR illisible le laisse valoir."""
@@ -520,20 +540,9 @@ class Livreur:
         `essais` vaut 1. GitHub en panne : un nouvel essai à la minute suivante."""
         for essai in range(essais):
             try:
-                if not entree["pr"]:
-                    ouvertes = [p for p in json.loads(self.gh(
-                        ["gh", "pr", "list", "--head", entree["branche"], "-R", self.repo, "--state", "open", "--json",
-                         "number,isCrossRepository"])) if p.get("isCrossRepository") is False]
-                    if not ouvertes:
-                        self._sortir(entree)
-                        return self.au_gardien("branche:%s" % entree["branche"], "Branche %s sans PR ouverte : rien à "
-                                               "livrer. Ouvre la PR, puis `%s`." % (
-                                                   livraison.propre(entree["branche"]),
-                                                   self.commande("deposer", "--branche", entree["branche"])),
-                                               entree["maestro"])
-                    self._noter_entree(entree, pr=ouvertes[0]["number"])
-                    entree["pr"] = ouvertes[0]["number"]
-                n = entree["pr"]
+                n = self._pr_de(entree)
+                if not n:
+                    return None
                 lue, comptes = controle_prete.lire_pr(self.depot, self.repo, n, self.gh)
                 origine = (lue["head"].get("repo") or {}).get("full_name")
                 if str(origine or "").lower() != self.repo.lower():
@@ -946,8 +955,7 @@ class Livreur:
     def _renvoyer_rouge(self, p, sortie):
         """Rien n'est parti en prod : la PR retourne à sa session, et la file continue."""
         n, tete = p["pr"], p["sha"][:7]
-        nommes = [livraison.propre(x) for x in suite_cloud.echecs_suite(sortie) + suite_cloud.echecs_check(sortie)]
-        dit = (" En échec : %s." % ", ".join(nommes) if nommes else "") + " Dernières lignes : %s." % self._dernieres(sortie)
+        dit = self._en_echec(sortie) + " Dernières lignes : %s." % self._dernieres(sortie)
         texte = "Pas fusionnée : contrôle complet rouge sur la tête %s, une fois posée sur main.%s Corrige, pousse, relance " \
                 "tes tests, redis « prête »." % (tete, dit)
         self._a_la_session(p, "controle:%d:%s:%x" % (n, tete, zlib.crc32(texte.encode("utf-8"))), texte,
@@ -967,7 +975,7 @@ class Livreur:
         if code is None or code == COUPEE:
             dit = "le contrôle complet n'a pas donné de verdict"
         else:
-            dit = "le contrôle complet est rouge : %s" % self._dernieres(sortie)
+            dit = "le contrôle complet est rouge.%s Dernières lignes : %s" % (self._en_echec(sortie), self._dernieres(sortie))
         self._arreter_la_file("course:%d" % p["pr"], "PR #%d fusionnée (%s), mais une autre fusion est passée dans la même "
                               "seconde et %s. %s" % (p["pr"], fusion[:7], dit, self._gestes(p, fusion)), p["maestro"])
 
@@ -1161,10 +1169,10 @@ class Livreur:
         suspectes = livraison.soupconnees(prs, nommes)
         tete = self.git_dit("rev-parse", "HEAD")
         dites = ", ".join(dict.fromkeys(self.nom(p["id"]) for p in prs if p["pr"] in suspectes))
-        derniere = (sortie.strip().splitlines() or ["sans sortie"])[-1]
+        derniere = (suite_cloud.sans_attente(sortie) or ["sans sortie"])[-1]
         texte = "%s sur %s : PR %s soupçonnée%s (%s)." % (
             quoi, tete[:7], ", ".join("#%d" % n for n in suspectes), "s" if len(suspectes) > 1 else "",
-            livraison.propre(", ".join(nommes) or derniere))
+            livraison.propre(", ".join(nommes + suite_cloud.echecs_etapes(sortie)) or derniere))
         texte += " Dernières lignes : %s." % detail if detail else ""
         texte += " Corrige par une PR de %s (elle passera seule), ou annule la fautive puis `%s`." % (
             dites, self.commande("relancer"))
@@ -1235,7 +1243,12 @@ class Livreur:
         self._rouge("Publication refusée", "publication", tout, self._dernieres(tout))
 
     def _dernieres(self, sortie):
-        return livraison.propre(" / ".join(l.strip() for l in sortie.strip().splitlines()[-3:]) or "sans sortie")
+        return livraison.propre(" / ".join(l.strip() for l in suite_cloud.sans_attente(sortie)[-3:]) or "sans sortie")
+
+    def _en_echec(self, sortie):
+        """« En échec : … » : chaque test et chaque étape que la sortie dit rouges, ou rien."""
+        nommes = suite_cloud.echecs_suite(sortie) + suite_cloud.echecs_check(sortie) + suite_cloud.echecs_etapes(sortie)
+        return " En échec : %s." % ", ".join(livraison.propre(x) for x in nommes) if nommes else ""
 
     def _publiee(self, prs, version, etape=None):
         for p in prs:
@@ -1271,8 +1284,8 @@ class Livreur:
 
     def _clore_une(self, ident, prs):
         for essai in range(3):  # deux reprises, sur la version relue, si une autre écriture a écarté la nôtre
-            for p in prs:
-                self._relever(p)
+            for n in [p["pr"] for p in prs] + self._livrees_pas_relevees(ident, prs):
+                self._relever(n, ident)
             self._committer_releve(ident)
             ligne = self._ligne(ident)
             derniere = prs[-1]
@@ -1336,8 +1349,19 @@ class Livreur:
                     p["number"], "" if ici else " (%s)" % repo)
         return None
 
-    def _relever(self, p):
-        self.python(findings.__file__, "relever", self.depot, "--pr", str(p["pr"]), "--de", p["id"])
+    def _relever(self, pr, ident):
+        self.python(findings.__file__, "relever", self.depot, "--pr", str(pr), "--de", ident)
+
+    def _livrees_pas_relevees(self, ident, prs):
+        """Les PR que `livré:` porte en plus et que personne n'a relevées finies : sans leur relevé, `tasks.py` refuse la
+        clôture (F427). Relevée sous une autre task, une PR lui reste."""
+        try:
+            registre = findings.charger(findings.dossier_roadmap(self.depot))
+        except findings.Erreur:
+            return []  # la clôture le dira
+        vues = {p["pr"] for p in prs} | {e["pr"] for e in registre if findings.est_trace(e) and e.get("etat") in tasks.PR_FINIE}
+        livre = (self._ligne(ident) or {"cles": {}})["cles"].get("livré", "")
+        return [n for n in dict.fromkeys(int(n) for n in re.findall(r"#(\d+)", livre)) if n not in vues]
 
     def _committer_releve(self, ident):
         """Les findings et les mesures de cette task ; ceux d'une autre session restent sur le disque (RM-898)."""
