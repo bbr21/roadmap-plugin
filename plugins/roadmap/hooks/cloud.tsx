@@ -83,7 +83,7 @@ import {
 import { cloudOutputsReminder, unnamedOutputs } from './livrables'
 import { lessonGap, lessonReminder } from './lecon'
 import { CLOUD_BASES, forgetOldTests, oldTestAfterWrite, oldTestsGap } from './vieux-tests'
-import { secretShown, secretText, type Shown } from './secrets'
+import { secretInTree, secretShown, secretText, type Shown } from './secrets'
 import { askedOf, awaitedAfterTurn, awaitedQuestions, questionLifted, questionsAsked, type AwaitMark } from './question-seule'
 import type { Design, SessionPrefs } from './parse'
 
@@ -272,7 +272,8 @@ async function readRepo($: EngineInterface, project: string | undefined): Promis
 /** RM-740 : un appel qui afficherait un secret n'est pas lancé, sauf dans un dépôt sans code. Sans fichier nommé, aucun appel au moteur. */
 export async function cloudSecrets<E extends Shown, R extends Ran>($: EngineInterface, e: E, next: (e: E) => R | Promise<R>): Promise<R> {
   const file = secretShown(e)
-  if (file !== undefined && !(await cloudWithoutCode($))) return { deny: secretText(file) } as R
+  const refusal = file !== undefined ? secretText(file) : await secretInTree($, e)
+  if (refusal !== undefined && !(await cloudWithoutCode($))) return { deny: refusal } as R
   return next(e)
 }
 

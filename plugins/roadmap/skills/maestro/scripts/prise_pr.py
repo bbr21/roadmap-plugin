@@ -31,6 +31,9 @@ rôle, `--reprendre` compris : `prendre` lit d'abord ses fichiers et les règles
 `PR` : `N`, `owner/repo#N` ou l'adresse GitHub d'une PR (RM-443). Le dépôt principal (`depot` de
 .claude/roadmap.json, sinon le remote origin) garde la clé `N`, un autre `owner/repo#N`, comparée sans la casse.
 
+RM-880 : `reservee DOSSIER --pr PR` (ou `--branche NOM [--depot owner/repo]`) répond sans rien prendre,
+`{"pr": "N"}`, avec `refus` quand elle revient à la personne : la garde du panneau le demande avant toute fusion.
+
 Un relecteur (un autre modèle, `relecteur.py`) tient la PR sous sa `session`, ne reprend celle de personne ; le gardien et
 Maestro reprennent la sienne.
 
@@ -53,6 +56,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.parse
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
@@ -93,6 +97,8 @@ def touche_permissions(pr):
 
 # Les protections de Claude d'office, dès que le projet déclare des fichiers ou des protections.
 PROTECTIONS = [".claude/hooks", ".githooks", REGLAGES]
+# RM-880 : les hooks de Claude d'un sous-dossier valent ceux de la racine.
+HOOKS_DE_CLAUDE = re.compile(r"(?:^|/)\.claude/hooks(?:/|\Z)")
 
 
 def _chemins(dits):
@@ -142,7 +148,8 @@ def qui_fusionne(pr, regles=None):
     regles = regles or regles_de(None)
     fichiers = pr.get("files") if isinstance(pr, dict) else None
     chemins = [f.get("path") for f in fichiers if isinstance(f, dict)] if isinstance(fichiers, list) else []
-    if any(a_risque(c, regles["protections"]) for c in chemins):
+    if any(a_risque(c, regles["protections"]) for c in chemins) or (regles["protections"] and any(
+            isinstance(c, str) and HOOKS_DE_CLAUDE.search(plie(c)) for c in chemins)):
         return "protections"
     if any(a_risque(c, regles["fichiers"]) for c in chemins):
         return "relecture" if regles["avant_clients"] else "risque"
@@ -541,6 +548,39 @@ def cle_de(pr, dossier, prises):
     return next((k for k in prises if k.lower() == pr.lower()), pr)
 
 
+def demande_reservee(dossier, cle, branche=None, depot=None, run=None):
+    """({"pr": clé, "refus"?: phrase}, "") ou (None, raison) : la PR nommée par sa clé, ou par sa branche, revient-elle à
+    la personne ? Rien n'est pris (RM-880, F412) : le panneau le demande avant la fusion d'une PR que personne ne tient."""
+    import controle_prete  # à l'appel : controle_prete importe ce module
+    import suite_cloud
+    import suivi_cloud
+    run = run or suivi_cloud.run_gh
+    if cle:
+        de, _, numero = cle.rpartition("#")
+    else:
+        de, numero = depot or "", None
+    principal = suite_cloud.depot_github(dossier)
+    de = de or principal
+    if not de:
+        return None, "dépôt GitHub introuvable : passe la PR en `owner/repo#N`."
+    try:
+        if numero is None:
+            tete = branche if ":" in branche else "%s:%s" % (de.split("/")[0], branche)
+            ouvertes = controle_prete.gh_json(dossier, "repos/%s/pulls?state=open&head=%s" % (
+                de, urllib.parse.quote(tete, safe=":/")), run)
+            if not isinstance(ouvertes, list) or len(ouvertes) != 1 or not isinstance(ouvertes[0], dict) \
+                    or not isinstance(ouvertes[0].get("number"), int):
+                return None, "pas une seule PR ouverte pour la branche « %s » : donne son numéro." % branche
+            numero = ouvertes[0]["number"]
+        qui = controle_prete.reservee(dossier, de, int(numero), run)
+    except controle_prete.Illisible as e:
+        return None, str(e)
+    dit = {"pr": str(numero) if principal and de.lower() == principal.lower() else "%s#%s" % (de, numero)}
+    if qui:
+        dit["refus"] = controle_prete.pour_la_personne(qui, int(numero))
+    return dit, ""
+
+
 def refus_reservee(dossier, cle, run=None):
     """(code, message) qui refuse la prise d'une PR réservée à la personne (3) ou illisible (2), sinon (0, "") (RM-898)."""
     import controle_prete  # à l'appel : controle_prete importe ce module
@@ -594,6 +634,12 @@ def parseur():
     commun(la)
     la.add_argument("--pr", type=pr_dite, required=True)
     la.add_argument("--session", type=session_dite, help="ne lâche la prise que si ce relecteur la tient")
+    r = sous.add_parser("reservee", help="la PR revient-elle à la personne ? n'écrit rien")
+    r.add_argument("dossier")
+    quelle = r.add_mutually_exclusive_group(required=True)
+    quelle.add_argument("--pr", type=pr_dite)
+    quelle.add_argument("--branche")
+    r.add_argument("--depot", help="avec --branche : son dépôt, sinon le principal")
     li = sous.add_parser("lire", help="écrit les prises en JSON")
     commun(li)
     li.add_argument("--par", choices=tuple(NOMS))
@@ -607,6 +653,13 @@ def main(argv=None, run=None):
         p.error("--session va avec --par relecteur, et lui seul")
     if args.commande == "prendre" and args.par == "relecteur" and args.reprendre:
         p.error("un relecteur ne reprend la PR de personne")
+    if args.commande == "reservee":  # ni fichier ni registre : la PR se lit sur GitHub seul
+        dit, raison = demande_reservee(args.dossier, args.pr, args.branche, args.depot, run)
+        if dit is None:
+            print("prise_pr : %s" % raison, file=sys.stderr)
+            return 2
+        print(json.dumps(dit, ensure_ascii=False))
+        return 0
     if chemin_du(args.dossier) is None:
         print("prise_pr : ni .git ni .claude dans %s" % args.dossier, file=sys.stderr)
         return 2

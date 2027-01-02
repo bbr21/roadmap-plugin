@@ -102,7 +102,7 @@ const baseName = (w: string | undefined): string => w?.split('/').pop() ?? ''
  * sans guillemets. Une commande dans `$(…)` ou entre accents graves est une étape de plus, et vaut `$(…)` dans la sienne
  * (RM-898). Les redirections et les commentaires sortent ; le corps d'un here-doc est un texte, sauf au moindre shell sur la
  * ligne, ou sans fin trouvée : dans le doute, ses lignes se lisent comme des commandes. La garde évite une erreur, elle
- * n'arrête pas qui la contourne (un `case` dans `$(…)`, `bash -c`, `eval` ne se lisent pas).
+ * n'arrête pas qui la contourne (un `case` dans `$(…)` ne se lit pas ; `bash -c` et `eval` se lisent dans `scanMerges`).
  * `text` : la source est un tel texte, où seules les substitutions lancent quelque chose.
  */
 function shellSteps(source: string, text = false): string[][] {
@@ -242,7 +242,9 @@ const VALUE_OPTIONS = new Set(['--match-head-commit', '-R', '--repo', '-t', '--s
 const GLOBAL_VALUE_OPTIONS = new Set(['-R', '--repo'])
 
 /** `unread` : ce qui ne se lit pas dans la fusion (`$N`, un dépôt par son numéro) ; `pr` vaut alors 0. */
-export type MergeTarget = { pr: number; repo?: string; unread?: string }
+export type MergeTarget = { pr: number; repo?: string; unread?: string; disarm?: true }
+/** Une fusion qui nomme sa PR par une branche ; `''` : ni numéro ni branche, la PR de la branche courante. */
+export type BranchMerge = { branch: string; repo?: string }
 
 /** `[HOST/]owner/repo` ou une adresse GitHub (https, ssh, git), ramené à `owner/repo` ; autre chose reste tel quel (`unreadRepo`). */
 const repoName = (value: string): string => value.replace(/^(?:[a-z]+:\/\/)?(?:[\w.-]+@)?(?:www\.)?github\.com[:/]/i, '').replace(/(?:\.git)?\/?$/, '')
@@ -261,79 +263,151 @@ const OTHER_MERGE = /^(?:https?:\/\/[^/]+\/(?:api\/v3\/)?|\/)?(?:repos|repositor
 // Ce qui peut précéder `gh` dans une étape.
 const LEADS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', '{', 'env', 'command', 'builtin', 'exec', 'time', 'nohup', 'nice', 'timeout', 'gtimeout', 'sudo', 'xargs'])
 const isGh = (w: string): boolean => baseName(w) === 'gh'
+const SHELL_NAME = /^(?:ba|z|da|k)?sh$/
+// Les commandes qui peuvent porter une fusion.
+// Une affectation (`SHELL=/bin/bash`) n'est pas le programme.
+const isRun = (w: string): boolean => !/^[A-Za-z_]\w*=/.test(w) && (isGh(w) || ['curl', 'eval'].includes(baseName(w)) || SHELL_NAME.test(baseName(w)))
+// F413 : les mutations GraphQL qui fusionnent, dont la PR est un identifiant qu'aucun numéro ne dit.
+const MERGE_MUTATION = /\b(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch)\b/
+const GRAPHQL_PATH = /^(?:(?:https?:\/\/)?[^/\s]+\/(?:api\/)?|\/)?graphql\/?$/
+const API_HOST = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com(?::443)?\//i
 const CURRENT_REPO = /^(?:\{owner\}\/\{repo\}|:owner\/:repo)$/
 
 /**
- * La PR et le dépôt visés par chaque `gh pr merge`, ou `gh api …/pulls/N/merge` quelle que soit la méthode (RM-898), d'une
- * ligne shell (`-R`, `--repo`, `-Ro/r`, avant ou après `pr`, ou l'adresse de la PR, sinon `GH_REPO=` ; sans dépôt nommé,
- * `repo` manque), sans doublon, dans l'ordre. Un nom de branche ne donne rien ; une variable donne `unread`.
+ * La PR et le dépôt visés par chaque `gh pr merge`, ou `gh api …/pulls/N/merge` et `curl` sur la même adresse quelle que
+ * soit la méthode (RM-898), d'une ligne shell, `bash -c` et `eval` compris (`-R`, `--repo`, `-Ro/r`, avant ou après `pr`,
+ * ou l'adresse de la PR, sinon `GH_REPO=` ; sans dépôt nommé, `repo` manque), sans doublon, dans l'ordre. Une variable ou
+ * une mutation GraphQL qui fusionne donne `unread` ; un nom de branche va à `prMergeBranches`.
  */
 export function prMergeTargets(command: unknown): MergeTarget[] {
-  if (typeof command !== 'string') return []
+  return scanMerges(command).targets
+}
+
+/** Les fusions qui ne nomment pas leur PR par un numéro (F413), sans doublon. */
+export function prMergeBranches(command: unknown): BranchMerge[] {
+  return scanMerges(command).branches
+}
+
+function scanMerges(command: unknown): { targets: MergeTarget[]; branches: BranchMerge[] } {
   const out: MergeTarget[] = []
+  const branches: BranchMerge[] = []
   const seen = new Set<string>()
-  const envRepo = (w: string | undefined): string | undefined => /^GH_REPO=(.+)$/.exec(w ?? '')?.[1]
-  let exported: string | undefined
-  for (const words of shellSteps(command)) {
-    if (words[0] === 'export') for (const w of words) exported = envRepo(w) ?? exported
-    let i = 0
-    let repo = exported
-    for (; i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]); i++) repo = envRepo(words[i]) ?? repo
-    if (LEADS.has(words[i] ?? '')) for (; i < words.length && !isGh(words[i]!); i++) repo = envRepo(words[i]) ?? repo
-    if (i >= words.length || !isGh(words[i]!)) continue
-    // Rend le nombre de mots que prend l'option de dépôt placée en `at` ; 0 : ce n'en est pas une.
-    const repoAt = (at: number): number => {
-      const w = words[at]!
-      if (GLOBAL_VALUE_OPTIONS.has(w)) {
-        repo = words[at + 1]
-        return 2
-      }
-      const m = /^(?:--repo=|-R=?)(.+)$/.exec(w)
-      if (m) repo = m[1]
-      return m ? 1 : 0
-    }
-    i++
-    while (i < words.length && words[i].startsWith('-')) i += repoAt(i) || 1
-    const add = (pr: number, named: string | undefined): void => {
-      const key = `${named ?? ''}#${pr}`.toLowerCase()
-      if (!(pr > 0) || seen.has(key)) return
-      seen.add(key)
-      out.push({ pr, ...(named ? { repo: named } : {}) })
-    }
-    const unreadable = (what: string): void => {
-      if (!seen.has(what)) out.push({ pr: 0, unread: what })
-      seen.add(what)
-    }
-    if (words[i] !== 'pr' && words.includes('api', i)) {
-      for (const w of words.slice(i + 1)) {
-        const m = MERGE_ENDPOINT.exec(w)
-        if (m) add(Number(m[2]), !CURRENT_REPO.test(m[1]!) ? m[1] : repo ? repoName(repo) : undefined)
-        else if (OTHER_MERGE.test(w)) unreadable(w)
-      }
-      continue
-    }
-    if (words[i] !== 'pr' || words[i + 1] !== 'merge') continue
-    let target: string | undefined
-    for (i += 2; i < words.length; i++) {
-      const w = words[i]
-      if (w.startsWith('-')) {
-        const taken = repoAt(i)
-        if (taken) i += taken - 1
-        else if (VALUE_OPTIONS.has(w)) i++
+  if (typeof command === 'string') scanLine(command, undefined, 0)
+  return { targets: out, branches }
+
+  function scanLine(command: string, inherited: string | undefined, depth: number): void {
+    if (depth > 4) return
+    const envRepo = (w: string | undefined): string | undefined => /^GH_REPO=(.+)$/.exec(w ?? '')?.[1]
+    let exported = inherited
+    for (const words of shellSteps(command)) {
+      if (words[0] === 'export') for (const w of words) exported = envRepo(w) ?? exported
+      let i = 0
+      let repo = exported
+      for (; i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]); i++) repo = envRepo(words[i]) ?? repo
+      if (LEADS.has(words[i] ?? '')) for (; i < words.length && !isRun(words[i]!); i++) repo = envRepo(words[i]) ?? repo
+      if (i >= words.length || !isRun(words[i]!)) continue
+      const program = baseName(words[i])
+      if (SHELL_NAME.test(program)) {
+        // Les options d'avant le texte ; un script nommé d'abord, ses arguments ne sont pas des commandes.
+        for (let k = i + 1; k < words.length && words[k]!.startsWith('-'); k++) {
+          if (/^-[A-Za-z]*c$/.test(words[k]!)) {
+            scanLine(words[k + 1] ?? '', repo, depth + 1)
+            break
+          }
+          // `-o pipefail` : le nom de l'option suit.
+          if (/^-[A-Za-z]*o$/.test(words[k]!)) k++
+        }
         continue
       }
-      target ??= w // le premier argument positionnel seul
+      if (program === 'eval') {
+        scanLine(words.slice(i + 1).join(' '), repo, depth + 1)
+        continue
+      }
+      // Rend le nombre de mots que prend l'option de dépôt placée en `at` ; 0 : ce n'en est pas une.
+      const repoAt = (at: number): number => {
+        const w = words[at]!
+        if (GLOBAL_VALUE_OPTIONS.has(w)) {
+          repo = words[at + 1]
+          return 2
+        }
+        const m = /^(?:--repo=|-R=?)(.+)$/.exec(w)
+        if (m) repo = m[1]
+        return m ? 1 : 0
+      }
+      i++
+      const add = (pr: number, named: string | undefined, disarm = false): void => {
+        const key = `${named ?? ''}#${pr}`.toLowerCase()
+        if (!(pr > 0)) return
+        if (seen.has(key)) {
+          // La vraie fusion l'emporte sur le désarmement de la même PR.
+          if (!disarm) delete out.find(t => `${t.repo ?? ''}#${t.pr}`.toLowerCase() === key)?.disarm
+          return
+        }
+        seen.add(key)
+        out.push({ pr, ...(named ? { repo: named } : {}), ...(disarm ? { disarm: true as const } : {}) })
+      }
+      const unreadable = (what: string): void => {
+        if (!seen.has(what)) out.push({ pr: 0, unread: what })
+        seen.add(what)
+      }
+      const graphql = (): void => {
+        const mutation = MERGE_MUTATION.exec(command)?.[1]
+        if (mutation && words.some(w => GRAPHQL_PATH.test(w))) unreadable(`GraphQL ${mutation}`)
+      }
+      if (program === 'curl') {
+        for (const w of words.slice(i)) {
+          const url = w.replace(/^--url=/, '')
+          const m = MERGE_ENDPOINT.exec(url.replace(API_HOST, ''))
+          if (m) add(Number(m[2]), m[1])
+          else if (OTHER_MERGE.test(url.replace(API_HOST, ''))) unreadable(url)
+        }
+        graphql()
+        continue
+      }
+      while (i < words.length && words[i].startsWith('-')) i += repoAt(i) || 1
+      if (words[i] !== 'pr' && words.includes('api', i)) {
+        graphql()
+        for (const w of words.slice(i + 1)) {
+          const m = MERGE_ENDPOINT.exec(w)
+          if (m) add(Number(m[2]), !CURRENT_REPO.test(m[1]!) ? m[1] : repo ? repoName(repo) : undefined)
+          else if (OTHER_MERGE.test(w)) unreadable(w)
+        }
+        continue
+      }
+      if (words[i] !== 'pr' || words[i + 1] !== 'merge') continue
+      let target: string | undefined
+      let disarm = false
+      let help = false
+      for (i += 2; i < words.length; i++) {
+        const w = words[i]
+        if (w.startsWith('-')) {
+          disarm ||= w === '--disable-auto'
+          help ||= w === '--help' || w === '-h'
+          const taken = repoAt(i)
+          if (taken) i += taken - 1
+          else if (VALUE_OPTIONS.has(w)) i++
+          continue
+        }
+        target ??= w // le premier argument positionnel seul
+      }
+      const named = repo ? repoName(repo) : undefined
+      const branch = (name: string): void => {
+        if (!disarm && !help && !branches.some(b => b.branch === name && b.repo === named)) branches.push({ branch: name, ...(named ? { repo: named } : {}) })
+      }
+      if (target === undefined) {
+        branch('')
+        continue
+      }
+      if (target.includes('$')) {
+        unreadable(target)
+        continue
+      }
+      const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(target)
+      const m = url ? undefined : (/^#?(\d+)$/.exec(target) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(target))
+      if (!url && !m) branch(target)
+      else add(Number(url?.[2] ?? m?.[1]), url?.[1] ?? named, disarm)
     }
-    if (target === undefined) continue
-    if (target.includes('$')) {
-      unreadable(target)
-      continue
-    }
-    const url = /github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(target)
-    const m = url ? undefined : (/^#?(\d+)$/.exec(target) ?? /\/pull\/(\d+)(?:[/?#]|$)/.exec(target))
-    add(Number(url?.[2] ?? m?.[1] ?? 0), url?.[1] ?? (repo ? repoName(repo) : undefined))
   }
-  return out
 }
 
 /**
@@ -469,13 +543,16 @@ function matchesRisk(path: string, patterns: readonly string[]): boolean {
   return patterns.some(p => new RegExp(`^${rule(foldPath(p))}(?:/[\\s\\S]*)?$`).test(foldPath(path)))
 }
 
+/** RM-880 : les hooks de Claude d'un sous-dossier valent ceux de la racine. Jumelle de `HOOKS_DE_CLAUDE` (`prise_pr.py`). */
+const claudeHook = (path: unknown): boolean => typeof path === 'string' && /(?:^|\/)\.claude\/hooks(?:\/|$)/.test(foldPath(path))
+
 /** `risk` : `riskRules` des réglages du dossier principal. Jumelle de `qui_fusionne` (`prise_pr.py`), mêmes cas (`tests/risque-cas.ts`). */
 export function personGate(pr: unknown, risk: RiskRules = NO_RISK): PersonGate | undefined {
   if (touchesPermissions(pr)) return 'permissions'
   const files = pr && typeof pr === 'object' ? (pr as { files?: unknown }).files : undefined
   const paths = Array.isArray(files) ? files.map(f => (f && typeof f === 'object' ? (f as { path?: unknown }).path : undefined)) : []
   const touches = (patterns: readonly string[]) => paths.some(p => typeof p === 'string' && matchesRisk(p, patterns))
-  if (touches(risk.guards)) return 'guards'
+  if (touches(risk.guards) || (risk.guards.length > 0 && paths.some(claudeHook))) return 'guards'
   return touches(risk.files) ? (risk.early ? 'review' : 'risk') : undefined
 }
 

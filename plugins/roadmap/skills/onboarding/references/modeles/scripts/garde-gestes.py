@@ -21,7 +21,7 @@ parce qu'elle lève le `pre-push`. Le refus n'en parle pas à Claude : il s'en s
 
 Il lit la commande entière, découpée en morceaux (`;`, `&&`, `||`, `|`, `&`, sauts de ligne, parenthèses), après
 les préfixes (`VAR=…`, `sudo`, `env`, `timeout`, `xargs`…) et les options globales de git (`-C`, `-c`,
-`--git-dir`, `--work-tree`) ; les substitutions `$(…)` et `` `…` `` ; le texte de `bash -c`, `sh -c` et `eval` ;
+`--git-dir`, `--work-tree`) ; la commande que `tests_lances.py lancer --` lance ; les substitutions `$(…)` et `` `…` `` ; le texte de `bash -c`, `sh -c` et `eval` ;
 le code passé en ligne à un interpréteur (`python3 -c`, `node -e`, `perl -e`, un here-doc), aplati (guillemets,
 virgules, crochets ôtés), si bien que `subprocess.run(['git', 'push', '--force'])` se lit `git push --force`.
 Les outils de texte (`echo`, `grep`, `cat`…) ne sont pas lus. Une entrée illisible est refusée.
@@ -400,10 +400,26 @@ def juge_commande(mots, corps, profondeur):
     return accord + _juge_nue(_sans_prefixes(mots), corps, profondeur)
 
 
+def _lancee(mots):
+    """La commande que `tests_lances.py lancer -- …` lance (RM-895), sinon None.
+
+    Après `-c` ou `-e`, `tests_lances.py` n'est qu'un argument du code en ligne, qui se juge lui-même."""
+    for i, m in enumerate(mots):
+        if m in OPTIONS_CODE:
+            return None
+        if os.path.basename(m) == "tests_lances.py" and mots[i + 1:i + 3] == ["lancer", "--"]:
+            return mots[i + 3:]
+    return None
+
+
 def _juge_nue(mots, corps, profondeur):
     if not mots:
         return []
     nom, args = os.path.basename(mots[0]), mots[1:]
+    if nom == "tests_lances.py" or INTERPRETE.match(nom):
+        lancee = _lancee(mots)
+        if lancee is not None:
+            return juge_commande(lancee, corps, profondeur)
     if nom == "git":
         return juge_git(args)
     if nom == "gh":

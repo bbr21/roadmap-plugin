@@ -908,6 +908,7 @@ Les couleurs et mesures du panneau viennent de `hooks/tokens.ts` (#108) : une co
 
 ## Historique
 
+- **0.418.1 (2027-01-01)** : protections : secrets, gestes irréparables et fusions réservées mieux gardés (RM-880)
 - **0.418.0 (2027-01-01)** : entretien : nouvelle skill roadmap:entretien, l'entretien hebdomadaire du code, activé projet par projet (RM-880)
 - **0.417.1 (2027-01-01)** : panneau : « Tes gestes » ne garde que les vrais gestes, et chaque ligne dit quoi faire (RM-905)
 - **0.417.0 (2027-01-01)** : maestro : le livreur sert un projet où fusionner met en prod, quel que soit le modèle qui a écrit la PR (RM-894)

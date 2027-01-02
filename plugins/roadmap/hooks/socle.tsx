@@ -122,7 +122,7 @@ import { keptMaestro, withKeptMaestro } from './maestro-garde'
 import { queuedSessions, restingSessions, sessionStopped, stallNotice, stallSaid, stallText, stalls, STOPPED_MS, toldKept, toldOf, quietCloudPrs, quietSaid, quietText, type QuietCloud, type Stall, type StallNote } from './arret'
 import { RefusalCount, refusalText } from './refus'
 import { deliveredNews, DELIVERY_EVERY_MS, deliveryRoot, depositArgs, dueMessages, LIVRAISON_FILE, needsRestart, parseLivraison, relayText, reportedPr, type Livraison, type LivraisonMessage } from './livraison'
-import { commonGitDir, holdKeys, livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeTargets, resumeDue, unreadRepo, type HoldRole, type PrHold } from './prise-pr'
+import { commonGitDir, holdKeys, livePrises, mergeHoldRefusal, mergeOption, parsePrises, PRISES_PR_FILE, prMergeBranches, prMergeTargets, resumeDue, unreadRepo, type BranchMerge, type HoldRole, type MergeTarget, type PrHold } from './prise-pr'
 import { MISSION_WAKE_EVERY_MS, MISSION_WAKE_KEY, missionDeparted, missionsDelivered, missionsUndelivered, missionWakeDue, missionWakePrompt, missionWakeStateOf, missionWakes } from './reveil-mission'
 import { bashScriptsWritten, bashWrite } from './bash-ecrit'
 import { withOutputs } from './livrables'
@@ -14063,14 +14063,57 @@ function openTaskIds(tasks: readonly Pick<Task, 'id' | 'done'>[]): Set<string> {
 }
 
 /**
+ * F412 : chaque PR visée, demandée à `prise_pr.py reservee` : revient-elle à la personne ? `refusal` : oui ; `blocked` :
+ * rien ne le dit (GitHub muet, ni numéro ni branche) ; `named` : les PR trouvées par leur branche, pour les prises.
+ */
+async function reservedMerges($: EngineInterface, root: string, targets: readonly MergeTarget[], branches: readonly BranchMerge[]): Promise<{ refusal?: string; blocked?: string; named: MergeTarget[] }> {
+  const script = `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`
+  const named: MergeTarget[] = []
+  let blocked: string | undefined
+  const asks: { args: string[]; what: string; byBranch: boolean }[] = []
+  for (const t of targets) {
+    if (t.unread !== undefined || t.disarm || unreadRepo([t]) !== undefined) continue
+    asks.push({ args: ['--pr', t.repo ? `${t.repo}#${t.pr}` : String(t.pr)], what: `la PR ${t.pr}`, byBranch: false })
+  }
+  for (const b of branches) {
+    if (b.branch === '' || (b.repo !== undefined && unreadRepo([{ pr: 1, repo: b.repo }]) !== undefined)) {
+      blocked = 'Refusé (RM-880) : cette fusion ne nomme pas sa PR, rien ne dit si elle revient à la personne. Relance avec son numéro et son dépôt en clair : `gh pr merge N -R owner/repo`.'
+      continue
+    }
+    asks.push({ args: ['--branche', b.branch, ...(b.repo ? ['--depot', b.repo] : [])], what: `la branche ${b.branch.slice(0, 80)}`, byBranch: true })
+  }
+  for (const ask of asks) {
+    const ran = await runPython($, [script, 'reservee', root, ...ask.args], root, 30_000).catch(() => undefined)
+    let said: { pr?: unknown; refus?: unknown } | undefined
+    try {
+      said = ran?.exitCode === 0 ? (JSON.parse(ran.stdout) as { pr?: unknown; refus?: unknown }) : undefined
+    } catch {
+      said = undefined
+    }
+    const key = /^(?:(.+)#)?([1-9]\d*)$/.exec(typeof said?.pr === 'string' ? said.pr : '')
+    if (!key) {
+      blocked = `Refusé (RM-880) : impossible de vérifier que ${ask.what} ne revient pas à la personne (${ran?.stderr.trim().split('\n').pop()?.slice(0, 200) || 'sans réponse'}). Relance ; si GitHub reste muet, donne-lui la commande.`
+      continue
+    }
+    if (typeof said?.refus === 'string') return { refusal: `Refusé (RM-880) : ${said.refus} Ne la fusionne pas, par aucun autre chemin.`, named }
+    if (ask.byBranch) named.push({ pr: Number(key[2]), ...(key[1] ? { repo: key[1] } : {}) })
+  }
+  return { ...(blocked !== undefined ? { blocked } : {}), named }
+}
+
+/**
  * La garde de la fusion (#723) : chez Maestro ou son gardien, `gh pr merge N` d'une PR tenue par l'autre (encore
  * ouvert), ou que personne ne tient quand un gardien est ouvert, est refusée, avec la commande qui la prend. Une
- * session de tâche, ou Maestro sans gardien ouvert, passe. Une lecture qui échoue laisse passer : la garde ne bloque
- * pas une fusion sur une panne.
+ * session de tâche passe. Maestro sans gardien ouvert fusionne une PR ordinaire sans la prendre, mais pas une PR qui
+ * revient à la personne (F412). Une lecture qui échoue laisse passer, sauf celle-là : sans réponse de GitHub, la fusion
+ * attend.
  */
 export async function mergeHoldGuard($: EngineInterface, command: unknown): Promise<string | undefined> {
   const targets = prMergeTargets(command)
-  if (targets.length === 0) return undefined
+  const branches = prMergeBranches(command)
+  if (targets.length === 0 && branches.length === 0) return undefined
+  // Ce que GitHub n'a pas pu dire reste un refus, même si une lecture d'après échoue.
+  let blocked: string | undefined
   try {
     const own = await readOwnSession($)
     // RM-871 : le rôle se lit au titre (un gardien sans parent est gardé aussi, F216), et les deux côtés se cherchent dans
@@ -14079,6 +14122,13 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     if (me === undefined) return undefined
     const source = await sourceNow($)
     if (!source) return undefined
+    const at = holdRoot(source)
+    const reserved = await reservedMerges($, at, targets, branches)
+    if (reserved.refusal !== undefined) return reserved.refusal
+    const aimed = [...targets, ...reserved.named]
+    const unread = unreadRepo(aimed)
+    // F413 : ce qui ne se lit pas (GraphQL, `$N`) n'a pas pu être vérifié.
+    blocked = reserved.blocked ?? (unread === undefined ? undefined : `Refusé (RM-880) : « ${unread.slice(0, 80)} » dans cette fusion ne se lit pas, rien ne dit si sa PR revient à la personne. Relance avec \`gh pr merge N -R owner/repo\`.`)
     const rows = (await readListRows($)).rows
     const gardien = me === 'maestro' && own.id !== undefined ? gardienOf(rows, own.id, source.match) : undefined
     const gardienOpen = me === 'gardien' || gardien !== undefined
@@ -14086,19 +14136,18 @@ export async function mergeHoldGuard($: EngineInterface, command: unknown): Prom
     const stopped = gardien === undefined ? undefined : (await stoppedRow($, rows, gardien, await $.clock.now()))?.minutes
     const otherOpen = me === 'maestro' ? gardienOpen : maestroOpenFor(rows, typeof own.parent === 'string' && own.parent !== '' ? own.parent : undefined, source.match)
     const tasks = await loadParsed($, files(source).open, 'ROADMAP.md')
-    if (typeof tasks === 'string') return undefined
+    if (typeof tasks === 'string') return blocked
     const root = source.root ?? source.dir
     // RM-443 : la prise d'une PR se cherche sous son dépôt ; le principal ne se lit que si un dépôt est nommé.
     const settings = projectSettings(source)
-    const main = targets.some(t => t.repo) ? await cloudRepoOf($, root, settings.depot) : undefined
-    const prs = holdKeys(targets, main, settings.depots)
-    const unread = unreadRepo(targets)
+    const main = aimed.some(t => t.repo) ? await cloudRepoOf($, root, settings.depot) : undefined
+    const prs = holdKeys(aimed, main, settings.depots)
     // #773 : toutes les prises, même d'une ligne close (une PR qui reprend un reste) ; la reprise garde `livePrises`.
-    const at = holdRoot(source)
     const prises = await freshPrises($, at)
-    return mergeHoldRefusal({ prs, ...(unread !== undefined ? { unread } : {}), me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: at })
+    const held = mergeHoldRefusal({ prs, ...(unread !== undefined ? { unread } : {}), me, prises, openIds: openTaskIds(tasks), otherOpen, gardienOpen, ...(stopped !== undefined ? { stopped } : {}), ...(source.prefix ? { prefix: source.prefix } : {}), script: `${$.plugin.root}/skills/maestro/scripts/prise_pr.py`, dossier: at })
+    return held ?? blocked
   } catch {
-    return undefined
+    return blocked
   }
 }
 

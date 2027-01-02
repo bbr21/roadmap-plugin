@@ -19,7 +19,7 @@ import {
 } from './cartes'
 import type { WrittenLine, WrittenWho } from './cartes'
 import { withTargetTitle } from './titre'
-import { secretShown, secretText, type Shown } from './secrets'
+import { secretInTree, secretShown, secretText, type Shown } from './secrets'
 import { MAC_BASES, forgetOldTests, oldTestAfterWrite } from './vieux-tests'
 import { cloudAgent, cloudAppend, cloudAsk, cloudEdit, cloudSessionEnd, cloudSecrets, cloudSessionStart, cloudSkill, cloudStart, cloudStop, cloudSubmit, cloudToolCall, cloudTurnComplete, cloudTurnStart } from './cloud'
 import { afterForm, archiveHeld, beforeBox, beforeForm, heldAsk, openQuestionTurn, personSpoke, relayAnswer, relayedNews, waitingForMaestro } from './question'
@@ -1549,7 +1549,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (await inCloud($)) return cadrageGate(e) ?? cloudSecrets($, e, next)
     // RM-740 : une commande qui afficherait un secret n'est pas lancée.
-    const hidden = secretRefusal(e)
+    const hidden = secretRefusal(e) ?? (withoutCode() ? undefined : await secretInTree($, e))
     if (hidden !== undefined) return { deny: hidden }
     const refusal = await guardBash($, (e as { command?: unknown }).command)
     if (refusal !== undefined) return { deny: refusal }
